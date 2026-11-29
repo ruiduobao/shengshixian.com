@@ -114,7 +114,7 @@ module.exports = {
     },
     footer: { // 页脚信息
       createYear: 2019, // 博客创建年份
-      copyrightInfo: '锐多宝 | MIT License<br>锐多宝工具箱：<a href="https://map.ruiduobao.com/" target="_blank">行政区划地图下载</a> · <a href="https://layerdownload.ruiduobao.com/" target="_blank">卫星影像瓦片下载</a> · <a href="https://data.ruiduobao.cn/" target="_blank">RDB 地理工具</a> · <a href="https://www.rserforum.com/" target="_blank">遥感家园论坛</a> · <a href="https://t.zsxq.com/zhiJk" target="_blank">知识星球「经纬茶馆」</a> · 微信公众号「锐多宝」', // 博客版权信息，支持a标签
+      copyrightInfo: '锐多宝 | MIT License<br>锐多宝工具箱：<a href="https://map.ruiduobao.com/" target="_blank">行政区划地图下载</a> · <a href="https://layerdownload.ruiduobao.com/" target="_blank">卫星影像瓦片下载</a> · <a href="https://data.ruiduobao.cn/" target="_blank">锐多宝工具箱</a> · <a href="https://www.rserforum.com/" target="_blank">遥感家园论坛</a> · <a href="https://t.zsxq.com/zhiJk" target="_blank">知识星球「经纬茶馆」</a> · 微信公众号「锐多宝」', // 博客版权信息，支持a标签
     },
     htmlModules,
   },
