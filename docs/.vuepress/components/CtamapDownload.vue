@@ -4,9 +4,13 @@
       <p class="ctamap-version">CTAmap v2.0（2026-09-01）· 2000–2026 年 · 省 / 市 / 县三级 · CC BY 4.0 · DOI: <a href="https://doi.org/10.5281/zenodo.22179207" target="_blank" rel="noopener">10.5281/zenodo.22179207</a></p>
       <p class="ctamap-note">每年快照为该年 1 月 1 日 00:00 的状态（即上一年末），坐标系 WGS 84（EPSG:4326）。在下方选择格式后，点击任意年份即可下载该年份数据。GeoPackage 按省 / 市 / 县分文件，Shapefile 为该年三级合包。</p>
       <div class="ctamap-format">
-        <span>格式：</span>
-        <button :class="{active: format === 'gpkg'}" @click="format = 'gpkg'">GeoPackage</button>
-        <button :class="{active: format === 'shp'}" @click="format = 'shp'">Shapefile</button>
+        <span id="ctamap-format-label">格式：</span>
+        <span role="group" aria-labelledby="ctamap-format-label">
+          <button type="button" :class="{active: format === 'gpkg'}" :aria-pressed="format === 'gpkg'" @click="setFormat('gpkg')">GeoPackage</button>
+          <button type="button" :class="{active: format === 'shp'}" :aria-pressed="format === 'shp'" @click="setFormat('shp')">Shapefile</button>
+        </span>
+        <span class="ctamap-current">当前格式：{{ formatName }}</span>
+        <span class="ctamap-sr-only" role="status" aria-live="polite">{{ announce }}</span>
       </div>
       <div class="ctamap-bundles">
         <span>附表与文档：</span>
@@ -36,6 +40,7 @@ export default {
   data() {
     return {
       format: 'gpkg',
+      announce: '',
       releaseBase: 'https://pub-480fcfcea00742058bae6bc1c86d288c.r2.dev/',
       years: [
         {"year": 2026, "county": 2854, "gpkgProvince": "T2026_province.gpkg", "gpkgPrefecture": "T2026_prefecture.gpkg", "gpkgCounty": "T2026_county.gpkg", "gpkgProvinceSize": "11 MB", "gpkgPrefectureSize": "28 MB", "gpkgCountySize": "64 MB", "shpFile": "shp_T2026.zip", "shpSize": "76 MB"},
@@ -67,6 +72,19 @@ export default {
         {"year": 2000, "county": 2871, "gpkgProvince": "T2000_province.gpkg", "gpkgPrefecture": "T2000_prefecture.gpkg", "gpkgCounty": "T2000_county.gpkg", "gpkgProvinceSize": "11 MB", "gpkgPrefectureSize": "28 MB", "gpkgCountySize": "66 MB", "shpFile": "shp_T2000.zip", "shpSize": "78 MB"}
       ]
     }
+  },
+  computed: {
+    formatName() {
+      return this.format === 'gpkg' ? 'GeoPackage' : 'Shapefile'
+    }
+  },
+  methods: {
+    // 切换格式：不抢焦点；通过 aria-live 礼貌提示告知全部年份链接已切换。
+    setFormat(f) {
+      if (this.format === f) return
+      this.format = f
+      this.announce = '所有年份的下载链接已切换为 ' + this.formatName
+    }
   }
 }
 </script>
@@ -77,6 +95,8 @@ export default {
 .ctamap-format { margin: 10px 0; }
 .ctamap-format button { margin-right: 8px; padding: 6px 14px; border-radius: 999px; border: 1px solid #1e3a5f; background: #fff; color: #1e3a5f; cursor: pointer; font-size: 14px; }
 .ctamap-format button.active { background: #1e3a5f; color: #fff; }
+.ctamap-current { margin-left: 8px; font-size: 13px; color: #64748b; }
+.ctamap-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .ctamap-bundles a { display: inline-block; margin: 4px 8px 0 0; font-size: 13px; }
 .ctamap-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; }
 .ctamap-card { border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px; background: #fff; }
