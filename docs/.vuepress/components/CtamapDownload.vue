@@ -6,8 +6,8 @@
       <div class="ctamap-format">
         <span id="ctamap-format-label">格式：</span>
         <span role="group" aria-labelledby="ctamap-format-label">
-          <button type="button" :class="{active: format === 'gpkg'}" :aria-pressed="format === 'gpkg'" @click="setFormat('gpkg')">GeoPackage</button>
-          <button type="button" :class="{active: format === 'shp'}" :aria-pressed="format === 'shp'" @click="setFormat('shp')">Shapefile</button>
+          <button type="button" :class="{active: format === 'gpkg'}" :aria-pressed="format === 'gpkg' ? 'true' : 'false'" @click="setFormat('gpkg')">GeoPackage</button>
+          <button type="button" :class="{active: format === 'shp'}" :aria-pressed="format === 'shp' ? 'true' : 'false'" @click="setFormat('shp')">Shapefile</button>
         </span>
         <span class="ctamap-current">当前格式：{{ formatName }}</span>
         <span class="ctamap-sr-only" role="status" aria-live="polite">{{ announce }}</span>
