@@ -40,7 +40,7 @@ module.exports = {
         text: '锐多宝工具箱', items: [
           { text: '行政区划地图下载', link: 'https://map.ruiduobao.com/' },
           { text: '卫星影像瓦片下载', link: 'https://layerdownload.ruiduobao.com/' },
-          { text: 'RDB 地理工具四件套', link: 'https://data.ruiduobao.cn/' },
+          { text: '锐多宝工具箱', link: 'https://data.ruiduobao.cn/' },
           { text: '遥感家园论坛', link: 'https://www.rserforum.com/' },
           { text: '知识星球「经纬茶馆」', link: 'https://t.zsxq.com/zhiJk' },
         ]
