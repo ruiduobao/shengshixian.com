@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#11a8cd">
+  <meta name="description" content="为 CTAmap 行政区划数据生成可审核的校订提案。">
+  <title>众包工作台 · 省市县 CTAmap</title>
+  <link rel="icon" href="../img/favicon.ico">
+  <link rel="stylesheet" href="./workbench.css">
+  <script type="module" src="./workbench.mjs"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到工作台</a>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="../"><img src="../img/logo.png" alt="" width="32" height="32">省市县 CTAmap</a>
+      <nav aria-label="站点导航"><a href="../">返回主站</a></nav>
+    </div>
+  </header>
+  <main class="container" id="main" tabindex="-1">
+    <div class="intro">
+      <h1>众包工作台</h1>
+      <p>校订 CTAmap 行政区划属性，附上公开证据，生成可供审核的提案。快照和草稿在浏览器中处理，准备好后由你到 GitHub 提交。</p>
+    </div>
+    <noscript><p class="message error">请启用 JavaScript 以导入快照和生成提案。</p></noscript>
+    <p id="startup-error" class="message error" role="alert" hidden></p>
+    <div class="workspace">
+      <div class="stack">
+        <section class="panel" aria-labelledby="source-heading">
+          <h2 id="source-heading">数据快照</h2>
+          <p class="hint" id="source-help">选择 <code>ctamap contribute export</code> 导出的 JSON，或载入自贡 T2006 文号案例体验完整流程。</p>
+          <div class="source-controls">
+            <div class="file-control">
+              <label for="snapshot-file">导入快照 JSON</label>
+              <input type="file" id="snapshot-file" accept=".json,application/json" aria-describedby="source-help" disabled>
+            </div>
+            <button class="button secondary" type="button" id="example" disabled>载入自贡文号案例</button>
+          </div>
+          <p class="message error" id="source-error" role="alert" hidden></p>
+          <p class="source-status" id="source-status" role="status">尚未载入快照</p>
+          <p class="hint">手头没有快照？可<a href="https://github.com/ruiduobao/shengshixian.com/issues/new?template=ctamap-clue.yml" target="_blank" rel="noopener noreferrer">按地区提供线索（新标签页）</a>，填写年份和地名，由维护者核定涉及的记录。</p>
+        </section>
+
+        <section class="panel" aria-labelledby="edit-heading">
+          <h2 id="edit-heading">填写校订</h2>
+          <p class="hint" id="edit-help">每份提案校订一条记录的一个属性。边界或几何变更请使用 <code>ctamap contribute</code> 离线工具。</p>
+          <form id="proposal-form" aria-describedby="edit-help" novalidate>
+            <fieldset id="edit-fields" disabled>
+              <legend class="sr-only">校订目标和修改内容</legend>
+              <div class="form-grid">
+                <div class="control">
+                  <label for="feature">目标记录</label>
+                  <select id="feature" required><option value="">请先载入快照</option></select>
+                </div>
+                <div class="control">
+                  <label for="field">属性字段</label>
+                  <select id="field" required><option value="">请先选择目标</option></select>
+                </div>
+                <div class="current full" id="current" hidden>
+                  <span>原值</span><output id="old-value" for="feature field"></output>
+                </div>
+                <div class="control full">
+                  <label for="new-value">新值</label>
+                  <textarea id="new-value" rows="2" maxlength="4000" required></textarea>
+                </div>
+                <div class="control full">
+                  <label for="reason">修改理由</label>
+                  <textarea id="reason" rows="3" maxlength="4000" placeholder="简述原值有何问题，以及证据如何支持新值。" required></textarea>
+                </div>
+              </div>
+              <fieldset class="evidence">
+                <legend>公开证据</legend>
+                <div class="form-grid">
+                  <div class="control">
+                    <label for="evidence-title">证据标题</label>
+                    <input id="evidence-title" type="text" maxlength="300" required>
+                  </div>
+                  <div class="control">
+                    <label for="evidence-url">证据 URL</label>
+                    <input id="evidence-url" type="url" maxlength="2048" placeholder="https://" required>
+                  </div>
+                  <div class="control full">
+                    <label for="evidence-locator">证据定位</label>
+                    <input id="evidence-locator" type="text" maxlength="300" placeholder="例如第 2 页第三段，或对应条款" required>
+                  </div>
+                </div>
+              </fieldset>
+              <p class="message error" id="form-error" role="alert" hidden></p>
+              <button type="submit" class="button primary" id="generate">生成提案</button>
+            </fieldset>
+          </form>
+        </section>
+      </div>
+
+      <div class="stack">
+        <section class="panel" aria-labelledby="preview-heading">
+          <h2 id="preview-heading" tabindex="-1">提案预览</h2>
+          <p class="preview-empty" id="preview-empty">生成后可在这里复核修改内容并下载 JSON。</p>
+          <div id="preview" hidden>
+            <dl class="preview-list">
+              <div><dt>目标记录</dt><dd id="preview-target"></dd></div>
+              <div><dt>属性字段</dt><dd id="preview-field"></dd></div>
+              <div><dt>原值</dt><dd id="preview-old"></dd></div>
+              <div><dt>新值</dt><dd id="preview-new"></dd></div>
+            </dl>
+            <details>
+              <summary>查看提案 JSON</summary>
+              <pre id="proposal-json" tabindex="0" aria-label="提案 JSON"></pre>
+            </details>
+            <button class="button primary" type="button" id="download">下载提案 JSON</button>
+          </div>
+          <p id="preview-status" class="activity" role="status"></p>
+          <p id="preview-error" class="message error" role="alert" hidden></p>
+        </section>
+
+        <section class="panel review-panel" aria-labelledby="review-heading">
+          <h2 id="review-heading">提交与审核</h2>
+          <p class="hint" id="review-help">下载并核对提案后，在 GitHub 登录并提交 Issue。只提交可公开的内容。</p>
+          <div id="issue-actions" hidden>
+            <p class="hint" id="issue-help"></p>
+            <details id="issue-copy">
+              <summary>查看或复制 Issue 内容</summary>
+              <div class="control">
+                <label for="issue-title">Issue 标题</label>
+                <input id="issue-title" type="text" readonly>
+              </div>
+              <div class="control">
+                <label for="issue-body">Issue 正文</label>
+                <textarea id="issue-body" rows="6" readonly></textarea>
+              </div>
+              <button class="button secondary" type="button" id="copy">复制 Issue 正文</button>
+              <p id="copy-status" class="activity" role="status"></p>
+            </details>
+            <a class="button secondary" id="new-issue" target="_blank" rel="noopener noreferrer">前往 GitHub 创建 Issue（新标签页）</a>
+          </div>
+          <p class="review-status" id="review-status" role="status">工作台尚未生成提案。</p>
+          <a class="review-link" id="issues" target="_blank" rel="noopener noreferrer" hidden>查看提案状态与审核记录（新标签页）</a>
+        </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

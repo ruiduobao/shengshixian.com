@@ -36,6 +36,7 @@ module.exports = {
         text: '数据下载', link: '/pages/d35ae5/', items: [
         ]
       },
+      { text: '众包工作台', link: '/crowd/' },
       {
         text: '锐多宝工具箱', items: [
           { text: '行政区划地图下载', link: 'https://map.ruiduobao.com/' },

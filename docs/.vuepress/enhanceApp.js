@@ -9,6 +9,17 @@ export default ({
   isServer // 当前应用配置是处于 服务端渲染 还是 客户端
 }) => {
 
+  if (!isServer) {
+    router.beforeEach((to, from, next) => {
+      // vdoing 用 Vue Router 处理站内导航，众包工作台由 public 静态目录提供。
+      if (to.path === '/crowd/') {
+        window.location.assign(router.resolve(to.fullPath).href);
+        return next(false);
+      }
+      next();
+    });
+  }
+
   // 用于监控在路由变化时检查广告拦截器 (to主题使用者：你可以去掉本文件的所有代码)
   if (!isServer) {
     router.afterEach(() => {

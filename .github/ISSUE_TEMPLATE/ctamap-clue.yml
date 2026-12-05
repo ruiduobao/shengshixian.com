@@ -1,0 +1,34 @@
+name: 按地区提供 CTAmap 勘误线索
+description: 没有要素快照时，按观测年、地名和出处提交线索，由维护者核定对应记录。
+title: "[CTAmap 线索] "
+body:
+  - type: input
+    id: years
+    attributes:
+      label: 对应的元旦快照年份
+      description: 可填写一个年份或多个年份。若只知道批复日期，请写明适用快照待核。
+      placeholder: 例如 T2006
+    validations:
+      required: true
+  - type: input
+    id: place
+    attributes:
+      label: 地区及行政层级
+      description: 请尽量提供上级地名、当年地名和区划代码，以区分同名地区。
+      placeholder: 例如 四川省自贡市自流井区，县级，510302
+    validations:
+      required: true
+  - type: textarea
+    id: change
+    attributes:
+      label: 观察到的问题和建议修改
+      description: 写明当前记录、建议值及适用时段。边界问题可描述涉及的相邻区县与地块。
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 可公开核查的依据
+      description: 请附文献标题、公开链接和条款、页码或档案编号。提交后内容公开，请只分享有权公开的材料。
+    validations:
+      required: true

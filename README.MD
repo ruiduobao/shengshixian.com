@@ -3,6 +3,12 @@
 
 CTA_map 即是这样一套全国长时间序列的省市县矢量区划数据。
 
+## 参与区划校订
+
+按年份和地名提供勘误线索，或在浏览器中打开 CTAmap 导出的要素快照，逐项核对建议值和公开证据。提案提交到 GitHub Issues 后，维护者可在独立审核副本中接受或拒绝并记录修订号。 [在线众包工作台](https://www.shengshixian.com/crowd/) · [查看公开提案](https://github.com/ruiduobao/shengshixian.com/issues?q=is%3Aissue+%22CTAmap%22+in%3Atitle)
+
+仓库收录 CTAmap 时态区划系统 v1.0.0 的 MIT 软件源码。持有对应研究库的读者可导出 T1990–T2026 任一元旦快照，并按修订号追踪变更。下表仍为原有公开数据下载。 [软件源码与运行说明](tools/ctamap/README.md) · [众包审改手册](tools/ctamap/docs/众包审改.md)
+
 
 
 | 年份               | 省市县                                                       |
