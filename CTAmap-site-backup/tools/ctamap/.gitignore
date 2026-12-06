@@ -1,0 +1,10 @@
+# Local research data, review databases and generated exports
+/data/
+/build/
+/dist/
+*.sqlite
+*.sqlite-*
+*.gpkg
+*.gpkg-*
+__pycache__/
+.pytest_cache/

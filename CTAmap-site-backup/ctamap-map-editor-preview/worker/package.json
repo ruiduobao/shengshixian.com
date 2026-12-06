@@ -1,0 +1,20 @@
+{
+  "name": "ctamap-review-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "dev": "wrangler dev --local --ip 127.0.0.1",
+    "db:migrate": "wrangler d1 migrations apply DB --local",
+    "db:execute": "wrangler d1 execute DB --local",
+    "baseline:sql": "node scripts/baseline-sql.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.27.3",
+    "miniflare": "4.20260317.1",
+    "wrangler": "4.76.0"
+  },
+  "dependencies": {
+    "jsts": "2.12.1"
+  }
+}

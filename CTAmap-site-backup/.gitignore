@@ -1,0 +1,15 @@
+# npm
+node_modules
+yarn-error.log
+
+# vscode
+.vscode
+
+#yarn
+yarn.lock
+
+# 百度链接推送
+urls.txt
+
+# mac
+.DS_Store

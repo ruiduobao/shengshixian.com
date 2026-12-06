@@ -1,4 +1,5 @@
 {
+  "ignoreCommand": "git log -1 --format=%s | grep -Fxq '[skip ci] Archive CTAmap website sources in CTAmap-site-backup (2026-12-06)'",
   "buildCommand": "npm run build",
   "outputDirectory": "docs/.vuepress/dist",
   "installCommand": "npm install",

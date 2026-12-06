@@ -1,0 +1,347 @@
+.ctamap-map {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  isolation: isolate;
+  background: #f4f0e3;
+  color: #3f5550;
+  font-family: "Noto Sans CJK SC", "微软雅黑", "PingFang SC", sans-serif;
+  user-select: none;
+}
+
+.ctamap-tiles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.ctamap-tile {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+}
+
+.ctamap-map[data-basemap="none"] .ctamap-local-base,
+.ctamap-map--online-base .ctamap-local-base { display: none; }
+
+.ctamap-map--online-base .ctamap-boundary {
+  stroke: #fff9e6;
+  stroke-opacity: .84;
+  stroke-width: 1.05;
+}
+
+.ctamap-map--online-base .ctamap-selected-boundary {
+  stroke: #85f0c5;
+  paint-order: stroke;
+  filter: drop-shadow(0 0 1px #123d30);
+}
+
+.ctamap-map--online-base .ctamap-compare-line { stroke: #ffc476; }
+
+.ctamap-basemap-select,
+.ctamap-basemap-config,
+.ctamap-basemap-status,
+.ctamap-basemap-attribution {
+  position: absolute;
+  z-index: 2;
+  border: 1px solid #ccd5c8;
+  border-radius: 6px;
+  background: #fffffff5;
+  color: #34554e;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.ctamap-basemap-select,
+.ctamap-basemap-config { top: 60px; left: 16px; padding: 5px 8px; }
+.ctamap-basemap-config { cursor: pointer; }
+.ctamap-basemap-select ~ .ctamap-basemap-config { left: 163px; }
+.ctamap-basemap-select:focus-visible,
+.ctamap-basemap-config:focus-visible,
+.ctamap-basemap-attribution :focus-visible { outline: 2px solid #067b67; outline-offset: 2px; }
+.ctamap-basemap-status { top: 95px; left: 16px; padding: 4px 7px; }
+.ctamap-basemap-attribution { right: 12px; bottom: 29px; max-width: min(395px, calc(100% - 110px)); font-size: 10px; }
+.ctamap-basemap-attribution summary { cursor: pointer; padding: 3px 6px; }
+.ctamap-basemap-attribution a { display: block; padding: 2px 7px 7px; color: #206555; overflow-wrap: anywhere; }
+.ctamap-basemap-credit { padding: 3px 6px; }
+.ctamap-basemap-credit a { display: inline; padding: 0; }
+
+.ctamap-basemap-dialog {
+  box-sizing: border-box;
+  width: min(420px, calc(100% - 24px));
+  padding: 20px;
+  border: 1px solid #ccd5c8;
+  border-radius: 10px;
+  background: #fbfcf7;
+  color: #28443b;
+  font: inherit;
+  user-select: text;
+}
+
+.ctamap-basemap-dialog::backdrop { background: #192e2b66; }
+.ctamap-basemap-dialog form,
+.ctamap-basemap-dialog label { display: grid; gap: 8px; }
+.ctamap-basemap-dialog h2 { margin: 0; font-size: 18px; }
+.ctamap-basemap-dialog p { margin: 0; font-size: 13px; line-height: 1.5; }
+.ctamap-basemap-dialog label { margin-top: 4px; font-size: 13px; }
+.ctamap-basemap-dialog input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid #9caf9e;
+  border-radius: 5px;
+  background: #fff;
+  color: #192e2b;
+  font: inherit;
+}
+
+.ctamap-basemap-config-error:not(:empty) { color: #963a2f; }
+.ctamap-basemap-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.ctamap-basemap-dialog-actions button { padding: 6px 12px; border: 1px solid #9caf9e; border-radius: 5px; cursor: pointer; }
+.ctamap-basemap-dialog-actions button[type="submit"] { background: #176550; color: #fff; }
+
+.ctamap-canvas {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.ctamap-canvas:focus-visible {
+  outline: 2px solid #067b67;
+  outline-offset: -2px;
+}
+
+.ctamap-map[data-tool="pan"] .ctamap-canvas { cursor: grab; }
+.ctamap-map[data-tool="select"] .ctamap-county,
+.ctamap-map[data-tool="vertex"] .ctamap-county { cursor: pointer; }
+.ctamap-map[data-dragging="pan"] .ctamap-canvas,
+.ctamap-map[data-dragging="pan"] .ctamap-county,
+.ctamap-map[data-dragging="vertex"] .ctamap-canvas { cursor: grabbing; }
+
+.ctamap-urban {
+  fill: #c9ad88;
+  fill-opacity: .21;
+  fill-rule: evenodd;
+}
+
+.ctamap-road {
+  fill: none;
+  stroke: #b9a17e;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-opacity: .38;
+  stroke-width: .64;
+  vector-effect: non-scaling-stroke;
+}
+
+.ctamap-road--motorway { stroke: #b9a17f; stroke-width: 1.05; stroke-opacity: .47; }
+.ctamap-road--trunk { stroke-width: .80; }
+
+.ctamap-county {
+  fill: transparent;
+  fill-rule: evenodd;
+  pointer-events: fill;
+}
+
+.ctamap-map[data-tool="select"] .ctamap-county:not(.is-selected):hover {
+  fill: #b4d3b6;
+  fill-opacity: .13;
+}
+
+.ctamap-county.is-selected {
+  fill: #a8cfab;
+  fill-opacity: .31;
+}
+
+.ctamap-map--no-boundaries .ctamap-county.is-selected { fill-opacity: 0; }
+
+.ctamap-boundary,
+.ctamap-selected-boundary {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.ctamap-boundary {
+  stroke: #888877;
+  stroke-opacity: .58;
+  stroke-width: .77;
+}
+
+.ctamap-boundary--yibin {
+  stroke: #7b8977;
+  stroke-opacity: .76;
+  stroke-width: .99;
+}
+
+.ctamap-selected-boundary {
+  stroke: #067b67;
+  stroke-width: 2.25;
+}
+
+.ctamap-river-area,
+.ctamap-lake {
+  fill: #83beba;
+  fill-opacity: .87;
+  fill-rule: evenodd;
+}
+
+.ctamap-lake { fill: #96c4bb; }
+
+.ctamap-river {
+  fill: none;
+  stroke: #73aaa4;
+  stroke-opacity: .82;
+  stroke-width: .87;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.ctamap-river--main {
+  stroke: #6ca9a8;
+  stroke-width: 1.55;
+}
+
+.ctamap-label text {
+  paint-order: stroke;
+  stroke: #fcfaf0;
+  stroke-linejoin: round;
+  stroke-width: 2.7;
+  fill: #575b50;
+  font-weight: 500;
+}
+
+.ctamap-label--county text { fill: #454d43; font-weight: 650; letter-spacing: .025em; }
+.ctamap-label--city text { fill: #303f38; font-weight: 700; letter-spacing: .03em; }
+.ctamap-label--active text { fill: #086a53; stroke: #f7f9eb; stroke-width: 4; font-weight: 750; }
+.ctamap-label--river text { fill: #2e7771; font-style: italic; letter-spacing: .14em; stroke-width: 2.4; }
+.ctamap-label--town text { fill: #626358; stroke-width: 2.2; }
+.ctamap-label circle { fill: #747666; stroke: #faf8eb; stroke-width: 1; }
+.ctamap-label--city circle { fill: #46594e; }
+
+.ctamap-compare-line {
+  fill: none;
+  stroke: #a87943;
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.ctamap-compare-area {
+  fill: #d19d56;
+  fill-opacity: .32;
+  fill-rule: evenodd;
+}
+
+.ctamap-edit-panel {
+  position: absolute;
+  z-index: 2;
+  top: min(106px, 24%);
+  left: 12px;
+  box-sizing: border-box;
+  width: min(380px, calc(100% - 24px));
+  padding: 6px 8px;
+  border: 1px solid #ccd5c8;
+  border-radius: 7px;
+  background: #fffffff5;
+  color: #28443b;
+  box-shadow: 0 2px 8px #233d2c14;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.ctamap-edit-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.ctamap-edit-actions button {
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid #c4d1c7;
+  border-radius: 4px;
+  background: #fff;
+  color: #28443b;
+  cursor: pointer;
+  font: inherit;
+}
+.ctamap-edit-actions button[aria-pressed="true"] { background: #e1f0e5; border-color: #668f7b; color: #075f4f; }
+.ctamap-edit-actions button[aria-disabled="true"] { color: #68746a; border-color: #d7ded7; cursor: not-allowed; }
+.ctamap-edit-actions button:focus-visible { outline: 2px solid #067b67; outline-offset: 1px; }
+.ctamap-edit-status { margin: 5px 0 0; }
+.ctamap-edit-status[data-state="error"] { color: #9f2d21; font-weight: 650; }
+.ctamap-edit-status[data-state="success"] { color: #075f4f; }
+
+.ctamap-vertex { cursor: grab; outline: none; }
+.ctamap-vertex--insert { cursor: copy; }
+.ctamap-vertex[aria-disabled="true"] { cursor: not-allowed; }
+.ctamap-map[data-dragging="vertex"] .ctamap-vertex { cursor: grabbing; }
+.ctamap-vertex-target { fill: transparent; pointer-events: all; }
+.ctamap-vertex-mark { fill: #f7fcf4; stroke: #326758; stroke-width: 1.5; pointer-events: none; }
+.ctamap-vertex[data-shared="true"] .ctamap-vertex-mark { stroke: #067b67; stroke-width: 2.5; }
+.ctamap-vertex-plus { fill: none; stroke: #075f4f; stroke-width: 1.5; pointer-events: none; }
+.ctamap-vertex:hover .ctamap-vertex-mark,
+.ctamap-vertex[aria-pressed="true"] .ctamap-vertex-mark { fill: #067b67; stroke: #fff; stroke-width: 2; }
+.ctamap-vertex:hover .ctamap-vertex-plus { stroke: #fff; }
+.ctamap-vertex:focus-visible .ctamap-vertex-target { fill: #067b6740; stroke: #075f4f; stroke-width: 2; }
+.ctamap-vertex[data-invalid="true"] .ctamap-vertex-mark { fill: #a52f22; stroke: #fff; stroke-width: 2.5; }
+
+@media (any-pointer: coarse) {
+  .ctamap-vertex-target { r: 22; }
+  .ctamap-edit-actions button { min-height: 44px; }
+}
+
+.ctamap-compass {
+  position: absolute;
+  z-index: 1;
+  top: 63px;
+  right: 18px;
+  display: grid;
+  justify-items: center;
+  width: 29px;
+  color: #405951;
+  font: 700 10px/1 sans-serif;
+  text-shadow: 0 0 3px #faf8ef, 0 0 2px #faf8ef;
+  pointer-events: none;
+}
+
+.ctamap-compass svg { order: 2; width: 17px; height: 24px; }
+.ctamap-compass-back { fill: #f8f7ee; stroke: #597169; stroke-width: 1; stroke-linejoin: round; }
+.ctamap-compass-front { fill: #597169; }
+
+.ctamap-scale {
+  position: absolute;
+  z-index: 1;
+  bottom: 45px;
+  left: 19px;
+  display: grid;
+  color: #45564e;
+  justify-items: start;
+  row-gap: 3px;
+  padding: 4px 6px;
+  background: #fbf9ebc9;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.05;
+  pointer-events: none;
+}
+
+.ctamap-scale-text { grid-row: 1; }
+.ctamap-scale-bar { height: 5px; border: 1px solid #4c6458; border-top: 0; }
+
+@media (max-width: 640px) {
+  .ctamap-compass { top: 60px; right: 12px; }
+  .ctamap-scale { left: 11px; bottom: 42px; }
+  .ctamap-edit-panel { width: min(380px, calc(100% - 70px)); }
+  .ctamap-map:not(:has(.ctamap-basemap-select)) .ctamap-edit-panel { top: 60px; }
+  .ctamap-edit-actions button { padding-inline: 3px; }
+}

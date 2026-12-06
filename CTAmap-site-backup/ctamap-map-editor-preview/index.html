@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#192e2b" />
+    <meta name="ctamap-mode" content="local" />
+    <meta name="ctamap-api" content="./api/" />
+    <title>界图 · CTAmap 协作地图</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./assets/ui.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a id="site-home" class="brand" href="https://www.shengshixian.com/" aria-label="返回站点首页">
+        <svg viewBox="0 0 42 42" aria-hidden="true">
+          <path d="M4 12 17 5l9 4 12-5v26l-12 7-9-4-13 6z" fill="#d6f991" />
+          <path
+            d="m8 29 9-9 7 3 10-12M8 23l9-9 7 3 10-12M10 33l9-9 7 3 8-9"
+            fill="none"
+            stroke="#28443b"
+            stroke-width="1.8"
+          /></svg
+        ><strong>界图</strong><span>CTAmap</span>
+      </a>
+      <nav id="main-nav" aria-label="工作区">
+        <button data-mode="map" class="active" aria-current="page">
+          <i data-icon="map"></i>地图编辑</button
+        ><button data-mode="review">
+          <i data-icon="queue"></i>提案审核<span id="nav-count" class="count"
+            >0</span
+          ></button
+        ><button data-mode="history">
+          <i data-icon="history"></i>版本追溯
+        </button>
+      </nav>
+      <div class="preview-state" id="workspace-state" data-state="loading" role="status" aria-live="polite">
+        <span class="state-dot" aria-hidden="true"></span><strong id="state-label">正在加载</strong>
+      </div>
+    </header>
+    <main class="workspace">
+      <button id="catalog-backdrop" class="catalog-backdrop" aria-hidden="true" tabindex="-1" hidden></button>
+      <aside id="catalog" class="catalog" aria-labelledby="catalog-title">
+        <div class="catalog-head">
+          <div class="heading-row">
+            <h1 id="catalog-title">图层工作区</h1>
+            <button
+              id="hide-layers"
+              class="icon-btn mobile-only"
+              aria-label="关闭图层面板"
+            >
+              <i data-icon="close"></i>
+            </button>
+          </div>
+        </div>
+        <div class="catalog-scroll">
+          <div class="search">
+            <i data-icon="search"></i
+            ><input
+              id="search"
+              autocomplete="off"
+              aria-label="搜索区县名称或代码"
+              placeholder="搜索区县名称或代码"
+            />
+          </div>
+          <div id="results" class="results" hidden></div>
+          <div class="section-label">当前地图</div>
+          <div class="workspace-card">
+            <div class="dataset-icon"><i data-icon="stack"></i></div>
+            <div>
+              <strong id="dataset-title">行政区划</strong><small id="dataset-detail">正在读取地图目录</small>
+            </div>
+          </div>
+          <div class="map-scope" aria-label="观测范围">
+            <label class="field">年份<select id="snapshot-year" disabled></select></label>
+            <label class="field">省份<select id="snapshot-province" disabled></select></label>
+            <label class="field" id="snapshot-level-field" hidden>层级<select id="snapshot-level" disabled></select></label>
+          </div>
+          <p id="scope-feedback" class="sub" hidden></p>
+          <div class="section-title">
+            <strong>地图图层</strong>
+          </div>
+          <label class="field basemap-field">底图<select id="basemap" disabled></select></label>
+          <div class="layer-list">
+            <button
+              class="layer-row"
+              data-layer="boundaries"
+              aria-pressed="true"
+            >
+              <span class="swatch boundary"></span><span>县级行政界线</span
+              ><i data-icon="eye"></i></button
+            ><button class="layer-row" data-layer="water" aria-pressed="true">
+              <span class="swatch river"></span><span>主要水系</span
+              ><i data-icon="eye"></i></button
+            ><button class="layer-row" data-layer="labels" aria-pressed="true">
+              <span class="swatch label">Aa</span><span>地名标注</span
+              ><i data-icon="eye"></i>
+            </button>
+          </div>
+          <div class="section-title">
+            <strong>待审提案</strong
+            ><button class="link" id="all-proposals">
+              查看全部 <i data-icon="arrow-right"></i>
+            </button>
+          </div>
+          <div id="mini-queue"></div>
+        </div>
+        <div class="catalog-footer">
+          <i data-icon="database"></i
+          ><div><span id="persistence-label">正在确认提案存储</span><small id="persistence-detail"></small><div class="connection-actions"><button class="link" id="refresh-workspace" hidden>重新连接</button><button class="link" id="reviewer-settings" hidden>审核凭证</button></div></div>
+        </div>
+      </aside>
+      <section class="map-stage" aria-label="交互区划地图">
+        <div id="map"></div>
+        <div class="map-loc">
+          <button
+            id="mobile-layers"
+            class="icon-btn mobile-only"
+            aria-label="图层工作区"
+            aria-controls="catalog"
+            aria-haspopup="dialog"
+            aria-expanded="false"
+          >
+            <i data-icon="stack"></i></button
+          ><i data-icon="pin"></i><b id="map-location">行政区划</b>
+        </div>
+        <div class="map-top-tools" role="toolbar" aria-label="地图工具">
+          <button
+            data-tool="select"
+            aria-label="选择要素"
+            title="选择要素"
+            aria-pressed="true"
+          >
+            <i data-icon="pointer"></i></button
+          ><button
+            data-tool="pan"
+            aria-label="平移地图"
+            title="平移地图"
+            aria-pressed="false"
+          >
+            <i data-icon="hand"></i></button
+          ><button
+            data-tool="vertex"
+            aria-label="编辑边界节点"
+            title="编辑边界节点"
+            aria-pressed="false"
+          >
+            <i data-icon="nodes"></i>
+          </button>
+        </div>
+        <div id="map-context" class="map-context" hidden></div>
+        <p id="map-scope-feedback" class="map-scope-feedback" role="status" hidden></p>
+        <div class="zoom" role="toolbar" aria-label="地图视图">
+          <button id="zoom-in" aria-label="放大" title="放大">+</button
+          ><button id="zoom-out" aria-label="缩小" title="缩小">−</button
+          ><button id="fit" aria-label="回到初始范围" title="回到初始范围">
+            <i data-icon="focus"></i>
+          </button>
+        </div>
+        <div class="map-credit">
+          <span class="live-dot" aria-hidden="true"></span><span id="map-source">CTAmap</span>
+          <span id="data-attribution" class="credit-detail" hidden></span>
+          <span id="basemap-credit" class="credit-detail" hidden></span>
+        </div>
+      </section>
+      <aside class="inspector" aria-label="要素与提案面板">
+        <div id="inspector"></div>
+      </aside>
+    </main>
+    <div id="notice" role="status" hidden></div>
+    <dialog id="reviewer-dialog" aria-labelledby="reviewer-title">
+      <form method="dialog">
+        <h2 id="reviewer-title">本机审核凭证</h2>
+        <label class="field">维护者令牌<input id="reviewer-token" type="password" autocomplete="off" spellcheck="false" /></label>
+        <p class="sub">凭证仅在此页面保留，留空后保存可清除凭证。</p>
+        <div class="dialog-actions"><button class="btn" value="cancel">取消</button><button class="btn primary" value="ok">保存</button></div>
+      </form>
+    </dialog>
+    <dialog id="verification-dialog" aria-labelledby="verification-title">
+      <form method="dialog">
+        <h2 id="verification-title">在线保存验证</h2>
+        <div id="verification-widget"></div>
+        <p id="verification-feedback" class="sub" role="status"></p>
+        <div class="dialog-actions"><button class="btn" value="cancel">取消</button></div>
+      </form>
+    </dialog>
+    <dialog id="leave-dialog" aria-labelledby="leave-title" aria-describedby="leave-desc">
+      <form method="dialog">
+        <h2 id="leave-title">离开当前工作稿？</h2>
+        <p id="leave-desc">本次编辑还有未保存的更改。</p>
+        <div class="dialog-actions leave-actions">
+          <button class="btn" value="stay" autofocus>继续编辑</button>
+          <button class="btn danger" value="discard">放弃更改</button>
+          <button class="btn primary" id="leave-save" value="save">保存后离开</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="decision-dialog" aria-labelledby="dialog-title">
+      <form method="dialog">
+        <h2 id="dialog-title"></h2>
+        <label for="dialog-note" id="dialog-label"></label
+        ><textarea id="dialog-note" rows="3" maxlength="500"></textarea>
+        <div class="dialog-actions">
+          <button class="btn" value="cancel" formnovalidate>取消</button
+          ><button class="btn primary" value="ok">确认</button>
+        </div>
+      </form>
+    </dialog>
+    <script type="module" src="./assets/app.js"></script>
+  </body>
+</html>
