@@ -1,0 +1,15 @@
+name = "ctamap-review"
+main = "src/index.mjs"
+compatibility_date = "2026-03-17"
+workers_dev = false
+preview_urls = false
+
+[vars]
+POSTING_MODE = "turnstile"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ctamap-review"
+# Local placeholder. Supply the actual D1 UUID in the authorized deployment configuration.
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"

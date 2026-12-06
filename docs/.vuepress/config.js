@@ -1,6 +1,20 @@
 const baiduCode = require('./config/baiduCode.js'); // 百度统计hm码
 const htmlModules = require('./config/htmlModules.js');
+const fs = require('fs').promises;
+const path = require('path');
 
+const previewBuild = process.env.CTAMAP_SITE_MODE === 'preview';
+const editorSetting = (process.env.CTAMAP_EDITOR_URL || '').trim();
+let editorUrl = '';
+if (editorSetting) {
+  const url = /^https?:\/\//i.test(editorSetting) && URL.canParse(editorSetting)
+    ? new URL(editorSetting)
+    : null;
+  if (!url || url.username || url.password) {
+    throw new Error('CTAMAP_EDITOR_URL must be an absolute HTTP(S) URL without credentials.');
+  }
+  editorUrl = url.href;
+}
 
 module.exports = {
 
@@ -15,14 +29,17 @@ module.exports = {
 
   title: "省市县",
   description: '长时间序列行政区划数据',
+  shouldPrefetch: () => false, // Keep route chunks on demand and retain VuePress preload.
   // base: '/', // 默认'/'。如果你想将你的网站部署到如 https://foo.github.io/bar/，那么 base 应该被设置成 "/bar/",（否则页面将失去样式等文件）
   head: [ // 注入到页面<head> 中的标签，格式[tagName, { attrName: attrValue }, innerHTML?]
     ['link', { rel: 'icon', href: '/img/favicon.ico' }], //favicons，资源放在public文件夹
     ['meta', { name: '省市县', content: 'vuepress,theme,blog,vdoing' }],
     ['meta', { name: 'theme-color', content: '#11a8cd' }], // 移动浏览器主题颜色
-    ['script', { src: 'https://cdn.jsdelivr.net/npm/twikoo@1.5.9/dist/twikoo.all.min.js' }],
-    ['script', { src: 'https://api.ruiduobao.cn/stats/visitor-count.js', 'data-site': 'shengshixian.com', defer: true }], // 全站访问人数（自建计数服务，页脚显示总访问量/今日人数）
-    ['script', { defer: true, src: 'https://static.cloudflareinsights.com/beacon.min.js', 'data-cf-beacon': '{"token": "4a6f7f8edf5c4eb3ab4ee0c2e2cb6cf6"}' }], // Cloudflare Web Analytics
+    ...(previewBuild ? [] : [
+      ['script', { src: 'https://cdn.jsdelivr.net/npm/twikoo@1.5.9/dist/twikoo.all.min.js' }],
+      ['script', { src: 'https://api.ruiduobao.cn/stats/visitor-count.js', 'data-site': 'shengshixian.com', defer: true }], // 全站访问人数（自建计数服务，页脚显示总访问量/今日人数）
+      ['script', { defer: true, src: 'https://static.cloudflareinsights.com/beacon.min.js', 'data-cf-beacon': '{"token": "4a6f7f8edf5c4eb3ab4ee0c2e2cb6cf6"}' }], // Cloudflare Web Analytics
+    ]),
 
     // ['meta', { name: 'wwads-cn-verify', content: '6c4b761a28b734fe93831e3fb400ce87' }], // 广告相关，你可以去掉
     // ['script', { src: 'https://cdn.wwads.cn/js/makemoney.js', type: 'text/javascript' }], // 广告相关，你可以去掉
@@ -30,12 +47,14 @@ module.exports = {
 
   // 主题配置
   themeConfig: {
+    editorUrl,
     nav: [
       { text: '首页', link: '/' },
       {
         text: '数据下载', link: '/pages/d35ae5/', items: [
         ]
       },
+      ...(editorUrl ? [{ text: '在线地图编辑', link: editorUrl }] : []),
       { text: '众包工作台', link: '/crowd/' },
       {
         text: '锐多宝工具箱', items: [
@@ -125,10 +144,14 @@ module.exports = {
 // 注意：这里不要设 sidebar——/en/ 页面的结构化侧边栏由主题按目录自动生成
 // （键为 /en/CTAmap/），若在此处覆盖 sidebar 会导致英文侧边栏为空
 module.exports.themeConfig.locales = {
+  '/': { label: '简体中文', selectText: '语言', ariaLabel: '切换语言' },
   '/en/': {
+    label: 'English',
     nav: [
       { text: 'Home', link: '/en/' },
       { text: 'Data Download', link: '/en/pages/d35ae5/' },
+      ...(editorUrl ? [{ text: 'Online Map Editor', link: editorUrl }] : []),
+      { text: 'Crowd Workbench (Chinese)', link: '/crowd/' },
       {
         text: 'RDB Toolbox', items: [
           { text: 'Admin Boundaries Download', link: 'https://map.ruiduobao.com/' },
@@ -155,14 +178,37 @@ module.exports.themeConfig.locales = {
 
 // 插件
 module.exports.plugins = [
+    (_, { outDir }) => ({
+      name: 'ctamap-editor-entry',
+      chainWebpack(config) {
+        // Resolve vdoing Home's extensionless NavLink import before the broad theme alias.
+        const aliases = config.resolve.alias;
+        const theme = aliases.get('@theme');
+        aliases.delete('@theme');
+        aliases.set('@theme/components/NavLink$', path.resolve(__dirname, 'components/CtamapHomeActions.vue'));
+        aliases.set('@theme', theme);
+      },
+      async generated() {
+        if (!editorUrl) return;
+
+        // The standalone workbench is copied from public, outside VuePress rendering.
+        const file = path.join(outDir, 'crowd', 'index.html');
+        const html = await fs.readFile(file, 'utf8');
+        const marker = '<!-- ctamap-editor-link -->';
+        if (!html.includes(marker)) throw new Error('CTAmap crowd editor link marker is missing.');
+        const href = editorUrl.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
+        const link = `<p><a class="button secondary" href="${href}" target="_blank" rel="noopener noreferrer">在线地图编辑<span lang="en"> · Online Map Editor</span></a></p>`;
+        await fs.writeFile(file, html.replace(marker, () => link));
+      },
+    }),
     // [require('./plugins/love-me'), { // 鼠标点击爱心特效
     //   color: '#11a8cd', // 爱心颜色，默认随机色
     //   excludeClassName: 'theme-vdoing-content' // 要排除元素的class, 默认空''
     // }],
-    {
+    ...(previewBuild ? [] : [{
       name: 'custom-plugins',
-      globalUIComponents: ["Twikoo"] // 2.x 版本 globalUIComponents 改名为 clientAppRootComponentFiles
-    },
+      globalUIComponents: ['Twikoo'],
+    }]),
     ['fulltext-search'], // 全文搜索
 
     // ['thirdparty-search', { // 可以添加第三方搜索链接的搜索框（原官方搜索框的参数仍可用）
@@ -183,12 +229,12 @@ module.exports.plugins = [
     //   ]
     // }],
 
-    [
+    ...(previewBuild ? [] : [[
       'vuepress-plugin-baidu-tongji', // 百度统计
       {
         hm: baiduCode || '01293bffa6c3962016c08ba685c79d78'
       }
-    ],
+    ]]),
 
     ['one-click-copy', { // 代码块复制按钮
       copySelector: ['div[class*="language-"] pre', 'div[class*="aside-code"] aside'], // String or Array

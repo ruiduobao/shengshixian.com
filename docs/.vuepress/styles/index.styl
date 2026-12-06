@@ -91,3 +91,35 @@ body .vuepress-plugin-demo-block__wrapper
   .highlight
     color: $accentColor
     font-weight: bold
+
+.ctamap-home-actions
+  display flex
+  flex-wrap wrap
+  align-items stretch
+  justify-content center
+  gap .75rem
+
+.ctamap-home-actions .ctamap-home-editor
+  display inline-flex
+  align-items center
+  justify-content center
+  gap .3rem
+  box-sizing border-box
+  min-height 44px
+  padding .65rem 1.15rem
+  border 1px solid currentColor
+  border-radius 4px
+  color inherit
+  font-weight 600
+  line-height 1.4
+  &:hover
+    color $accentColor
+  &:focus-visible
+    outline 2px solid currentColor
+    outline-offset 3px
+
+@media (max-width: 419px)
+  .ctamap-home-actions
+    gap .6rem
+  .ctamap-home-actions .ctamap-home-editor
+    padding-inline .75rem

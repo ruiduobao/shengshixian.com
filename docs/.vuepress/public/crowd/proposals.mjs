@@ -117,6 +117,24 @@ export async function readSnapshot(file) {
   return parseSnapshot(content);
 }
 
+function attributeProperties(oldValues, newValues) {
+  requireValue(isRecord(oldValues) && isRecord(newValues), '须填写新旧属性。');
+  const keys = Object.keys(newValues);
+  requireValue(keys.length && keys.length === Object.keys(oldValues).length &&
+    keys.every(field => Object.hasOwn(oldValues, field)), '须填写相同字段的新旧属性。');
+  for (const field of keys) {
+    requireValue(editable(field), `字段不可编辑：${field}`);
+    attributeValue(oldValues[field], false);
+    attributeValue(newValues[field], true);
+    requireValue(oldValues[field] !== newValues[field], `字段没有变更：${field}`);
+  }
+}
+
+function distinctYears(targets) {
+  requireValue(new Set(targets.map(target => target.year)).size === targets.length,
+    '批量属性提案每个观测年只能包含一个目标。');
+}
+
 function proposalJSON(proposal) {
   exactKeys(proposal, ['schema_version', 'base_revision', 'kind', 'targets', 'reason', 'evidence'], '提案');
   requireValue(proposal.schema_version === SCHEMA_VERSION && proposal.kind === 'attributes', '此页面仅接收 v1 属性提案。');
@@ -127,30 +145,17 @@ function proposalJSON(proposal) {
   for (const target of proposal.targets) {
     exactKeys(target, ['year', 'feature_id', 'old_geometry_sha256', 'old_values', 'new_values'], '提案目标');
     targetIdentity(target);
-    const { old_values, new_values } = target;
-    requireValue(isRecord(old_values) && isRecord(new_values), '须填写新旧属性。');
-    const keys = Object.keys(new_values);
-    requireValue(keys.length && keys.length === Object.keys(old_values).length &&
-      keys.every(field => Object.hasOwn(old_values, field)), '须填写相同字段的新旧属性。');
-    for (const field of keys) {
-      requireValue(editable(field), `字段不可编辑：${field}`);
-      attributeValue(old_values[field], false);
-      attributeValue(new_values[field], true);
-      requireValue(old_values[field] !== new_values[field], `字段没有变更：${field}`);
-    }
+    attributeProperties(target.old_values, target.new_values);
   }
   distinctFeatures(proposal.targets);
-  requireValue(new Set(proposal.targets.map(target => target.year)).size === proposal.targets.length,
-    '批量属性提案每个观测年只能包含一个目标。');
+  distinctYears(proposal.targets);
   const compact = JSON.stringify(proposal);
   requireValue(byteLength(compact) < MAX_JSON_BYTES, '提案 JSON 超过 8 MiB。');
   const pretty = JSON.stringify(proposal, null, 2) + '\n';
   return byteLength(pretty) <= MAX_JSON_BYTES ? pretty : compact + '\n';
 }
 
-/** Match the `contribute create` attributes interface and preserve native field spelling. */
-export function makeProposal(snapshot, changes, reason, evidence) {
-  const { base_revision, features } = parseSnapshot(snapshot);
+function attributeTargets(features, changes) {
   requireValue(isRecord(changes) && Object.keys(changes).length, '请至少填写一个目标的修改。');
   const byId = new Map(features.map(feature => [feature.feature_id, feature]));
   const entityIds = new Set();
@@ -173,6 +178,26 @@ export function makeProposal(snapshot, changes, reason, evidence) {
     };
   });
   requireValue(entityIds.size === 1, '批量属性提案的目标必须属于同一目录实体。');
+  return targets;
+}
+
+/** Group the selected fields against a parsed snapshot before collecting evidence. */
+export function collectDraftChanges(snapshot, entries) {
+  const changes = Object.create(null);
+  for (const { featureId, field, value } of entries) {
+    const change = changes[featureId] ??= { properties: Object.create(null) };
+    change.properties[field] = value;
+  }
+  const targets = attributeTargets(snapshot.features, changes);
+  distinctYears(targets);
+  for (const target of targets) attributeProperties(target.old_values, target.new_values);
+  return changes;
+}
+
+/** Match the `contribute create` attributes interface and preserve native field spelling. */
+export function makeProposal(snapshot, changes, reason, evidence) {
+  const { base_revision, features } = parseSnapshot(snapshot);
+  const targets = attributeTargets(features, changes);
   publicEvidence(evidence);
   const proposal = {
     schema_version: SCHEMA_VERSION, base_revision, kind: 'attributes', targets, reason,

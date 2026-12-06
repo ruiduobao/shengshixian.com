@@ -1,0 +1,6 @@
+node_modules/
+.wrangler/
+.npm-cache/
+.dev.vars*
+.env*
+*.seed.sql

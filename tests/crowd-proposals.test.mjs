@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  createIssueIntake, ISSUES_URL, makeProposal, parseSnapshot, readSnapshot, ZIGONG_EXAMPLE,
+  collectDraftChanges, createIssueIntake, ISSUES_URL, makeProposal, parseSnapshot, readSnapshot, ZIGONG_EXAMPLE,
 } from '../docs/.vuepress/public/crowd/proposals.mjs';
 
 const { snapshot, changes, reason, evidence } = ZIGONG_EXAMPLE;
@@ -61,6 +61,29 @@ test('batches the selected years of one entity and preserves null and native col
     batchChanges, reason, evidence), /每个观测年/);
   assert.throws(() => parseSnapshot({ ...snapshot, features: [sample, sample] }), /要素 ID 重复/);
   assert.throws(() => makeProposal(snapshot, batchChanges, reason, evidence), /要素 ID 必须来自/);
+});
+
+test('collects drafted fields and rejects ineligible targets before asking for evidence', () => {
+  const later = { ...sample, year: 2007, feature_id: 'later', values: { 备注: '原备注' } };
+  const repeatedYear = { ...sample, feature_id: 'duplicate-year' };
+  const unrelated = { ...later, year: 2008, feature_id: 'unrelated', entity_id: 'other-entity' };
+  const parsed = parseSnapshot({ ...snapshot, features: [
+    { ...sample, values: { ...sample.values, 备注: '原备注' } }, later, repeatedYear, unrelated,
+  ] });
+  const doc = { featureId: sampleId, field: 'DOC_REF', value: newRef };
+  const note = { featureId: sampleId, field: '备注', value: '合并后的备注' };
+  const laterNote = { ...note, featureId: later.feature_id };
+  const draft = collectDraftChanges(parsed, [doc, note, { ...note, value: '新备注' }, laterNote]);
+  const proposal = makeProposal(parsed, draft, reason, evidence);
+  assert.deepEqual(proposal.targets[0].old_values, { DOC_REF: oldRef, 备注: '原备注' });
+  assert.deepEqual(proposal.targets[0].new_values, { DOC_REF: newRef, 备注: '新备注' });
+  assert.deepEqual(proposal.targets[1].new_values, { 备注: '合并后的备注' });
+  assert.deepEqual(JSON.parse(createIssueIntake(proposal).json), proposal);
+  assert.throws(() => collectDraftChanges(parsed, [doc, { ...doc, featureId: repeatedYear.feature_id }]), /每个观测年/);
+  assert.throws(() => collectDraftChanges(parsed, [doc, { ...laterNote, featureId: unrelated.feature_id }]), /同一目录实体/);
+  assert.throws(() => collectDraftChanges(parsed, [{ ...doc, featureId: 'elsewhere' }]), /同一份快照/);
+  assert.throws(() => collectDraftChanges(parsed, [{ ...doc, field: '行政代码' }]), /可编辑字段/);
+  assert.throws(() => collectDraftChanges(parsed, [{ ...doc, value: oldRef }]), /没有变更/);
 });
 
 test('rejects malformed, private or credential-bearing evidence URLs and non-public payload keys', () => {

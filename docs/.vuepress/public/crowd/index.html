@@ -22,6 +22,7 @@
     <div class="intro">
       <h1>众包工作台</h1>
       <p>校订 CTAmap 行政区划属性，附上公开证据，生成可供审核的提案。快照和草稿在浏览器中处理，准备好后由你到 GitHub 提交。</p>
+      <!-- ctamap-editor-link -->
     </div>
     <noscript><p class="message error">请启用 JavaScript 以导入快照和生成提案。</p></noscript>
     <p id="startup-error" class="message error" role="alert" hidden></p>
@@ -29,7 +30,8 @@
       <div class="stack">
         <section class="panel" aria-labelledby="source-heading">
           <h2 id="source-heading">数据快照</h2>
-          <p class="hint" id="source-help">选择 <code>ctamap contribute export</code> 导出的 JSON，或载入自贡 T2006 文号案例体验完整流程。</p>
+          <p class="hint" id="source-help">选择 <code>ctamap contribute export</code> 导出的 JSON，或载入自贡 T2006 文号案例。成功载入新快照会清空当前草稿。</p>
+          <p class="hint" id="editor-target" role="status" hidden></p>
           <div class="source-controls">
             <div class="file-control">
               <label for="snapshot-file">导入快照 JSON</label>
@@ -44,7 +46,7 @@
 
         <section class="panel" aria-labelledby="edit-heading">
           <h2 id="edit-heading">填写校订</h2>
-          <p class="hint" id="edit-help">每份提案校订一条记录的一个属性。边界或几何变更请使用 <code>ctamap contribute</code> 离线工具。</p>
+          <p class="hint" id="edit-help">可合并同一记录的多个字段，或同一实体的跨年记录。每年最多一个目标。边界校订请使用 <code>ctamap contribute</code> 离线工具。</p>
           <form id="proposal-form" aria-describedby="edit-help" novalidate>
             <fieldset id="edit-fields" disabled>
               <legend class="sr-only">校订目标和修改内容</legend>
@@ -62,15 +64,20 @@
                 </div>
                 <div class="control full">
                   <label for="new-value">新值</label>
-                  <textarea id="new-value" rows="2" maxlength="4000" required></textarea>
+                  <textarea id="new-value" rows="2" maxlength="4000"></textarea>
                 </div>
-                <div class="control full">
-                  <label for="reason">修改理由</label>
-                  <textarea id="reason" rows="3" maxlength="4000" placeholder="简述原值有何问题，以及证据如何支持新值。" required></textarea>
-                </div>
+              </div>
+              <button type="button" class="button secondary" id="stage-change">加入草稿</button>
+              <p class="message error" id="draft-error" role="alert" hidden></p>
+              <p class="activity" id="draft-status" role="status"></p>
+              <ul class="change-list" id="draft-changes" aria-label="已加入的校订" hidden></ul>
+              <div class="control evidence">
+                <label for="reason">修改理由</label>
+                <textarea id="reason" rows="3" maxlength="4000" placeholder="说明证据如何支持各年份和字段的改动。" required></textarea>
               </div>
               <fieldset class="evidence">
                 <legend>公开证据</legend>
+                <p class="hint">请提供能支持本提案全部改动的公开证据。</p>
                 <div class="form-grid">
                   <div class="control">
                     <label for="evidence-title">证据标题</label>
@@ -98,12 +105,7 @@
           <h2 id="preview-heading" tabindex="-1">提案预览</h2>
           <p class="preview-empty" id="preview-empty">生成后可在这里复核修改内容并下载 JSON。</p>
           <div id="preview" hidden>
-            <dl class="preview-list">
-              <div><dt>目标记录</dt><dd id="preview-target"></dd></div>
-              <div><dt>属性字段</dt><dd id="preview-field"></dd></div>
-              <div><dt>原值</dt><dd id="preview-old"></dd></div>
-              <div><dt>新值</dt><dd id="preview-new"></dd></div>
-            </dl>
+            <ul class="change-list" id="preview-changes" aria-label="提案中的校订"></ul>
             <details>
               <summary>查看提案 JSON</summary>
               <pre id="proposal-json" tabindex="0" aria-label="提案 JSON"></pre>

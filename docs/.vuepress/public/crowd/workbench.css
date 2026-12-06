@@ -100,16 +100,17 @@ input:disabled, select:disabled, textarea:disabled, .button:disabled {
 .primary:hover:not(:disabled) { background: var(--action-hover); }
 .secondary { background: var(--surface); border-color: var(--input-line); color: var(--action); }
 .secondary:hover:not(:disabled) { background: var(--inset); }
-#generate { margin-top: 1rem; }
+#generate, #stage-change { margin-top: 1rem; }
 .message { margin-top: .85rem; padding: .55rem .75rem; border-radius: .35rem; overflow-wrap: anywhere; }
 .error { background: var(--error-bg); color: var(--error); }
 main > .message, noscript .message { margin-bottom: 1.25rem; }
 
 .preview-empty { margin-top: .85rem; padding: .85rem 1rem; background: var(--inset); border-radius: .35rem; color: var(--muted); }
-.preview-list { margin-top: .65rem; }
-.preview-list > div { display: grid; grid-template-columns: 5rem minmax(0, 1fr); gap: .5rem; padding: .55rem 0; border-bottom: 1px solid var(--line); }
-.preview-list dt { color: var(--muted); }
-.preview-list dd { font-weight: 600; }
+.change-list { list-style: none; margin: .65rem 0 0; padding: 0; }
+.change-list li { padding: .65rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.change-list dl { display: grid; grid-template-columns: 3rem minmax(0, 1fr); gap: .2rem .5rem; margin-top: .35rem; }
+.change-list dt { color: var(--muted); }
+.change-list .button { margin-top: .35rem; }
 details { margin-block: .75rem; }
 summary { min-height: 44px; align-content: center; color: var(--action); cursor: pointer; }
 pre { padding: .8rem; max-height: 22rem; overflow: auto; font-size: .85rem; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--inset); border-radius: .35rem; }

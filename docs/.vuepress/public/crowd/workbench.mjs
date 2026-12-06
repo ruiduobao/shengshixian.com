@@ -24,7 +24,24 @@ function fillSelect(select, caption, entries, selected = '') {
   select.value = selected;
 }
 
-function init({ readSnapshot, parseSnapshot, makeProposal, createIssueIntake, downloadProposal, ZIGONG_EXAMPLE, ISSUES_URL }) {
+function changeRow(feature, field, oldValue, value) {
+  const row = document.createElement('li');
+  const heading = document.createElement('strong');
+  const details = document.createElement('dl');
+  heading.textContent = `${featureLabel(feature)} · ${field}`;
+  for (const [label, content] of [['原值', oldValue], ['新值', value]]) {
+    const term = document.createElement('dt');
+    const description = document.createElement('dd');
+    term.textContent = label;
+    description.textContent = displayValue(content);
+    details.append(term, description);
+  }
+  row.append(heading, details);
+  return row;
+}
+
+function init({ readSnapshot, parseSnapshot, collectDraftChanges, makeProposal, createIssueIntake, downloadProposal,
+  ZIGONG_EXAMPLE, ISSUES_URL }) {
   const fileInput = byId('snapshot-file');
   const example = byId('example');
   const form = byId('proposal-form');
@@ -42,12 +59,26 @@ function init({ readSnapshot, parseSnapshot, makeProposal, createIssueIntake, do
   const issues = byId('issues');
   const newIssue = byId('new-issue');
   const issueBody = byId('issue-body');
+  const stageButton = byId('stage-change');
+  const draftList = byId('draft-changes');
+  const draftStatus = byId('draft-status');
+  const previewList = byId('preview-changes');
 
+  let draft = new Map();
   let snapshot;
   let sourceLabel;
   let proposal;
   let sourceRequest = 0;
   let targets = new Map();
+
+  const editorParams = new URLSearchParams(location.hash.slice(1));
+  const editorFeature = editorParams.get('feature');
+  const editorYearText = editorParams.get('year') || '';
+  const editorYear = Number(editorYearText);
+  const editorTarget = editorFeature && editorFeature.length <= 250 && !/[\p{C}\p{Z}]/u.test(editorFeature)
+    && /^\d{4}$/.test(editorYearText) && editorYear >= 1949 && editorYear <= 2026;
+  const editorLabel = editorTarget ? `地图所选 T${editorYear} · ${editorFeature}` : '';
+  if (editorTarget) showMessage('editor-target', `${editorLabel}。请导入包含该要素的正式快照。`);
 
   issues.href = ISSUES_URL;
   issues.hidden = false;
@@ -69,6 +100,7 @@ function init({ readSnapshot, parseSnapshot, makeProposal, createIssueIntake, do
       issueBody.value = '';
       byId('issue-title').value = '';
       byId('proposal-json').textContent = '';
+      previewList.replaceChildren();
       byId('issue-copy').open = false;
       byId('copy-status').textContent = '';
       previewEmpty.hidden = false;
@@ -86,6 +118,7 @@ function init({ readSnapshot, parseSnapshot, makeProposal, createIssueIntake, do
       invalid.removeAttribute('aria-describedby');
     }
     showMessage('form-error');
+    showMessage('draft-error');
   }
 
   function updateOldValue() {
@@ -108,12 +141,19 @@ function init({ readSnapshot, parseSnapshot, makeProposal, createIssueIntake, do
     snapshot = value;
     sourceLabel = label;
     targets = new Map(snapshot.features.map((feature) => [feature.feature_id, feature]));
+    draft.clear();
+    renderDraft();
     form.reset();
     clearFormError();
     resetPreview();
     const first = snapshot.features[0];
     const targetOptions = [...targets].map(([id, feature]) => [id, featureLabel(feature)]);
-    fillSelect(targetSelect, '请选择目标记录', targetOptions, targets.size === 1 ? first.feature_id : '');
+    const fromEditor = !sample && editorTarget;
+    const matchingTarget = fromEditor && targets.get(editorFeature)?.year === editorYear;
+    fillSelect(targetSelect, '请选择目标记录', targetOptions,
+      fromEditor ? (matchingTarget ? editorFeature : '') : targets.size === 1 ? first.feature_id : '');
+    if (editorTarget) showMessage('editor-target', sample ? '' : matchingTarget
+      ? `${editorLabel}。已从快照选中。` : `${editorLabel}。这份快照中没有该记录。`);
     if (sample) {
       const [sampleField, sampleValue] = Object.entries(sample.changes[first.feature_id].properties)[0];
       updateFields(sampleField);
@@ -170,27 +210,85 @@ function init({ readSnapshot, parseSnapshot, makeProposal, createIssueIntake, do
     if (proposal) resetPreview('表单已修改，请重新生成提案。');
   });
 
-  function formError(message, control) {
-    showMessage('form-error', message);
+  function formError(message, control, region = 'form-error') {
+    showMessage(region, message);
     if (control && !control.disabled) {
       control.setAttribute('aria-invalid', 'true');
-      control.setAttribute('aria-describedby', 'form-error');
+      control.setAttribute('aria-describedby', region);
       control.focus();
     }
   }
+
+  function renderDraft(message = '') {
+    const rows = [...draft].map(([key, entry], index) => {
+      const { featureId, field, value } = entry;
+      const feature = targets.get(featureId);
+      const row = changeRow(feature, field, feature.values[field], value);
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'button secondary';
+      remove.textContent = '移除';
+      remove.setAttribute('aria-label', `移除 ${featureLabel(feature)} · ${field}`);
+      remove.addEventListener('click', () => {
+        draft.delete(key);
+        renderDraft('已移除该项。');
+        clearFormError();
+        resetPreview('草稿已修改，请重新生成提案。');
+        const remaining = draftList.querySelectorAll('button');
+        (remaining[index] || remaining[index - 1] || stageButton).focus();
+      });
+      row.append(remove);
+      return row;
+    });
+    draftList.replaceChildren(...rows);
+    draftList.hidden = !rows.length;
+    draftStatus.textContent = (message || rows.length) ? `${message}草稿中有 ${rows.length} 项改动。` : '';
+  }
+
+  function draftWithCurrentChange(region) {
+    const featureId = targetSelect.value;
+    const field = fieldSelect.value;
+    const value = newValue.value.trim();
+    const required = [
+      [targets.get(featureId), targetSelect, '请选择目标记录。'],
+      [field, fieldSelect, fieldSelect.disabled ? '请选择一条有可编辑属性的目标记录。' : '请选择属性字段。'],
+      [value, newValue, '请输入新值。'],
+    ];
+    const missing = required.find(([provided]) => !provided);
+    if (missing) {
+      formError(missing[2], missing[1].disabled ? targetSelect : missing[1], region);
+      return;
+    }
+    const key = JSON.stringify([featureId, field]);
+    const next = new Map(draft);
+    next.set(key, { featureId, field, value });
+    try {
+      return { next, key, changes: collectDraftChanges(snapshot, next.values()) };
+    } catch (error) {
+      formError(error.message, newValue, region);
+    }
+  }
+
+  stageButton.addEventListener('click', () => {
+    clearFormError();
+    const staged = draftWithCurrentChange('draft-error');
+    if (!staged) return;
+    const replaced = draft.has(staged.key);
+    draft = staged.next;
+    newValue.value = '';
+    resetPreview('草稿已修改，请重新生成提案。');
+    renderDraft(replaced ? '已更新该项。' : '已加入该项。');
+  });
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     if (formFields.disabled) return;
     clearFormError();
-    const selection = targets.get(targetSelect.value);
-    const field = fieldSelect.value;
-    const value = newValue.value.trim();
+    const includeCurrent = !draft.size || newValue.value.trim() !== '';
+    const staged = includeCurrent ? draftWithCurrentChange() : null;
+    if (includeCurrent && !staged) return;
     const evidence = { title: title.value.trim(), url: url.value.trim(), locator: locator.value.trim() };
     const required = [
-      [selection, targetSelect, '请选择目标记录。'],
-      [field, fieldSelect, fieldSelect.disabled ? '请选择一条有可编辑属性的目标记录。' : '请选择属性字段。'],
-      [value, newValue, '请输入新值。'],
       [reason.value.trim(), reason, '请填写修改理由。'],
       [evidence.title, title, '请填写证据标题。'],
       [evidence.url, url, '请填写公开证据 URL。'],
@@ -198,19 +296,25 @@ function init({ readSnapshot, parseSnapshot, makeProposal, createIssueIntake, do
     ];
     const missing = required.find(([provided]) => !provided);
     if (missing) return formError(missing[2], missing[1].disabled ? targetSelect : missing[1]);
-    if (selection.values[field] === value) return formError('新值与原值相同，请填写需要校订的新值。', newValue);
     if (!/^https?:\/\//i.test(evidence.url) || !url.validity.valid) {
       return formError('请输入以 http:// 或 https:// 开头的公开证据 URL。', url);
     }
 
     try {
-      const candidate = makeProposal(snapshot, { [selection.feature_id]: { properties: { [field]: value } } }, reason.value.trim(), [evidence]);
+      const changes = staged?.changes ?? collectDraftChanges(snapshot, draft.values());
+      const candidate = makeProposal(snapshot, changes, reason.value.trim(), [evidence]);
       const intake = createIssueIntake(candidate);
+      if (staged) {
+        draft = staged.next;
+        newValue.value = '';
+        renderDraft();
+      }
       proposal = candidate;
-      byId('preview-target').textContent = featureLabel(selection);
-      byId('preview-field').textContent = field;
-      byId('preview-old').textContent = displayValue(selection.values[field]);
-      byId('preview-new').textContent = value;
+      previewList.replaceChildren(...candidate.targets.flatMap(target => {
+        const feature = targets.get(target.feature_id);
+        return Object.entries(target.new_values).map(([field, value]) =>
+          changeRow(feature, field, target.old_values[field], value));
+      }));
       byId('proposal-json').textContent = intake.json;
       previewEmpty.hidden = true;
       byId('preview').hidden = false;
