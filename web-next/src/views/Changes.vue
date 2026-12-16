@@ -13,6 +13,8 @@ function typeLabel(value, diff) {
 }
 const DIFF_YEAR_MIN = 1950
 const DIFF_YEAR_MAX = 2026
+const HISTORY_YEAR_MIN = 1949
+const HISTORY_YEAR_MAX = 2026
 const TAB_ORDER = ['changes', 'diffs', 'revisions']
 const SIDES = [
   { key: 'before', tag: '变更前', indexName: 'beforeName', indexCode: 'beforeCode' },
@@ -28,6 +30,10 @@ function validDiffYear(value) {
   return /^\d{4}$/.test(value) && Number(value) >= DIFF_YEAR_MIN && Number(value) <= DIFF_YEAR_MAX
 }
 
+function validHistoryYear(value) {
+  return /^\d{4}$/.test(value) && Number(value) >= HISTORY_YEAR_MIN && Number(value) <= HISTORY_YEAR_MAX
+}
+
 function readQuery() {
   const params = new URLSearchParams(window.location.search)
   const rawView = textOf(params.get('view') || params.get('tab')).toLowerCase()
@@ -35,9 +41,11 @@ function readQuery() {
   const rawYear = textOf(params.get('year'))
   return {
     view,
-    year: view === 'history' && /^\d{4}$/.test(rawYear) ? rawYear : '',
+    year: view === 'history' && validHistoryYear(rawYear) ? rawYear : '',
     diffYear: view === 'diffs' && validDiffYear(rawYear) ? rawYear : '2026',
     q: textOf(params.get('q')),
+    region: textOf(params.get('region')),
+    type: textOf(params.get('type')),
     id: textOf(params.get('id'))
   }
 }
@@ -244,7 +252,8 @@ function createState(kind) {
     type: '',
     q: '',
     page: 1,
-    selectedId: ''
+    selectedId: '',
+    sharedPendingId: ''
   }
 }
 
@@ -254,11 +263,17 @@ const diffState = reactive(createState('diff'))
 
 if (initialQuery.view === 'diffs') {
   diffState.q = initialQuery.q
+  diffState.region = initialQuery.region
+  diffState.type = initialQuery.type
   diffState.selectedId = initialQuery.id
+  diffState.sharedPendingId = initialQuery.id
 } else {
   historyState.year = initialQuery.year
   historyState.q = initialQuery.q
+  historyState.region = initialQuery.region
+  historyState.type = initialQuery.type
   historyState.selectedId = initialQuery.id
+  historyState.sharedPendingId = initialQuery.id
 }
 
 const diffYear = ref(initialQuery.diffYear)
@@ -334,7 +349,10 @@ const regionOptions = computed(() => (
   isDiffMode.value ? diffRegionOptions.value : historyRegionOptions.value
 ))
 
-const historyYearOptions = Array.from({ length: 2026 - 1949 + 1 }, (_, index) => String(2026 - index))
+const historyYearOptions = Array.from(
+  { length: HISTORY_YEAR_MAX - HISTORY_YEAR_MIN + 1 },
+  (_, index) => String(HISTORY_YEAR_MAX - index)
+)
 
 function openDiffForHistoryYear() {
   if (!validDiffYear(historyState.year)) return
@@ -499,8 +517,14 @@ const copyLabel = computed(() => {
   return '复制此记录链接'
 })
 
+const shareNotice = computed(() => {
+  const state = active.value
+  if (!state.loaded || state.error || !state.sharedPendingId) return ''
+  return '分享链接中的记录未找到，可能已失效或不在当前筛选结果内；未自动替换为其他记录。请调整或清除筛选，或从列表重新选择。'
+})
+
 const copyMessage = computed(() => {
-  if (copyState.value === 'copied') return '链接已复制，包含当前数据源、年份、关键词与选中记录。'
+  if (copyState.value === 'copied') return '链接已复制，包含当前数据源、筛选条件与选中记录。'
   if (copyState.value === 'failed') return '浏览器未允许自动复制，请手动复制地址栏链接。'
   return ''
 })
@@ -515,6 +539,8 @@ function buildUrl(id = active.value.selectedId) {
   } else if (state.year) {
     params.set('year', state.year)
   }
+  if (state.region) params.set('region', state.region)
+  if (state.type) params.set('type', state.type)
   if (state.q.trim()) params.set('q', state.q.trim())
   if (id) params.set('id', id)
   url.search = params.toString()
@@ -588,6 +614,7 @@ async function copySelectedLink() {
 }
 
 function selectItem(item) {
+  if (active.value.sharedPendingId) active.value.sharedPendingId = ''
   if (selectedId.value !== item.id) selectedId.value = item.id
   if (!isNarrowScreen()) return
   nextTick(() => {
@@ -654,7 +681,17 @@ function focusSelection(state, list) {
   state.page = index >= 0 ? Math.floor(index / PAGE_SIZE) + 1 : 1
 }
 
+function resolveSharedSelection(state, list) {
+  if (!state.sharedPendingId) return
+  const index = list.findIndex(item => item.id === state.sharedPendingId)
+  if (index < 0) return
+  state.selectedId = state.sharedPendingId
+  state.sharedPendingId = ''
+  state.page = Math.floor(index / PAGE_SIZE) + 1
+}
+
 function reconcileSelection(state, list) {
+  if (state.sharedPendingId) return
   if (!list.length) {
     if (state.selectedId) state.selectedId = ''
     return
@@ -715,7 +752,9 @@ async function loadHistory() {
         .sort((a, b) => Number(b.year || 0) - Number(a.year || 0))[0]
       if (latest) historyState.selectedId = latest.id
     }
-    focusSelection(historyState, historyFiltered.value)
+    const filteredList = historyFiltered.value
+    resolveSharedSelection(historyState, filteredList)
+    if (!historyState.sharedPendingId) focusSelection(historyState, filteredList)
     historyState.loading = false
     maybeScrollToLinkedRecord(historyState)
   } catch (error) {
@@ -755,7 +794,9 @@ async function loadDiff() {
     if (sequence !== diffSequence || year !== diffYear.value) return
     diffState.items = data.map(normalizeItem).filter(Boolean)
     diffState.loaded = true
-    focusSelection(diffState, diffFiltered.value)
+    const filteredList = diffFiltered.value
+    resolveSharedSelection(diffState, filteredList)
+    if (!diffState.sharedPendingId) focusSelection(diffState, filteredList)
     diffState.loading = false
     maybeScrollToLinkedRecord(diffState)
   } catch (error) {
@@ -791,6 +832,16 @@ watch(diffTotalPages, total => {
   if (diffState.page < 1) diffState.page = 1
 })
 
+watch(historyFiltered, list => {
+  if (!historyState.loaded || historyState.loading || historyState.error) return
+  if (historyState.sharedPendingId) resolveSharedSelection(historyState, list)
+})
+
+watch(diffFiltered, list => {
+  if (!diffState.loaded || diffState.loading || diffState.error) return
+  if (diffState.sharedPendingId) resolveSharedSelection(diffState, list)
+})
+
 watch(
   [historyPageItems, () => historyState.loaded, () => historyState.loading, () => historyState.error],
   ([list]) => {
@@ -822,8 +873,12 @@ watch(
     mode,
     diffYear,
     () => historyState.year,
+    () => historyState.region,
+    () => historyState.type,
     () => historyState.q,
     () => historyState.selectedId,
+    () => diffState.region,
+    () => diffState.type,
     () => diffState.q,
     () => diffState.selectedId
   ],
@@ -1003,7 +1058,7 @@ onBeforeUnmount(() => {
             </button>
           </section>
 
-          <p class="scope-note" :class="{ warn: isDiffMode }">
+          <p class="scope-note" :class="isDiffMode ? 'warn' : 'pending'">
             <strong>{{ isDiffMode ? '差异说明' : '线索说明' }}</strong>
             <span v-if="isDiffMode">
               年度差异来自相邻年份快照的要素或属性差异，可能源于资料精度、制图口径或整理时点，不能直接视作法定行政区划变更。
@@ -1019,6 +1074,10 @@ onBeforeUnmount(() => {
               <template v-if="hasFilters"> · 全部 {{ items.length }} 条</template>
             </span>
             <span v-if="filtered.length">第 {{ rangeText }} 条</span>
+          </div>
+
+          <div v-if="shareNotice" class="share-notice" role="status">
+            {{ shareNotice }}
           </div>
 
           <div v-if="!filtered.length" class="state-card">
@@ -1136,6 +1195,11 @@ onBeforeUnmount(() => {
                     <span class="copy-status" role="status" aria-live="polite">{{ copyMessage }}</span>
                   </div>
                 </header>
+
+                <p v-if="!isDiffMode" class="detail-scope" role="note">
+                  <strong>待核线索</strong>
+                  本记录为索引整理的待核线索，可能未覆盖全部变更；请结合原始公文与年度数据核验。
+                </p>
 
                   <section class="source-box" :aria-label="isDiffMode ? '对照口径' : '公文依据'">
                   <span class="section-kicker">{{ isDiffMode ? '对照口径' : '公文依据' }}</span>
@@ -1479,6 +1543,46 @@ onBeforeUnmount(() => {
 
 .scope-note.warn strong {
   color: #8a5a20;
+}
+
+.scope-note.pending {
+  border-left-color: #c58a3e;
+  background: #fcf8f0;
+}
+
+.scope-note.pending strong {
+  color: #8a5a20;
+}
+
+.share-notice {
+  margin: 12px 0 0;
+  padding: 10px 13px;
+  border: 1px solid #ebd6b5;
+  border-left: 3px solid #c58a3e;
+  border-radius: 6px;
+  background: #fcf8f0;
+  color: #6f4c22;
+  font-size: 12px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.detail-scope {
+  margin-top: 14px;
+  padding: 10px 13px;
+  border-left: 2px solid #c58a3e;
+  border-radius: 0 6px 6px 0;
+  background: #fcf8f0;
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.detail-scope strong {
+  margin-right: 6px;
+  color: #8a5a20;
+  font-weight: 700;
 }
 
 .results-bar {

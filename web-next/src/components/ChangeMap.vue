@@ -62,7 +62,7 @@ function makeShape(geometry) {
 }
 
 async function loadSide(item, signal) {
-  if (!item) return { status: 'missing', message: '未提供搜索结果。' }
+  if (!item) return { status: 'missing', message: '该侧暂无可定位的边界。' }
   if (!validItem(item)) return { status: 'invalid', message: '搜索结果缺少有效的年份、省份、层级或要素 ID，无法定位。' }
   const params = new URLSearchParams({ year: String(item.year), level: item.level, province: item.level === 'province' ? 'all' : String(item.provinceCode) })
   try {
@@ -94,7 +94,7 @@ watch(() => sides.map(side => {
   const id = ++generation
   const controller = new AbortController()
   onCleanup(() => controller.abort())
-  results.value = Object.fromEntries(sides.map(side => [side, { status: itemFor(side) ? 'loading' : 'missing', message: '未提供搜索结果。' }]))
+  results.value = Object.fromEntries(sides.map(side => [side, { status: itemFor(side) ? 'loading' : 'missing', message: '该侧暂无可定位的边界。' }]))
   zoom.value = 1
   offset.value = { x: 0, y: 0 }
   await Promise.all(sides.map(async side => {
@@ -152,17 +152,17 @@ function endDrag(event) { if (drag?.id === event.pointerId) drag = null }
     </header>
     <div class="layers" aria-label="地图图层">
       <div v-for="side in sides" :key="side" class="layer" :class="side">
-        <button type="button" class="layer-toggle" :aria-pressed="visible[side]" :aria-label="`${visible[side] ? '隐藏' : '显示'}${labels[side]}边界`" @click="visible[side] = !visible[side]">
-          <span class="swatch" aria-hidden="true"></span><span>{{ labels[side] }}边界</span><span class="toggle-state">{{ visible[side] ? '显示' : '隐藏' }}</span>
+        <button type="button" class="layer-toggle" :disabled="!results[side].shape" :aria-pressed="!!results[side].shape && visible[side]" :aria-label="`${visible[side] ? '隐藏' : '显示'}${labels[side]}边界`" @click="visible[side] = !visible[side]">
+          <span class="swatch" aria-hidden="true"></span><span>{{ labels[side] }}边界</span><span v-if="results[side].shape" class="toggle-state">{{ visible[side] ? '显示' : '隐藏' }}</span>
         </button>
-        <div class="layer-details"><strong>{{ itemFor(side)?.name || '未选择区划' }}</strong><span>{{ itemFor(side)?.year ? `${itemFor(side).year} 年` : '年份未提供' }}<template v-if="itemFor(side)?.code"> · {{ itemFor(side).code }}</template></span></div>
+        <div class="layer-details"><strong>{{ itemFor(side)?.name || props.event?.[side + 'Name'] || '暂无对应区划' }}</strong><span v-if="itemFor(side)?.year">{{ itemFor(side).year }} 年<template v-if="itemFor(side)?.code"> · {{ itemFor(side).code }}</template></span></div>
         <a v-if="atlasLink(itemFor(side))" :href="atlasLink(itemFor(side))" class="atlas-link" :aria-label="`在地图集查看${labels[side]}边界`">查看地图集 ↗</a>
         <p v-if="results[side].status === 'loading'" class="layer-status" role="status">正在读取要素…</p>
         <p v-else-if="results[side].status !== 'ready'" class="layer-status" role="status">{{ results[side].message }}</p>
       </div>
     </div>
     <div class="map-frame">
-      <svg ref="map" class="map" :viewBox="viewBox" preserveAspectRatio="none" role="img" aria-label="旧边界为橙色虚线，新边界为青色实线，支持拖动平移" @pointerdown="startDrag" @pointermove="moveDrag" @pointerup="endDrag" @pointercancel="endDrag" @lostpointercapture="endDrag" @wheel.prevent="changeZoom($event.deltaY < 0 ? 1.2 : 1 / 1.2)">
+      <svg :style="!bounds ? { visibility: 'hidden' } : null" ref="map" class="map" :viewBox="viewBox" preserveAspectRatio="none" role="img" aria-label="旧边界为橙色虚线，新边界为青色实线，支持拖动平移" @pointerdown="startDrag" @pointermove="moveDrag" @pointerup="endDrag" @pointercancel="endDrag" @lostpointercapture="endDrag" @wheel.prevent="changeZoom($event.deltaY < 0 ? 1.2 : 1 / 1.2)">
         <path v-if="visible.before && results.before.shape" :d="results.before.shape.path" class="shape before-shape" fill-rule="evenodd" vector-effect="non-scaling-stroke" />
         <path v-if="visible.after && results.after.shape" :d="results.after.shape.path" class="shape after-shape" fill-rule="evenodd" vector-effect="non-scaling-stroke" />
       </svg>
@@ -172,7 +172,7 @@ function endDrag(event) { if (drag?.id === event.pointerId) drag = null }
         <button type="button" aria-label="缩小地图" :disabled="!bounds || zoom <= 1" @click="changeZoom(1 / 1.5)">−</button>
         <button type="button" class="reset" aria-label="恢复共同视野" :disabled="!bounds" @click="resetView">复位</button>
       </div>
-      <span class="map-hint">拖动平移 · 滚轮或按钮缩放</span>
+      <span v-if="bounds" class="map-hint">拖动平移 · 滚轮或按钮缩放</span>
     </div>
     <p class="note">边界来自所选年份的原始要素；颜色叠加仅用于视觉对照。</p>
   </section>

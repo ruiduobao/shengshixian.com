@@ -234,6 +234,21 @@ def run(browser, site, event, mobile, diff=False):
                 require(shared.locator('.detail-panel h2').inner_text().strip() == title and
                         query(shared.url).get('id') == [record_id], 'shared detail did not restore')
                 snap(shared, 'share-restored')
+                if not diff:
+                    shared.set_viewport_size({'width': 360, 'height': 780})
+                    shared.goto(link, wait_until='domcontentloaded')
+                    shared.locator('.detail-panel h2').wait_for(timeout=15000)
+                    require(shared.locator('.detail-panel h2').inner_text().strip() == title,
+                            '手机分享链接未恢复原记录')
+                    require('待核' in shared.locator('.detail-panel').inner_text(),
+                            '手机分享详情缺少待核提示')
+                    shared.goto(site.base_url + '/changes/?year=9999&id=missing-record-for-qa')
+                    shared.locator('.filters').wait_for(timeout=15000)
+                    require(shared.locator('.field--year select').input_value() != '9999',
+                            '超出范围的年份未清除')
+                    shared.get_by_text(re.compile('失效|不存在|未找到.*记录|找不到.*记录|无法找到')).first.wait_for(timeout=10000)
+                    require(not shared.locator('.event-card.selected').count(),
+                            '失效分享链接选中了其他记录')
             finally:
                 other.close()
             # Read-only public history is served by the isolated temporary database.

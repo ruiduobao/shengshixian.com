@@ -2,5 +2,6 @@
   "CTAMAP_CATALOG": "data/catalog-1949-2026-v2.sqlite",
   "CTAMAP_R1_GPKG_DIR": "data/gpkg_r1",
   "CTAMAP_R2_GPKG_DIR": "data/gpkg_r2/data",
-  "CTAMAP_GRADED_DIR": "data/graded"
+  "CTAMAP_GRADED_DIR": "data/graded",
+  "CTAMAP_ISLAND_DIR": "data/neilingding/overlay"
 }
