@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyOperation, neighbors } from '../src/editor/topology.js';
 import { replay } from '../cloud/topology-core.mjs';
+import { splitFeature } from '../src/editor/splitFeature.js';
 
 const feature = (id, coordinates, type = 'Polygon') => ({
   type: 'Feature', properties: { featureId: id, name: id, code: id, version: 1, year: 2024, level: 'county' },
@@ -119,6 +120,31 @@ test('拆分保留总面积、生成指定标识并保留无关面', () => {
   assert.ok(Math.abs(area(oldPart) + area(newPart) - area(input[0])) < 1e-9);
   closed(oldPart); closed(newPart);
   assert.deepEqual(byId(output, 'b'), input[1]);
+  assert.deepEqual(input, before);
+});
+
+test('空代码拆分可直接执行和重放，非空代码必须合法且不重复', () => {
+  const input = [square('a', 0, 0, 4, 4), square('b', 8, 0, 9, 1)];
+  input[0].properties.code = '';
+  input[1].properties.code = 'EXISTING_1';
+  const before = structuredClone(input);
+  const newId = 'new:123e4567-e89b-42d3-a456-426614174000';
+  const op = { type: 'split', line: [[2, -1], [2, 5]], name: '新区', code: '', newId };
+  const direct = applyOperation(input, 'a', op);
+  assert.equal(byId(direct, newId).properties.code, '');
+  assert.ok(Math.abs(area(byId(direct, 'a')) + area(byId(direct, newId)) - area(input[0])) < 1e-9);
+  const result = replay({ features: input, selectedId: 'a', ops: [op], versions: { a: 1 } });
+  const created = result.changes.find(change => change.id === newId);
+  assert.equal(created.before, null);
+  assert.equal(created.after.properties.code, '');
+  assert.equal(created.after.properties.version, 1);
+  for (const code of ['bad code', '代码', 'x'.repeat(65)]) {
+    const invalid = { ...op, code };
+    assert.throws(() => splitFeature(input[0], invalid));
+    assert.throws(() => applyOperation(input, 'a', invalid));
+    assert.throws(() => replay({ features: input, selectedId: 'a', ops: [invalid], versions: { a: 1 } }));
+  }
+  assert.throws(() => replay({ features: input, selectedId: 'a', ops: [{ ...op, code: 'EXISTING_1' }], versions: { a: 1 } }), /重复/);
   assert.deepEqual(input, before);
 });
 

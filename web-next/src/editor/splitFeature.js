@@ -35,7 +35,7 @@ export function splitFeature(feature, op) {
       typeof feature.properties !== 'object' || Array.isArray(feature.properties) ||
       feature.properties.featureId == null || String(feature.properties.featureId).trim() === '') throw new Error('缺少原要素 ID')
   if (!op || op.type !== 'split' || typeof op.name !== 'string' || !op.name.trim() ||
-      (op.code != null && typeof op.code !== 'string') ||
+      (op.code != null && (typeof op.code !== 'string' || !/^[0-9A-Za-z_-]{0,64}$/.test(op.code))) ||
       typeof op.newId !== 'string' || !/^new:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(op.newId) ||
       op.newId === String(feature.properties.featureId)) throw new Error('拆分属性无效')
   if (!Array.isArray(op.line) || op.line.length < 2 || !op.line.every(position)) throw new Error('拆分线无效')

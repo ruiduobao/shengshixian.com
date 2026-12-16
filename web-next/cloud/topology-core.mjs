@@ -75,8 +75,8 @@ export function replay({ features, selectedId, ops, versions }) {
     if (!object(op) || !['move', 'insert', 'delete', 'split'].includes(op.type)) fail('操作类型无效')
     if (op.type === 'split') {
       const selected = current.find(f => f.properties.featureId === selectedId)
-      if (typeof op.name !== 'string' || typeof op.code !== 'string' || !normalized(op.name) || !normalized(op.code) || op.name.length > 256 || op.code.length > 256) fail('拆分名称或代码无效')
-      if (current.some(f => scope(f.properties, selected.properties) && (normalized(f.properties.name) === normalized(op.name) || normalized(f.properties.code) === normalized(op.code)))) fail('名称或代码重复')
+      if (typeof op.name !== 'string' || typeof op.code !== 'string' || !normalized(op.name) || !/^[0-9A-Za-z_-]{0,64}$/.test(op.code) || op.name.length > 256) fail('拆分名称或代码无效')
+      if (current.some(f => scope(f.properties, selected.properties) && (normalized(f.properties.name) === normalized(op.name) || (op.code !== '' && normalized(f.properties.code) === normalized(op.code))))) fail('名称或代码重复')
     }
     current = applyOperation(current, selectedId, op)
     size(current)

@@ -129,7 +129,7 @@ function checkOperation(op) {
   if ((op.type === 'move' || op.type === 'delete') && !point(op.from)) fail('Invalid node')
   if (op.type === 'move' && (!point(op.to) || equal(op.from, op.to))) fail('Invalid destination')
   if (op.type === 'insert' && (!Array.isArray(op.edge) || op.edge.length !== 2 || !op.edge.every(point) || equal(op.edge[0], op.edge[1]) || !point(op.point) || !onSegment(op.point, op.edge[0], op.edge[1]) || equal(op.point, op.edge[0]) || equal(op.point, op.edge[1]))) fail('Invalid insertion')
-  if (op.type === 'split' && (typeof op.name !== 'string' || !op.name.trim() || typeof op.code !== 'string' || !op.code.trim() || typeof op.newId !== 'string' || !/^new:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(op.newId))) fail('Invalid split fields')
+  if (op.type === 'split' && (typeof op.name !== 'string' || !op.name.trim() || typeof op.code !== 'string' || !/^[0-9A-Za-z_-]{0,64}$/.test(op.code) || typeof op.newId !== 'string' || !/^new:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(op.newId))) fail('Invalid split fields')
 }
 
 export function applyOperation(features, selectedId, op) {

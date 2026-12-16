@@ -156,9 +156,11 @@ function redo() {
   features.value = clone(entry.after); ops.value.push(entry); error.value = ''
 }
 function split() {
-  if (!selectedId.value || line.value.length < 2 || !splitName.value.trim() || !splitCode.value.trim()) { error.value = '请选择要素、绘制至少两点的分割线，并填写新区域名称和代码。'; return }
+  if (!selectedId.value || line.value.length < 2 || !splitName.value.trim()) { error.value = '请选择要素、绘制至少两点的分割线，并填写新区域名称。'; return }
+  const code = splitCode.value.trim()
+  if (code && !/^[0-9A-Za-z_-]{1,64}$/.test(code)) { error.value = '代码格式无效：仅允许字母、数字、下划线和连字符，最长 64 位。'; return }
   if (!globalThis.crypto?.randomUUID) { error.value = '当前环境无法生成新要素标识，请使用安全连接。'; return }
-  operate({ type: 'split', line: clone(line.value), name: splitName.value.trim(), code: splitCode.value.trim(), newId: `new:${crypto.randomUUID()}` })
+  operate({ type: 'split', line: clone(line.value), name: splitName.value.trim(), code, newId: `new:${crypto.randomUUID()}` })
 }
 function submitted() {
   features.value = clone(original.value); resetEdits(); notice.value = '提案已提交，地图已恢复为原始数据，等待审核。'
@@ -203,7 +205,7 @@ onBeforeUnmount(() => { controller?.abort(); window.removeEventListener('beforeu
       </section>
       <aside class="sidebar">
         <p><strong>当前地区：</strong>{{ selected?.properties?.name || selectedId || '请在地图或搜索结果中选择' }}</p>
-        <div v-if="mode === 'split'" class="split-fields"><p>在地图上绘制分割线（{{ line.length }} 点）。</p><label>新区域名称<input v-model="splitName" /></label><label>新区域代码<input v-model="splitCode" /></label><button type="button" :disabled="!selectedId" @click="split">执行分割</button><button type="button" :disabled="!line.length" @click="line = []">清除分割线</button></div>
+        <div v-if="mode === 'split'" class="split-fields"><p>在地图上绘制分割线（{{ line.length }} 点）。</p><label>新区域名称<input v-model="splitName" /></label><label>新区域代码（选填）<input v-model="splitCode" maxlength="64" placeholder="未知可留空" /></label><button type="button" :disabled="!selectedId" @click="split">执行分割</button><button type="button" :disabled="!line.length" @click="line = []">清除分割线</button></div>
         <div class="changes"><strong>变更前后</strong><p>原始 {{ original.length }} 个要素 → 当前 {{ features.length }} 个要素；{{ ops.length }} 次操作，{{ changed.length }} 个要素发生变化。</p><p v-if="originalSelected && selected">所选区域坐标点：{{ pointCount(originalSelected.geometry?.coordinates) }} → {{ pointCount(selected.geometry?.coordinates) }}</p><p>受影响邻区：{{ neighbors.length ? neighbors.join('、') : '无' }}</p></div>
         <TopologySubmit :year="year" :level="level" :province="province" :selected-id="selectedId" :ops="ops.map(entry => entry.op)" :features="features" :original="original" @submitted="submitted" />
       </aside>
