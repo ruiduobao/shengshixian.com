@@ -1,0 +1,2681 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-17",
+  "purpose": "Production legacy URL and Twikoo comment identity compatibility inventory for CTAmap new site",
+  "site": {
+    "oldFramework": "VuePress 1.9.9 (theme-vdoing 1.12.9)",
+    "oldProject": "shengshixian-web-crowd (old VuePress 1.9.9 source project; public repo ruiduobao/shengshixian.com)",
+    "publicGitHub": "https://github.com/ruiduobao/shengshixian.com",
+    "productionHosts": [
+      "www.shengshixian.com",
+      "shengshixian.com"
+    ],
+    "productionScheme": "https",
+    "httpBehavior": "http://shengshixian.com/ -> 301 https://shengshixian.com/; both www and apex serve the same site with HTTP 200",
+    "sitemap": {
+      "url": "https://www.shengshixian.com/sitemap.xml",
+      "status": 404,
+      "note": "No sitemap plugin; production has no sitemap. Route inventory was extracted from production app.js and cross-checked against old repo md files."
+    },
+    "robots": {
+      "url": "https://www.shengshixian.com/robots.txt",
+      "status": 200,
+      "note": "No Sitemap directive"
+    },
+    "productionProbe": {
+      "checkedAt": "2026-12-17",
+      "/pages/d35ae5/": {
+        "status": 200
+      },
+      "/pages/d35ae5": {
+        "status": 308,
+        "location": "/pages/d35ae5/"
+      },
+      "/pages/d35ae5/index.html": {
+        "status": 308,
+        "location": "/pages/d35ae5/"
+      },
+      "/pages/d35ae5.html": {
+        "status": 404
+      },
+      "/01.CTAmap/7.数据下载.html": {
+        "status": 404
+      },
+      "/crowd/": {
+        "status": 200
+      },
+      "/crowd": {
+        "status": 308,
+        "location": "/crowd/"
+      },
+      "/crowd/index.html": {
+        "status": 308,
+        "location": "/crowd/"
+      },
+      "/404.html": {
+        "status": 308,
+        "location": "/404"
+      },
+      "/archives/": {
+        "status": 404
+      },
+      "/pages/d35ae5/?x=1": {
+        "status": 200
+      },
+      "/pages/d35ae5/#abc": {
+        "status": 200,
+        "note": "fragment stays client-side"
+      }
+    }
+  },
+  "comments": {
+    "provider": "Twikoo",
+    "version": "1.5.9",
+    "scriptUrl": "https://cdn.jsdelivr.net/npm/twikoo@1.5.9/dist/twikoo.all.min.js",
+    "envId": "https://twikoo.shengshixian.com/",
+    "elementId": "tcomment",
+    "lang": "zh-CN",
+    "customPathOption": null,
+    "identity": "window.location.pathname",
+    "identitySource": "Twikoo 1.5.9 defaults path to window.location.pathname when no path option is supplied (verified in production chunk 4.ab8b0bb8.js: init({envId,el:\"#tcomment\",lang:\"zh-CN\",...}) has no path).",
+    "identityRules": [
+      "Thread key is the exact browser location.pathname: trailing slash is significant.",
+      "Query string and #fragment are NOT part of the thread key.",
+      "Path is case-sensitive and ASCII for all canonical /pages/<id>/ routes.",
+      "Different pathname = different thread: /pages/d35ae5/ and /en/pages/d35ae5/ are independent.",
+      "Any /legacy/... browser pathname would create a wrong thread; old URLs must stay at their original paths."
+    ],
+    "mounting": {
+      "dynamicImport": "Production app.js registers Vue.component(\"Twikoo\", () => Promise.all([webpack.e(0), webpack.e(4)]).then(bind(374))); chunk 4.ab8b0bb8.js contains twikoo.init.",
+      "globalUI": "Production app.js renders global-ui as xc.map(i=>h(i)) with xc=[\"Twikoo\"], so the component is mounted on every SPA route (SSR emits <div id=\"tcomment\"> inside .global-ui).",
+      "initDelayMs": 700,
+      "enabledCondition": "frontmatter.comment not false AND route.path != \"/\" AND route.path != \"/archives/\" AND route is in $site.pages",
+      "verifiedNoFrontmatterDisabledPages": true,
+      "actualRoutes": {
+        "enabledCanonicalRoutes": [
+          "/pages/6285cb/",
+          "/pages/493b84/",
+          "/pages/a26dc6/",
+          "/pages/98f802/",
+          "/pages/4c1d93/",
+          "/pages/94a446/",
+          "/pages/d82398/",
+          "/pages/e4f303/",
+          "/pages/524fe0/",
+          "/pages/169026/",
+          "/pages/65763c/",
+          "/pages/3ff02f/",
+          "/pages/2013shengshixian/",
+          "/pages/2016shengshixian/",
+          "/pages/2015shengshixian/",
+          "/pages/2017shengshixian/",
+          "/pages/2018shengshixian/",
+          "/pages/2019shengshixian/",
+          "/pages/d6884f/",
+          "/pages/b8a988/",
+          "/pages/457d85/",
+          "/pages/6c83ae/",
+          "/pages/2021/",
+          "/pages/2014shengshixian/",
+          "/pages/457d85212/",
+          "/pages/9f2c41/",
+          "/pages/b3b70f/",
+          "/pages/486c47/",
+          "/pages/b4a164/",
+          "/pages/30e9e2/",
+          "/pages/5d13a5/",
+          "/en/pages/d35ae5/",
+          "/pages/d35ae5/",
+          "/pages/c7d2e8/",
+          "/en/pages/d82398/",
+          "/en/pages/4c1d93/",
+          "/en/pages/e4f303/",
+          "/blog/",
+          "/en/pages/169026/",
+          "/en/pages/524fe0/",
+          "/en/pages/65763c/",
+          "/en/pages/2013shengshixian/",
+          "/en/pages/2015shengshixian/",
+          "/en/pages/b4a164/",
+          "/en/pages/3ff02f/",
+          "/en/pages/2017shengshixian/",
+          "/en/pages/457d85/",
+          "/en/pages/2016shengshixian/",
+          "/en/pages/e2a5c1/",
+          "/en/pages/d6884f/",
+          "/en/pages/6c83ae/",
+          "/en/pages/b8a988/",
+          "/en/pages/2021/",
+          "/en/pages/f7b3d9/",
+          "/en/pages/2014shengshixian/",
+          "/en/pages/30e9e2/",
+          "/en/pages/457d85212/",
+          "/en/pages/2018shengshixian/",
+          "/en/pages/b3b70f/",
+          "/en/pages/486c47/",
+          "/en/pages/c94e2a/",
+          "/en/pages/6285cb/",
+          "/en/pages/5d13a5/",
+          "/en/pages/493b84/",
+          "/en/pages/94a446/",
+          "/en/",
+          "/en/pages/a26dc6/",
+          "/en/pages/98f802/",
+          "/en/pages/2019shengshixian/"
+        ],
+        "disabledCanonicalRoutes": [
+          "/"
+        ],
+        "notInRoutes": [
+          "/archives/",
+          "/404",
+          "/404.html",
+          "/crowd/"
+        ]
+      },
+      "notes": [
+        "Homepage / has the global #tcomment div in SSR HTML, but mounted() skips init because route.path === \"/\".",
+        "Archive route is actually /blog/ in production (permalink /blog/), not /archives/; the component check for \"/archives/\" does not match, so /blog/ DOES initialize Twikoo.",
+        "/en/ is a VuePress page and DOES initialize Twikoo (only exact \"/\" is skipped).",
+        "404 pages are not in $site.pages and do not initialize.",
+        "/crowd/ is static HTML outside VuePress and has no Twikoo script or #tcomment.",
+        "Local preview mirror (legacy/) was built with CTAMAP_SITE_MODE=preview: it contains no Twikoo script, no #tcomment, and app.js does NOT register Vue.component(\"Twikoo\"); local pages must not be used as a production release artifact if comments are required."
+      ],
+      "legacyMirrorRestoration": {
+        "script": "/assets/ctamap-legacy-comments/twikoo.js (baked into all 73 legacy HTML files with data-ctamap-twikoo-loader)",
+        "productionOnlyHostGuard": "returns immediately unless window.location.hostname is www.shengshixian.com or shengshixian.com",
+        "productionBehavior": "loads https://cdn.jsdelivr.net/npm/twikoo@1.5.9/dist/twikoo.all.min.js, creates #ctamap-twikoo-root, calls twikoo.init({envId:'https://twikoo.shengshixian.com/', el:'#ctamap-twikoo-root', path: window.location.pathname, lang:'zh-CN'})",
+        "allowedPaths": [
+          "/en/",
+          "/blog/",
+          "/pages/<id>/",
+          "/en/pages/<id>/"
+        ],
+        "excludedPaths": [
+          "/",
+          "/crowd/",
+          "/404",
+          "/404.html",
+          "/markmap/01.html"
+        ],
+        "localPreviewBehavior": "inert on 127.0.0.1/localhost; local pages additionally get CSP connect-src self + form-action self, Cache-Control no-store, and a notice linking to https://www.shengshixian.com<path>#tcomment",
+        "commentIdentityPreserved": true,
+        "note": "Production pages must be the non-preview or loader-augmented mirror: the loader restores the original Twikoo envId and pathname key with no path change."
+      }
+    },
+    "keyThreads": {
+      "/pages/d35ae5/": {
+        "enabled": true,
+        "productionCommentUrl": "https://www.shengshixian.com/pages/d35ae5/#tcomment"
+      },
+      "/": {
+        "enabled": false,
+        "productionCommentUrl": null
+      },
+      "/crowd/": {
+        "enabled": false,
+        "productionCommentUrl": null
+      },
+      "/en/pages/d35ae5/": {
+        "enabled": true,
+        "productionCommentUrl": "https://www.shengshixian.com/en/pages/d35ae5/#tcomment"
+      },
+      "/blog/": {
+        "enabled": true,
+        "productionCommentUrl": "https://www.shengshixian.com/blog/#tcomment"
+      }
+    }
+  },
+  "keyUrls": [
+    {
+      "url": "/",
+      "role": "homepage",
+      "servedBy": "new-site dist/index.html (legacy/index.html exists but is not served at /)",
+      "oldProductionTitle": "省市县",
+      "oldComments": false,
+      "oldCommentNote": "Twikoo component mounted globally but mounted() skips init when route.path === \"/\"",
+      "acceptance": "HTTP 200, new homepage marker, no active Twikoo init"
+    },
+    {
+      "url": "/pages/d35ae5/",
+      "role": "data download page",
+      "servedBy": "legacy mirror",
+      "sourceMd": "01.CTAmap/7.数据下载.md",
+      "oldProductionTitle": "数据下载 | 省市县",
+      "oldComments": true,
+      "commentThreadPath": "/pages/d35ae5/",
+      "productionCommentUrl": "https://www.shengshixian.com/pages/d35ae5/#tcomment",
+      "acceptance": "HTTP 200, legacy title/content, canonical pathname preserved (no-slash/index.html 308 to slash), local comment protection + link"
+    },
+    {
+      "url": "/crowd/",
+      "role": "crowd workbench (standalone static HTML)",
+      "servedBy": "legacy mirror static",
+      "sourceFile": "docs/.vuepress/public/crowd/index.html",
+      "oldProductionTitle": "众包工作台 · 省市县 CTAmap",
+      "oldComments": false,
+      "oldCommentNote": "Public static HTML outside VuePress; no Twikoo script, no #tcomment",
+      "acceptance": "HTTP 200, workbench marker, no Twikoo/comment injection, /crowd and /crowd/index.html redirect to /crowd/"
+    },
+    {
+      "url": "/en/pages/d35ae5/",
+      "role": "English data download page",
+      "servedBy": "legacy mirror",
+      "sourceMd": "en/1.Data Download.md",
+      "oldProductionTitle": "Data Download | CTAmap",
+      "oldComments": true,
+      "commentThreadPath": "/en/pages/d35ae5/",
+      "productionCommentUrl": "https://www.shengshixian.com/en/pages/d35ae5/#tcomment",
+      "acceptance": "HTTP 200, separate thread path from Chinese page"
+    }
+  ],
+  "pages": [
+    {
+      "path": "/pages/6285cb/",
+      "kind": "zh-page",
+      "title": "2002年初省市县数据 | 省市县",
+      "h1": "2002年初省市县数据",
+      "sourceMd": "01.CTAmap/10.2002年初省市县数据.md",
+      "legacyFile": "legacy/pages/6285cb/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/6285cb/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/493b84/",
+      "kind": "zh-page",
+      "title": "2004年初省市县数据 | 省市县",
+      "h1": "2004年初省市县数据",
+      "sourceMd": "01.CTAmap/12.2004年初省市县数据.md",
+      "legacyFile": "legacy/pages/493b84/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/493b84/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/a26dc6/",
+      "kind": "zh-page",
+      "title": "2006年初省市县数据 | 省市县",
+      "h1": "2006年初省市县数据",
+      "sourceMd": "01.CTAmap/14.2006年初省市县数据.md",
+      "legacyFile": "legacy/pages/a26dc6/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/a26dc6/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/98f802/",
+      "kind": "zh-page",
+      "title": "2005年初省市县数据 | 省市县",
+      "h1": "2005年初省市县数据",
+      "sourceMd": "01.CTAmap/13.2005年初省市县数据.md",
+      "legacyFile": "legacy/pages/98f802/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/98f802/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/4c1d93/",
+      "kind": "zh-page",
+      "title": "2007年初省市县数据 | 省市县",
+      "h1": "2007年初省市县数据",
+      "sourceMd": "01.CTAmap/15.2007年初省市县数据.md",
+      "legacyFile": "legacy/pages/4c1d93/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/4c1d93/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/94a446/",
+      "kind": "zh-page",
+      "title": "2003年初省市县数据 | 省市县",
+      "h1": "2003年初省市县数据",
+      "sourceMd": "01.CTAmap/11.2003年初省市县数据.md",
+      "legacyFile": "legacy/pages/94a446/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/94a446/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/d82398/",
+      "kind": "zh-page",
+      "title": "2008年初省市县数据 | 省市县",
+      "h1": "2008年初省市县数据",
+      "sourceMd": "01.CTAmap/16.2008年初省市县数据.md",
+      "legacyFile": "legacy/pages/d82398/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/d82398/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/e4f303/",
+      "kind": "zh-page",
+      "title": "2009年初省市县数据 | 省市县",
+      "h1": "2009年初省市县数据",
+      "sourceMd": "01.CTAmap/17.2009年初省市县数据.md",
+      "legacyFile": "legacy/pages/e4f303/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/e4f303/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/524fe0/",
+      "kind": "zh-page",
+      "title": "2010年初省市县数据 | 省市县",
+      "h1": "2010年初省市县数据",
+      "sourceMd": "01.CTAmap/18.2010年初省市县数据..md",
+      "legacyFile": "legacy/pages/524fe0/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/524fe0/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/169026/",
+      "kind": "zh-page",
+      "title": "2011年初省市县数据 | 省市县",
+      "h1": "2011年初省市县数据",
+      "sourceMd": "01.CTAmap/19.2011年初省市县数据..md",
+      "legacyFile": "legacy/pages/169026/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/169026/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/65763c/",
+      "kind": "zh-page",
+      "title": "2013年初省市县数据 | 省市县",
+      "h1": "2013年初省市县数据",
+      "sourceMd": "01.CTAmap/21.2013年初省市县数据..md",
+      "legacyFile": "legacy/pages/65763c/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/65763c/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/3ff02f/",
+      "kind": "zh-page",
+      "title": "2012年初省市县数据 | 省市县",
+      "h1": "2012年初省市县数据",
+      "sourceMd": "01.CTAmap/20.2012年初省市县数据...md",
+      "legacyFile": "legacy/pages/3ff02f/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/3ff02f/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/2013shengshixian/",
+      "kind": "zh-page",
+      "title": "2014年初省市县数据 | 省市县",
+      "h1": "2014年初省市县数据",
+      "sourceMd": "01.CTAmap/22.2014年初省市县数据..md",
+      "legacyFile": "legacy/pages/2013shengshixian/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/2013shengshixian/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/2016shengshixian/",
+      "kind": "zh-page",
+      "title": "2016年初省市县数据 | 省市县",
+      "h1": "2016年初省市县数据",
+      "sourceMd": "01.CTAmap/24.2016年初省市县数据..md",
+      "legacyFile": "legacy/pages/2016shengshixian/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/2016shengshixian/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/2015shengshixian/",
+      "kind": "zh-page",
+      "title": "2015年初省市县数据 | 省市县",
+      "h1": "2015年初省市县数据",
+      "sourceMd": "01.CTAmap/23.2015年初省市县数据..md",
+      "legacyFile": "legacy/pages/2015shengshixian/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/2015shengshixian/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/2017shengshixian/",
+      "kind": "zh-page",
+      "title": "2017年初省市县数据 | 省市县",
+      "h1": "2017年初省市县数据",
+      "sourceMd": "01.CTAmap/25.2017年初省市县数据..md",
+      "legacyFile": "legacy/pages/2017shengshixian/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/2017shengshixian/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/2018shengshixian/",
+      "kind": "zh-page",
+      "title": "2018年初省市县数据 | 省市县",
+      "h1": "2018年初省市县数据",
+      "sourceMd": "01.CTAmap/27.2018年初省市县数据..md",
+      "legacyFile": "legacy/pages/2018shengshixian/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/2018shengshixian/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/2019shengshixian/",
+      "kind": "zh-page",
+      "title": "2019年初省市县数据 | 省市县",
+      "h1": "2019年初省市县数据",
+      "sourceMd": "01.CTAmap/28.2019年初省市县数据..md",
+      "legacyFile": "legacy/pages/2019shengshixian/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/2019shengshixian/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/d6884f/",
+      "kind": "zh-page",
+      "title": "2023年初省市县数据 | 省市县",
+      "h1": "2023年初省市县数据",
+      "sourceMd": "01.CTAmap/41.2023年初省市县数据..md",
+      "legacyFile": "legacy/pages/d6884f/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/d6884f/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/b8a988/",
+      "kind": "zh-page",
+      "title": "2020年初省市县数据 | 省市县",
+      "h1": "2020年初省市县数据",
+      "sourceMd": "01.CTAmap/29.2020年行省市县数据..md",
+      "legacyFile": "legacy/pages/b8a988/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/b8a988/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/457d85/",
+      "kind": "zh-page",
+      "title": "2022年初省市县数据 | 省市县",
+      "h1": "2022年初省市县数据",
+      "sourceMd": "01.CTAmap/40.2022年初省市县数据..md",
+      "legacyFile": "legacy/pages/457d85/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/457d85/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/6c83ae/",
+      "kind": "zh-page",
+      "title": "2024年初省市县数据 | 省市县",
+      "h1": "2024年初省市县数据",
+      "sourceMd": "01.CTAmap/42.2024年初省市县数据..md",
+      "legacyFile": "legacy/pages/6c83ae/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/6c83ae/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/2021/",
+      "kind": "zh-page",
+      "title": "2021年初省市县数据 | 省市县",
+      "h1": "2021年初省市县数据",
+      "sourceMd": "01.CTAmap/30.2021年初省市县数据..md",
+      "legacyFile": "legacy/pages/2021/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/2021/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/2014shengshixian/",
+      "kind": "zh-page",
+      "title": "CTAmap1.11版本 | 省市县",
+      "h1": "CTAmap1.11版本",
+      "sourceMd": "01.CTAmap/44.CTAmap111版本.md",
+      "legacyFile": "legacy/pages/2014shengshixian/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/2014shengshixian/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/457d85212/",
+      "kind": "zh-page",
+      "title": "CTAmap 1.12更新内容 | 省市县",
+      "h1": "CTAmap 1.12更新内容",
+      "sourceMd": "01.CTAmap/45.CTAmap112版本.md",
+      "legacyFile": "legacy/pages/457d85212/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/457d85212/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/9f2c41/",
+      "kind": "zh-page",
+      "title": "CTAmap 2.0更新内容 | 省市县",
+      "h1": "CTAmap 2.0更新内容",
+      "sourceMd": "01.CTAmap/47.CTAmap20版本.md",
+      "legacyFile": "legacy/pages/9f2c41/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/9f2c41/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/b3b70f/",
+      "kind": "zh-page",
+      "title": "CTAmap 1.20更新内容 | 省市县",
+      "h1": "CTAmap 1.20更新内容",
+      "sourceMd": "01.CTAmap/46.CTAmap12版本.md",
+      "legacyFile": "legacy/pages/b3b70f/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/b3b70f/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/486c47/",
+      "kind": "zh-page",
+      "title": "CTAmap数据处理的代码 | 省市县",
+      "h1": "CTAmap数据处理的代码",
+      "sourceMd": "01.CTAmap/49.CTAmap数据处理的代码.md",
+      "legacyFile": "legacy/pages/486c47/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/486c47/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/b4a164/",
+      "kind": "zh-page",
+      "title": "制作日志 | 省市县",
+      "h1": "制作日志",
+      "sourceMd": "01.CTAmap/50.更新日志.md",
+      "legacyFile": "legacy/pages/b4a164/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/b4a164/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/30e9e2/",
+      "kind": "zh-page",
+      "title": "2000年初省市县数据 | 省市县",
+      "h1": "2000年初省市县数据",
+      "sourceMd": "01.CTAmap/8.2000年初省市县数据.md",
+      "legacyFile": "legacy/pages/30e9e2/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/30e9e2/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/5d13a5/",
+      "kind": "zh-page",
+      "title": "2001年初省市县数据 | 省市县",
+      "h1": "2001年初省市县数据",
+      "sourceMd": "01.CTAmap/9.2001年初省市县数据.md",
+      "legacyFile": "legacy/pages/5d13a5/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/5d13a5/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/d35ae5/",
+      "kind": "en-page",
+      "title": "Data Download | CTAmap",
+      "h1": "Data Download",
+      "sourceMd": "en/1.Data Download.md",
+      "legacyFile": "legacy/en/pages/d35ae5/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/d35ae5/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/d35ae5/",
+      "kind": "zh-page",
+      "title": "数据下载 | 省市县",
+      "h1": "数据下载",
+      "sourceMd": "01.CTAmap/7.数据下载.md",
+      "legacyFile": "legacy/pages/d35ae5/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/d35ae5/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/pages/c7d2e8/",
+      "kind": "zh-page",
+      "title": "锐多宝工具箱正式上线：54 个 GIS 与遥感在线工具，打开浏览器就能用 | 省市县",
+      "h1": "锐多宝工具箱正式上线：54 个 GIS 与遥感在线工具，打开浏览器就能用",
+      "sourceMd": "02.锐多宝工具箱/01.锐多宝工具箱上线.md",
+      "legacyFile": "legacy/pages/c7d2e8/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/pages/c7d2e8/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/d82398/",
+      "kind": "en-page",
+      "title": "Province/City/County Administrative Division Data, Early 2008 | CTAmap",
+      "h1": "Province/City/County Administrative Division Data, Early 2008",
+      "sourceMd": "en/11.2008 Early Data.md",
+      "legacyFile": "legacy/en/pages/d82398/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/d82398/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/4c1d93/",
+      "kind": "en-page",
+      "title": "Province/City/County Administrative Division Data, Early 2007 | CTAmap",
+      "h1": "Province/City/County Administrative Division Data, Early 2007",
+      "sourceMd": "en/10.2007 Early Data.md",
+      "legacyFile": "legacy/en/pages/4c1d93/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/4c1d93/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/e4f303/",
+      "kind": "en-page",
+      "title": "Province/City/County Administrative Division Data, Early 2009 | CTAmap",
+      "h1": "Province/City/County Administrative Division Data, Early 2009",
+      "sourceMd": "en/12.2009 Early Data.md",
+      "legacyFile": "legacy/en/pages/e4f303/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/e4f303/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/blog/",
+      "kind": "blog",
+      "title": "博客文章 | 省市县",
+      "h1": "博客文章",
+      "sourceMd": "@pages/archivesPage.md",
+      "legacyFile": "legacy/blog/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/blog/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/169026/",
+      "kind": "en-page",
+      "title": "Province/City/County Administrative Division Data, Early 2011 | CTAmap",
+      "h1": "Province/City/County Administrative Division Data, Early 2011",
+      "sourceMd": "en/14.2011 Early Data.md",
+      "legacyFile": "legacy/en/pages/169026/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/169026/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/524fe0/",
+      "kind": "en-page",
+      "title": "Province/City/County Administrative Division Data, Early 2010 | CTAmap",
+      "h1": "Province/City/County Administrative Division Data, Early 2010",
+      "sourceMd": "en/13.2010 Early Data.md",
+      "legacyFile": "legacy/en/pages/524fe0/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/524fe0/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/65763c/",
+      "kind": "en-page",
+      "title": "Province/City/County Administrative Division Data, Early 2013 | CTAmap",
+      "h1": "Province/City/County Administrative Division Data, Early 2013",
+      "sourceMd": "en/16.2013 Early Data.md",
+      "legacyFile": "legacy/en/pages/65763c/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/65763c/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/2013shengshixian/",
+      "kind": "en-page",
+      "title": "Province/City/County Administrative Division Data, Early 2014 | CTAmap",
+      "h1": "Province/City/County Administrative Division Data, Early 2014",
+      "sourceMd": "en/17.2014 Early Data.md",
+      "legacyFile": "legacy/en/pages/2013shengshixian/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/2013shengshixian/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/2015shengshixian/",
+      "kind": "en-page",
+      "title": "Province/City/County Administrative Division Data, Early 2015 | CTAmap",
+      "h1": "Province/City/County Administrative Division Data, Early 2015",
+      "sourceMd": "en/18.2015 Early Data.md",
+      "legacyFile": "legacy/en/pages/2015shengshixian/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/2015shengshixian/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/b4a164/",
+      "kind": "en-page",
+      "title": "Production Log | CTAmap",
+      "h1": "Production Log",
+      "sourceMd": "en/2.Production Log.md",
+      "legacyFile": "legacy/en/pages/b4a164/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/b4a164/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/3ff02f/",
+      "kind": "en-page",
+      "title": "Province/City/County Administrative Division Data, Early 2012 | CTAmap",
+      "h1": "Province/City/County Administrative Division Data, Early 2012",
+      "sourceMd": "en/15.2012 Early Data.md",
+      "legacyFile": "legacy/en/pages/3ff02f/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/3ff02f/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/2017shengshixian/",
+      "kind": "en-page",
+      "title": "Province/City/County Administrative Division Data, Early 2017 | CTAmap",
+      "h1": "Province/City/County Administrative Division Data, Early 2017",
+      "sourceMd": "en/20.2017 Early Data.md",
+      "legacyFile": "legacy/en/pages/2017shengshixian/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/2017shengshixian/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/457d85/",
+      "kind": "en-page",
+      "title": "Province/City/County Administrative Division Data, Early 2022 | CTAmap",
+      "h1": "Province/City/County Administrative Division Data, Early 2022",
+      "sourceMd": "en/25.2022 Early Data.md",
+      "legacyFile": "legacy/en/pages/457d85/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/457d85/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/2016shengshixian/",
+      "kind": "en-page",
+      "title": "Province/City/County Administrative Division Data, Early 2016 | CTAmap",
+      "h1": "Province/City/County Administrative Division Data, Early 2016",
+      "sourceMd": "en/19.2016 Early Data.md",
+      "legacyFile": "legacy/en/pages/2016shengshixian/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/2016shengshixian/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/e2a5c1/",
+      "kind": "en-page",
+      "title": "Province/City/County Administrative Division Data, Early 2025 | CTAmap",
+      "h1": "Province/City/County Administrative Division Data, Early 2025",
+      "sourceMd": "en/28.2025 Early Data.md",
+      "legacyFile": "legacy/en/pages/e2a5c1/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/e2a5c1/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/d6884f/",
+      "kind": "en-page",
+      "title": "Province/City/County Administrative Division Data, Early 2023 | CTAmap",
+      "h1": "Province/City/County Administrative Division Data, Early 2023",
+      "sourceMd": "en/26.2023 Early Data.md",
+      "legacyFile": "legacy/en/pages/d6884f/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/d6884f/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/6c83ae/",
+      "kind": "en-page",
+      "title": "Province/City/County Administrative Division Data, Early 2024 | CTAmap",
+      "h1": "Province/City/County Administrative Division Data, Early 2024",
+      "sourceMd": "en/27.2024 Early Data.md",
+      "legacyFile": "legacy/en/pages/6c83ae/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/6c83ae/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/b8a988/",
+      "kind": "en-page",
+      "title": "Province/City/County Administrative Division Data, Early 2020 | CTAmap",
+      "h1": "Province/City/County Administrative Division Data, Early 2020",
+      "sourceMd": "en/23.2020 Early Data.md",
+      "legacyFile": "legacy/en/pages/b8a988/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/b8a988/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/2021/",
+      "kind": "en-page",
+      "title": "Province/City/County Administrative Division Data, Early 2021 | CTAmap",
+      "h1": "Province/City/County Administrative Division Data, Early 2021",
+      "sourceMd": "en/24.2021 Early Data.md",
+      "legacyFile": "legacy/en/pages/2021/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/2021/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/f7b3d9/",
+      "kind": "en-page",
+      "title": "Province/City/County Administrative Division Data, Early 2026 | CTAmap",
+      "h1": "Province/City/County Administrative Division Data, Early 2026",
+      "sourceMd": "en/29.2026 Early Data.md",
+      "legacyFile": "legacy/en/pages/f7b3d9/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/f7b3d9/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/2014shengshixian/",
+      "kind": "en-page",
+      "title": "CTAmap Version 1.11 | CTAmap",
+      "h1": "CTAmap Version 1.11",
+      "sourceMd": "en/30.CTAmap Version 1.11.md",
+      "legacyFile": "legacy/en/pages/2014shengshixian/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/2014shengshixian/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/30e9e2/",
+      "kind": "en-page",
+      "title": "Province/City/County Administrative Division Data, Early 2000 | CTAmap",
+      "h1": "Province/City/County Administrative Division Data, Early 2000",
+      "sourceMd": "en/3.2000 Early Data.md",
+      "legacyFile": "legacy/en/pages/30e9e2/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/30e9e2/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/457d85212/",
+      "kind": "en-page",
+      "title": "CTAmap 1.12 Update Contents | CTAmap",
+      "h1": "CTAmap 1.12 Update Contents",
+      "sourceMd": "en/31.CTAmap 1.12 Update.md",
+      "legacyFile": "legacy/en/pages/457d85212/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/457d85212/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/2018shengshixian/",
+      "kind": "en-page",
+      "title": "Province/City/County Administrative Division Data, Early 2018 | CTAmap",
+      "h1": "Province/City/County Administrative Division Data, Early 2018",
+      "sourceMd": "en/21.2018 Early Data.md",
+      "legacyFile": "legacy/en/pages/2018shengshixian/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/2018shengshixian/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/b3b70f/",
+      "kind": "en-page",
+      "title": "CTAmap 1.20 Update Contents | CTAmap",
+      "h1": "CTAmap 1.20 Update Contents",
+      "sourceMd": "en/32.CTAmap 1.20 Update.md",
+      "legacyFile": "legacy/en/pages/b3b70f/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/b3b70f/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/486c47/",
+      "kind": "en-page",
+      "title": "CTAmap Data-Processing Code | CTAmap",
+      "h1": "CTAmap Data-Processing Code",
+      "sourceMd": "en/33.Data-Processing Code.md",
+      "legacyFile": "legacy/en/pages/486c47/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/486c47/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/c94e2a/",
+      "kind": "en-page",
+      "title": "Code Modification Log | CTAmap",
+      "h1": "Code Modification Log",
+      "sourceMd": "en/34.Code Modification Log.md",
+      "legacyFile": "legacy/en/pages/c94e2a/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/c94e2a/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/6285cb/",
+      "kind": "en-page",
+      "title": "Province/City/County Administrative Division Data, Early 2002 | CTAmap",
+      "h1": "Province/City/County Administrative Division Data, Early 2002",
+      "sourceMd": "en/5.2002 Early Data.md",
+      "legacyFile": "legacy/en/pages/6285cb/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/6285cb/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/5d13a5/",
+      "kind": "en-page",
+      "title": "Province/City/County Administrative Division Data, Early 2001 | CTAmap",
+      "h1": "Province/City/County Administrative Division Data, Early 2001",
+      "sourceMd": "en/4.2001 Early Data.md",
+      "legacyFile": "legacy/en/pages/5d13a5/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/5d13a5/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/493b84/",
+      "kind": "en-page",
+      "title": "Province/City/County Administrative Division Data, Early 2004 | CTAmap",
+      "h1": "Province/City/County Administrative Division Data, Early 2004",
+      "sourceMd": "en/7.2004 Early Data.md",
+      "legacyFile": "legacy/en/pages/493b84/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/493b84/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/94a446/",
+      "kind": "en-page",
+      "title": "Province/City/County Administrative Division Data, Early 2003 | CTAmap",
+      "h1": "Province/City/County Administrative Division Data, Early 2003",
+      "sourceMd": "en/6.2003 Early Data.md",
+      "legacyFile": "legacy/en/pages/94a446/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/94a446/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/",
+      "kind": "en-home",
+      "title": "CTAmap",
+      "h1": "CTAmap",
+      "sourceMd": "en/index.md",
+      "legacyFile": "legacy/en/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/",
+      "kind": "home",
+      "title": "省市县",
+      "h1": "省市县数据CTAmap",
+      "sourceMd": "index.md",
+      "legacyFile": "legacy/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": false,
+      "commentThreadPath": null,
+      "commentIdentityNote": "comments disabled on old home (path == \"/\")"
+    },
+    {
+      "path": "/en/pages/a26dc6/",
+      "kind": "en-page",
+      "title": "Province/City/County Administrative Division Data, Early 2006 | CTAmap",
+      "h1": "Province/City/County Administrative Division Data, Early 2006",
+      "sourceMd": "en/9.2006 Early Data.md",
+      "legacyFile": "legacy/en/pages/a26dc6/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/a26dc6/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/98f802/",
+      "kind": "en-page",
+      "title": "Province/City/County Administrative Division Data, Early 2005 | CTAmap",
+      "h1": "Province/City/County Administrative Division Data, Early 2005",
+      "sourceMd": "en/8.2005 Early Data.md",
+      "legacyFile": "legacy/en/pages/98f802/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/98f802/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    },
+    {
+      "path": "/en/pages/2019shengshixian/",
+      "kind": "en-page",
+      "title": "Province/City/County Administrative Division Data, Early 2019 | CTAmap",
+      "h1": "Province/City/County Administrative Division Data, Early 2019",
+      "sourceMd": "en/22.2019 Early Data.md",
+      "legacyFile": "legacy/en/pages/2019shengshixian/index.html",
+      "legacyFileExists": true,
+      "productionStatus": 200,
+      "productionCommentThread": true,
+      "commentThreadPath": "/en/pages/2019shengshixian/",
+      "commentIdentityNote": "Twikoo default path = window.location.pathname; query/hash excluded"
+    }
+  ],
+  "aliases": [
+    {
+      "from": "/blog/index.html",
+      "to": "/blog/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/index.html",
+      "to": "/en/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/169026/index.html",
+      "to": "/en/pages/169026/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/2013shengshixian/index.html",
+      "to": "/en/pages/2013shengshixian/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/2014shengshixian/index.html",
+      "to": "/en/pages/2014shengshixian/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/2015shengshixian/index.html",
+      "to": "/en/pages/2015shengshixian/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/2016shengshixian/index.html",
+      "to": "/en/pages/2016shengshixian/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/2017shengshixian/index.html",
+      "to": "/en/pages/2017shengshixian/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/2018shengshixian/index.html",
+      "to": "/en/pages/2018shengshixian/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/2019shengshixian/index.html",
+      "to": "/en/pages/2019shengshixian/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/2021/index.html",
+      "to": "/en/pages/2021/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/30e9e2/index.html",
+      "to": "/en/pages/30e9e2/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/3ff02f/index.html",
+      "to": "/en/pages/3ff02f/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/457d85/index.html",
+      "to": "/en/pages/457d85/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/457d85212/index.html",
+      "to": "/en/pages/457d85212/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/486c47/index.html",
+      "to": "/en/pages/486c47/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/493b84/index.html",
+      "to": "/en/pages/493b84/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/4c1d93/index.html",
+      "to": "/en/pages/4c1d93/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/524fe0/index.html",
+      "to": "/en/pages/524fe0/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/5d13a5/index.html",
+      "to": "/en/pages/5d13a5/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/6285cb/index.html",
+      "to": "/en/pages/6285cb/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/65763c/index.html",
+      "to": "/en/pages/65763c/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/6c83ae/index.html",
+      "to": "/en/pages/6c83ae/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/94a446/index.html",
+      "to": "/en/pages/94a446/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/98f802/index.html",
+      "to": "/en/pages/98f802/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/a26dc6/index.html",
+      "to": "/en/pages/a26dc6/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/b3b70f/index.html",
+      "to": "/en/pages/b3b70f/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/b4a164/index.html",
+      "to": "/en/pages/b4a164/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/b8a988/index.html",
+      "to": "/en/pages/b8a988/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/c94e2a/index.html",
+      "to": "/en/pages/c94e2a/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/d35ae5/index.html",
+      "to": "/en/pages/d35ae5/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/d6884f/index.html",
+      "to": "/en/pages/d6884f/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/d82398/index.html",
+      "to": "/en/pages/d82398/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/e2a5c1/index.html",
+      "to": "/en/pages/e2a5c1/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/e4f303/index.html",
+      "to": "/en/pages/e4f303/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/pages/f7b3d9/index.html",
+      "to": "/en/pages/f7b3d9/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/index.html",
+      "to": "/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/169026/index.html",
+      "to": "/pages/169026/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/2013shengshixian/index.html",
+      "to": "/pages/2013shengshixian/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/2014shengshixian/index.html",
+      "to": "/pages/2014shengshixian/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/2015shengshixian/index.html",
+      "to": "/pages/2015shengshixian/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/2016shengshixian/index.html",
+      "to": "/pages/2016shengshixian/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/2017shengshixian/index.html",
+      "to": "/pages/2017shengshixian/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/2018shengshixian/index.html",
+      "to": "/pages/2018shengshixian/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/2019shengshixian/index.html",
+      "to": "/pages/2019shengshixian/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/2021/index.html",
+      "to": "/pages/2021/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/30e9e2/index.html",
+      "to": "/pages/30e9e2/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/3ff02f/index.html",
+      "to": "/pages/3ff02f/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/457d85/index.html",
+      "to": "/pages/457d85/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/457d85212/index.html",
+      "to": "/pages/457d85212/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/486c47/index.html",
+      "to": "/pages/486c47/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/493b84/index.html",
+      "to": "/pages/493b84/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/4c1d93/index.html",
+      "to": "/pages/4c1d93/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/524fe0/index.html",
+      "to": "/pages/524fe0/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/5d13a5/index.html",
+      "to": "/pages/5d13a5/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/6285cb/index.html",
+      "to": "/pages/6285cb/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/65763c/index.html",
+      "to": "/pages/65763c/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/6c83ae/index.html",
+      "to": "/pages/6c83ae/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/94a446/index.html",
+      "to": "/pages/94a446/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/98f802/index.html",
+      "to": "/pages/98f802/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/9f2c41/index.html",
+      "to": "/pages/9f2c41/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/a26dc6/index.html",
+      "to": "/pages/a26dc6/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/b3b70f/index.html",
+      "to": "/pages/b3b70f/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/b4a164/index.html",
+      "to": "/pages/b4a164/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/b8a988/index.html",
+      "to": "/pages/b8a988/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/c7d2e8/index.html",
+      "to": "/pages/c7d2e8/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/d35ae5/index.html",
+      "to": "/pages/d35ae5/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/d6884f/index.html",
+      "to": "/pages/d6884f/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/d82398/index.html",
+      "to": "/pages/d82398/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/pages/e4f303/index.html",
+      "to": "/pages/e4f303/",
+      "kind": "index-html",
+      "productionStatus": 308,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/10.2002年初省市县数据.html",
+      "to": "/pages/6285cb/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/11.2003年初省市县数据.html",
+      "to": "/pages/94a446/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/12.2004年初省市县数据.html",
+      "to": "/pages/493b84/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/13.2005年初省市县数据.html",
+      "to": "/pages/98f802/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/14.2006年初省市县数据.html",
+      "to": "/pages/a26dc6/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/15.2007年初省市县数据.html",
+      "to": "/pages/4c1d93/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/16.2008年初省市县数据.html",
+      "to": "/pages/d82398/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/17.2009年初省市县数据.html",
+      "to": "/pages/e4f303/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/18.2010年初省市县数据..html",
+      "to": "/pages/524fe0/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/19.2011年初省市县数据..html",
+      "to": "/pages/169026/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/20.2012年初省市县数据...html",
+      "to": "/pages/3ff02f/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/21.2013年初省市县数据..html",
+      "to": "/pages/65763c/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/22.2014年初省市县数据..html",
+      "to": "/pages/2013shengshixian/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/23.2015年初省市县数据..html",
+      "to": "/pages/2015shengshixian/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/24.2016年初省市县数据..html",
+      "to": "/pages/2016shengshixian/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/25.2017年初省市县数据..html",
+      "to": "/pages/2017shengshixian/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/27.2018年初省市县数据..html",
+      "to": "/pages/2018shengshixian/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/28.2019年初省市县数据..html",
+      "to": "/pages/2019shengshixian/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/29.2020年行省市县数据..html",
+      "to": "/pages/b8a988/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/30.2021年初省市县数据..html",
+      "to": "/pages/2021/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/40.2022年初省市县数据..html",
+      "to": "/pages/457d85/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/41.2023年初省市县数据..html",
+      "to": "/pages/d6884f/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/42.2024年初省市县数据..html",
+      "to": "/pages/6c83ae/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/44.CTAmap111版本.html",
+      "to": "/pages/2014shengshixian/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/45.CTAmap112版本.html",
+      "to": "/pages/457d85212/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/46.CTAmap12版本.html",
+      "to": "/pages/b3b70f/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/47.CTAmap20版本.html",
+      "to": "/pages/9f2c41/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/49.CTAmap数据处理的代码.html",
+      "to": "/pages/486c47/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/50.更新日志.html",
+      "to": "/pages/b4a164/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/7.数据下载.html",
+      "to": "/pages/d35ae5/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/8.2000年初省市县数据.html",
+      "to": "/pages/30e9e2/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/01.CTAmap/9.2001年初省市县数据.html",
+      "to": "/pages/5d13a5/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/02.锐多宝工具箱/01.锐多宝工具箱上线.html",
+      "to": "/pages/c7d2e8/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/@pages/archivesPage.html",
+      "to": "/blog/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/1.Data Download.html",
+      "to": "/en/pages/d35ae5/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/10.2007 Early Data.html",
+      "to": "/en/pages/4c1d93/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/11.2008 Early Data.html",
+      "to": "/en/pages/d82398/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/12.2009 Early Data.html",
+      "to": "/en/pages/e4f303/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/13.2010 Early Data.html",
+      "to": "/en/pages/524fe0/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/14.2011 Early Data.html",
+      "to": "/en/pages/169026/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/15.2012 Early Data.html",
+      "to": "/en/pages/3ff02f/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/16.2013 Early Data.html",
+      "to": "/en/pages/65763c/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/17.2014 Early Data.html",
+      "to": "/en/pages/2013shengshixian/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/18.2015 Early Data.html",
+      "to": "/en/pages/2015shengshixian/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/19.2016 Early Data.html",
+      "to": "/en/pages/2016shengshixian/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/2.Production Log.html",
+      "to": "/en/pages/b4a164/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/20.2017 Early Data.html",
+      "to": "/en/pages/2017shengshixian/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/21.2018 Early Data.html",
+      "to": "/en/pages/2018shengshixian/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/22.2019 Early Data.html",
+      "to": "/en/pages/2019shengshixian/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/23.2020 Early Data.html",
+      "to": "/en/pages/b8a988/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/24.2021 Early Data.html",
+      "to": "/en/pages/2021/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/25.2022 Early Data.html",
+      "to": "/en/pages/457d85/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/26.2023 Early Data.html",
+      "to": "/en/pages/d6884f/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/27.2024 Early Data.html",
+      "to": "/en/pages/6c83ae/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/28.2025 Early Data.html",
+      "to": "/en/pages/e2a5c1/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/29.2026 Early Data.html",
+      "to": "/en/pages/f7b3d9/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/3.2000 Early Data.html",
+      "to": "/en/pages/30e9e2/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/30.CTAmap Version 1.11.html",
+      "to": "/en/pages/2014shengshixian/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/31.CTAmap 1.12 Update.html",
+      "to": "/en/pages/457d85212/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/32.CTAmap 1.20 Update.html",
+      "to": "/en/pages/b3b70f/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/33.Data-Processing Code.html",
+      "to": "/en/pages/486c47/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/34.Code Modification Log.html",
+      "to": "/en/pages/c94e2a/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/4.2001 Early Data.html",
+      "to": "/en/pages/5d13a5/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/5.2002 Early Data.html",
+      "to": "/en/pages/6285cb/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/6.2003 Early Data.html",
+      "to": "/en/pages/94a446/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/7.2004 Early Data.html",
+      "to": "/en/pages/493b84/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/8.2005 Early Data.html",
+      "to": "/en/pages/98f802/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/en/9.2006 Early Data.html",
+      "to": "/en/pages/a26dc6/",
+      "kind": "source-html",
+      "productionStatus": 404,
+      "origin": "vuepress-router"
+    },
+    {
+      "from": "/blog.html",
+      "to": "/blog/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en.html",
+      "to": "/en/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/169026.html",
+      "to": "/en/pages/169026/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/2013shengshixian.html",
+      "to": "/en/pages/2013shengshixian/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/2014shengshixian.html",
+      "to": "/en/pages/2014shengshixian/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/2015shengshixian.html",
+      "to": "/en/pages/2015shengshixian/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/2016shengshixian.html",
+      "to": "/en/pages/2016shengshixian/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/2017shengshixian.html",
+      "to": "/en/pages/2017shengshixian/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/2018shengshixian.html",
+      "to": "/en/pages/2018shengshixian/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/2019shengshixian.html",
+      "to": "/en/pages/2019shengshixian/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/2021.html",
+      "to": "/en/pages/2021/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/30e9e2.html",
+      "to": "/en/pages/30e9e2/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/3ff02f.html",
+      "to": "/en/pages/3ff02f/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/457d85.html",
+      "to": "/en/pages/457d85/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/457d85212.html",
+      "to": "/en/pages/457d85212/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/486c47.html",
+      "to": "/en/pages/486c47/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/493b84.html",
+      "to": "/en/pages/493b84/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/4c1d93.html",
+      "to": "/en/pages/4c1d93/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/524fe0.html",
+      "to": "/en/pages/524fe0/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/5d13a5.html",
+      "to": "/en/pages/5d13a5/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/6285cb.html",
+      "to": "/en/pages/6285cb/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/65763c.html",
+      "to": "/en/pages/65763c/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/6c83ae.html",
+      "to": "/en/pages/6c83ae/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/94a446.html",
+      "to": "/en/pages/94a446/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/98f802.html",
+      "to": "/en/pages/98f802/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/a26dc6.html",
+      "to": "/en/pages/a26dc6/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/b3b70f.html",
+      "to": "/en/pages/b3b70f/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/b4a164.html",
+      "to": "/en/pages/b4a164/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/b8a988.html",
+      "to": "/en/pages/b8a988/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/c94e2a.html",
+      "to": "/en/pages/c94e2a/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/d35ae5.html",
+      "to": "/en/pages/d35ae5/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/d6884f.html",
+      "to": "/en/pages/d6884f/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/d82398.html",
+      "to": "/en/pages/d82398/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/e2a5c1.html",
+      "to": "/en/pages/e2a5c1/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/e4f303.html",
+      "to": "/en/pages/e4f303/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/en/pages/f7b3d9.html",
+      "to": "/en/pages/f7b3d9/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/169026.html",
+      "to": "/pages/169026/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/2013shengshixian.html",
+      "to": "/pages/2013shengshixian/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/2014shengshixian.html",
+      "to": "/pages/2014shengshixian/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/2015shengshixian.html",
+      "to": "/pages/2015shengshixian/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/2016shengshixian.html",
+      "to": "/pages/2016shengshixian/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/2017shengshixian.html",
+      "to": "/pages/2017shengshixian/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/2018shengshixian.html",
+      "to": "/pages/2018shengshixian/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/2019shengshixian.html",
+      "to": "/pages/2019shengshixian/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/2021.html",
+      "to": "/pages/2021/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/30e9e2.html",
+      "to": "/pages/30e9e2/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/3ff02f.html",
+      "to": "/pages/3ff02f/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/457d85.html",
+      "to": "/pages/457d85/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/457d85212.html",
+      "to": "/pages/457d85212/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/486c47.html",
+      "to": "/pages/486c47/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/493b84.html",
+      "to": "/pages/493b84/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/4c1d93.html",
+      "to": "/pages/4c1d93/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/524fe0.html",
+      "to": "/pages/524fe0/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/5d13a5.html",
+      "to": "/pages/5d13a5/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/6285cb.html",
+      "to": "/pages/6285cb/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/65763c.html",
+      "to": "/pages/65763c/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/6c83ae.html",
+      "to": "/pages/6c83ae/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/94a446.html",
+      "to": "/pages/94a446/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/98f802.html",
+      "to": "/pages/98f802/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/9f2c41.html",
+      "to": "/pages/9f2c41/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/a26dc6.html",
+      "to": "/pages/a26dc6/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/b3b70f.html",
+      "to": "/pages/b3b70f/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/b4a164.html",
+      "to": "/pages/b4a164/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/b8a988.html",
+      "to": "/pages/b8a988/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/c7d2e8.html",
+      "to": "/pages/c7d2e8/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/d35ae5.html",
+      "to": "/pages/d35ae5/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/d6884f.html",
+      "to": "/pages/d6884f/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/d82398.html",
+      "to": "/pages/d82398/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/pages/e4f303.html",
+      "to": "/pages/e4f303/",
+      "kind": "derived-html",
+      "productionStatus": 404,
+      "origin": "derived-for-compat"
+    },
+    {
+      "from": "/crowd/index.html",
+      "to": "/crowd/",
+      "kind": "static-index-html",
+      "productionStatus": 308,
+      "origin": "static-public"
+    }
+  ],
+  "static": {
+    "publicFileCount": 714,
+    "publicFilesPath": "compat/legacy-static-paths.txt",
+    "allPublicFilesPresentInLegacyMirror": true,
+    "keyFiles": [
+      "/crowd/index.html",
+      "/crowd/workbench.css",
+      "/crowd/workbench.mjs",
+      "/crowd/proposals.mjs",
+      "/img/logo.png",
+      "/img/favicon.ico",
+      "/markmap/01.html",
+      "/assets/ctamap-legacy-comments/twikoo.js",
+      "/assets/ctamap-legacy-reading/reading.css",
+      "/assets/ctamap-legacy-reading/reading.js"
+    ],
+    "prefixes": [
+      "/assets/",
+      "/img/",
+      "/markmap/",
+      "/crowd/",
+      "/favicon.ico"
+    ],
+    "note": "Production hashed asset filenames differ from the rebuilt legacy mirror; acceptance parses each served legacy HTML for its actual local /assets/, /img/, /legacy/, /markmap/ references instead of hardcoding hashes."
+  },
+  "acceptancePolicy": {
+    "canonicalPage": "GET trailing-slash path -> 200, X-CTAmap-Legacy: 1, expected title and legacy HTML marker",
+    "noTrailingSlash": "301/308 to canonical trailing-slash path; query preserved",
+    "indexHtml": "301/308 to canonical trailing-slash path; query preserved (old production 308)",
+    "sourceHtmlAliases": "301/308 to canonical or 404 matching old production; 200 is a FAIL because it risks wrong comment pathname",
+    "derivedHtmlAliases": "301/308 recommended; 404 allowed as old baseline (old production had no /pages/<id>.html file)",
+    "queryAndHash": "query returns same 200 page; hash stays client-side and does not affect server response; anchors exist in HTML",
+    "crowd": "200 static workbench, no Twikoo/comment injection; no-slash and index.html redirect to /crowd/",
+    "localCommentProtection": "Local legacy article pages must not load production Twikoo; CSP connect-src self + form-action self, Cache-Control no-store, notice with link to https://www.shengshixian.com<canonical-path>#tcomment",
+    "homepage": "New site / returns 200; no production Twikoo init",
+    "static": "All listed public files return 200; every local asset reference from served legacy HTML resolves to 200 non-HTML",
+    "unknownPath": "Unknown path returns 404, not 200 SPA fallback",
+    "productionCommentRestore": "Legacy HTML includes /assets/ctamap-legacy-comments/twikoo.js; loader must early-return on non-production hosts, restrict to the original Twikoo-enabled routes, and init with envId https://twikoo.shengshixian.com/ and path = window.location.pathname"
+  }
+}

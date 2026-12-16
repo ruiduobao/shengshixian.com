@@ -1,0 +1,23 @@
+{
+  "name": "ctamap-web-next",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "CTAmap 中国时序行政区划地图集 · 新版网站",
+  "scripts": {
+    "dev": "vite",
+    "build": "npm run build:web && npm run build:pages",
+    "build:web": "vite build",
+    "check:changes": "python -B -X utf8 qa/check_changes.py && python -B -X utf8 qa/check_change_context.py",
+    "build:release": "python -B -X utf8 tools/link_changes.py --require-mapped && npm run check:changes && npm run build:web && python -B -X utf8 qa/release_guard.py && python -B -X utf8 cloud/package_site.py --public-pages runtime/annual-public",
+    "build:pages": "python tools/build_year_pages.py",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.2.1",
+    "vite": "^6.0.11"
+  }
+}

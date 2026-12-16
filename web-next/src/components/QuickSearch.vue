@@ -1,0 +1,167 @@
+<script setup>
+import { ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
+
+const open = ref(false)
+const year = ref(2026)
+const query = ref('')
+const results = ref([])
+const state = ref('idle')
+const active = ref(-1)
+const input = ref(null)
+const dialog = ref(null)
+const trigger = ref(null)
+const years = Array.from({ length: 78 }, (_, index) => 2026 - index)
+let previousFocus = null
+let requestId = 0
+
+function show() {
+  if (open.value) return
+  previousFocus = document.activeElement
+  open.value = true
+  nextTick(() => input.value?.focus())
+}
+
+function close() {
+  if (!open.value) return
+  open.value = false
+  requestId++
+  nextTick(() => {
+    if (previousFocus?.isConnected && typeof previousFocus.focus === 'function') previousFocus.focus()
+    else trigger.value?.focus()
+  })
+}
+
+function isEditable(target) {
+  return target instanceof Element && Boolean(target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]'))
+}
+
+function onGlobalKey(event) {
+  if (event.key === 'Escape' && open.value) {
+    event.preventDefault()
+    close()
+  } else if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k' && !event.isComposing && !isEditable(event.target)) {
+    event.preventDefault()
+    show()
+  }
+}
+
+function hrefFor(item) {
+  const params = new URLSearchParams({
+    year: String(item.year ?? year.value),
+    province: String(item.provinceCode ?? ''),
+    level: String(item.level ?? ''),
+    featureId: String(item.featureId ?? '')
+  })
+  return `/atlas/?${params.toString()}`
+}
+
+function onInputKey(event) {
+  if (event.isComposing) return
+  const count = results.value.length
+  if (event.key === 'ArrowDown' && count) {
+    event.preventDefault()
+    active.value = (active.value + 1) % count
+  } else if (event.key === 'ArrowUp' && count) {
+    event.preventDefault()
+    active.value = (active.value - 1 + count) % count
+  } else if (event.key === 'Enter' && active.value >= 0 && results.value[active.value]) {
+    event.preventDefault()
+    window.location.assign(hrefFor(results.value[active.value]))
+  }
+}
+
+function trapFocus(event) {
+  if (event.key !== 'Tab' || !dialog.value) return
+  const elements = [...dialog.value.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), a[href]')]
+    .filter(element => element.getClientRects().length)
+  if (!elements.length) return
+  const first = elements[0]
+  const last = elements[elements.length - 1]
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault()
+    last.focus()
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault()
+    first.focus()
+  }
+}
+
+watch([open, year, query], ([visible, selectedYear, text], _, onCleanup) => {
+  const id = ++requestId
+  results.value = []
+  active.value = -1
+  const trimmed = text.trim()
+  if (!visible || !trimmed) {
+    state.value = 'idle'
+    return
+  }
+  state.value = 'loading'
+  const controller = new AbortController()
+  const timer = setTimeout(async () => {
+    try {
+      const params = new URLSearchParams({ year: String(selectedYear), q: trimmed })
+      const response = await fetch(`/api/search?${params}`, { signal: controller.signal })
+      if (!response.ok) throw new Error('Search failed')
+      const data = await response.json()
+      if (id !== requestId) return
+      results.value = Array.isArray(data.results) ? data.results : []
+      active.value = results.value.length ? 0 : -1
+      state.value = results.value.length ? 'results' : 'empty'
+    } catch (error) {
+      if (error.name === 'AbortError' || id !== requestId) return
+      state.value = 'error'
+    }
+  }, 250)
+  onCleanup(() => {
+    clearTimeout(timer)
+    controller.abort()
+  })
+}, { flush: 'sync' })
+
+watch(active, index => {
+  if (index >= 0) nextTick(() => document.getElementById(`quick-search-option-${index}`)?.scrollIntoView({ block: 'nearest' }))
+})
+
+onMounted(() => document.addEventListener('keydown', onGlobalKey))
+onBeforeUnmount(() => {
+  requestId++
+  document.removeEventListener('keydown', onGlobalKey)
+})
+</script>
+
+<template>
+  <button ref="trigger" class="quick-search-trigger" type="button" aria-label="打开快速查找" aria-keyshortcuts="Control+K Meta+K" @click="show">
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.5"/><path d="m16 16 4.2 4.2"/></svg>
+    <span class="trigger-label">快速查找</span><kbd>Ctrl K</kbd>
+  </button>
+  <Teleport to="body">
+    <div v-if="open" class="quick-search-overlay" @click.self="close">
+      <section ref="dialog" class="quick-search-dialog" role="dialog" aria-modal="true" aria-labelledby="quick-search-title" @keydown="trapFocus">
+        <div class="dialog-heading">
+          <div><span class="eyebrow">CTA MAP · SEARCH</span><h2 id="quick-search-title">快速查找</h2></div>
+          <button class="close-button" type="button" aria-label="关闭快速查找" @click="close">×</button>
+        </div>
+        <div class="search-controls">
+          <label class="year-field"><span>年份</span><select v-model.number="year" aria-label="选择年份"><option v-for="item in years" :key="item" :value="item">{{ item }} 年</option></select></label>
+          <label class="query-field"><span class="visually-hidden">名称或代码</span><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.5"/><path d="m16 16 4.2 4.2"/></svg><input ref="input" v-model="query" type="search" placeholder="输入名称或代码" autocomplete="off" role="combobox" aria-autocomplete="list" :aria-expanded="state === 'results'" aria-controls="quick-search-results" :aria-activedescendant="active >= 0 ? `quick-search-option-${active}` : undefined" @keydown="onInputKey"></label>
+        </div>
+        <div class="results-area" aria-live="polite">
+          <p v-if="state === 'idle'" class="status">输入行政区名称或代码，探索历史地图。</p>
+          <p v-else-if="state === 'loading'" class="status">正在查找…</p>
+          <p v-else-if="state === 'empty'" class="status">没有找到相关结果，试试其他名称或代码。</p>
+          <p v-else-if="state === 'error'" class="status">查找暂时不可用，请稍后重试。</p>
+          <ul v-else id="quick-search-results" class="results-list" role="listbox" aria-label="查找结果">
+            <li v-for="(item, index) in results" :id="`quick-search-option-${index}`" :key="`${item.featureId}-${index}`" role="option" :aria-selected="active === index" :class="{ selected: active === index }" @mouseenter="active = index">
+              <a :href="hrefFor(item)" @focus="active = index"><span class="result-main"><strong>{{ item.name }}</strong><small>{{ item.provinceName || '行政区划' }}<template v-if="item.code"> · {{ item.code }}</template></small></span><span class="result-meta">{{ item.year ?? year }} <span aria-hidden="true">↗</span></span></a>
+            </li>
+          </ul>
+        </div>
+        <div class="dialog-footer"><span>↑ ↓ 选择　↵ 打开</span><span>Esc 关闭</span></div>
+      </section>
+    </div>
+  </Teleport>
+</template>
+
+<style scoped>
+.quick-search-trigger{display:inline-flex;align-items:center;gap:9px;border:1px solid rgba(20,47,64,.14);border-radius:999px;background:#faf9f5;color:#142f40;padding:9px 13px;cursor:pointer;font:inherit;transition:border-color .2s,background .2s,color .2s}.quick-search-trigger:hover{border-color:#087f78;color:#087f78;background:#fff}.quick-search-trigger svg,.query-field svg{width:18px;height:18px;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;flex:none}.trigger-label{font-size:13px;font-weight:600}.quick-search-trigger kbd{font:11px inherit;color:#788a8e;border:1px solid #dce3df;border-radius:4px;padding:2px 5px;white-space:nowrap}.quick-search-overlay{position:fixed;inset:0;z-index:10000;display:flex;justify-content:center;align-items:flex-start;padding:clamp(24px,12vh,120px) 16px 24px;background:rgba(10,29,40,.64);backdrop-filter:blur(4px)}.quick-search-dialog{box-sizing:border-box;width:min(100%,620px);max-height:calc(100dvh - 48px);display:flex;flex-direction:column;overflow:hidden;border:1px solid rgba(255,255,255,.7);border-radius:18px;background:#faf9f5;color:#142f40;box-shadow:0 24px 80px rgba(6,26,35,.28);font-family:inherit}.dialog-heading{display:flex;justify-content:space-between;align-items:center;padding:23px 25px 17px}.eyebrow{font-size:10px;letter-spacing:.16em;color:#087f78;font-weight:700}.dialog-heading h2{font-size:22px;line-height:1.3;margin:6px 0 0}.close-button{width:34px;height:34px;border:0;border-radius:50%;background:#e9efeb;color:#36535a;font-size:24px;line-height:1;cursor:pointer}.close-button:hover{background:#dce9e4}.search-controls{display:flex;gap:10px;padding:0 25px 16px}.year-field,.query-field{display:flex;align-items:center;gap:8px;min-width:0;height:48px;box-sizing:border-box;border:1px solid #d6e1dc;border-radius:10px;background:#fff}.year-field{padding:0 10px 0 12px}.year-field span{font-size:12px;color:#6c8182;white-space:nowrap}.year-field select{border:0;background:transparent;color:#142f40;font:inherit;font-size:14px;cursor:pointer;outline:none}.query-field{flex:1;padding:0 13px;color:#087f78}.query-field:focus-within,.year-field:focus-within{border-color:#087f78;box-shadow:0 0 0 3px rgba(8,127,120,.12)}.query-field input{width:100%;min-width:0;border:0;outline:0;color:#142f40;background:transparent;font:inherit;font-size:15px}.query-field input::placeholder{color:#93a4a2}.results-area{min-height:120px;overflow-y:auto;border-top:1px solid #e6ebe6}.status{margin:0;padding:35px 25px;color:#718583;text-align:center;font-size:14px}.results-list{padding:8px;margin:0;list-style:none}.results-list li{border-radius:9px}.results-list li.selected,.results-list li:hover{background:#e8f2ed}.results-list a{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 15px;color:inherit;text-decoration:none}.result-main{display:flex;flex-direction:column;gap:4px;min-width:0}.result-main strong{font-size:15px}.result-main small{font-size:12px;color:#718583}.result-meta{white-space:nowrap;color:#087f78;font-size:12px}.result-meta span{margin-left:8px;font-size:17px}.dialog-footer{display:flex;justify-content:space-between;gap:12px;padding:12px 25px;border-top:1px solid #e6ebe6;color:#8a9a96;font-size:11px}.visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}button:focus-visible,a:focus-visible,select:focus-visible{outline:2px solid #087f78;outline-offset:2px}@media(max-width:520px){.trigger-label,.quick-search-trigger kbd{display:none}.quick-search-trigger{padding:9px}.quick-search-overlay{padding:16px 12px;align-items:flex-start}.quick-search-dialog{max-height:calc(100dvh - 32px);border-radius:15px}.dialog-heading{padding:20px 17px 15px}.search-controls{padding:0 17px 14px;gap:7px}.year-field{padding-left:8px}.year-field span{display:none}.year-field select{font-size:13px}.query-field{padding:0 10px}.dialog-footer{padding:11px 17px}}
+</style>

@@ -1,0 +1,1384 @@
+#!/usr/bin/env python3
+"""Repeatable local end-to-end checks for the CTAmap next site.
+
+Usage (from the project root, using the Python that has Playwright installed):
+    python -B qa/e2e/run_e2e.py
+
+By default the script starts ``server/serve.py`` on a free 127.0.0.1 port with
+a throw-away proposal sqlite under ``qa/.run/`` and a random review token that
+is never printed or written to disk.  It never talks to the internet (beyond
+loopback) and never writes to the delivery/runtime proposal database.
+
+Screenshots go to ``runtime/screenshots/``; the machine-readable report goes
+to ``runtime/qa/e2e_report.json``.  Use ``--only`` to run selected scenarios.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import time
+import traceback
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+import harness  # noqa: E402
+from harness import (  # noqa: E402
+    IsolatedSite,
+    PageLog,
+    ScenarioResult,
+    attach_monitors,
+    install_network_guard,
+    layout_issues,
+    modal_issues,
+    redact_before_capture,
+    screenshot,
+    scrub_obj,
+    format_failure,
+)
+
+try:
+    from playwright.sync_api import Error as PlaywrightError
+    from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+    from playwright.sync_api import sync_playwright
+except ImportError as exc:  # pragma: no cover - environment guard
+    raise SystemExit(
+        "Playwright is required. Use a Python environment that already has it "
+        f"(run with: python -B qa/e2e/run_e2e.py). {exc}"
+    )
+
+VIEWPORTS = {
+    "desktop": {"width": 1440, "height": 900},
+    "mobile": {"width": 390, "height": 844},
+    "narrow": {"width": 360, "height": 780},
+}
+
+TEST_REASON = "本地隔离端到端测试（临时提案库），不写入交付库，不对外发布。"
+TEST_SOURCE = "qa/e2e/run_e2e.py"
+_SHARED = {}
+_ARGS = [None]
+
+
+def goto(page, base, path, timeout=25000):
+    url = path if path.startswith("http") else base + path
+    resp = page.goto(url, wait_until="domcontentloaded", timeout=timeout)
+    try:
+        page.wait_for_load_state("networkidle", timeout=min(timeout, 10000))
+    except PlaywrightTimeoutError:
+        pass
+    return resp
+
+
+def wait_for_app(page, timeout=20000):
+    page.wait_for_selector(".site-header", timeout=timeout)
+
+
+def wait_for_text(page, text, timeout=15000):
+    page.wait_for_function(
+        """(needle) => (document.body && document.body.innerText || '').includes(needle)""",
+        arg=text,
+        timeout=timeout,
+    )
+
+
+def assert_layout(result: ScenarioResult, page, label, *, allow_types=()):
+    issues = layout_issues(page)
+    if allow_types:
+        issues = [i for i in issues if i.get("type") not in allow_types]
+    if issues:
+        raise AssertionError(
+            f"{label} layout issues: {json.dumps(issues[:8], ensure_ascii=False)}"
+        )
+    result.check(True, f"{label} layout: no overflow/overlap issues")
+
+
+def assert_modal(result: ScenarioResult, page, selector, label):
+    issues = modal_issues(page, selector)
+    if issues:
+        raise AssertionError(
+            f"{label} modal issues: {json.dumps(issues[:8], ensure_ascii=False)}"
+        )
+    result.check(True, f"{label} modal fits viewport and is not covered")
+
+
+def assert_clean(result: ScenarioResult, log: PageLog, *, allowed_bad=(), label=""):
+    unexpected_bad = [b for b in log.bad_responses if not any(p in b for p in allowed_bad)]
+    if log.page_errors:
+        raise AssertionError(f"pageerror{label}: {log.page_errors[:3]}")
+    if log.console_errors:
+        raise AssertionError(f"console errors{label}: {log.console_errors[:3]}")
+    if log.failed_requests:
+        raise AssertionError(f"failed requests{label}: {log.failed_requests[:3]}")
+    if unexpected_bad:
+        raise AssertionError(f"HTTP >=400 responses{label}: {unexpected_bad[:4]}")
+    result.check(True, f"no JS/page/network errors{(' ' + label) if label else ''}")
+
+
+def capture(result: ScenarioResult, page, rel_path, *, full_page=False):
+    path = screenshot(page, rel_path, full_page=full_page)
+    result.extra_screenshots.append(str(path.resolve()))
+    return path
+
+
+class Runner:
+    def __init__(self, site: IsolatedSite, args):
+        self.site = site
+        self.args = args
+        self.results: list[ScenarioResult] = []
+        self.shared: dict = {}
+        self.playwright = None
+        self.browser = None
+
+    # -- browser plumbing -------------------------------------------------
+    def start(self):
+        self.playwright = sync_playwright().start()
+        launch_args = ["--disable-background-networking", "--disable-component-update"]
+        if self.args.no_sandbox:
+            launch_args.append("--no-sandbox")
+        self.browser = self.playwright.chromium.launch(
+            headless=not self.args.headed,
+            slow_mo=self.args.slow_mo or 0,
+            args=launch_args,
+        )
+
+    def stop(self):
+        if self.browser is not None:
+            self.browser.close()
+            self.browser = None
+        if self.playwright is not None:
+            self.playwright.stop()
+            self.playwright = None
+
+    def new_context(self, viewport_name, log: PageLog):
+        mobile = viewport_name in ("mobile", "narrow")
+        ctx = self.browser.new_context(
+            viewport=VIEWPORTS[viewport_name],
+            locale="zh-CN",
+            timezone_id="Asia/Shanghai",
+            accept_downloads=True,
+            is_mobile=mobile,
+            has_touch=mobile,
+            device_scale_factor=1,
+        )
+        install_network_guard(ctx, self.site.base_url, log)
+        return ctx
+
+    def run(self, name, fn, viewport="desktop"):
+        if self.args.only and name not in self.args.only:
+            return None
+        result = ScenarioResult(name)
+        log = PageLog()
+        ctx = None
+        page = None
+        start = time.monotonic()
+        try:
+            ctx = self.new_context(viewport, log)
+            page = ctx.new_page()
+            attach_monitors(page, log)
+            fn(page, result, log, ctx)
+            result.status = "pass"
+            print(f"PASS {name} ({int((time.monotonic() - start) * 1000)} ms)")
+        except Exception as exc:  # noqa: BLE001 - report every failure with evidence
+            result.status = "fail"
+            result.error = self.site.scrub(f"{type(exc).__name__}: {exc}")
+            if page is not None and not page.is_closed():
+                try:
+                    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+                    safe = re.sub(r"[^a-zA-Z0-9_.-]+", "_", name)
+                    path = screenshot(page, f"failures/{safe}__{stamp}.png")
+                    result.screenshot = str(path.resolve())
+                except Exception as shot_exc:  # pragma: no cover
+                    result.error += f" | failure screenshot failed: {shot_exc}"
+            print(format_failure(result))
+        finally:
+            result.console_errors = [self.site.scrub(x) for x in log.console_errors]
+            result.page_errors = [self.site.scrub(x) for x in log.page_errors]
+            result.failed_requests = [self.site.scrub(x) for x in log.failed_requests]
+            result.bad_responses = [self.site.scrub(x) for x in log.bad_responses]
+            result.blocked_external = [self.site.scrub(x) for x in log.blocked_external]
+            result.duration_ms = int((time.monotonic() - start) * 1000)
+            if ctx is not None:
+                try:
+                    ctx.close()
+                except Exception:
+                    pass
+            self.results.append(result)
+        return result
+
+
+# ---------------------------------------------------------------------------
+# Shared page helpers
+# ---------------------------------------------------------------------------
+
+
+def open_quick_search(page, trigger="click"):
+    if trigger == "keyboard":
+        page.keyboard.press("Control+k")
+    else:
+        page.locator('button[aria-label="打开快速查找"]').first.click()
+    page.wait_for_selector(".quick-search-dialog", timeout=8000)
+
+
+def close_quick_search(page):
+    page.keyboard.press("Escape")
+    page.wait_for_selector(".quick-search-dialog", state="detached", timeout=5000)
+
+
+def search_in_dialog(page, year, term):
+    page.locator('.quick-search-dialog select[aria-label="选择年份"]').select_option(str(year))
+    box = page.locator('.quick-search-dialog input[type="search"]')
+    box.fill(term)
+    page.wait_for_function(
+        """() => {
+          const dlg = document.querySelector('.quick-search-dialog');
+          if (!dlg) return false;
+          const status = dlg.querySelector('.status');
+          if (status && /正在查找/.test(status.textContent || '')) return false;
+          return dlg.querySelectorAll('.results-list li').length > 0 ||
+                 (status && /没有找到|暂时不可用/.test(status.textContent || ''));
+        }""",
+        timeout=15000,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Scenarios: home + search
+# ---------------------------------------------------------------------------
+
+
+def scenario_home_desktop(page, r: ScenarioResult, log: PageLog, ctx):
+    r.step("打开首页 /（1440×900）并等待省级地图加载")
+    resp = goto(page, ctx_base(ctx), "/")
+    r.check(resp is not None and resp.status == 200, f"/ HTTP status {resp.status if resp else None}")
+    wait_for_app(page)
+    page.wait_for_selector(".home", timeout=15000)
+    page.wait_for_function(
+        """() => document.querySelectorAll('.provinces path').length > 5
+                 && document.querySelector('.map-frame[aria-busy="false"]')""",
+        timeout=25000,
+    )
+    r.step("检查标题、主导航与快捷查找入口")
+    page.wait_for_function("() => document.title.includes('CTAmap')")
+    h1 = page.locator("#home-title").inner_text()
+    r.check("中国历史" in h1 and "行政区划" in h1, f"home h1 unexpected: {h1!r}")
+    nav_labels = [
+        t.strip() for t in page.locator(".site-nav a.nav-link").all_inner_texts()
+    ]
+    for needed in ("首页", "年度地图", "双年对照", "数据下载", "协作修订"):
+        r.check(needed in nav_labels, f"nav missing {needed!r}: {nav_labels}")
+    footer_hrefs = page.locator(".site-footer__links a").evaluate_all(
+        "els => els.map(e => e.getAttribute('href'))"
+    )
+    r.check("/guide/" in footer_hrefs, f"footer missing guide link: {footer_hrefs}")
+    r.check(page.locator(".site-nav .quick-search-trigger").is_visible(), "quick search trigger hidden")
+    r.check(page.locator(".site-nav .nav-github").is_visible(), "github link hidden")
+
+    r.step("检查首页布局（无横向溢出/控件重叠/标题被页头遮挡）")
+    assert_layout(r, page, "home desktop")
+    capture(r, page, "desktop/home.png", full_page=True)
+
+    r.step("真实点击时间轴刻度按钮 1949，确认年份显示与地图切换")
+    page.locator(".ticks button", has_text="1949").first.click()
+    page.wait_for_function(
+        """() => document.querySelector('.year-display strong')?.textContent.trim() === '1949'
+                 && document.querySelector('.map-frame[aria-busy="false"]')
+                 && document.querySelectorAll('.provinces path').length > 5""",
+        timeout=25000,
+    )
+    atlas_link = page.locator(".timeline-bottom a").first
+    href = atlas_link.get_attribute("href") or ""
+    r.check("/atlas/?year=1949" in href, f"timeline atlas link after 1949 click: {href!r}")
+    arrow_label = atlas_link.inner_text()
+    r.check("1949" in arrow_label, f"timeline link text not updated: {arrow_label!r}")
+
+    r.step("真实点击“进入地图”，确认跳转到 /atlas/?year=1949")
+    page.locator(".actions a.primary").first.click()
+    page.wait_for_url("**/atlas/?year=1949", timeout=15000)
+    parsed = urlsplit(page.url)
+    r.check(parsed.path == "/atlas/" and parse_qs(parsed.query).get("year") == ["1949"],
+            f"unexpected atlas url after click: {page.url}")
+    assert_clean(r, log, label="home")
+
+
+def scenario_search_desktop(page, r: ScenarioResult, log: PageLog, ctx):
+    base = ctx_base(ctx)
+    r.step("首页点击“快速查找”，选 2018 年搜索“莱芜”，确认真实结果并点击进入地图")
+    goto(page, base, "/")
+    wait_for_app(page)
+    open_quick_search(page)
+    search_in_dialog(page, 2018, "莱芜")
+    results = page.locator(".quick-search-dialog .results-list li")
+    r.check(results.count() >= 1, "search 莱芜 2018 returned no results")
+    text = page.locator(".quick-search-dialog .results-list").inner_text()
+    r.check("莱芜" in text, f"search results lack 莱芜: {text[:200]!r}")
+    capture(r, page, "desktop/search-results.png")
+    first_href = results.first.locator("a").get_attribute("href") or ""
+    r.check("/atlas/?" in first_href, f"search result link unexpected: {first_href!r}")
+    results.first.locator("a").click()
+    page.wait_for_url("**/atlas/**", timeout=15000)
+    q = parse_qs(urlsplit(page.url).query)
+    r.check(q.get("year") == ["2018"] and q.get("province") == ["370000"],
+            f"search result navigation params unexpected: {page.url}")
+    r.step("等待地图页完成查询参数驱动的加载")
+    wait_for_app(page)
+    page.wait_for_function(
+        """() => document.body.innerText.includes('2018') && !document.querySelector('.app-loading')""",
+        timeout=25000,
+    )
+
+    r.step("在 /guide/ 页按 Ctrl+K 打开全站搜索，切 2021 年搜索“南山区”")
+    goto(page, base, "/guide/")
+    wait_for_app(page)
+    open_quick_search(page, trigger="keyboard")
+    assert_modal(r, page, ".quick-search-dialog", "quick search")
+    search_in_dialog(page, 2021, "南山区")
+    res_text = page.locator(".quick-search-dialog .results-list").inner_text()
+    r.check("南山区" in res_text and ("440305" in res_text or "230404" in res_text),
+            f"2021 南山区 results unexpected: {res_text[:300]!r}")
+    r.step("按 Esc 关闭搜索弹窗")
+    close_quick_search(page)
+    r.check(page.locator(".quick-search-dialog").count() == 0, "search dialog still present after Esc")
+    assert_layout(r, page, "guide after search close")
+    assert_clean(r, log, label="search")
+
+
+def ctx_base(ctx):
+    # The guard records the allowed origin; derive it from the page's base URL.
+    # All requests are loopback to the isolated server.
+    return _BASE_URL[0]
+
+
+_BASE_URL = [""]
+
+
+# ---------------------------------------------------------------------------
+# Scenarios: download / guide / compare / years
+# ---------------------------------------------------------------------------
+
+
+def scenario_download_1995(page, r: ScenarioResult, log: PageLog, ctx):
+    base = ctx_base(ctx)
+    r.step("打开 /download/?year=1995 并等待 /api/files 清单渲染")
+    resp = goto(page, base, "/download/?year=1995")
+    r.check(resp is not None and resp.status == 200, f"download status {resp.status if resp else None}")
+    wait_for_app(page)
+    page.wait_for_selector(".selection__number", timeout=20000)
+    sel = page.locator(".selection__number").inner_text()
+    r.check(sel.strip().startswith("1995"), f"initial selected year not 1995: {sel!r}")
+    batch_text = page.locator(".selection__batch").inner_text()
+    r.check("R2" in batch_text and "1995–1999" in batch_text, f"1995 batch label unexpected: {batch_text!r}")
+    major = page.locator(".selection__actions a.button--primary").get_attribute("href") or ""
+    r.check(major == "/api/download?year=1995", f"primary download link unexpected: {major!r}")
+    detail_link = page.locator(".selection__actions a.text-link").get_attribute("href") or ""
+    r.check(detail_link == "/years/1995/", f"year detail link unexpected: {detail_link!r}")
+
+    r.step("检查 API 清单为 78 个年度且 1995–1999 标记为 R2")
+    status, data = self_site().request("GET", "/api/files")
+    r.check(status == 200 and isinstance(data, dict), f"/api/files status {status}")
+    files = data.get("files", [])
+    r.check(len(files) == 78 and [f.get("year") for f in files] == list(range(1949, 2027)),
+            f"/api/files years unexpected: count={len(files)}")
+    for f in files:
+        expected = "R2" if 1995 <= f["year"] <= 1999 else "R1"
+        r.check(bool(f.get("version")) and expected in str(f.get("version")),
+                f"file version unexpected for {f.get('year')}: {f.get('version')!r}")
+
+    assert_layout(r, page, "download desktop")
+    capture(r, page, "desktop/download-1995.png")
+
+    r.step("真实点击年份区间 2020–2026，再点年份卡 2025")
+    page.locator(".segments button", has_text="2020–2026").click()
+    page.wait_for_function(
+        "() => document.querySelector('.selection__number')?.textContent.trim().startsWith('2026')",
+        timeout=10000,
+    )
+    r.check("year=2026" in page.url, f"URL not updated after segment click: {page.url}")
+    page.locator(".year-card__select", has_text="2025").first.click()
+    page.wait_for_function(
+        "() => document.querySelector('.selection__number')?.textContent.trim().startsWith('2025')",
+        timeout=8000,
+    )
+    r.check("year=2025" in page.url, f"URL not updated after year card click: {page.url}")
+    page.locator(".segments button", has_text="1990–1999").click()
+    page.locator(".year-card__select", has_text="1995").first.click()
+    page.wait_for_function(
+        "() => document.querySelector('.selection__number')?.textContent.trim().startsWith('1995')",
+        timeout=8000,
+    )
+
+    r.step("点击“批量下载”，检查 78 年列表、默认勾选 1995 与清单条目")
+    page.locator(".batch-trigger").click()
+    page.wait_for_selector(".batch-dialog", timeout=10000)
+    page.wait_for_function(
+        "() => document.querySelectorAll('.batch-year input[type=checkbox]').length === 78",
+        timeout=15000,
+    )
+    r.check(page.locator(".batch-year input[type=checkbox]").count() == 78, "batch list does not have 78 years")
+    summary = page.locator(".batch-summary").inner_text()
+    r.check("已选 1 年" in summary, f"batch default summary unexpected: {summary!r}")
+    rows = page.locator(".batch-list .batch-file")
+    r.check(rows.count() == 1, f"batch default list count unexpected: {rows.count()}")
+    row_text = rows.first.inner_text()
+    r.check("1995" in row_text and "R2" in row_text, f"batch 1995 row unexpected: {row_text!r}")
+    link_href = rows.first.locator("a").get_attribute("href") or ""
+    r.check(link_href == "/api/download?year=1995", f"batch download link unexpected: {link_href!r}")
+
+    r.step("勾选 1996 年，确认已选 2 年与两条文件信息")
+    page.locator('.batch-year input[type=checkbox][value="1996"]').click()
+    page.wait_for_function(
+        "() => (document.querySelector('.batch-summary')?.innerText || '').includes('已选 2 年')",
+        timeout=8000,
+    )
+    r.check(page.locator(".batch-list .batch-file").count() == 2, "batch list should have 2 rows")
+    list_text = page.locator(".batch-list").inner_text()
+    r.check("1996" in list_text and "/api/download?year=1996" in list_text, "batch list missing 1996 entry")
+
+    r.step("设置区间 1990 至 1992 并点击“添加区间”，确认列表合并为 5 年")
+    selects = page.locator(".batch-range select")
+    selects.nth(0).select_option("1990")
+    selects.nth(1).select_option("1992")
+    page.locator(".batch-range button", has_text="添加区间").click()
+    page.wait_for_function(
+        "() => (document.querySelector('.batch-summary')?.innerText || '').includes('已选 5 年')",
+        timeout=8000,
+    )
+    r.check(page.locator(".batch-list .batch-file").count() == 5, "batch list should have 5 rows after range add")
+    assert_modal(r, page, ".batch-dialog", "batch download")
+
+    r.step("点击“清空选择”，再重新勾选 1995/1996 并确认列表恢复")
+    page.locator(".batch-controls button", has_text="清空选择").click()
+    page.wait_for_function(
+        "() => (document.querySelector('.batch-summary')?.innerText || '').includes('已选 0 年')",
+        timeout=8000,
+    )
+    page.locator('.batch-year input[type=checkbox][value="1995"]').click()
+    page.locator('.batch-year input[type=checkbox][value="1996"]').click()
+    page.wait_for_function(
+        "() => (document.querySelector('.batch-summary')?.innerText || '').includes('已选 2 年')",
+        timeout=8000,
+    )
+    r.check(page.locator(".batch-list .batch-file").count() == 2, "batch list should be 2 after reselect")
+    r.step("按 Esc 关闭批量下载弹窗")
+    page.keyboard.press("Escape")
+    page.wait_for_selector(".batch-dialog", state="detached", timeout=8000)
+    assert_clean(r, log, label="download")
+
+
+def scenario_guide_and_years(page, r: ScenarioResult, log: PageLog, ctx):
+    base = ctx_base(ctx)
+    r.step("打开 /guide/，检查标题、目录、内部链接与旧站反馈原文")
+    resp = goto(page, base, "/guide/")
+    r.check(resp is not None and resp.status == 200, f"guide status {resp.status if resp else None}")
+    wait_for_app(page)
+    page.wait_for_selector("article.guide", timeout=15000)
+    r.check("资料目录与使用说明" in page.locator("article.guide h1").inner_text(), "guide h1 unexpected")
+    r.check(page.locator(".toc a").count() >= 5, "guide toc missing entries")
+    hrefs = page.locator("article.guide a[href]").evaluate_all("els => els.map(e => e.getAttribute('href'))")
+    for needed in ("/download/", "/atlas/", "/years/1949/"):
+        r.check(needed in hrefs or any(h and h.endswith(needed) for h in hrefs),
+                f"guide missing link {needed!r}")
+    r.check(page.locator("#early-data").count() == 1, "guide missing #early-data section")
+    r.check("呼中区" in page.locator("article.guide").inner_text(), "legacy feedback quote missing")
+    r.step("真实点击目录“引用与许可”，确认滚动到对应章节")
+    page.locator(".toc a", has_text="引用与许可").click()
+    page.wait_for_function(
+        """() => {
+          const el = document.querySelector('#citation');
+          if (!el) return false;
+          const r = el.getBoundingClientRect();
+          return window.scrollY > 100 && r.top >= 0 && r.top < window.innerHeight;
+        }""",
+        timeout=8000,
+    )
+    assert_layout(r, page, "guide desktop")
+    capture(r, page, "desktop/guide.png")
+
+    r.step("打开 /years/2018/ 静态年度页，确认 200 且为 2018 年内容页")
+    resp = goto(page, base, "/years/2018/")
+    r.check(resp is not None and resp.status == 200, f"/years/2018/ status {resp.status if resp else None}")
+    body = page.locator("body").inner_text()
+    r.check("2018" in body, "/years/2018/ body does not mention 2018")
+    for bad_marker in ("404", "页面未找到", "Not Found"):
+        r.check(bad_marker not in body, f"/years/2018/ looks like an error page ({bad_marker})")
+    r.check(page.locator("body *").count() > 10, "/years/2018/ rendered almost nothing")
+    r.check(page.locator('a[href*="/download/"], a[href*="/atlas/"]').count() >= 1,
+            "/years/2018/ missing atlas/download links")
+    assert_layout(r, page, "years/2018 desktop")
+    capture(r, page, "desktop/year-2018.png")
+    assert_clean(r, log, label="guide+years")
+
+
+def scenario_compare_desktop(page, r: ScenarioResult, log: PageLog, ctx):
+    base = ctx_base(ctx)
+    r.step("打开 /compare/ 默认参数（2018 vs 2019 山东地级）并等待两层地图绘制")
+    resp = goto(page, base, "/compare/?year=2018&to=2019&province=370000&level=prefecture")
+    r.check(resp is not None and resp.status == 200, f"compare status {resp.status if resp else None}")
+    wait_for_app(page)
+    page.wait_for_selector(".compare-page", timeout=15000)
+    page.wait_for_function(
+        """() => {
+          const layers = document.querySelectorAll('.map-layer');
+          if (layers.length !== 2) return false;
+          if (document.querySelector('.map-status')) return false;
+          return [...layers].every(l => l.querySelectorAll('path').length > 0);
+        }""",
+        timeout=30000,
+    )
+    r.check(page.locator(".map-layer").count() == 2, "compare should render 2 map layers")
+    counts = page.locator(".map-layer").evaluate_all(
+        "els => els.map(e => e.querySelectorAll('path').length)"
+    )
+    r.check(all(c > 0 for c in counts), f"compare layer feature counts unexpected: {counts}")
+    caption = page.locator(".map-caption").inner_text()
+    r.check("2018" in caption and "2019" in caption and "370000" in caption,
+            f"compare caption unexpected: {caption!r}")
+    left_opts = page.locator(".controls select").nth(0).locator("option").count()
+    right_opts = page.locator(".controls select").nth(1).locator("option").count()
+    r.check(left_opts == 78 and right_opts == 78,
+            f"compare year options should be 78: left={left_opts} right={right_opts}")
+    assert_layout(r, page, "compare desktop")
+    capture(r, page, "desktop/compare.png")
+
+    r.step("切换为 2018/2019 山东县级，确认 URL、caption 与地图更新")
+    selects = page.locator(".controls select")
+    selects.nth(3).select_option("county")
+    page.wait_for_function(
+        """() => {
+          const u = new URL(location.href);
+          return u.searchParams.get('level') === 'county' &&
+                 !document.querySelector('.map-status') &&
+                 document.querySelectorAll('.map-layer path').length > 0;
+        }""",
+        timeout=30000,
+    )
+    caption = page.locator(".map-caption").inner_text()
+    r.check("县级" in caption or "县" in caption, f"caption did not update level: {caption!r}")
+    r.check("level=county" in page.url, f"URL not synced for level: {page.url}")
+
+    r.step("调整分割线（键盘 Right/Home/End）与缩放按钮")
+    slider = page.locator(".split-input")
+    slider.focus()
+    page.keyboard.press("ArrowRight")
+    r.check(slider.get_attribute("aria-valuenow") == "52",
+            f"split slider not 52 after ArrowRight: {slider.get_attribute('aria-valuenow')}")
+    page.keyboard.press("Home")
+    r.check(slider.get_attribute("aria-valuenow") == "0", "split slider Home failed")
+    page.keyboard.press("End")
+    r.check(slider.get_attribute("aria-valuenow") == "100", "split slider End failed")
+    before_box = page.locator(".map-layer").first.get_attribute("viewBox")
+    page.get_by_role("button", name="放大地图").click()
+    after_box = page.locator(".map-layer").first.get_attribute("viewBox")
+    r.check(before_box != after_box, f"zoom did not change viewBox: {before_box!r} -> {after_box!r}")
+    page.get_by_role("button", name="全图").click()
+    r.check(page.locator(".map-layer").first.get_attribute("viewBox") != after_box,
+            "fit button did not change viewBox back")
+
+    r.step("点击地图区域，确认区域信息与跳转链接出现")
+    target = page.locator(".map-layer").first.locator("path").first
+    target.click(force=True)
+    page.wait_for_selector(".detail-content", timeout=12000)
+    detail = page.locator(".detail-content")
+    r.check(detail.is_visible(), "detail panel did not appear after map click")
+    detail_text = detail.inner_text()
+    r.check("查看年度地图" in detail_text and "提交修订" in detail_text,
+            f"detail actions missing: {detail_text[:200]!r}")
+    detail_hrefs = detail.locator("a").evaluate_all("els => els.map(e => e.getAttribute('href'))")
+    r.check(any(h and h.startswith("/atlas/") for h in detail_hrefs), f"detail atlas link missing: {detail_hrefs}")
+    assert_clean(r, log, label="compare")
+
+
+# ---------------------------------------------------------------------------
+# Scenarios: atlas / edit / review (filled once their views are available)
+# ---------------------------------------------------------------------------
+
+
+def wait_atlas_loaded(page, expected_year=None, timeout=35000):
+    page.wait_for_function(
+        """(expected) => {
+          const num = document.querySelector('.stage__year-num');
+          if (!num || !num.textContent.trim()) return false;
+          if (expected !== null && num.textContent.trim() !== String(expected)) return false;
+          if (document.querySelector('.stage__progress')) return false;
+          const sub = document.querySelector('.stage__year-sub');
+          if (sub && /加载中/.test(sub.textContent || '')) return false;
+          if (document.querySelector('.stage__state--error')) return true;
+          return document.querySelectorAll('.map__units path.unit').length > 0 || Boolean(document.querySelector('.stage__state'));
+        }""",
+        arg=str(expected_year) if expected_year is not None else None,
+        timeout=timeout,
+    )
+
+
+def scenario_atlas_1949(page, r: ScenarioResult, log: PageLog, ctx):
+    base = ctx_base(ctx)
+    r.step("打开 /atlas/?year=1949 并等待地图、目录与年份控件加载")
+    resp = goto(page, base, "/atlas/?year=1949")
+    r.check(resp is not None and resp.status == 200, f"atlas status {resp.status if resp else None}")
+    wait_for_app(page)
+    page.wait_for_selector(".atlas", timeout=15000)
+    wait_atlas_loaded(page, 1949)
+    r.check(page.locator(".stage__state--error").count() == 0, "atlas rendered an error state for 1949")
+    r.check(page.locator(".stage__year-num").inner_text().strip() == "1949",
+            f"atlas year unexpected: {page.locator('.stage__year-num').inner_text()!r}")
+    r.check("个单元" in page.locator(".stage__year-sub").inner_text(),
+            f"atlas unit count missing: {page.locator('.stage__year-sub').inner_text()!r}")
+    path_count = page.locator(".map__units path.unit").count()
+    r.check(path_count > 10, f"atlas 1949 province paths too few: {path_count}")
+    r.check(page.locator(".rail__title").inner_text().strip() == "年度地图", "atlas rail title unexpected")
+    r.check(page.locator('.seg__btn', has_text="省级").get_attribute("aria-pressed") == "true",
+            "atlas default level is not 省级")
+    r.check(page.locator(".re-trigger").is_visible(), "RegionExport trigger hidden on atlas")
+    compare_href = page.locator(".rail__link").get_attribute("href") or ""
+    r.check("/compare/" in compare_href and "year=1949" in compare_href,
+            f"atlas compare link unexpected: {compare_href!r}")
+
+    r.step("检查 atlas 布局（无横向溢出/控件重叠/页头遮挡）")
+    assert_layout(r, page, "atlas desktop")
+    capture(r, page, "desktop/atlas-1949.png")
+
+    r.step("在 atlas 检索框输入“山东”并点击结果，确认详情抽屉与 URL featureId")
+    page.locator("#atlas-search").fill("山东")
+    page.wait_for_selector(".search__item", timeout=10000)
+    first_result = page.locator(".search__item").first
+    name_text = first_result.locator(".search__name").inner_text()
+    r.check("山东" in name_text, f"atlas search result unexpected: {name_text!r}")
+    first_result.click()
+    page.wait_for_selector(".detail", timeout=10000)
+    detail_name = page.locator(".detail__title h2").inner_text()
+    r.check("山东" in detail_name, f"detail feature unexpected: {detail_name!r}")
+    r.check("featureId=" in page.url, f"atlas URL missing featureId after selection: {page.url}")
+    page.locator(".detail__close").click()
+    page.wait_for_selector(".detail", state="detached", timeout=8000)
+    assert_clean(r, log, label="atlas")
+
+
+def scenario_atlas_years(page, r: ScenarioResult, log: PageLog, ctx):
+    base = ctx_base(ctx)
+    r.step("核对 /api/years 返回完整 78 年（1949–2026）")
+    status, data = self_site().request("GET", "/api/years")
+    r.check(status == 200 and isinstance(data, dict), f"/api/years status {status}")
+    years = data.get("years")
+    r.check(isinstance(years, list) and [int(y) for y in years] == list(range(1949, 2027)),
+            f"/api/years unexpected: {years!r}")
+    r.step("打开 /atlas/?year=1949，检查时间轴 range 覆盖 78 个年份")
+    goto(page, base, "/atlas/?year=1949")
+    wait_for_app(page)
+    page.wait_for_selector(".atlas", timeout=15000)
+    wait_atlas_loaded(page, 1949)
+    slider = page.locator("input.timeline__range")
+    r.check(slider.get_attribute("min") == "0" and slider.get_attribute("max") == "77"
+            and slider.get_attribute("step") == "1",
+            f"timeline range attrs unexpected: min={slider.get_attribute('min')} max={slider.get_attribute('max')} step={slider.get_attribute('step')}")
+    r.check(slider.get_attribute("aria-valuetext") == "1949 年",
+            f"timeline aria-valuetext unexpected: {slider.get_attribute('aria-valuetext')!r}")
+    slider.focus()
+    r.step("真实按 End 跳到 2026 年，再按 Home 回到 1949 年")
+    page.keyboard.press("End")
+    wait_atlas_loaded(page, 2026)
+    r.check("year=2026" in page.url, f"URL not synced to 2026: {page.url}")
+    page.keyboard.press("Home")
+    wait_atlas_loaded(page, 1949)
+    r.check("year=1949" in page.url, f"URL not synced to 1949: {page.url}")
+
+    fast = getattr(_ARGS[0], "fast_years", False)
+    targets = [1959, 1979, 1995, 2000, 2010, 2026] if fast else list(range(1950, 2027))
+    r.step(
+        "逐年使用键盘 ArrowRight 切换时间轴 "
+        + ("抽查年份 " + ",".join(map(str, targets)) if fast else "遍历全部 1949–2026（78 年）")
+    )
+    current = 1949
+    for target in targets:
+        while current < target:
+            page.keyboard.press("ArrowRight")
+            current += 1
+        wait_atlas_loaded(page, target, timeout=40000)
+        r.check(page.locator(".stage__state--error").count() == 0, f"year {target} shows error state")
+        r.check(page.locator(".map__units path.unit").count() > 0, f"year {target} has no map paths")
+        r.check(f"year={target}" in page.url, f"year {target} URL not synced: {page.url}")
+    r.check(True, f"year switching verified through {len(targets)} target years ending at {targets[-1]}")
+
+    r.step("测试播放/暂停年份切换按钮")
+    if page.locator('button[aria-label="播放年份变化"]').count():
+        if current >= 2026:
+            page.locator('button[aria-label="播放年份变化"]').click()
+            page.wait_for_selector('button[aria-label="暂停年份播放"]', timeout=8000)
+            page.wait_for_function(
+                "() => document.querySelector('.stage__year-num')?.textContent.trim() !== '2026'",
+                timeout=10000,
+            )
+            page.locator('button[aria-label="暂停年份播放"]').click()
+            page.wait_for_selector('button[aria-label="播放年份变化"]', timeout=8000)
+    assert_clean(r, log, label="atlas 78 years")
+
+
+def scenario_region_export_download(page, r: ScenarioResult, log: PageLog, ctx):
+    base = ctx_base(ctx)
+    downloads_dir = self_site().downloads_dir
+    r.step("打开 /atlas/?year=1949，等待地图与“导出当前范围”按钮可用")
+    goto(page, base, "/atlas/?year=1949")
+    wait_for_app(page)
+    page.wait_for_selector(".atlas", timeout=15000)
+    wait_atlas_loaded(page, 1949)
+    page.wait_for_selector(".re-trigger", timeout=15000)
+    r.step("真实点击“导出当前范围”，打开导出弹窗")
+    page.locator(".re-trigger").first.click()
+    page.wait_for_selector(".re-dialog", timeout=8000)
+    assert_modal(r, page, ".re-dialog", "region export")
+    r.check("1949" in page.locator(".re-context").inner_text(), "export dialog context lacks 1949")
+
+    r.step("选择 GeoJSON 并点击“下载展示数据”，等待浏览器实际下载并校验文件")
+    with page.expect_download(timeout=60000) as dl_info:
+        page.locator(".re-primary").click()
+    download = dl_info.value
+    suggested = download.suggested_filename
+    r.check(suggested.startswith("CTAmap_1949_") and suggested.endswith(".geojson"),
+            f"unexpected export filename: {suggested!r}")
+    dest = downloads_dir / suggested
+    download.save_as(str(dest))
+    r.check(dest.is_file() and dest.stat().st_size > 0, f"downloaded file missing/empty: {dest}")
+    payload = json.loads(dest.read_text(encoding="utf-8"))
+    r.check(payload.get("type") == "FeatureCollection" and len(payload.get("features", [])) > 0,
+            f"exported geojson invalid: keys={list(payload)[:5]}")
+    page.wait_for_function(
+        "() => (document.querySelector('.re-status')?.textContent || '').includes('已生成')",
+        timeout=15000,
+    )
+    r.step("切到 CSV 再次导出，确认浏览器下载与内容有效")
+    page.locator('.re-dialog input[type="radio"][value="csv"]').check()
+    with page.expect_download(timeout=60000) as dl_info2:
+        page.locator(".re-primary").click()
+    download2 = dl_info2.value
+    suggested2 = download2.suggested_filename
+    r.check(suggested2.startswith("CTAmap_1949_") and suggested2.endswith(".csv"),
+            f"unexpected CSV export filename: {suggested2!r}")
+    dest2 = downloads_dir / suggested2
+    download2.save_as(str(dest2))
+    csv_text = dest2.read_text(encoding="utf-8-sig")
+    r.check("featureId" in csv_text.splitlines()[0] and len(csv_text.splitlines()) > 2,
+            "exported CSV header/rows unexpected")
+    r.step("真实点击关闭按钮关闭导出弹窗")
+    page.locator(".re-close").click()
+    page.wait_for_selector(".re-dialog", state="detached", timeout=8000)
+    assert_clean(r, log, label="region export")
+
+
+def scenario_edit_proposal(page, r: ScenarioResult, log: PageLog, ctx):
+    base = ctx_base(ctx)
+    runid = datetime.now().strftime("%H%M%S")
+    new_name = f"E2E临时名称{runid}"
+    new_note = f"E2E临时备注{runid}"
+    r.step("打开 /edit/?year=2018&level=prefecture&province=370000，等待目录与要素列表")
+    resp = goto(page, base, "/edit/?year=2018&level=prefecture&province=370000")
+    r.check(resp is not None and resp.status == 200, f"edit status {resp.status if resp else None}")
+    wait_for_app(page)
+    page.wait_for_selector(".editor-page", timeout=15000)
+    page.wait_for_function(
+        """() => document.querySelector('#editor-year')?.value === '2018'
+                 && document.querySelectorAll('.feature-item').length > 0""",
+        timeout=30000,
+    )
+    r.step("在“查找要素”中输入“莱芜”并真实点击莱芜市")
+    page.locator("#editor-search").fill("莱芜")
+    page.wait_for_function(
+        "() => [...document.querySelectorAll('.feature-item')].some(b => (b.innerText || '').includes('莱芜'))",
+        timeout=10000,
+    )
+    page.locator(".feature-item", has_text="莱芜").first.click()
+    page.wait_for_selector(".feature-head__name", timeout=10000)
+    head_name = page.locator(".feature-head__name").inner_text()
+    r.check("莱芜" in head_name, f"selected feature unexpected: {head_name!r}")
+    feature_id = parse_qs(urlsplit(page.url).query).get("featureId", [""])[0]
+    if not feature_id:
+        page.wait_for_function("() => new URL(location.href).searchParams.get('featureId')", timeout=5000)
+        feature_id = parse_qs(urlsplit(page.url).query).get("featureId", [""])[0]
+    r.check(bool(feature_id), f"edit URL missing featureId after selection: {page.url}")
+
+    assert_layout(r, page, "edit desktop")
+    capture(r, page, "desktop/edit.png", full_page=True)
+
+    r.step("填写名称修订（新值/来源/理由）并点击提交修订提案")
+    page.locator("#editor-new-name").fill(new_name)
+    page.locator("#editor-source").fill(TEST_SOURCE)
+    page.locator("#editor-reason").fill(TEST_REASON)
+    page.locator(".btn--submit").click()
+    page.wait_for_selector(".form-alert--success", timeout=15000)
+    success_text = page.locator(".form-alert--success").inner_text()
+    match = re.search(r"#(\d+)", success_text)
+    r.check(match is not None, f"submit success lacks proposal id: {success_text[:120]!r}")
+    proposal_name_id = int(match.group(1))
+    r.check("待复核" in success_text or "pending" in success_text,
+            f"submit success status unexpected: {success_text[:120]!r}")
+
+    r.step("调用只读接口核对临时库中的待审议提案")
+    status, data = self_site().request("GET", f"/api/proposals?year=2018&featureId={feature_id}")
+    r.check(status == 200 and isinstance(data, dict), f"/api/proposals status {status}")
+    rows = [p for p in data.get("proposals", []) if p.get("id") == proposal_name_id]
+    r.check(len(rows) == 1, f"created name proposal missing from API: ids={[p.get('id') for p in data.get('proposals', [])]}")
+    row = rows[0]
+    r.check(row.get("status") == "pending" and row.get("field") == "name" and row.get("newValue") == new_name,
+            f"created name proposal fields unexpected: {row}")
+    page.wait_for_function(
+        """(name) => [...document.querySelectorAll('.history-item')].some(el => (el.innerText || '').includes(name))""",
+        arg=new_name,
+        timeout=10000,
+    )
+    hist_text = page.locator("section.history").inner_text()
+    r.check("待复核" in hist_text, "history does not show 待复核 for pending proposal")
+
+    r.step("刷新页面（URL 保留 featureId），确认名称提案仍显示")
+    reloaded = page.reload(wait_until="domcontentloaded")
+    r.check(reloaded is not None and reloaded.status == 200, "edit reload failed")
+    wait_for_app(page)
+    page.wait_for_selector(".editor-page", timeout=15000)
+    page.wait_for_function(
+        """(name) => document.querySelector('.feature-head__name')
+                 && [...document.querySelectorAll('.history-item')].some(el => (el.innerText || '').includes(name))""",
+        arg=new_name,
+        timeout=30000,
+    )
+    r.check("莱芜" in page.locator(".feature-head__name").inner_text(),
+            "feature selection not restored after refresh")
+
+    r.step("切到“备注”字段，提交第二条修订提案，再刷新确认两条均保留")
+    page.locator(".field-tab", has_text="备注").first.click()
+    page.wait_for_selector("#editor-new-note", timeout=8000)
+    page.locator("#editor-new-note").fill(new_note)
+    page.locator("#editor-source").fill(TEST_SOURCE)
+    page.locator("#editor-reason").fill(TEST_REASON)
+    page.locator(".btn--submit").click()
+    page.wait_for_selector(".form-alert--success", timeout=15000)
+    success2 = page.locator(".form-alert--success").inner_text()
+    match2 = re.search(r"#(\d+)", success2)
+    r.check(match2 is not None, f"second submit success lacks proposal id: {success2[:120]!r}")
+    proposal_note_id = int(match2.group(1))
+    r.check(proposal_note_id != proposal_name_id, "second proposal reused same id")
+    status, data = self_site().request("GET", f"/api/proposals?year=2018&featureId={feature_id}")
+    all_rows = data.get("proposals", []) if isinstance(data, dict) else []
+    ids = {p.get("id") for p in all_rows}
+    r.check(proposal_name_id in ids and proposal_note_id in ids, f"proposals not persisted in temp DB: {sorted(ids)}")
+    page.wait_for_function(
+        """(note) => [...document.querySelectorAll('.history-item')].some(el => (el.innerText || '').includes(note))""",
+        arg=new_note,
+        timeout=10000,
+    )
+    page.reload(wait_until="domcontentloaded")
+    wait_for_app(page)
+    page.wait_for_selector(".editor-page", timeout=15000)
+    page.wait_for_function(
+        """([name, note]) => {
+          const text = [...document.querySelectorAll('.history-item')].map(el => el.innerText || '').join('\\n');
+          return text.includes(name) && text.includes(note);
+        }""",
+        arg=[new_name, new_note],
+        timeout=30000,
+    )
+    r.check(True, "both proposals persisted after second refresh")
+
+    _SHARED["edit"] = {
+        "proposal_ids": [proposal_name_id, proposal_note_id],
+        "new_name": new_name,
+        "new_note": new_note,
+        "feature_id": feature_id,
+        "runid": runid,
+    }
+    assert_clean(r, log, label="edit")
+
+
+def _seed_proposal_via_api(runid):
+    """Fallback seed only when the edit scenario did not produce proposals."""
+    site = self_site()
+    status, data = site.request("GET", "/api/features?year=2018&level=prefecture&province=370000")
+    if status != 200 or not isinstance(data, dict) or not data.get("features"):
+        raise AssertionError(f"cannot seed proposal: /api/features status={status}")
+    feature = data["features"][0]
+    props = feature.get("properties", {})
+    new_name = f"E2E兜底名称{runid}"
+    payload = {
+        "year": 2018,
+        "level": "prefecture",
+        "province": str(props.get("provinceCode") or "370000"),
+        "featureId": str(props.get("featureId")),
+        "field": "name",
+        "newValue": new_name,
+        "reason": TEST_REASON,
+        "source": TEST_SOURCE,
+    }
+    status, body = site.request("POST", "/api/proposals", json_body=payload)
+    if status != 201:
+        raise AssertionError(f"fallback proposal seed failed: {status} {body}")
+    pid = body["proposal"]["id"]
+    return {
+        "proposal_ids": [pid],
+        "new_name": new_name,
+        "new_note": None,
+        "feature_id": payload["featureId"],
+        "runid": runid,
+    }
+
+
+def scenario_review_flow(page, r: ScenarioResult, log: PageLog, ctx):
+    base = ctx_base(ctx)
+    site = self_site()
+    token = site.review_token
+    r.step("准备提案数据（来自 edit 场景；缺失时仅在隔离临时库通过 API 兜底创建）")
+    state = _SHARED.get("edit")
+    if not state:
+        state = _seed_proposal_via_api(datetime.now().strftime("%H%M%S"))
+        _SHARED["edit"] = state
+    ids = list(state["proposal_ids"])
+    new_name = state["new_name"]
+    new_note = state.get("new_note")
+    runid = state["runid"]
+
+    r.step("API 鉴权检查：无口令 GET pending=401，无口令 POST=401，错误口令=401，accepted 免口令=200")
+    st, _ = site.request("GET", "/api/reviews?status=pending")
+    r.check(st == 401, f"GET pending without token expected 401, got {st}")
+    st, _ = site.request("GET", "/api/reviews?status=accepted")
+    r.check(st == 200, f"GET accepted without token expected 200, got {st}")
+    st, _ = site.request("POST", "/api/reviews", json_body={"id": ids[0], "decision": "accept", "reason": "x"})
+    r.check(st == 401, f"POST without token expected 401, got {st}")
+    st, _ = site.request("GET", "/api/reviews?status=pending", token="wrong-token-value")
+    r.check(st == 401, f"GET pending with wrong token expected 401, got {st}")
+    st, data = site.request("GET", "/api/reviews?status=pending", token=token)
+    r.check(st == 200 and isinstance(data, dict), f"GET pending with token expected 200, got {st}")
+    pending_ids = {p.get("id") for p in data.get("proposals", [])}
+    r.check(set(ids) <= pending_ids, f"pending list missing created proposals: need={ids} got={sorted(pending_ids)[:10]}")
+
+    r.step("打开 /review/：确认无口令时提示需要口令且不泄露数据")
+    resp = goto(page, base, "/review/")
+    r.check(resp is not None and resp.status == 200, f"review status {resp.status if resp else None}")
+    wait_for_app(page)
+    page.wait_for_selector(".review-page", timeout=15000)
+    page.wait_for_selector('input[aria-label="审阅口令"]', timeout=15000)
+    page.wait_for_function(
+        """() => (document.body.innerText || '').includes('需要审阅口令') ||
+                  (document.body.innerText || '').includes('未填写口令')""",
+        timeout=15000,
+    )
+    # Initial unauthenticated load intentionally receives 401; clear expected noise.
+    log.bad_responses.clear()
+    log.console_errors.clear()
+    log.failed_requests.clear()
+    r.check(page.locator('input[aria-label="审阅口令"]').get_attribute("type") == "password",
+            "review token input should be password by default")
+    assert_layout(r, page, "review desktop (locked)")
+
+    r.step("在页面口令框填入隔离测试口令（不记录、不截图明文）并点击“应用并刷新”")
+    page.locator('input[aria-label="审阅口令"]').fill(token)
+    page.locator(".auth-apply").click()
+    page.wait_for_function(
+        """() => document.querySelectorAll('.proposal-item').length > 0 &&
+                 !(document.querySelector('.auth-apply')?.innerText || '').includes('刷新中')""",
+        timeout=20000,
+    )
+    r.check(page.locator(".proposal-item").count() >= len(ids),
+            f"pending list too small: {page.locator('.proposal-item').count()}")
+    r.step("用关键词筛选（featureId）定位测试提案并选中名称提案")
+    page.locator('input[aria-label="关键词筛选"]').fill(state["feature_id"])
+    page.wait_for_function(
+        """(needle) => [...document.querySelectorAll('.proposal-item')].some(el => (el.innerText || '').includes(needle))""",
+        arg=new_name,
+        timeout=10000,
+    )
+    item_name = page.locator(".proposal-item", has_text=new_name).first
+    item_name.click()
+    page.wait_for_selector(".detail-card", timeout=10000)
+    r.check(new_name in page.locator(".detail-card").inner_text(),
+            "selected proposal detail does not show the test name")
+
+    r.step("填写审阅理由并点击“采纳建议”，确认 UI 与 API 状态变为 accepted")
+    page.locator("#review-reason").fill("E2E临时测试采纳理由")
+    page.locator(".action-section button", has_text="采纳建议").click()
+    page.wait_for_function(
+        """() => (document.body.innerText || '').includes('已采纳该建议') ||
+                  [...document.querySelectorAll('.detail-card .pill')].some(el => (el.innerText || '').includes('已采纳'))""",
+        timeout=20000,
+    )
+    st, acc = site.request("GET", "/api/reviews?status=accepted", token=token)
+    r.check(st == 200 and ids[0] in {p.get("id") for p in acc.get("proposals", [])},
+            f"accept not reflected in accepted list: status={st}")
+    st, pub = site.request("GET", "/api/reviews?status=accepted")
+    r.check(st == 200 and ids[0] in {p.get("id") for p in pub.get("proposals", [])},
+            "accepted proposal not readable without token via public accepted list")
+
+    r.step("刷新 /review/：口令清空，重新填入口令并切到“已采纳”确认持久化")
+    page.reload(wait_until="domcontentloaded")
+    wait_for_app(page)
+    page.wait_for_selector(".review-page", timeout=15000)
+    page.wait_for_selector('input[aria-label="审阅口令"]', timeout=15000)
+    page.wait_for_function("() => (document.querySelector('.auth-state')?.innerText || '').includes('未填写口令')", timeout=10000)
+    log.bad_responses.clear()
+    log.console_errors.clear()
+    log.failed_requests.clear()
+    page.locator('input[aria-label="审阅口令"]').fill(token)
+    page.locator(".auth-apply").click()
+    page.wait_for_function(
+        "() => !(document.querySelector('.auth-apply')?.innerText || '').includes('刷新中')",
+        timeout=15000,
+    )
+    page.locator('.status-tab', has_text="已采纳").click()
+    page.wait_for_function(
+        """(needle) => [...document.querySelectorAll('.proposal-item')].some(el => (el.innerText || '').includes(needle))""",
+        arg=new_name,
+        timeout=15000,
+    )
+    page.locator(".proposal-item", has_text=new_name).first.click()
+    page.wait_for_selector(".detail-card", timeout=10000)
+    r.check("已采纳" in page.locator(".detail-card").inner_text(), "accepted status did not persist after refresh")
+    r.step("填写撤回理由并点击“撤回采纳 · 恢复待审”，确认 API 状态回到 pending")
+    page.locator("#review-reason").fill("E2E临时测试撤回理由")
+    page.locator(".action-section button", has_text="撤回采纳").click()
+    page.wait_for_function(
+        """() => (document.body.innerText || '').includes('已撤回') ||
+                  [...document.querySelectorAll('.detail-card .pill')].some(el => (el.innerText || '').includes('待审'))""",
+        timeout=20000,
+    )
+    st, pend = site.request("GET", "/api/reviews?status=pending", token=token)
+    r.check(st == 200 and ids[0] in {p.get("id") for p in pend.get("proposals", [])},
+            "revert did not restore pending status")
+
+    if new_note and len(ids) > 1:
+        r.step("切到“待审”，选中备注提案，填写理由后点击“驳回建议”，确认 rejected")
+        page.locator('.status-tab', has_text="待审").click()
+        page.locator('input[aria-label="关键词筛选"]').fill(state["feature_id"])
+        page.wait_for_function(
+            """(needle) => [...document.querySelectorAll('.proposal-item')].some(el => (el.innerText || '').includes(needle))""",
+            arg=new_note,
+            timeout=15000,
+        )
+        page.locator(".proposal-item", has_text=new_note).first.click()
+        page.wait_for_selector(".detail-card", timeout=10000)
+        page.locator("#review-reason").fill("E2E临时测试驳回理由")
+        page.locator(".action-section button", has_text="驳回建议").click()
+        page.wait_for_function(
+            """() => (document.body.innerText || '').includes('已驳回该建议') ||
+                      [...document.querySelectorAll('.detail-card .pill')].some(el => (el.innerText || '').includes('已驳回'))""",
+            timeout=20000,
+        )
+        st, rej = site.request("GET", "/api/reviews?status=rejected", token=token)
+        r.check(st == 200 and ids[1] in {p.get("id") for p in rej.get("proposals", [])},
+                "reject not reflected in rejected list")
+
+        r.step("刷新并重填口令，切到“已驳回”确认持久化，再撤回恢复待审")
+        page.reload(wait_until="domcontentloaded")
+        wait_for_app(page)
+        page.wait_for_selector(".review-page", timeout=15000)
+        page.wait_for_selector('input[aria-label="审阅口令"]', timeout=15000)
+        log.bad_responses.clear()
+        log.console_errors.clear()
+        log.failed_requests.clear()
+        page.locator('input[aria-label="审阅口令"]').fill(token)
+        page.locator(".auth-apply").click()
+        page.wait_for_function(
+            "() => !(document.querySelector('.auth-apply')?.innerText || '').includes('刷新中')",
+            timeout=15000,
+        )
+        page.locator('.status-tab', has_text="已驳回").click()
+        page.wait_for_function(
+            """(needle) => [...document.querySelectorAll('.proposal-item')].some(el => (el.innerText || '').includes(needle))""",
+            arg=new_note,
+            timeout=15000,
+        )
+        page.locator(".proposal-item", has_text=new_note).first.click()
+        page.wait_for_selector(".detail-card", timeout=10000)
+        r.check("已驳回" in page.locator(".detail-card").inner_text(), "rejected status did not persist after refresh")
+        page.locator("#review-reason").fill("E2E临时测试撤回驳回理由")
+        page.locator(".action-section button", has_text="撤回驳回").click()
+        page.wait_for_function(
+            """() => [...document.querySelectorAll('.detail-card .pill')].some(el => (el.innerText || '').includes('待审')) ||
+                      (document.body.innerText || '').includes('已撤回')""",
+            timeout=20000,
+        )
+        st, pend2 = site.request("GET", "/api/reviews?status=pending", token=token)
+        r.check(st == 200 and ids[1] in {p.get("id") for p in pend2.get("proposals", [])},
+                "revert rejected proposal did not restore pending status")
+
+    # Ensure screen never retains token after test; UI reload clears it by design.
+    redact_before_capture(page)
+    assert_clean(r, log, label="review")
+
+
+# ---------------------------------------------------------------------------
+# Scenarios: mobile / narrow
+# ---------------------------------------------------------------------------
+
+
+def _mobile_layout_pass(page, r, base, viewport, routes, screenshots=None):
+    for path, wait_sel in routes:
+        r.step(f"移动端 {viewport} 打开 {path} 并检查布局")
+        page.set_viewport_size(VIEWPORTS[viewport])
+        resp = goto(page, base, path)
+        r.check(resp is not None and resp.status == 200, f"{path} status {resp.status if resp else None}")
+        if wait_sel:
+            try:
+                page.wait_for_selector(wait_sel, timeout=18000)
+            except PlaywrightTimeoutError:
+                pass
+        try:
+            page.wait_for_load_state("networkidle", timeout=6000)
+        except PlaywrightTimeoutError:
+            pass
+        if screenshots and path in screenshots:
+            capture(r, page, screenshots[path], full_page=True)
+        assert_layout(r, page, f"{path} @{viewport}")
+
+
+def scenario_mobile_home_atlas_edit(page, r: ScenarioResult, log: PageLog, ctx):
+    base = ctx_base(ctx)
+    # Home
+    _mobile_layout_pass(
+        page, r, base, "mobile",
+        [("/", ".home")],
+        screenshots={"/": "mobile/home.png"},
+    )
+    page.set_viewport_size(VIEWPORTS["narrow"])
+    assert_layout(r, page, "home @narrow")
+    page.set_viewport_size(VIEWPORTS["mobile"])
+    r.step("移动端首页点击时间轴 1949 并确认年份更新")
+    page.locator(".ticks button", has_text="1949").first.click()
+    page.wait_for_function(
+        "() => document.querySelector('.year-display strong')?.textContent.trim() === '1949'",
+        timeout=10000,
+    )
+    r.step("移动端点击“菜单”展开导航，再点击“年度地图”确认真实跳转")
+    page.locator(".menu-toggle").click()
+    page.wait_for_selector(".site-nav.is-open", timeout=8000)
+    page.locator(".site-nav.is-open a.nav-link", has_text="年度地图").click()
+    page.wait_for_url("**/atlas/**", timeout=15000)
+    r.check(urlsplit(page.url).path == "/atlas/", f"mobile nav to atlas failed: {page.url}")
+
+    # Atlas
+    _mobile_layout_pass(
+        page, r, base, "mobile",
+        [("/atlas/?year=1949", ".atlas")],
+        screenshots={"/atlas/?year=1949": "mobile/atlas-1949.png"},
+    )
+    page.set_viewport_size(VIEWPORTS["narrow"])
+    assert_layout(r, page, "atlas @narrow")
+    page.set_viewport_size(VIEWPORTS["mobile"])
+    if page.locator(".re-trigger").count():
+        r.step("移动端打开导出弹窗并检查弹窗在窄屏内可操作")
+        page.locator(".re-trigger").first.click()
+        page.wait_for_selector(".re-dialog", timeout=8000)
+        assert_modal(r, page, ".re-dialog", "mobile region export")
+        page.keyboard.press("Escape")
+
+    # Edit
+    _mobile_layout_pass(
+        page, r, base, "mobile",
+        [("/edit/?year=2018", ".editor-page")],
+        screenshots={"/edit/?year=2018": "mobile/edit.png"},
+    )
+    page.set_viewport_size(VIEWPORTS["narrow"])
+    assert_layout(r, page, "edit @narrow")
+
+    # Remaining routes at mobile + narrow without screenshots
+    _mobile_layout_pass(
+        page, r, base, "mobile",
+        [
+            ("/download/?year=1995", ".selection__number"),
+            ("/guide/", "article.guide"),
+            ("/compare/", ".compare-page"),
+            ("/review/", ".review-page"),
+            ("/years/2018/", "body"),
+        ],
+    )
+    page.set_viewport_size(VIEWPORTS["narrow"])
+    for path, wait_sel in [
+        ("/download/?year=1995", ".selection__number"),
+        ("/guide/", "article.guide"),
+        ("/compare/", ".compare-page"),
+        ("/review/", ".site-main"),
+        ("/years/2018/", "body"),
+    ]:
+        r.step(f"窄屏 {path} 布局检查")
+        page.set_viewport_size(VIEWPORTS["narrow"])
+        goto(page, base, path)
+        if wait_sel:
+            try:
+                page.wait_for_selector(wait_sel, timeout=15000)
+            except PlaywrightTimeoutError:
+                pass
+        assert_layout(r, page, f"{path} @narrow")
+    # /review/ intentionally issues one unauthenticated 401 while locked.
+    log.bad_responses = [b for b in log.bad_responses if '/api/reviews' not in b]
+    log.console_errors = [c for c in log.console_errors if '401' not in c]
+    assert_clean(r, log, allowed_bad=("/api/reviews",), label="mobile")
+
+
+def scenario_mobile_dialogs(page, r: ScenarioResult, log: PageLog, ctx):
+    base = ctx_base(ctx)
+    r.step("移动端 /download/?year=1995 打开批量下载弹窗并检查选择/列表")
+    page.set_viewport_size(VIEWPORTS["mobile"])
+    goto(page, base, "/download/?year=1995")
+    wait_for_app(page)
+    page.wait_for_selector(".batch-trigger", timeout=15000)
+    page.locator(".batch-trigger").click()
+    page.wait_for_selector(".batch-dialog", timeout=10000)
+    page.wait_for_function(
+        "() => document.querySelectorAll('.batch-year input[type=checkbox]').length === 78",
+        timeout=15000,
+    )
+    page.locator('.batch-year input[type=checkbox][value="1996"]').click()
+    page.wait_for_function(
+        "() => (document.querySelector('.batch-summary')?.innerText || '').includes('已选 2 年')",
+        timeout=8000,
+    )
+    assert_modal(r, page, ".batch-dialog", "mobile batch download")
+    page.keyboard.press("Escape")
+
+    r.step("移动端展开菜单并打开“快速查找”，检查弹窗在窄屏内完整可用")
+    page.locator(".menu-toggle").click()
+    page.wait_for_selector(".site-nav.is-open", timeout=8000)
+    open_quick_search(page)
+    assert_modal(r, page, ".quick-search-dialog", "mobile quick search")
+    search_in_dialog(page, 2018, "莱芜")
+    r.check(page.locator(".quick-search-dialog .results-list li").count() >= 1, "mobile search no results")
+    page.keyboard.press("Escape")
+    assert_clean(r, log, label="mobile dialogs")
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+
+
+def self_site():
+    return _SITE[0]
+
+
+_SITE = [None]
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(description="CTAmap next site isolated E2E checks")
+    parser.add_argument("--base-url", default=None, help="reuse an already isolated loopback server")
+    parser.add_argument("--port", type=int, default=None, help="port for the isolated local server")
+    parser.add_argument("--dist", type=Path, default=None, help="dist directory to serve (default <root>/dist)")
+    parser.add_argument("--keep-temp", action="store_true", help="keep temp run dir (proposal DB/logs)")
+    parser.add_argument("--headed", action="store_true", help="run Chromium headed")
+    parser.add_argument("--slow-mo", type=int, default=0, help="Playwright slow_mo milliseconds")
+    parser.add_argument("--no-sandbox", action="store_true", help="pass --no-sandbox to Chromium if needed")
+    parser.add_argument(
+        "--fast-years",
+        action="store_true",
+        help="sample years instead of walking all 78 years with ArrowRight",
+    )
+    parser.add_argument(
+        "--only",
+        default="",
+        help="comma-separated scenario names to run (default: all)",
+    )
+    return parser
+
+
+SCENARIOS = [
+    ("home_desktop", scenario_home_desktop),
+    ("search_desktop", scenario_search_desktop),
+    ("atlas_1949", scenario_atlas_1949),
+    ("atlas_years", scenario_atlas_years),
+    ("region_export_download", scenario_region_export_download),
+    ("download_1995", scenario_download_1995),
+    ("edit_proposal", scenario_edit_proposal),
+    ("review_flow", scenario_review_flow),
+    ("guide_and_years", scenario_guide_and_years),
+    ("compare_desktop", scenario_compare_desktop),
+    ("mobile_home_atlas_edit", scenario_mobile_home_atlas_edit),
+    ("mobile_dialogs", scenario_mobile_dialogs),
+]
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    if args.base_url:
+        parsed = urlsplit(args.base_url)
+        if parsed.scheme != "http" or parsed.hostname not in harness.LOOPBACK_HOSTS:
+            raise SystemExit("--base-url must be an http loopback URL")
+    args.only = [x.strip() for x in args.only.split(",") if x.strip()]
+    _ARGS[0] = args
+
+    token = None
+    if args.base_url:
+        token = __import__("os").environ.get("CTAMAP_REVIEW_TOKEN", "")
+        if not token:
+            raise SystemExit(
+                "reusing --base-url requires CTAMAP_REVIEW_TOKEN in the environment "
+                "(value is never printed)"
+            )
+
+    site = IsolatedSite(
+        port=args.port,
+        dist=args.dist,
+        keep_temp=args.keep_temp,
+        reuse_base_url=args.base_url,
+        review_token=token,
+    )
+    _SITE[0] = site
+    _BASE_URL[0] = site.base_url
+    runner = Runner(site, args)
+    started = datetime.now(timezone.utc)
+    report = {
+        "started_at": started.isoformat(),
+        "base_url": site.base_url,
+        "mode": "reused" if args.base_url else "isolated-local",
+        "results": [],
+    }
+    exit_code = 0
+    try:
+        site.start()
+        for line in site.logs:
+            print(line)
+        _BASE_URL[0] = site.base_url
+        runner.start()
+        for name, fn in SCENARIOS:
+            if args.only and name not in args.only:
+                continue
+            runner.run(name, fn)
+        failed = [r for r in runner.results if r.status != "pass"]
+        if failed:
+            exit_code = 1
+        print("\n===== SUMMARY =====")
+        for r in runner.results:
+            line = f"{r.status.upper():4} {r.name} ({r.duration_ms} ms)"
+            if r.status == "fail":
+                line += f" -> {r.screenshot}"
+            print(line)
+        if failed:
+            print(f"{len(failed)} failed scenario(s); see failure screenshots and repro steps above.")
+    except Exception as exc:  # noqa: BLE001 - top-level environment failure
+        exit_code = 2
+        traceback.print_exc()
+        report["fatal_error"] = site.scrub(f"{type(exc).__name__}: {exc}")
+        print(f"FATAL: {report['fatal_error']}")
+    finally:
+        runner.stop()
+        try:
+            site.stop()
+        except Exception as stop_exc:  # noqa: BLE001
+            report["stop_error"] = str(stop_exc)
+            exit_code = exit_code or 2
+        report["finished_at"] = datetime.now(timezone.utc).isoformat()
+        report["exit_code"] = exit_code
+        report["results"] = [scrub_obj(r.to_dict(), site.review_token) for r in runner.results]
+        report["screenshots_dir"] = str(harness.SCREENSHOT_ROOT)
+        if site.temp_dir and site.temp_dir.exists():
+            report["temp_dir"] = str(site.temp_dir)
+        harness.REPORT_ROOT.mkdir(parents=True, exist_ok=True)
+        report_path = harness.REPORT_ROOT / "e2e_report.json"
+        report_path.write_text(
+            json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        print(f"report: {report_path.resolve()}")
+        print(f"screenshots: {harness.SCREENSHOT_ROOT.resolve()}")
+    return exit_code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

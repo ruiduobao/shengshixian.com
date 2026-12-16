@@ -1,0 +1,839 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""tools/build_year_pages.py 的自测（标准库 unittest，本地只读）。
+
+运行：
+  python -I -B -X utf8 tools/test_year_pages.py -v
+"""
+
+from __future__ import annotations
+
+import copy
+import html
+import json
+import os
+import re
+import sys
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from html.parser import HTMLParser
+from pathlib import Path
+from unittest import mock
+
+TOOLS_DIR = Path(__file__).resolve().parent
+SITE_ROOT = TOOLS_DIR.parent
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+if str(SITE_ROOT) not in sys.path:
+    sys.path.insert(0, str(SITE_ROOT))
+
+import build_year_pages as byp  # noqa: E402
+
+SITE_ORIGIN = "https://www.shengshixian.com"
+YEARS = tuple(range(1949, 2027))
+LEVELS = ("province", "prefecture", "county")
+
+
+class _LinkCollector(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.hrefs = []
+        self.scripts = []
+
+    def handle_starttag(self, tag, attrs):
+        attrd = dict(attrs)
+        if tag == "a" and "href" in attrd:
+            self.hrefs.append(attrd["href"])
+        if tag == "script":
+            self.scripts.append(attrd)
+
+
+def _text_of(page: str) -> str:
+    body = page.split("<body", 1)[1] if "<body" in page else page
+    body = re.sub(r"<script.*?</script>", " ", body, flags=re.S)
+    body = re.sub(r"<style.*?</style>", " ", body, flags=re.S)
+    text = re.sub(r"<[^>]+>", " ", body)
+    return html.unescape(re.sub(r"\s+", " ", text))
+
+
+def _stat(page: str, level: str) -> tuple[int, int]:
+    m = re.search(
+        rf'id="stat-{level}"\s+data-count="(\d+)"\s+data-native="(\d+)"', page
+    )
+    if not m:
+        raise AssertionError(f"未找到 stat-{level}：{level}")
+    return int(m.group(1)), int(m.group(2))
+
+
+def _resolve_sources():
+    catalog = byp.get_config_path("CTAMAP_CATALOG")
+    r1_dir = byp.get_config_path("CTAMAP_R1_GPKG_DIR")
+    graded = byp.get_config_path("CTAMAP_GRADED_DIR")
+    r2 = byp.get_config_path("CTAMAP_R2_GPKG_DIR")
+    year_db = byp.resolve_year_db_path(None, r1_dir)
+    return catalog, year_db, r1_dir, graded, r2
+
+
+class YearPagesTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.catalog_path, cls.year_db_path, cls.r1_dir, cls.graded_dir, cls.r2_dir = (
+            _resolve_sources()
+        )
+        if cls.catalog_path is None or not Path(cls.catalog_path).is_file():
+            raise unittest.SkipTest("CTAMAP_CATALOG 不可用，跳过依赖真实目录的测试")
+        if not Path(cls.year_db_path).is_file():
+            raise unittest.SkipTest("本地年库不可用，跳过依赖真实年库的测试")
+        cls.tmp = tempfile.TemporaryDirectory(prefix="ctamap_year_pages_")
+        cls.dist = Path(cls.tmp.name) / "dist"
+        cls.dist.mkdir(parents=True, exist_ok=True)
+        # 旧站/现有产物哨兵：生成器不得修改或清理它们。
+        cls.old_sitemap = cls.dist / "sitemap.xml"
+        cls.old_sitemap.write_text("<urlset>OLD-SITEMAP-SENTINEL</urlset>", encoding="utf-8")
+        cls.old_index = cls.dist / "index.html"
+        cls.old_index.write_text("OLD-INDEX-SENTINEL", encoding="utf-8")
+        cls.old_assets = cls.dist / "assets"
+        cls.old_assets.mkdir(exist_ok=True)
+        (cls.old_assets / "app.js").write_text("// old asset", encoding="utf-8")
+
+        cls.all_data = byp.collect_year_data(
+            catalog_path=cls.catalog_path,
+            year_db_path=cls.year_db_path,
+            r1_gpkg_dir=cls.r1_dir,
+            graded_dir=cls.graded_dir,
+            r2_dir=cls.r2_dir,
+        )
+        cls.result = byp.write_outputs(cls.all_data, cls.dist)
+        cls.pages = {
+            year: (cls.dist / "years" / str(year) / "index.html").read_text(
+                encoding="utf-8"
+            )
+            for year in YEARS
+        }
+        cls.sitemap = (cls.dist / "sitemap-years.xml").read_text(encoding="utf-8")
+        cls.by_year = {item["year"]: item for item in cls.all_data}
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    # ---- 输出范围与旧站不冲突 ----
+
+    def test_78_pages_and_sitemap_generated(self):
+        self.assertEqual(self.result["pages"], 78)
+        files = sorted(
+            p.relative_to(self.dist).as_posix()
+            for p in (self.dist / "years").rglob("*")
+            if p.is_file()
+        )
+        expected = sorted(f"years/{y}/index.html" for y in YEARS)
+        self.assertEqual(files, expected)
+        self.assertTrue((self.dist / "sitemap-years.xml").is_file())
+
+    def test_existing_sitemap_and_assets_untouched(self):
+        self.assertEqual(
+            self.old_sitemap.read_text(encoding="utf-8"),
+            "<urlset>OLD-SITEMAP-SENTINEL</urlset>",
+        )
+        self.assertEqual(self.old_index.read_text(encoding="utf-8"), "OLD-INDEX-SENTINEL")
+        self.assertEqual(
+            (self.old_assets / "app.js").read_text(encoding="utf-8"), "// old asset"
+        )
+        # 只写 sitemap-years.xml，不生成/替换 sitemap.xml。
+        self.assertNotIn("sitemap.xml", self.sitemap)
+        self.assertTrue(self.sitemap.lstrip().startswith('<?xml version="1.0"'))
+
+    def test_deterministic_and_only_writes_year_outputs(self):
+        with tempfile.TemporaryDirectory(prefix="ctamap_year_pages_a_") as a, tempfile.TemporaryDirectory(
+            prefix="ctamap_year_pages_b_"
+        ) as b:
+            byp.write_outputs(self.all_data, Path(a))
+            byp.write_outputs(self.all_data, Path(b))
+            self.assertEqual(
+                (Path(a) / "years" / "1949" / "index.html").read_bytes(),
+                (Path(b) / "years" / "1949" / "index.html").read_bytes(),
+            )
+            self.assertEqual(
+                (Path(a) / "sitemap-years.xml").read_bytes(),
+                (Path(b) / "sitemap-years.xml").read_bytes(),
+            )
+
+    # ---- 数量真实性与 SEO 基础 ----
+
+    def test_counts_match_catalog_and_year_db_for_all_years(self):
+        catalog = byp.load_catalog_manifest(Path(self.catalog_path))
+        _meta, native = byp.load_year_db(Path(self.year_db_path))
+        for year in YEARS:
+            page = self.pages[year]
+            display = byp.level_totals(catalog[year])
+            for level in LEVELS:
+                got_display, got_native = _stat(page, level)
+                self.assertEqual(got_display, display[level], f"{year} {level} 展示数")
+                self.assertEqual(got_native, native[year][level], f"{year} {level} 原生数")
+            if year in byp.GRADE_YEARS:
+                grade = self.by_year[year]["grade"]
+                self.assertIsNotNone(grade, f"{year} 缺分级报告")
+                self.assertEqual(grade["main"] + grade["limited"], display["county"])
+                self.assertEqual(
+                    grade["main"] + grade["limited"] + grade["catalog_native"],
+                    native[year]["county"],
+                )
+            self.assertEqual(
+                sum(p["prefecture"] for p in self.by_year[year]["provinces"])
+                + sum(o["prefecture"] for o in self.by_year[year]["others"]),
+                display["prefecture"],
+                f"{year} 省级目录地级合计",
+            )
+            self.assertEqual(
+                sum(p["county"] for p in self.by_year[year]["provinces"])
+                + sum(o["county"] for o in self.by_year[year]["others"]),
+                display["county"],
+                f"{year} 省级目录县级合计",
+            )
+
+    def test_key_year_counts(self):
+        self.assertEqual(_stat(self.pages[1949], "province"), (51, 51))
+        self.assertEqual(_stat(self.pages[1949], "prefecture"), (523, 523))
+        self.assertEqual(_stat(self.pages[1949], "county"), (2248, 2632))
+        self.assertEqual(_stat(self.pages[1959], "county"), (2150, 2234))
+        self.assertEqual(_stat(self.pages[1995], "province"), (30, 30))
+        self.assertEqual(_stat(self.pages[2026], "county"), (2854, 2854))
+        self.assertIn("2632", _text_of(self.pages[1949]))
+        self.assertIn("2248", _text_of(self.pages[1949]))
+
+    def test_r2_counts_for_1995_to_1999(self):
+        expected = {
+            1995: (34, 361, 2854),
+            1996: (34, 344, 2858),
+            1997: (34, 346, 2867),
+            1998: (36, 346, 2871),
+            1999: (35, 348, 2871),
+        }
+        r2 = byp.load_r2_counts(Path(self.r2_dir))
+        for year, want in expected.items():
+            got = tuple(r2[year][level] for level in LEVELS)
+            self.assertEqual(got, want, f"{year} R2 行数")
+            page = self.pages[year]
+            self.assertIn("R2 下载与 R1 展示差异", page)
+            self.assertIn("R2_CARRIER_PATCH", page)
+            text = _text_of(page)
+            for value in want:
+                self.assertIn(str(value), text)
+        text1995 = _text_of(self.pages[1995])
+        self.assertIn("5 处", text1995)
+        self.assertIn("占位码 0", text1995)
+        text2026 = _text_of(self.pages[2026])
+        self.assertIn("本年不在 R2 修正范围内", text2026)
+
+    def test_grade_reference_and_early_exception(self):
+        text1949 = _text_of(self.pages[1949])
+        self.assertIn("1949 年建国初期例外", text1949)
+        self.assertIn("不是全国统一元旦状态", text1949)
+        self.assertIn("原生县面存在严重错位", text1949)
+        self.assertIn("1615", text1949)
+        self.assertIn("633", text1949)
+        self.assertIn("384", text1949)
+        self.assertIn("分级参考限制与位置说明（1949–1979）", text1949)
+        self.assertIn("法定用途", text1949)
+        text1959 = _text_of(self.pages[1959])
+        self.assertIn("2150", text1959)
+        self.assertIn("84", text1959)
+        text1980 = _text_of(self.pages[1980])
+        self.assertIn("仅覆盖 1949–1979 年", text1980)
+        self.assertNotIn("1949 年建国初期例外", text1980)
+
+    def test_canonical_title_description_and_searchability(self):
+        titles = set()
+        descriptions = set()
+        for year in YEARS:
+            page = self.pages[year]
+            canonical = f"{SITE_ORIGIN}/years/{year}/"
+            self.assertIn(f'<link rel="canonical" href="{canonical}">', page)
+            self.assertIn('name="viewport" content="width=device-width', page)
+            self.assertIn('name="theme-color" content="#faf9f5"', page)
+            self.assertIn('name="robots" content="index,follow"', page)
+            title_m = re.search(r"<title>(.*?)</title>", page, re.S)
+            self.assertIsNotNone(title_m)
+            title = html.unescape(title_m.group(1))
+            self.assertIn(f"{year} 年", title)
+            titles.add(title)
+            desc_m = re.search(r'<meta name="description" content="(.*?)">', page)
+            self.assertIsNotNone(desc_m)
+            desc = html.unescape(desc_m.group(1))
+            self.assertGreater(len(desc), 40)
+            descriptions.add(desc)
+            self.assertIn(f'name="keywords"', page)
+            self.assertIn(f'<meta property="og:url" content="{canonical}">', page)
+            # JSON-LD 可解析且 URL 一致
+            ld = re.search(
+                r'<script type="application/ld\+json">(.*?)</script>', page, re.S
+            )
+            self.assertIsNotNone(ld)
+            payload = json.loads(ld.group(1))
+            self.assertEqual(payload["@type"], "Dataset")
+            self.assertEqual(payload["url"], canonical)
+            self.assertEqual(payload["temporalCoverage"], str(year))
+        self.assertEqual(len(titles), 78)
+        self.assertEqual(len(descriptions), 78)
+
+    def test_visual_tokens_and_mobile_css(self):
+        page = self.pages[2017]
+        for token in ("#faf9f5", "#142f40", "#087f78", "max-width:720px", "grid-template-columns"):
+            self.assertIn(token, page)
+        self.assertNotIn("http://", page)
+
+    # ---- 入口链接、翻年与省级目录 ----
+
+    def test_entry_links_and_prev_next(self):
+        for year in YEARS:
+            page = self.pages[year]
+            self.assertIn('href="/"', page)
+            self.assertIn(f'href="/atlas/?year={year}"', page)
+            self.assertIn(f'href="/download/?year={year}"', page)
+            self.assertIn(f'href="/edit/?year={year}"', page)
+            self.assertIn('href="/guide/"', page)
+            parser = _LinkCollector()
+            parser.feed(page)
+            if year > 1949:
+                self.assertIn(f"/years/{year - 1}/", parser.hrefs)
+                self.assertNotIn("/years/1948/", parser.hrefs)
+            if year < 2026:
+                self.assertIn(f"/years/{year + 1}/", parser.hrefs)
+                self.assertNotIn("/years/2027/", parser.hrefs)
+            if year == 1949:
+                self.assertNotIn("/years/1948/", page)
+                self.assertIn("已是起始年度", page)
+            if year == 2026:
+                self.assertNotIn("/years/2027/", page)
+                self.assertIn("已是最后年度", page)
+
+    def test_province_directory_links_are_real(self):
+        catalog = byp.load_catalog_manifest(Path(self.catalog_path))
+        for year in YEARS:
+            page = self.pages[year]
+            section = re.search(
+                r'<section class="card" id="provinces".*?</section>', page, re.S
+            )
+            self.assertIsNotNone(section, f"{year} 缺省级目录")
+            expected_codes = []
+            for item in catalog[year]["levels"]["province"]:
+                code = str(item.get("code") or "")
+                if re.match(r"^[0-9]{6}$", code) and code != "000000":
+                    expected_codes.append(code)
+            links = re.findall(
+                rf'href="/atlas/\?year={year}&amp;province=([0-9]{{6}})&amp;level=county"',
+                section.group(0),
+            )
+            self.assertEqual(len(links), len(expected_codes), f"{year} 省级链接数")
+            self.assertEqual(set(links), set(expected_codes))
+            text = _text_of(section.group(0))
+            self.assertIn(f"{year} 年省级目录", text)
+            self.assertIn("共 ", text)
+        # 抽查真实名称与链接
+        self.assertIn(
+            'href="/atlas/?year=1949&amp;province=110000&amp;level=county">北京市</a>',
+            self.pages[1949],
+        )
+        self.assertIn(
+            'href="/atlas/?year=2026&amp;province=110000&amp;level=county">北京市</a>',
+            self.pages[2026],
+        )
+
+    # ---- 转义与安全 ----
+
+    def test_esc_helper(self):
+        self.assertEqual(byp.esc('<a href="x">&'), "&lt;a href=&quot;x&quot;&gt;&amp;")
+        self.assertEqual(byp.esc(None), "")
+
+    def test_static_content_is_html_escaped(self):
+        sample = copy.deepcopy(self.by_year[1949])
+        sample["snapshot"] = '<script>alert("snap")</script>'
+        sample["edition"] = '"><svg/onload=alert(2)>'
+        sample["quality"] = "<img src=x onerror=alert(3)>"
+        sample["evidence_status"] = "<script>alert(4)</script>"
+        sample["basis"] = "<script>alert(5)</script>"
+        sample["notes"] = "<script>alert(6)</script>"
+        sample["provinces"][0]["name"] = '<b onmouseover=alert(7)>北京市</b>'
+        sample["others"].append(
+            {
+                "code": "<script>alert(8)</script>",
+                "name": '<img src=x onerror=alert(9)>',
+                "prefecture": 1,
+                "county": 2,
+                "link": False,
+            }
+        )
+        rendered = byp.render_year_html(sample, [sample])
+        for forbidden in (
+            '<script>alert("snap")',
+            "<script>alert(4)",
+            "<script>alert(5)",
+            "<script>alert(6)",
+            "<script>alert(8)",
+            "<img src=x",
+            "<svg/onload",
+            "<b onmouseover",
+        ):
+            self.assertNotIn(forbidden, rendered)
+        self.assertIn("&lt;script&gt;alert(&quot;snap&quot;)&lt;/script&gt;", rendered)
+        self.assertIn("&lt;img src=x onerror=alert(3)&gt;", rendered)
+        self.assertEqual(rendered.count("<script"), 1)
+        self.assertEqual(rendered.count("</script>"), 1)
+        self.assertIn('<script type="application/ld+json">', rendered)
+        # 注入后 JSON-LD 仍必须是合法 JSON，且 < 已被转成 \u003c
+        ld = re.search(
+            r'<script type="application/ld\+json">(.*?)</script>', rendered, re.S
+        )
+        self.assertIsNotNone(ld)
+        self.assertNotIn("<", ld.group(1))
+        payload = json.loads(ld.group(1))
+        self.assertEqual(payload["@type"], "Dataset")
+
+    def test_no_published_claim_or_comment_threads(self):
+        for year in (1949, 1995, 2026):
+            text = _text_of(self.pages[year])
+            for phrase in ("已发布", "正式上线", "已上线", "评论", "留言"):
+                self.assertNotIn(phrase, text, f"{year} 出现 {phrase}")
+
+    # ---- sitemap ----
+
+    def test_sitemap_years_xml(self):
+        root = ET.fromstring(self.sitemap)
+        ns = {"sm": "http://www.sitemaps.org/schemas/sitemap/0.9"}
+        urls = root.findall("sm:url", ns)
+        self.assertEqual(len(urls), 78)
+        locs = [u.find("sm:loc", ns).text for u in urls]
+        self.assertEqual(locs, [f"{SITE_ORIGIN}/years/{y}/" for y in YEARS])
+        self.assertEqual(len(set(locs)), 78)
+
+    # ---- 路径与 CLI ----
+
+    def test_no_hardcoded_drive_letters_and_uses_local_paths(self):
+        source = (TOOLS_DIR / "build_year_pages.py").read_text(encoding="utf-8")
+        self.assertIsNone(
+            re.search(r"(?<![A-Za-z])[A-Za-z]:[\\/]", source),
+            "生成器不应包含硬编码盘符",
+        )
+        self.assertIn("local_paths.get_path", source)
+        self.assertIn("CTAMAP_CATALOG", source)
+        self.assertIn("CTAMAP_R1_GPKG_DIR", source)
+        self.assertIn("CTAMAP_R2_GPKG_DIR", source)
+        self.assertIn("CTAMAP_GRADED_DIR", source)
+        # 不向外发数据：生成器不含网络客户端。
+        for token in ("urllib", "requests", "http.client", "socket"):
+            self.assertNotIn(token, source)
+
+    def test_gpkg_fallback_for_single_year(self):
+        if self.r1_dir is None:
+            self.skipTest("无 CTAMAP_R1_GPKG_DIR")
+        entry = byp.load_catalog_from_gpkg(Path(self.r1_dir), 1949)
+        totals = byp.level_totals(entry)
+        self.assertEqual(totals, {"province": 51, "prefecture": 523, "county": 2632})
+        provinces, others = byp.build_province_directory(entry)
+        self.assertEqual(len(provinces), 51)
+        self.assertTrue(any(o["code"] == "000000" for o in others))
+
+    def test_cli_main_with_dist_argument(self):
+        with tempfile.TemporaryDirectory(prefix="ctamap_year_pages_cli_") as tmp:
+            out = Path(tmp) / "out"
+            rc = byp.main(["--dist", str(out)])
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(list((out / "years").glob("*/index.html"))), 78)
+            self.assertTrue((out / "sitemap-years.xml").is_file())
+
+    # ---- 岛屿修正年份标注（CTAMAP_ISLAND_DIR） ----
+
+    def test_island_corrections_read_from_config_dir(self):
+        with tempfile.TemporaryDirectory(prefix="ctamap_island_dir_") as tmp:
+            root = Path(tmp)
+            (root / "2020.json").write_text(
+                json.dumps(
+                    {
+                        "schema": 1,
+                        "year": 2020,
+                        "status": "approved",
+                        "version": "R1",
+                        "receipts": [{"path": "SECRET-RECEIPT-PATH"}],
+                        "source_gpkg_sha256": "SECRET-SHA-VALUE",
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            (root / "2021.json").write_text("{not-json", encoding="utf-8")
+            (root / "1999.txt").write_text("not a year manifest", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"CTAMAP_ISLAND_DIR": str(root)}):
+                resolved = byp.get_config_path("CTAMAP_ISLAND_DIR")
+                self.assertEqual(resolved, root.resolve())
+                corrections = byp.load_island_corrections(resolved)
+            self.assertEqual(set(corrections), {2020, 2021})
+            self.assertEqual(corrections[2020]["version"], "R1")
+            self.assertTrue(corrections[2020]["approved"])
+            self.assertEqual(corrections[2021]["version"], "")
+            self.assertFalse(corrections[2021]["approved"])
+
+            sample = copy.deepcopy(self.by_year[2020])
+            sample["island"] = corrections[2020]
+            page = byp.render_year_html(sample, [sample])
+            self.assertIn('id="island-correction"', page)
+            self.assertIn('data-island-correction="neilingding-island"', page)
+            self.assertIn('data-island-version="R1"', page)
+            self.assertIn("修正年份标注", page)
+            self.assertIn("内伶仃岛", page)
+            # 内部清单字段不得出现在页面上
+            for secret in ("SECRET-RECEIPT-PATH", "SECRET-SHA-VALUE", "receipts", "source_gpkg_sha256"):
+                self.assertNotIn(secret, page)
+
+            plain = copy.deepcopy(self.by_year[2019])
+            plain["island"] = None
+            plain_page = byp.render_year_html(plain, [plain])
+            self.assertNotIn("island-correction", plain_page)
+            self.assertNotIn("修正年份标注：内伶仃岛", plain_page)
+
+    def test_island_correction_missing_config_is_tolerated(self):
+        self.assertEqual(byp.load_island_corrections(None), {})
+        with tempfile.TemporaryDirectory(prefix="ctamap_island_missing_") as tmp:
+            self.assertEqual(byp.load_island_corrections(Path(tmp) / "missing"), {})
+
+    def test_main_local_mode_reads_island_config_dir(self):
+        with tempfile.TemporaryDirectory(prefix="ctamap_island_cli_") as tmp:
+            island = Path(tmp) / "island"
+            island.mkdir()
+            (island / "2020.json").write_text(
+                '{"schema":1,"year":2020,"status":"approved","version":"R2","secret":"SECRET"}',
+                encoding="utf-8",
+            )
+            out = Path(tmp) / "dist"
+            with mock.patch.dict(os.environ, {"CTAMAP_ISLAND_DIR": str(island)}):
+                rc = byp.main(["--dist", str(out)])
+            self.assertEqual(rc, 0)
+            page2020 = (out / "years" / "2020" / "index.html").read_text(encoding="utf-8")
+            page2019 = (out / "years" / "2019" / "index.html").read_text(encoding="utf-8")
+            page2021 = (out / "years" / "2021" / "index.html").read_text(encoding="utf-8")
+            self.assertIn("修正年份标注：内伶仃岛归属修正", page2020)
+            self.assertIn('data-island-version="R2"', page2020)
+            self.assertNotIn("SECRET", page2020)
+            self.assertNotIn("island-correction", page2019)
+            self.assertNotIn("island-correction", page2021)
+
+    # ---- 云端公开简化版（--public-root） ----
+
+    @staticmethod
+    def _write_json(path: Path, obj):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(obj, ensure_ascii=False), encoding="utf-8")
+
+    def _make_public_fixture(self, root: Path):
+        self._write_json(
+            root / "packages" / "1949" / "catalog.json",
+            {
+                "year": 1949,
+                "sourceYear": 1949,
+                "inherited": False,
+                "private_note": "SECRET_CATALOG",
+                "levels": {
+                    "province": [
+                        {"code": "110000", "name": "北京市", "count": 1, "bbox": [0, 0, 1, 1]},
+                        {"code": "130000", "name": "河北省", "count": 1, "bbox": [0, 0, 1, 1]},
+                    ],
+                    "prefecture": [
+                        {"code": "110000", "name": "北京市", "count": 1},
+                        {"code": "130000", "name": "河北省", "count": 9},
+                    ],
+                    "county": [
+                        {"code": "110000", "name": "北京市", "count": 9},
+                        {"code": "130000", "name": "河北省", "count": 120},
+                    ],
+                },
+            },
+        )
+        self._write_json(
+            root / "packages" / "1950" / "catalog.json",
+            {
+                "year": 1950,
+                "sourceYear": 1949,
+                "inherited": True,
+                "levels": {
+                    "province": [
+                        {"code": "110000", "name": "北京市", "count": 1},
+                        {"code": "130000", "name": "河北省", "count": 1},
+                    ],
+                    "prefecture": [
+                        {"code": "110000", "name": "北京市", "count": 1},
+                        {"code": "130000", "name": "河北省", "count": 9},
+                    ],
+                    "county": [
+                        {"code": "110000", "name": "北京市", "count": 9},
+                        {"code": "130000", "name": "河北省", "count": 121},
+                    ],
+                },
+            },
+        )
+        downloads_index = {
+            "files": [
+                {
+                    "year": 1949,
+                    "name": "ctamap_1949_public.gpkg",
+                    "bytes": 2048,
+                    "version": "R1",
+                    "url": "downloads/ctamap_1949_public.gpkg",
+                    "sha256": "SECRET_SHA",
+                    "local_path": "D:/secret/private.gpkg",
+                    "private_note": "SECRET_NOTE",
+                },
+                {
+                    "year": 1950,
+                    "name": "ctamap_1950_public.zip",
+                    "bytes": 2097152,
+                    "version": "public",
+                    "url": "/downloads/ctamap_1950_public.zip",
+                },
+                {
+                    "year": 1950,
+                    "name": "../secret.zip",
+                    "bytes": 1,
+                    "url": "file:///D:/secret/private.zip",
+                },
+                {
+                    "year": 1950,
+                    "name": "bad.gpkg",
+                    "url": "javascript:alert(1)",
+                },
+                {
+                    "year": 1951,
+                    "name": "ctamap_1951_public.gpkg",
+                    "url": "https://example.org/ctamap_1951_public.gpkg",
+                },
+            ]
+        }
+        self._write_json(root / "downloads" / "index.json", downloads_index)
+        return downloads_index
+
+    def test_public_mode_generates_simplified_pages_without_private_data(self):
+        with tempfile.TemporaryDirectory(prefix="ctamap_public_root_") as tmp:
+            root = Path(tmp)
+            original_index = self._make_public_fixture(root)
+            island_dir = root.parent / (root.name + "_island")
+            island_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                (island_dir / "1949.json").write_text(
+                    '{"schema":1,"status":"approved","private":"SECRET_ISLAND"}',
+                    encoding="utf-8",
+                )
+                # 公开模式不得读取本机私有配置（即使环境变量存在）
+                with mock.patch.dict(
+                    os.environ,
+                    {
+                        "CTAMAP_ISLAND_DIR": str(island_dir),
+                        "CTAMAP_CATALOG": "SHOULD-NOT-BE-USED",
+                    },
+                ), mock.patch.object(
+                    byp,
+                    "get_config_path",
+                    side_effect=AssertionError("public mode must not read local config"),
+                ):
+                    rc = byp.main(["--public-root", str(root)])
+                self.assertEqual(rc, 0)
+                pages = sorted((root / "years").glob("*/index.html"))
+                self.assertEqual([p.parent.name for p in pages], ["1949", "1950"])
+                self.assertTrue((root / "sitemap-years.xml").is_file())
+                self.assertFalse((root / "years" / "1951").exists())
+                # 不修改公开根目录中的原始数据
+                self.assertEqual(
+                    json.loads((root / "downloads" / "index.json").read_text(encoding="utf-8")),
+                    original_index,
+                )
+            finally:
+                for p in island_dir.glob("*"):
+                    p.unlink()
+                island_dir.rmdir()
+
+            page1949 = (root / "years" / "1949" / "index.html").read_text(encoding="utf-8")
+            page1950 = (root / "years" / "1950" / "index.html").read_text(encoding="utf-8")
+            self.assertIn('data-page-mode="public"', page1949)
+            self.assertIn('id="stat-province" data-count="2"', page1949)
+            self.assertIn('id="stat-prefecture" data-count="10"', page1949)
+            self.assertIn('id="stat-county" data-count="129"', page1949)
+            self.assertIn('id="stat-county" data-count="130"', page1950)
+            self.assertNotIn("data-native=", page1949)
+
+            # 公开页说明、省级目录与下载
+            text1949 = _text_of(page1949)
+            self.assertIn("公开简化版说明", text1949)
+            self.assertIn("packages/1949/catalog.json", text1949)
+            self.assertIn("downloads/index.json", text1949)
+            self.assertIn("1949 年省级目录", text1949)
+            self.assertIn(
+                'href="/atlas/?year=1949&amp;province=110000&amp;level=county">北京市</a>',
+                page1949,
+            )
+            self.assertIn("ctamap_1949_public.gpkg", page1949)
+            self.assertIn("2.0 KB", page1949)
+            self.assertIn('href="/downloads/ctamap_1949_public.gpkg"', page1949)
+            self.assertIn("ctamap_1950_public.zip", page1950)
+            self.assertIn("2.0 MB", page1950)
+            self.assertIn('href="/downloads/ctamap_1950_public.zip"', page1950)
+            self.assertIn("源年份为 1949 年", _text_of(page1950))
+
+            # 公开页不包含本地私有内容/标记
+            for page in (page1949, page1950):
+                for secret in (
+                    "SECRET_SHA",
+                    "SECRET_NOTE",
+                    "SECRET_CATALOG",
+                    "SECRET_ISLAND",
+                    "D:/secret",
+                    "file:///",
+                    "javascript:",
+                    "../secret.zip",
+                    "earlymerge",
+                    "年度研究交付",
+                    "分级参考",
+                    "证据等级",
+                    "原生记录",
+                    "快照",
+                    "内伶仃岛",
+                ):
+                    self.assertNotIn(secret, page)
+                self.assertNotIn("http://", page)
+                self.assertIn(f'rel="canonical" href="{SITE_ORIGIN}/years/', page)
+                self.assertIn('name="viewport" content="width=device-width', page)
+                self.assertIn("#faf9f5", page)
+                self.assertIn("#142f40", page)
+                self.assertIn("#087f78", page)
+
+            # 翻年只链接公开年份
+            self.assertIn('href="/years/1950/"', page1949)
+            self.assertNotIn('href="/years/1948/"', page1949)
+            self.assertIn('href="/years/1949/"', page1950)
+            self.assertNotIn('href="/years/1951/"', page1950)
+
+            # 只含公开年份的 sitemap
+            sitemap = (root / "sitemap-years.xml").read_text(encoding="utf-8")
+            root_xml = ET.fromstring(sitemap)
+            ns = {"sm": "http://www.sitemaps.org/schemas/sitemap/0.9"}
+            locs = [u.find("sm:loc", ns).text for u in root_xml.findall("sm:url", ns)]
+            self.assertEqual(
+                locs,
+                [f"{SITE_ORIGIN}/years/1949/", f"{SITE_ORIGIN}/years/1950/"],
+            )
+
+    def test_public_root_with_explicit_dist_override(self):
+        with tempfile.TemporaryDirectory(prefix="ctamap_public_root_dist_") as tmp:
+            root = Path(tmp) / "public"
+            root.mkdir()
+            self._make_public_fixture(root)
+            out = Path(tmp) / "dist"
+            rc = byp.main(["--public-root", str(root), "--dist", str(out)])
+            self.assertEqual(rc, 0)
+            self.assertEqual(
+                sorted(p.parent.name for p in (out / "years").glob("*/index.html")),
+                ["1949", "1950"],
+            )
+            self.assertFalse((root / "years").exists())
+            self.assertFalse((root / "sitemap-years.xml").exists())
+
+    def test_parse_public_download_index_variants_and_sanitizing(self):
+        raw = {
+            "files": [
+                {
+                    "year": "1949",
+                    "filename": "a.gpkg",
+                    "path": "downloads/a.gpkg",
+                    "size": 100,
+                    "variant": "R1",
+                    "private": "SECRET_FIELD",
+                },
+                {"year": 1950, "name": "../evil.gpkg", "url": "file:///C:/secret"},
+                {"year": 1950, "name": "ok.gpkg", "url": "javascript:alert(1)"},
+                {
+                    "year": 1950,
+                    "name": "https-ok.gpkg",
+                    "url": "https://example.org/public/https-ok.gpkg",
+                },
+            ]
+        }
+        parsed = byp.parse_public_download_index(raw)
+        self.assertEqual(
+            parsed[1949],
+            [
+                {
+                    "year": 1949,
+                    "name": "a.gpkg",
+                    "url": "/downloads/a.gpkg",
+                    "version": "R1",
+                    "bytes": 100,
+                    "revision": "",
+                }
+            ],
+        )
+        self.assertEqual([e["name"] for e in parsed[1950]], ["ok.gpkg", "https-ok.gpkg"])
+        self.assertIsNone(parsed[1950][0]["url"])
+        self.assertEqual(
+            parsed[1950][1]["url"], "https://example.org/public/https-ok.gpkg"
+        )
+        self.assertNotIn("SECRET_FIELD", json.dumps(parsed, ensure_ascii=False))
+
+        mapping = byp.parse_public_download_index(
+            {"1949": {"name": "b.gpkg", "url": "/downloads/b.gpkg", "bytes": 1}}
+        )
+        self.assertEqual(mapping[1949][0]["name"], "b.gpkg")
+        nested = byp.parse_public_download_index(
+            {"years": {"1950": [{"name": "c.gpkg", "url": "downloads/c.gpkg"}]}}
+        )
+        self.assertEqual(nested[1950][0]["url"], "/downloads/c.gpkg")
+        nested_years = byp.parse_public_download_index(
+            {"years": [{"year": 1950, "files": [{"name": "d.gpkg", "url": "downloads/d.gpkg"}]}]}
+        )
+        self.assertEqual(nested_years[1950][0]["name"], "d.gpkg")
+        self.assertEqual(nested_years[1950][0]["url"], "/downloads/d.gpkg")
+
+    def test_public_data_escaping_and_catalog_validation(self):
+        with tempfile.TemporaryDirectory(prefix="ctamap_public_escape_") as tmp:
+            root = Path(tmp)
+            self._write_json(
+                root / "packages" / "2026" / "catalog.json",
+                {
+                    "year": 2026,
+                    "sourceYear": 2026,
+                    "inherited": False,
+                    "levels": {
+                        "province": [
+                            {
+                                "code": "110000",
+                                "name": '<script>alert("prov")</script>',
+                                "count": 1,
+                            }
+                        ],
+                        "prefecture": [
+                            {"code": "110000", "name": "北京市", "count": 1}
+                        ],
+                        "county": [
+                            {"code": "110000", "name": "北京市", "count": 2}
+                        ],
+                    },
+                },
+            )
+            data = byp.collect_public_data(root)
+            page = byp.render_public_year_html(data[0], data)
+            self.assertNotIn('<script>alert("prov")', page)
+            self.assertIn("&lt;script&gt;alert(&quot;prov&quot;)&lt;/script&gt;", page)
+            self.assertEqual(page.count("<script"), 1)
+            self.assertIn('id="stat-county" data-count="2"', page)
+            self.assertIn("公开下载索引中暂无本年条目", page)
+
+            # 校验目录年份不匹配会拒绝
+            self._write_json(
+                root / "packages" / "2025" / "catalog.json",
+                {
+                    "year": 2026,
+                    "levels": {"province": [], "prefecture": [], "county": []},
+                },
+            )
+            with self.assertRaises(RuntimeError):
+                byp.load_public_catalog(root, 2025)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

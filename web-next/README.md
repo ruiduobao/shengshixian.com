@@ -1,0 +1,24 @@
+# CTAmap 协作地图
+
+新版网站位于 `web-next/`。在此目录下运行 `npm ci`。本机预览需按 `runtime/paths.example.json` 配置私有 `runtime/paths.json`，运行 `npm run build` 和 `python server/serve.py --port 8912`。旧地址与评论依赖另行准备的 `legacy/` 镜像。仓库不包含研究原件、生成数据、提案库或密钥。
+
+## 组装公开版
+
+使用 Node.js 24、Python 3.12 和已安装 Shapely 的环境。以下 Bash 示例中的环境变量由维护者在本机设置，分别指向公开分片源、审核通过的岛屿修订目录、展示目录库、原生年度包目录、研究交付目录和两份事件表。使用空的发布输出目录，保留上次通过验收的产物。
+
+```bash
+set -e
+python cloud/build_public.py --source "$NATIONAL" --years {1949..2026} --output runtime/cloud-release --island-overlay "$CTAMAP_ISLAND_DIR" --catalog "$CTAMAP_CATALOG" --r1-dir "$CTAMAP_R1_GPKG_DIR"
+python cloud/build_downloads.py --source runtime/cloud-release --output runtime/cloud-release/downloads --years {1949..2026}
+python qa/verify_public_islands.py --root runtime/cloud-release
+python tools/build_year_pages.py --public-root runtime/cloud-release --dist runtime/annual-public
+python tools/build_changes.py --r1-dir "$CTAMAP_R1_DIR" --gpkg-dir "$CTAMAP_R1_GPKG_DIR" --master "$CTAMAP_EVENT_MASTER" --report
+python tools/build_modern_changes.py --baseline "$CTAMAP_MODERN_BASELINE" --search-root runtime/cloud-release/packages
+python tools/build_supplement.py --db "$CTAMAP_R1_DIR/data/ctamap.sqlite"
+python tools/build_snapshot_diffs.py
+npm run build:release -- --output runtime/pages-candidate
+```
+
+历史线索按来源和年度对象关联。`runtime/changes/unlocated.json` 保留未定位记录。年度差异仅说明相邻快照存在差别。协作修订通过数据库保存，审核人须与提交人不同。采纳边界建议后仍需拓扑核验。
+
+`runtime/pages-candidate` 用于 Pages。核实公开范围后，将 `runtime/cloud-release` 的公开对象按原键名放入 R2 并绑定 `DATA`。D1 使用 `cloud/schema.sql` 初始化并绑定 `DB`。配置 `PUBLIC_ORIGIN`、`PROPOSALS_POSTING_MODE=authenticated`、`ACCESS_ISSUER`、`ACCESS_AUD` 及审核人员白名单 `ACCESS_REVIEWER_EMAILS`。在隔离环境验证登录、提交和独立审核。生产域名保留原有评论路径。组装命令不会上传文件或修改生产数据库。

@@ -1,0 +1,1256 @@
+{
+ "version": 1,
+ "description": "Legacy URL alias redirect map for the new-site server. Paths are decoded UTF-8 absolute paths without query or hash. When a decoded request path equals an alias from, respond with redirect status and Location to (preserving the original query string). Do not rewrite, proxy, or expose legacy/ under a /legacy/ prefix.",
+ "pathEncoding": "decoded UTF-8 path (server decodes request path before routing)",
+ "queryPreservation": true,
+ "aliases": [
+  {
+   "from": "/blog/index.html",
+   "to": "/blog/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/index.html",
+   "to": "/en/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/169026/index.html",
+   "to": "/en/pages/169026/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/2013shengshixian/index.html",
+   "to": "/en/pages/2013shengshixian/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/2014shengshixian/index.html",
+   "to": "/en/pages/2014shengshixian/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/2015shengshixian/index.html",
+   "to": "/en/pages/2015shengshixian/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/2016shengshixian/index.html",
+   "to": "/en/pages/2016shengshixian/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/2017shengshixian/index.html",
+   "to": "/en/pages/2017shengshixian/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/2018shengshixian/index.html",
+   "to": "/en/pages/2018shengshixian/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/2019shengshixian/index.html",
+   "to": "/en/pages/2019shengshixian/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/2021/index.html",
+   "to": "/en/pages/2021/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/30e9e2/index.html",
+   "to": "/en/pages/30e9e2/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/3ff02f/index.html",
+   "to": "/en/pages/3ff02f/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/457d85/index.html",
+   "to": "/en/pages/457d85/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/457d85212/index.html",
+   "to": "/en/pages/457d85212/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/486c47/index.html",
+   "to": "/en/pages/486c47/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/493b84/index.html",
+   "to": "/en/pages/493b84/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/4c1d93/index.html",
+   "to": "/en/pages/4c1d93/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/524fe0/index.html",
+   "to": "/en/pages/524fe0/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/5d13a5/index.html",
+   "to": "/en/pages/5d13a5/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/6285cb/index.html",
+   "to": "/en/pages/6285cb/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/65763c/index.html",
+   "to": "/en/pages/65763c/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/6c83ae/index.html",
+   "to": "/en/pages/6c83ae/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/94a446/index.html",
+   "to": "/en/pages/94a446/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/98f802/index.html",
+   "to": "/en/pages/98f802/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/a26dc6/index.html",
+   "to": "/en/pages/a26dc6/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/b3b70f/index.html",
+   "to": "/en/pages/b3b70f/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/b4a164/index.html",
+   "to": "/en/pages/b4a164/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/b8a988/index.html",
+   "to": "/en/pages/b8a988/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/c94e2a/index.html",
+   "to": "/en/pages/c94e2a/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/d35ae5/index.html",
+   "to": "/en/pages/d35ae5/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/d6884f/index.html",
+   "to": "/en/pages/d6884f/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/d82398/index.html",
+   "to": "/en/pages/d82398/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/e2a5c1/index.html",
+   "to": "/en/pages/e2a5c1/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/e4f303/index.html",
+   "to": "/en/pages/e4f303/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/en/pages/f7b3d9/index.html",
+   "to": "/en/pages/f7b3d9/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/index.html",
+   "to": "/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/169026/index.html",
+   "to": "/pages/169026/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/2013shengshixian/index.html",
+   "to": "/pages/2013shengshixian/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/2014shengshixian/index.html",
+   "to": "/pages/2014shengshixian/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/2015shengshixian/index.html",
+   "to": "/pages/2015shengshixian/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/2016shengshixian/index.html",
+   "to": "/pages/2016shengshixian/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/2017shengshixian/index.html",
+   "to": "/pages/2017shengshixian/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/2018shengshixian/index.html",
+   "to": "/pages/2018shengshixian/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/2019shengshixian/index.html",
+   "to": "/pages/2019shengshixian/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/2021/index.html",
+   "to": "/pages/2021/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/30e9e2/index.html",
+   "to": "/pages/30e9e2/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/3ff02f/index.html",
+   "to": "/pages/3ff02f/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/457d85/index.html",
+   "to": "/pages/457d85/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/457d85212/index.html",
+   "to": "/pages/457d85212/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/486c47/index.html",
+   "to": "/pages/486c47/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/493b84/index.html",
+   "to": "/pages/493b84/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/4c1d93/index.html",
+   "to": "/pages/4c1d93/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/524fe0/index.html",
+   "to": "/pages/524fe0/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/5d13a5/index.html",
+   "to": "/pages/5d13a5/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/6285cb/index.html",
+   "to": "/pages/6285cb/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/65763c/index.html",
+   "to": "/pages/65763c/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/6c83ae/index.html",
+   "to": "/pages/6c83ae/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/94a446/index.html",
+   "to": "/pages/94a446/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/98f802/index.html",
+   "to": "/pages/98f802/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/9f2c41/index.html",
+   "to": "/pages/9f2c41/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/a26dc6/index.html",
+   "to": "/pages/a26dc6/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/b3b70f/index.html",
+   "to": "/pages/b3b70f/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/b4a164/index.html",
+   "to": "/pages/b4a164/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/b8a988/index.html",
+   "to": "/pages/b8a988/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/c7d2e8/index.html",
+   "to": "/pages/c7d2e8/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/d35ae5/index.html",
+   "to": "/pages/d35ae5/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/d6884f/index.html",
+   "to": "/pages/d6884f/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/d82398/index.html",
+   "to": "/pages/d82398/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/pages/e4f303/index.html",
+   "to": "/pages/e4f303/",
+   "status": 308,
+   "kind": "index-html"
+  },
+  {
+   "from": "/01.CTAmap/10.2002年初省市县数据.html",
+   "to": "/pages/6285cb/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/11.2003年初省市县数据.html",
+   "to": "/pages/94a446/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/12.2004年初省市县数据.html",
+   "to": "/pages/493b84/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/13.2005年初省市县数据.html",
+   "to": "/pages/98f802/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/14.2006年初省市县数据.html",
+   "to": "/pages/a26dc6/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/15.2007年初省市县数据.html",
+   "to": "/pages/4c1d93/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/16.2008年初省市县数据.html",
+   "to": "/pages/d82398/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/17.2009年初省市县数据.html",
+   "to": "/pages/e4f303/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/18.2010年初省市县数据..html",
+   "to": "/pages/524fe0/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/19.2011年初省市县数据..html",
+   "to": "/pages/169026/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/20.2012年初省市县数据...html",
+   "to": "/pages/3ff02f/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/21.2013年初省市县数据..html",
+   "to": "/pages/65763c/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/22.2014年初省市县数据..html",
+   "to": "/pages/2013shengshixian/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/23.2015年初省市县数据..html",
+   "to": "/pages/2015shengshixian/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/24.2016年初省市县数据..html",
+   "to": "/pages/2016shengshixian/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/25.2017年初省市县数据..html",
+   "to": "/pages/2017shengshixian/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/27.2018年初省市县数据..html",
+   "to": "/pages/2018shengshixian/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/28.2019年初省市县数据..html",
+   "to": "/pages/2019shengshixian/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/29.2020年行省市县数据..html",
+   "to": "/pages/b8a988/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/30.2021年初省市县数据..html",
+   "to": "/pages/2021/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/40.2022年初省市县数据..html",
+   "to": "/pages/457d85/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/41.2023年初省市县数据..html",
+   "to": "/pages/d6884f/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/42.2024年初省市县数据..html",
+   "to": "/pages/6c83ae/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/44.CTAmap111版本.html",
+   "to": "/pages/2014shengshixian/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/45.CTAmap112版本.html",
+   "to": "/pages/457d85212/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/46.CTAmap12版本.html",
+   "to": "/pages/b3b70f/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/47.CTAmap20版本.html",
+   "to": "/pages/9f2c41/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/49.CTAmap数据处理的代码.html",
+   "to": "/pages/486c47/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/50.更新日志.html",
+   "to": "/pages/b4a164/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/7.数据下载.html",
+   "to": "/pages/d35ae5/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/8.2000年初省市县数据.html",
+   "to": "/pages/30e9e2/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/01.CTAmap/9.2001年初省市县数据.html",
+   "to": "/pages/5d13a5/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/02.锐多宝工具箱/01.锐多宝工具箱上线.html",
+   "to": "/pages/c7d2e8/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/@pages/archivesPage.html",
+   "to": "/blog/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/1.Data Download.html",
+   "to": "/en/pages/d35ae5/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/10.2007 Early Data.html",
+   "to": "/en/pages/4c1d93/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/11.2008 Early Data.html",
+   "to": "/en/pages/d82398/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/12.2009 Early Data.html",
+   "to": "/en/pages/e4f303/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/13.2010 Early Data.html",
+   "to": "/en/pages/524fe0/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/14.2011 Early Data.html",
+   "to": "/en/pages/169026/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/15.2012 Early Data.html",
+   "to": "/en/pages/3ff02f/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/16.2013 Early Data.html",
+   "to": "/en/pages/65763c/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/17.2014 Early Data.html",
+   "to": "/en/pages/2013shengshixian/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/18.2015 Early Data.html",
+   "to": "/en/pages/2015shengshixian/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/19.2016 Early Data.html",
+   "to": "/en/pages/2016shengshixian/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/2.Production Log.html",
+   "to": "/en/pages/b4a164/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/20.2017 Early Data.html",
+   "to": "/en/pages/2017shengshixian/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/21.2018 Early Data.html",
+   "to": "/en/pages/2018shengshixian/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/22.2019 Early Data.html",
+   "to": "/en/pages/2019shengshixian/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/23.2020 Early Data.html",
+   "to": "/en/pages/b8a988/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/24.2021 Early Data.html",
+   "to": "/en/pages/2021/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/25.2022 Early Data.html",
+   "to": "/en/pages/457d85/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/26.2023 Early Data.html",
+   "to": "/en/pages/d6884f/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/27.2024 Early Data.html",
+   "to": "/en/pages/6c83ae/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/28.2025 Early Data.html",
+   "to": "/en/pages/e2a5c1/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/29.2026 Early Data.html",
+   "to": "/en/pages/f7b3d9/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/3.2000 Early Data.html",
+   "to": "/en/pages/30e9e2/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/30.CTAmap Version 1.11.html",
+   "to": "/en/pages/2014shengshixian/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/31.CTAmap 1.12 Update.html",
+   "to": "/en/pages/457d85212/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/32.CTAmap 1.20 Update.html",
+   "to": "/en/pages/b3b70f/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/33.Data-Processing Code.html",
+   "to": "/en/pages/486c47/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/34.Code Modification Log.html",
+   "to": "/en/pages/c94e2a/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/4.2001 Early Data.html",
+   "to": "/en/pages/5d13a5/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/5.2002 Early Data.html",
+   "to": "/en/pages/6285cb/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/6.2003 Early Data.html",
+   "to": "/en/pages/94a446/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/7.2004 Early Data.html",
+   "to": "/en/pages/493b84/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/8.2005 Early Data.html",
+   "to": "/en/pages/98f802/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/en/9.2006 Early Data.html",
+   "to": "/en/pages/a26dc6/",
+   "status": 301,
+   "kind": "source-html"
+  },
+  {
+   "from": "/blog.html",
+   "to": "/blog/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en.html",
+   "to": "/en/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/169026.html",
+   "to": "/en/pages/169026/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/2013shengshixian.html",
+   "to": "/en/pages/2013shengshixian/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/2014shengshixian.html",
+   "to": "/en/pages/2014shengshixian/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/2015shengshixian.html",
+   "to": "/en/pages/2015shengshixian/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/2016shengshixian.html",
+   "to": "/en/pages/2016shengshixian/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/2017shengshixian.html",
+   "to": "/en/pages/2017shengshixian/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/2018shengshixian.html",
+   "to": "/en/pages/2018shengshixian/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/2019shengshixian.html",
+   "to": "/en/pages/2019shengshixian/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/2021.html",
+   "to": "/en/pages/2021/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/30e9e2.html",
+   "to": "/en/pages/30e9e2/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/3ff02f.html",
+   "to": "/en/pages/3ff02f/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/457d85.html",
+   "to": "/en/pages/457d85/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/457d85212.html",
+   "to": "/en/pages/457d85212/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/486c47.html",
+   "to": "/en/pages/486c47/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/493b84.html",
+   "to": "/en/pages/493b84/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/4c1d93.html",
+   "to": "/en/pages/4c1d93/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/524fe0.html",
+   "to": "/en/pages/524fe0/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/5d13a5.html",
+   "to": "/en/pages/5d13a5/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/6285cb.html",
+   "to": "/en/pages/6285cb/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/65763c.html",
+   "to": "/en/pages/65763c/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/6c83ae.html",
+   "to": "/en/pages/6c83ae/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/94a446.html",
+   "to": "/en/pages/94a446/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/98f802.html",
+   "to": "/en/pages/98f802/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/a26dc6.html",
+   "to": "/en/pages/a26dc6/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/b3b70f.html",
+   "to": "/en/pages/b3b70f/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/b4a164.html",
+   "to": "/en/pages/b4a164/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/b8a988.html",
+   "to": "/en/pages/b8a988/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/c94e2a.html",
+   "to": "/en/pages/c94e2a/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/d35ae5.html",
+   "to": "/en/pages/d35ae5/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/d6884f.html",
+   "to": "/en/pages/d6884f/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/d82398.html",
+   "to": "/en/pages/d82398/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/e2a5c1.html",
+   "to": "/en/pages/e2a5c1/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/e4f303.html",
+   "to": "/en/pages/e4f303/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/en/pages/f7b3d9.html",
+   "to": "/en/pages/f7b3d9/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/169026.html",
+   "to": "/pages/169026/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/2013shengshixian.html",
+   "to": "/pages/2013shengshixian/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/2014shengshixian.html",
+   "to": "/pages/2014shengshixian/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/2015shengshixian.html",
+   "to": "/pages/2015shengshixian/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/2016shengshixian.html",
+   "to": "/pages/2016shengshixian/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/2017shengshixian.html",
+   "to": "/pages/2017shengshixian/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/2018shengshixian.html",
+   "to": "/pages/2018shengshixian/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/2019shengshixian.html",
+   "to": "/pages/2019shengshixian/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/2021.html",
+   "to": "/pages/2021/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/30e9e2.html",
+   "to": "/pages/30e9e2/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/3ff02f.html",
+   "to": "/pages/3ff02f/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/457d85.html",
+   "to": "/pages/457d85/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/457d85212.html",
+   "to": "/pages/457d85212/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/486c47.html",
+   "to": "/pages/486c47/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/493b84.html",
+   "to": "/pages/493b84/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/4c1d93.html",
+   "to": "/pages/4c1d93/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/524fe0.html",
+   "to": "/pages/524fe0/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/5d13a5.html",
+   "to": "/pages/5d13a5/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/6285cb.html",
+   "to": "/pages/6285cb/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/65763c.html",
+   "to": "/pages/65763c/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/6c83ae.html",
+   "to": "/pages/6c83ae/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/94a446.html",
+   "to": "/pages/94a446/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/98f802.html",
+   "to": "/pages/98f802/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/9f2c41.html",
+   "to": "/pages/9f2c41/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/a26dc6.html",
+   "to": "/pages/a26dc6/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/b3b70f.html",
+   "to": "/pages/b3b70f/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/b4a164.html",
+   "to": "/pages/b4a164/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/b8a988.html",
+   "to": "/pages/b8a988/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/c7d2e8.html",
+   "to": "/pages/c7d2e8/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/d35ae5.html",
+   "to": "/pages/d35ae5/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/d6884f.html",
+   "to": "/pages/d6884f/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/d82398.html",
+   "to": "/pages/d82398/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/pages/e4f303.html",
+   "to": "/pages/e4f303/",
+   "status": 301,
+   "kind": "derived-html"
+  },
+  {
+   "from": "/crowd/index.html",
+   "to": "/crowd/",
+   "status": 308,
+   "kind": "static-index-html"
+  }
+ ]
+}

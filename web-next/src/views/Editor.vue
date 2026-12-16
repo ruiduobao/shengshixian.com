@@ -1,0 +1,2921 @@
+<script setup>
+import { computed, onMounted, reactive, ref } from 'vue'
+import EditorMap from '../editor/EditorMap.vue'
+import ProposalHistory from '../editor/ProposalHistory.vue'
+import {
+  cloneGeometry,
+  extractPolygons,
+  formatBbox,
+  geometryBbox,
+  geometryStructureStats,
+  geometryVertexCount,
+  ringArea,
+  validateGeometryForSubmit
+} from '../editor/useGeometry'
+
+/*
+ * 协作修订页（/edit/）。
+ * 同时兼容本机与云端：
+ *   GET  /api/session（云端返回 {authenticated, role}；本机 404 时保持原有本机模式）
+ *   GET  /api/catalog?year=YYYY
+ *   GET  /api/features?year=YYYY&level=province|prefecture|county&province=六位代码|all
+ *   GET  /api/proposals?year=YYYY&featureId=...
+ *   POST /api/proposals
+ * 提交仅生成待复核提案，不直接写回原始 GeoPackage / 目录；云端登录由 Access 管理。
+ */
+
+const YEAR_MIN = 1949
+const YEAR_MAX = 2026
+const YEARS = Array.from({ length: YEAR_MAX - YEAR_MIN + 1 }, (_, index) => YEAR_MAX - index)
+
+const LEVEL_ITEMS = [
+  { key: 'province', label: '省级', short: '省', hint: '省 / 直辖市 / 自治区 / 特别行政区' },
+  { key: 'prefecture', label: '地级', short: '地', hint: '地级市 / 自治州 / 地区 / 盟' },
+  { key: 'county', label: '县级', short: '县', hint: '县 / 区 / 县级市 / 旗' }
+]
+const LEVEL_LABELS = { province: '省级', prefecture: '地级', county: '县级' }
+
+const FIELD_ITEMS = [
+  { key: 'name', label: '名称', hint: '对照可靠来源，填写正确的地区名称。' },
+  { key: 'code', label: '代码', hint: '填写正确的地区代码，仅支持字母、数字、下划线和连字符。' },
+  { key: 'note', label: '备注', hint: '补充沿革、统计口径或暂无法直接修改的边界问题。' },
+  { key: 'geometry', label: '边界几何', hint: '在地图拖动、增加或删除顶点；涉及岛屿或孔洞时，可展开高级设置选择。' }
+]
+const FIELD_LABELS = { name: '名称', code: '代码', note: '备注', geometry: '边界几何' }
+
+const MAX_NAME = 120
+const MAX_CODE_LENGTH = 64
+const MAX_NOTE = 2000
+const MAX_REASON = 1000
+const MAX_SOURCE = 200
+const MAX_UNDO = 50
+const MAX_EDITABLE_POSITIONS = 20000
+const MAX_RING_HANDLES = 1500
+const DRAFT_PREFIX = 'ctamap:editor:draft:v1:'
+const CODE_RE = /^[0-9A-Za-z_-]{1,64}$/
+
+const year = ref(2026)
+const level = ref('province')
+const province = ref('')
+const selectedFeature = ref(null)
+const selectedFeatureId = ref('')
+
+const catalog = ref(null)
+const catalogLoading = ref(false)
+const catalogError = ref('')
+const features = ref([])
+const featuresLoading = ref(false)
+const featuresError = ref('')
+const featureListLoaded = ref(false)
+const searchTerm = ref('')
+
+const originalGeometry = ref(null)
+const editableGeometry = ref(null)
+const baseGeometryJson = ref('')
+const geometryDirty = ref(false)
+const geometryPreview = ref(false)
+const componentIndex = ref(0)
+const ringIndex = ref(0)
+const focusSelectedComponent = ref(false)
+const undoStack = ref([])
+const redoStack = ref([])
+
+const activeField = ref('name')
+const values = reactive({ name: '', code: '', note: '' })
+const source = ref('')
+const reason = ref('')
+const submitting = ref(false)
+const formError = ref('')
+const successProposal = ref(null)
+const notice = ref('')
+const draftSavedAt = ref('')
+const availableDraft = ref(null)
+
+const proposals = ref([])
+const historyLoading = ref(false)
+const historyError = ref('')
+
+const sessionLoading = ref(true)
+const sessionMode = ref('local')
+const sessionAuthenticated = ref(true)
+const sessionRole = ref('')
+const sessionError = ref('')
+
+let catalogReq = 0
+let featuresReq = 0
+let historyReq = 0
+let initialFeatureId = ''
+let editorInitialized = false
+
+const selectedId = computed(() => (selectedFeature.value ? featureIdOf(selectedFeature.value) : ''))
+
+const isCloud = computed(() => sessionMode.value === 'cloud')
+const isLocal = computed(() => sessionMode.value === 'local')
+const sessionRequired = computed(
+  () => isCloud.value && !sessionAuthenticated.value && !sessionLoading.value
+)
+const sessionUnavailable = computed(
+  () => sessionMode.value === 'unavailable' && !sessionLoading.value
+)
+const sessionBlocked = computed(
+  () => sessionMode.value === 'unavailable' || (isCloud.value && !sessionAuthenticated.value)
+)
+
+function isLoopbackHost() {
+  if (typeof window === 'undefined' || !window.location) return false
+  const host = String(window.location.hostname || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.$/, '')
+  if (host === 'localhost' || host === '::1' || host === '127.0.0.1') return true
+  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+}
+
+const reaccessHref = computed(() => {
+  if (typeof window === 'undefined') return '/edit/'
+  const search = window.location.search || ''
+  return `/edit/${search}`
+})
+
+const queueName = computed(() => (isLocal.value ? '本机' : '云端'))
+
+const scopeTag = computed(() => {
+  if (sessionUnavailable.value) return '服务不可用'
+  if (!isCloud.value) return '本机协作 · 待复核'
+  return sessionRole.value ? `云端协作 · ${sessionRole.value}` : '云端协作 · 待复核'
+})
+
+const years = computed(() => YEARS)
+
+const provinceOptions = computed(() => {
+  const levels = catalog.value && catalog.value.levels ? catalog.value.levels : null
+  const list = levels ? levels[level.value] : null
+  if (!Array.isArray(list)) return []
+  return list.filter((item) => item && typeof item.code === 'string')
+})
+
+const levelItems = computed(() =>
+  LEVEL_ITEMS.map((item) => {
+    const list = catalog.value && catalog.value.levels ? catalog.value.levels[item.key] : null
+    return Array.isArray(list) ? { ...item, available: true } : item
+  })
+)
+
+const levelHint = computed(() => {
+  const found = LEVEL_ITEMS.find((item) => item.key === level.value)
+  return found ? found.hint : ''
+})
+
+const activeFieldItem = computed(() => FIELD_ITEMS.find((item) => item.key === activeField.value) || FIELD_ITEMS[0])
+
+const catalogMeta = computed(() => {
+  const data = catalog.value
+  if (!data) return ''
+  const sourceYear = data.sourceYear !== undefined && data.sourceYear !== null ? data.sourceYear : data.year
+  return data.inherited
+    ? `年度目录继承自 ${sourceYear} 年`
+    : `年度目录对应 ${sourceYear} 年批次`
+})
+
+const filteredFeatures = computed(() => {
+  const term = searchTerm.value.trim().toLowerCase()
+  if (!term) return features.value
+  return features.value.filter((feature) => {
+    const properties = feature.properties || {}
+    return [properties.name, properties.code, properties.featureId, properties.kind, properties.provinceName]
+      .some((value) => value !== undefined && value !== null && String(value).toLowerCase().includes(term))
+  })
+})
+
+const selectedProperties = computed(() => {
+  return selectedFeature.value && selectedFeature.value.properties ? selectedFeature.value.properties : {}
+})
+
+const mapGeometry = computed(() => {
+  if (!selectedFeature.value) return null
+  if (activeField.value === 'geometry') return editableGeometry.value
+  return originalGeometry.value
+})
+
+const mapEditable = computed(
+  () => activeField.value === 'geometry' && !geometryPreview.value && geometryEditable.value
+)
+
+const originalStats = computed(() => geometryStructureStats(originalGeometry.value))
+
+const geometryLimitIssue = computed(() => {
+  if (!originalGeometry.value) return ''
+  const stats = originalStats.value
+  if (!stats.polygonCount) {
+    return '原始几何中没有可编辑的 Polygon / MultiPolygon，无法修订边界。'
+  }
+  if (stats.positionCount > MAX_EDITABLE_POSITIONS) {
+    return `该要素几何包含 ${stats.positionCount} 个坐标点，超过在线编辑上限 ${MAX_EDITABLE_POSITIONS}；为避免截断或性能问题，请改用「备注」提交边界修订建议。`
+  }
+  if (stats.maxRingPositions > MAX_RING_HANDLES) {
+    return `该要素存在 ${stats.maxRingPositions} 个坐标点的环，超过单环编辑上限 ${MAX_RING_HANDLES}；暂不支持在线编辑，请改用「备注」提交边界修订建议。`
+  }
+  return ''
+})
+
+const geometryEditable = computed(
+  () => !!originalGeometry.value && !!editableGeometry.value && !geometryLimitIssue.value
+)
+
+const geometrySubmitBlocked = computed(
+  () =>
+    activeField.value === 'geometry' &&
+    (!!geometryLimitIssue.value || !originalGeometry.value || !editableGeometry.value)
+)
+
+const polygonComponents = computed(() => {
+  const geometry = editableGeometry.value || originalGeometry.value
+  const polygons = extractPolygons(geometry)
+  const areas = polygons.map((polygon) => ringArea(polygon[0] || []))
+  let mainIndex = 0
+  areas.forEach((area, index) => {
+    if (area > areas[mainIndex]) mainIndex = index
+  })
+  return polygons.map((polygon, index) => {
+    const outer = polygon[0] || []
+    const holeCount = Math.max(0, polygon.length - 1)
+    return {
+      index,
+      isMain: index === mainIndex,
+      outerPoints: outer.length,
+      ringCount: polygon.length,
+      holeCount,
+      label: `部件 ${index + 1}${index === mainIndex ? '（主部件）' : '（岛屿/飞地）'} · ${outer.length} 点${holeCount ? ` · ${holeCount} 孔洞` : ''}`
+    }
+  })
+})
+
+const selectedComponentInfo = computed(() => {
+  return polygonComponents.value[componentIndex.value] || polygonComponents.value[0] || null
+})
+
+const selectedRingOptions = computed(() => {
+  const geometry = editableGeometry.value || originalGeometry.value
+  const polygons = extractPolygons(geometry)
+  const polygon = polygons[componentIndex.value] || polygons[0] || []
+  return polygon.map((ring, index) => ({
+    index,
+    label: `${index === 0 ? '外环' : `孔洞 ${index}`} · ${ring.length} 点`
+  }))
+})
+
+const selectedComponentGeometry = computed(() => {
+  const geometry = editableGeometry.value || originalGeometry.value
+  const polygons = extractPolygons(geometry)
+  const polygon = polygons[componentIndex.value] || polygons[0]
+  if (!polygon || !polygon.length) return null
+  return { type: 'Polygon', coordinates: polygon }
+})
+
+const mapFitGeometry = computed(() => {
+  if (activeField.value === 'geometry' && focusSelectedComponent.value && selectedComponentGeometry.value) {
+    return selectedComponentGeometry.value
+  }
+  return originalGeometry.value || editableGeometry.value
+})
+
+const selectedBbox = computed(() => geometryBbox(originalGeometry.value || editableGeometry.value))
+
+const oldValueDisplay = computed(() => {
+  if (!selectedFeature.value) return ''
+  const properties = selectedProperties.value
+  if (activeField.value === 'name') {
+    return properties.name !== undefined && properties.name !== null ? String(properties.name) : '（无名称）'
+  }
+  if (activeField.value === 'code') {
+    return properties.code !== undefined && properties.code !== null ? String(properties.code) : '（无代码）'
+  }
+  if (activeField.value === 'note') {
+    return properties.note !== undefined && properties.note !== null && properties.note !== ''
+      ? String(properties.note)
+      : '（要素接口未提供备注原值）'
+  }
+  return originalGeometrySummary.value
+})
+
+const originalGeometrySummary = computed(() => {
+  if (!originalGeometry.value) return '（原始要素无几何数据）'
+  return `${originalGeometry.value.type} · ${geometryVertexCount(originalGeometry.value)} 个坐标点`
+})
+
+const editableVertexCount = computed(() => geometryVertexCount(editableGeometry.value))
+
+const geometryJson = computed(() => {
+  if (!editableGeometry.value) return ''
+  try {
+    return JSON.stringify(editableGeometry.value)
+  } catch (error) {
+    return ''
+  }
+})
+
+const geometryByteLength = computed(() => {
+  if (!geometryJson.value) return 0
+  try {
+    return new TextEncoder().encode(geometryJson.value).length
+  } catch (error) {
+    return geometryJson.value.length
+  }
+})
+
+const geometryPrettyJson = computed(() => {
+  if (!editableGeometry.value) return ''
+  try {
+    return JSON.stringify(editableGeometry.value, null, 2)
+  } catch (error) {
+    return ''
+  }
+})
+
+const canUndo = computed(() => undoStack.value.length > 0 && !!editableGeometry.value)
+const canRedo = computed(() => redoStack.value.length > 0 && !!editableGeometry.value)
+
+const atlasHref = computed(() => {
+  const params = new URLSearchParams()
+  params.set('year', String(year.value))
+  params.set('level', level.value)
+  const prov = province.value || (level.value === 'province' ? String(selectedProperties.value.provinceCode || '') : '')
+  if (prov) params.set('province', prov)
+  if (selectedId.value) params.set('featureId', selectedId.value)
+  return `/atlas/?${params.toString()}`
+})
+
+const geometryEditorHint = computed(() => {
+  if (!originalGeometry.value) return '该要素没有几何数据，无法修订边界。'
+  if (geometryLimitIssue.value) return geometryLimitIssue.value
+  const stats = originalStats.value
+  return `完整保留全部 ${stats.polygonCount} 个多边形（含 ${Math.max(0, stats.polygonCount - 1)} 个岛屿/飞地）与 ${stats.holeCount} 个孔洞；拖动或增删顶点仅修改所选部件/环，其他部件、外环与孔洞保持原样。提交仍仅为修订建议，需复核。`
+})
+
+function featureIdOf(feature) {
+  if (!feature || !feature.properties) return ''
+  const raw = feature.properties.featureId
+  return raw === undefined || raw === null ? '' : String(raw)
+}
+
+function normalizeFeature(raw) {
+  if (!raw || raw.type !== 'Feature' || !raw.properties || typeof raw.properties !== 'object') return null
+  const id = raw.properties.featureId
+  if (id === undefined || id === null || String(id).trim() === '') return null
+  return raw
+}
+
+function parseQuery() {
+  const params = new URLSearchParams(window.location.search)
+  const rawYear = params.get('year')
+  const parsedYear = rawYear !== null && /^\d{4}$/.test(rawYear) ? Number(rawYear) : NaN
+  const validYear = Number.isInteger(parsedYear) && parsedYear >= YEAR_MIN && parsedYear <= YEAR_MAX ? parsedYear : YEAR_MAX
+  const rawLevel = (params.get('level') || '').toLowerCase()
+  const validLevel = LEVEL_ITEMS.some((item) => item.key === rawLevel) ? rawLevel : 'province'
+  const rawProvince = (params.get('province') || '').trim()
+  const validProvince = /^\d{6}$/.test(rawProvince) ? rawProvince : ''
+  const rawFeatureId = (params.get('featureId') || '').trim()
+  return {
+    year: validYear,
+    level: validLevel,
+    province: validProvince,
+    featureId: rawFeatureId
+  }
+}
+
+function syncUrl() {
+  try {
+    const url = new URL(window.location.href)
+    url.searchParams.set('year', String(year.value))
+    url.searchParams.set('level', level.value)
+    const currentProvince =
+      province.value ||
+      (level.value === 'province' ? String(selectedProperties.value.provinceCode || selectedProperties.value.code || '') : '')
+    if (currentProvince) url.searchParams.set('province', currentProvince)
+    else url.searchParams.delete('province')
+    const fid = selectedId.value || selectedFeatureId.value
+    if (fid) url.searchParams.set('featureId', fid)
+    else url.searchParams.delete('featureId')
+    if (url.href !== window.location.href) {
+      window.history.replaceState(null, '', url)
+    }
+  } catch (error) {
+    /* 忽略地址栏同步失败，不影响表单操作 */
+  }
+}
+
+function describeError(error, fallback) {
+  const status = error && error.status
+  if (isCloud.value && (status === 401 || status === 403)) {
+    return '访问会话未登录或已过期，请重新访问 /edit/ 完成 Access 登录'
+  }
+  const message = error && error.message ? String(error.message) : ''
+  if (!message) return fallback
+  if (/failed to fetch|networkerror|load failed|network request failed/i.test(message)) {
+    return isCloud.value
+      ? '无法连接数据服务，请稍后重试；如会话已过期请重新访问 /edit/'
+      : '无法连接本机数据服务，请确认本机后端已启动并重试'
+  }
+  return message
+}
+
+async function requestJson(url, options = {}) {
+  const response = await fetch(url, {
+    cache: 'no-store',
+    ...options,
+    headers: {
+      Accept: 'application/json',
+      ...(options.headers || {})
+    }
+  })
+  let payload = null
+  try {
+    payload = await response.json()
+  } catch (error) {
+    payload = null
+  }
+  if (!response.ok) {
+    const message = payload && payload.error ? String(payload.error) : `接口返回 ${response.status}`
+    const error = new Error(message)
+    error.status = response.status
+    throw error
+  }
+  return payload
+}
+
+function reconcileProvince() {
+  const options = provinceOptions.value
+  if (!options.length) return
+  const exists = options.some((item) => item.code === province.value)
+  if (level.value === 'province') {
+    if (province.value && !exists) province.value = ''
+    return
+  }
+  if (!exists) province.value = options[0].code
+}
+
+function clearSelectionState() {
+  selectedFeature.value = null
+  selectedFeatureId.value = ''
+  originalGeometry.value = null
+  editableGeometry.value = null
+  baseGeometryJson.value = ''
+  geometryDirty.value = false
+  geometryPreview.value = false
+  componentIndex.value = 0
+  ringIndex.value = 0
+  focusSelectedComponent.value = false
+  undoStack.value = []
+  redoStack.value = []
+  activeField.value = 'name'
+  values.name = ''
+  values.code = ''
+  values.note = ''
+  source.value = ''
+  reason.value = ''
+  formError.value = ''
+  successProposal.value = null
+  notice.value = ''
+  draftSavedAt.value = ''
+  availableDraft.value = null
+  proposals.value = []
+  historyError.value = ''
+  historyLoading.value = false
+  historyReq += 1
+}
+
+function resetFormForFeature(feature) {
+  const properties = feature && feature.properties ? feature.properties : {}
+  activeField.value = 'name'
+  values.name = properties.name !== undefined && properties.name !== null ? String(properties.name) : ''
+  values.code = properties.code !== undefined && properties.code !== null ? String(properties.code) : ''
+  values.note = ''
+  source.value = ''
+  reason.value = ''
+  formError.value = ''
+  successProposal.value = null
+  draftSavedAt.value = ''
+  availableDraft.value = null
+  geometryDirty.value = false
+  geometryPreview.value = false
+  componentIndex.value = 0
+  ringIndex.value = 0
+  focusSelectedComponent.value = false
+  undoStack.value = []
+  redoStack.value = []
+  notice.value = ''
+}
+
+function setupGeometry(feature) {
+  const geometry = feature && feature.geometry ? feature.geometry : null
+  componentIndex.value = 0
+  ringIndex.value = 0
+  focusSelectedComponent.value = false
+  if (!geometry) {
+    originalGeometry.value = null
+    editableGeometry.value = null
+    baseGeometryJson.value = ''
+    return
+  }
+  const cloned = cloneGeometry(geometry)
+  originalGeometry.value = cloned
+  // 编辑基线是完整原始几何：不简化、不截断任何多边形、外环或孔洞。
+  editableGeometry.value = cloned ? cloneGeometry(cloned) : null
+  baseGeometryJson.value = editableGeometry.value ? JSON.stringify(editableGeometry.value) : ''
+}
+
+function clampGeometrySelection() {
+  const count = polygonComponents.value.length
+  if (!count) {
+    componentIndex.value = 0
+    ringIndex.value = 0
+    return
+  }
+  if (componentIndex.value < 0 || componentIndex.value >= count) {
+    componentIndex.value = 0
+    ringIndex.value = 0
+  }
+  const info = polygonComponents.value[componentIndex.value]
+  const ringCount = info ? info.ringCount : 1
+  if (ringIndex.value < 0 || ringIndex.value >= ringCount) {
+    ringIndex.value = 0
+  }
+}
+
+function isGeometryChanged(geometry) {
+  if (!geometry || !baseGeometryJson.value) return false
+  try {
+    return JSON.stringify(geometry) !== baseGeometryJson.value
+  } catch (error) {
+    return true
+  }
+}
+
+function selectFeature(feature, options = {}) {
+  if (!feature) return
+  const properties = feature.properties || {}
+  const id = featureIdOf(feature)
+  const previous = selectedFeature.value
+  const previousId = previous ? featureIdOf(previous) : ''
+  const same =
+    !!previous &&
+    previousId === id &&
+    String(previous.properties && previous.properties.year) === String(properties.year) &&
+    String(previous.properties && previous.properties.level) === String(properties.level)
+
+  selectedFeatureId.value = id
+  selectedFeature.value = feature
+
+  if (level.value === 'province') {
+    const code = String(properties.provinceCode || properties.code || '')
+    if (/^\d{6}$/.test(code)) province.value = code
+  }
+
+  if (!same) {
+    setupGeometry(feature)
+    resetFormForFeature(feature)
+    checkDraft()
+    loadHistory()
+  }
+
+  if (options.updateUrl !== false) syncUrl()
+}
+
+function clearSelection() {
+  clearSelectionState()
+  syncUrl()
+}
+
+async function loadCatalog(targetYear) {
+  const reqId = ++catalogReq
+  catalogLoading.value = true
+  catalogError.value = ''
+  try {
+    const payload = await requestJson(`/api/catalog?year=${encodeURIComponent(targetYear)}`)
+    if (!payload || typeof payload !== 'object' || !payload.levels || typeof payload.levels !== 'object') {
+      throw new Error('年度目录接口返回格式不符合预期')
+    }
+    if (reqId !== catalogReq) return null
+    catalog.value = payload
+    return payload
+  } catch (error) {
+    if (reqId !== catalogReq) return null
+    catalog.value = null
+    catalogError.value = describeError(error, '加载年度目录失败')
+    return null
+  } finally {
+    if (reqId === catalogReq) catalogLoading.value = false
+  }
+}
+
+async function loadFeatures(options = {}) {
+  const reqId = ++featuresReq
+  const targetYear = year.value
+  const targetLevel = level.value
+  const targetProvince = province.value
+  const targetSelectId =
+    options.selectFeatureId !== undefined
+      ? String(options.selectFeatureId || '')
+      : options.autoSelect
+        ? ''
+        : selectedFeatureId.value
+
+  let provinceParam = 'all'
+  if (targetLevel !== 'province') {
+    if (!/^\d{6}$/.test(targetProvince)) {
+      features.value = []
+      featuresError.value = '请选择省份后再加载要素列表'
+      featureListLoaded.value = false
+      featuresLoading.value = false
+      return
+    }
+    provinceParam = targetProvince
+  }
+
+  featuresLoading.value = true
+  featuresError.value = ''
+  featureListLoaded.value = false
+  try {
+    const query = new URLSearchParams({
+      year: String(targetYear),
+      level: targetLevel,
+      province: provinceParam
+    })
+    const payload = await requestJson(`/api/features?${query.toString()}`)
+    if (!payload || payload.type !== 'FeatureCollection' || !Array.isArray(payload.features)) {
+      throw new Error('要素接口返回格式不符合预期')
+    }
+    if (reqId !== featuresReq) return
+
+    const list = payload.features.map(normalizeFeature).filter(Boolean)
+    features.value = list
+    featureListLoaded.value = true
+
+    if (targetSelectId) {
+      const found = list.find((feature) => featureIdOf(feature) === targetSelectId)
+      if (found) {
+        selectFeature(found, { updateUrl: false })
+      } else {
+        clearSelectionState()
+        notice.value = `未找到 featureId 为「${targetSelectId}」的要素，请从左侧列表重新选择。`
+      }
+    } else {
+      let candidate = null
+      if (targetLevel === 'province' && targetProvince) {
+        candidate = list.find((feature) => {
+          const properties = feature.properties || {}
+          return String(properties.code || '') === targetProvince || String(properties.provinceCode || '') === targetProvince
+        })
+      }
+      if (!candidate && options.autoSelect !== false) candidate = list[0] || null
+      if (candidate) selectFeature(candidate, { updateUrl: false })
+      else clearSelectionState()
+    }
+    syncUrl()
+  } catch (error) {
+    if (reqId !== featuresReq) return
+    features.value = []
+    featureListLoaded.value = false
+    featuresError.value = describeError(error, '加载要素列表失败')
+    clearSelectionState()
+  } finally {
+    if (reqId === featuresReq) featuresLoading.value = false
+  }
+}
+
+function retryCatalog() {
+  loadCatalog(year.value).then((payload) => {
+    if (!payload) return
+    reconcileProvince()
+    loadFeatures({ autoSelect: true })
+  })
+}
+
+function retryFeatures() {
+  if (!catalog.value && !catalogLoading.value) {
+    retryCatalog()
+    return
+  }
+  reconcileProvince()
+  loadFeatures({ autoSelect: true })
+}
+
+async function handleYearChange() {
+  const parsed = Number(year.value)
+  if (!Number.isInteger(parsed) || parsed < YEAR_MIN || parsed > YEAR_MAX) {
+    year.value = YEAR_MAX
+    return
+  }
+  year.value = parsed
+  clearSelectionState()
+  catalog.value = null
+  catalogError.value = ''
+  features.value = []
+  featuresError.value = ''
+  featureListLoaded.value = false
+  searchTerm.value = ''
+  const payload = await loadCatalog(year.value)
+  if (!payload) return
+  reconcileProvince()
+  await loadFeatures({ autoSelect: true })
+}
+
+async function handleLevelChange(nextLevel) {
+  if (nextLevel === level.value) return
+  level.value = nextLevel
+  clearSelectionState()
+  features.value = []
+  featuresError.value = ''
+  featureListLoaded.value = false
+  searchTerm.value = ''
+  if (!catalog.value && !catalogLoading.value) {
+    const payload = await loadCatalog(year.value)
+    if (!payload) return
+  }
+  reconcileProvince()
+  await loadFeatures({ autoSelect: true })
+}
+
+async function handleProvinceChange() {
+  if (featureListLoaded.value === false && featuresLoading.value) return
+  if (level.value === 'province') {
+    if (!province.value) {
+      clearSelection()
+      return
+    }
+    const match = features.value.find((feature) => {
+      const properties = feature.properties || {}
+      return String(properties.code || '') === province.value || String(properties.provinceCode || '') === province.value
+    })
+    if (match) {
+      selectFeature(match)
+      return
+    }
+    clearSelectionState()
+    await loadFeatures({ autoSelect: true })
+    return
+  }
+  if (!province.value) return
+  clearSelectionState()
+  await loadFeatures({ autoSelect: true })
+}
+
+function currentDraftKey() {
+  if (!selectedFeature.value) return ''
+  const properties = selectedProperties.value
+  const prov =
+    level.value === 'province'
+      ? String(properties.provinceCode || properties.code || province.value || '')
+      : String(province.value || properties.provinceCode || '')
+  return `${DRAFT_PREFIX}${year.value}:${level.value}:${prov}:${selectedId.value}`
+}
+
+function checkDraft() {
+  availableDraft.value = null
+  const key = currentDraftKey()
+  if (!key) return
+  try {
+    const raw = window.localStorage.getItem(key)
+    if (!raw) return
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object') return
+    availableDraft.value = {
+      key,
+      savedAt: parsed.savedAt ? String(parsed.savedAt) : '',
+      data: parsed
+    }
+  } catch (error) {
+    availableDraft.value = null
+  }
+}
+
+function restoreDraft() {
+  const draft = availableDraft.value
+  if (!draft || !draft.data) return
+  const data = draft.data
+  if (FIELD_ITEMS.some((item) => item.key === data.field)) {
+    activeField.value = data.field
+  }
+  if (data.values && typeof data.values === 'object') {
+    values.name = data.values.name !== undefined && data.values.name !== null ? String(data.values.name) : values.name
+    values.code = data.values.code !== undefined && data.values.code !== null ? String(data.values.code) : values.code
+    values.note = data.values.note !== undefined && data.values.note !== null ? String(data.values.note) : ''
+  }
+  source.value = data.source !== undefined && data.source !== null ? String(data.source) : ''
+  reason.value = data.reason !== undefined && data.reason !== null ? String(data.reason) : ''
+
+  let restoredGeometry = false
+  if (
+    originalGeometry.value &&
+    data.geometry &&
+    typeof data.geometry === 'object' &&
+    (data.geometry.type === 'Polygon' || data.geometry.type === 'MultiPolygon') &&
+    !validateGeometryForSubmit(data.geometry)
+  ) {
+    if (editableGeometry.value) {
+      undoStack.value.push(cloneGeometry(editableGeometry.value))
+      if (undoStack.value.length > MAX_UNDO) undoStack.value.shift()
+    }
+    editableGeometry.value = cloneGeometry(data.geometry)
+    redoStack.value = []
+    geometryDirty.value = isGeometryChanged(editableGeometry.value)
+    if (Number.isInteger(data.componentIndex)) componentIndex.value = data.componentIndex
+    if (Number.isInteger(data.ringIndex)) ringIndex.value = data.ringIndex
+    clampGeometrySelection()
+    geometryPreview.value = false
+    restoredGeometry = true
+  }
+
+  draftSavedAt.value = draft.savedAt
+  availableDraft.value = null
+  formError.value = ''
+  successProposal.value = null
+  notice.value = restoredGeometry ? '已恢复本地草稿（含修订后的完整几何）。' : '已恢复本地草稿。'
+}
+
+function discardDraft() {
+  const draft = availableDraft.value
+  if (!draft) return
+  try {
+    window.localStorage.removeItem(draft.key)
+  } catch (error) {
+    /* 忽略存储异常 */
+  }
+  availableDraft.value = null
+  notice.value = '已丢弃该要素的本地草稿。'
+}
+
+function saveDraft() {
+  if (!selectedFeature.value) {
+    formError.value = '请先选择要素再保存草稿'
+    return
+  }
+  const key = currentDraftKey()
+  if (!key) return
+  const savedAt = new Date().toISOString()
+  const data = {
+    version: 1,
+    savedAt,
+    year: year.value,
+    level: level.value,
+    province: province.value,
+    featureId: selectedId.value,
+    field: activeField.value,
+    values: { name: values.name, code: values.code, note: values.note },
+    source: source.value,
+    reason: reason.value,
+    componentIndex: componentIndex.value,
+    ringIndex: ringIndex.value,
+    geometry:
+      !geometryLimitIssue.value && (geometryDirty.value || activeField.value === 'geometry')
+        ? cloneGeometry(editableGeometry.value)
+        : null,
+    geometryDirty: geometryDirty.value
+  }
+  try {
+    window.localStorage.setItem(key, JSON.stringify(data))
+    draftSavedAt.value = savedAt
+    availableDraft.value = null
+    formError.value = ''
+    successProposal.value = null
+    notice.value = `草稿已保存到浏览器本地（${formatLocalTime(savedAt)}）。`
+  } catch (error) {
+    formError.value = '草稿保存失败：浏览器本地存储不可用或空间不足'
+  }
+}
+
+function removeCurrentDraft() {
+  const key = currentDraftKey()
+  if (!key) return
+  try {
+    window.localStorage.removeItem(key)
+  } catch (error) {
+    /* 忽略存储异常 */
+  }
+  draftSavedAt.value = ''
+  availableDraft.value = null
+}
+
+function clearDraftManually() {
+  removeCurrentDraft()
+  notice.value = '已清除该要素的本地草稿。'
+  formError.value = ''
+  successProposal.value = null
+}
+
+function setField(field) {
+  if (!FIELD_ITEMS.some((item) => item.key === field)) return
+  if (field === activeField.value) return
+  activeField.value = field
+  formError.value = ''
+  successProposal.value = null
+  if (field !== 'geometry') geometryPreview.value = false
+}
+
+function clearFormFeedback() {
+  if (formError.value) formError.value = ''
+  if (successProposal.value) successProposal.value = null
+}
+
+function pushUndo() {
+  if (!editableGeometry.value) return
+  undoStack.value.push(cloneGeometry(editableGeometry.value))
+  if (undoStack.value.length > MAX_UNDO) undoStack.value.shift()
+  redoStack.value = []
+}
+
+function handleGeometryDragStart() {
+  if (!editableGeometry.value) return
+  pushUndo()
+  geometryDirty.value = true
+  geometryPreview.value = false
+  formError.value = ''
+  successProposal.value = null
+}
+
+function handleGeometryUpdate(nextGeometry) {
+  if (!nextGeometry) return
+  editableGeometry.value = nextGeometry
+  geometryDirty.value = isGeometryChanged(nextGeometry)
+  formError.value = ''
+}
+
+function undoGeometry() {
+  if (!canUndo.value) return
+  redoStack.value.push(cloneGeometry(editableGeometry.value))
+  const previous = undoStack.value.pop()
+  editableGeometry.value = cloneGeometry(previous)
+  geometryDirty.value = isGeometryChanged(editableGeometry.value)
+  formError.value = ''
+}
+
+function redoGeometry() {
+  if (!canRedo.value) return
+  undoStack.value.push(cloneGeometry(editableGeometry.value))
+  const next = redoStack.value.pop()
+  editableGeometry.value = cloneGeometry(next)
+  geometryDirty.value = isGeometryChanged(editableGeometry.value)
+  formError.value = ''
+}
+
+function resetGeometry() {
+  if (!originalGeometry.value) {
+    formError.value = '该要素没有原始几何，无法重置'
+    return
+  }
+  pushUndo()
+  editableGeometry.value = cloneGeometry(originalGeometry.value)
+  baseGeometryJson.value = editableGeometry.value ? JSON.stringify(editableGeometry.value) : ''
+  geometryDirty.value = false
+  geometryPreview.value = false
+  clampGeometrySelection()
+  formError.value = ''
+}
+
+function handleComponentChange() {
+  if (!Number.isInteger(componentIndex.value) || componentIndex.value < 0) componentIndex.value = 0
+  ringIndex.value = 0
+  geometryPreview.value = false
+}
+
+function handleRingChange() {
+  if (!Number.isInteger(ringIndex.value) || ringIndex.value < 0) ringIndex.value = 0
+  geometryPreview.value = false
+}
+
+function handleMapSelectComponent(index) {
+  if (!Number.isInteger(index)) return
+  componentIndex.value = index
+  ringIndex.value = 0
+  geometryPreview.value = false
+}
+
+function loadHistory(options = {}) {
+  const feature = selectedFeature.value
+  if (!feature) {
+    proposals.value = []
+    return Promise.resolve()
+  }
+  const reqId = ++historyReq
+  historyLoading.value = true
+  historyError.value = ''
+  const params = new URLSearchParams({
+    year: String(year.value),
+    featureId: featureIdOf(feature)
+  })
+  return requestJson(`/api/proposals?${params.toString()}`)
+    .then((payload) => {
+      if (reqId !== historyReq) return
+      if (!payload || !Array.isArray(payload.proposals)) {
+        throw new Error('提案历史接口返回格式不符合预期')
+      }
+      proposals.value = payload.proposals
+    })
+    .catch((error) => {
+      if (reqId !== historyReq) return
+      if (!options.silent) historyError.value = describeError(error, '加载提案历史失败')
+    })
+    .finally(() => {
+      if (reqId === historyReq) historyLoading.value = false
+    })
+}
+
+function buildNewValueForSubmit() {
+  if (!selectedFeature.value) return { error: '请先选择要素' }
+  const field = activeField.value
+  if (field === 'geometry') {
+    if (geometryLimitIssue.value) return { error: geometryLimitIssue.value }
+    if (!editableGeometry.value || !geometryEditable.value) return { error: '当前要素没有可提交的边界几何' }
+    const geometryError = validateGeometryForSubmit(editableGeometry.value)
+    if (geometryError) return { error: `边界几何无效：${geometryError}` }
+    let text = ''
+    try {
+      text = JSON.stringify(editableGeometry.value)
+    } catch (error) {
+      return { error: '边界几何无法序列化' }
+    }
+    if (!text) return { error: '边界几何不能为空' }
+    if (new TextEncoder().encode(text).length > 2_000_000) {
+      return { error: '几何数据超过提案接口 2 MB 上限，请改用「备注」提交边界修订建议' }
+    }
+    return { value: text }
+  }
+
+  const raw = String(values[field] !== undefined && values[field] !== null ? values[field] : '').trim()
+  if (!raw) return { error: `${FIELD_LABELS[field] || '新值'}不能为空` }
+  const properties = selectedProperties.value
+
+  if (field === 'name') {
+    if (raw.length > MAX_NAME) return { error: `名称不能超过 ${MAX_NAME} 个字符` }
+    const oldName = properties.name !== undefined && properties.name !== null ? String(properties.name).trim() : ''
+    if (raw === oldName) return { error: '名称与原值相同，无需提交修订' }
+  } else if (field === 'code') {
+    if (!CODE_RE.test(raw)) {
+      return { error: '代码格式无效（仅允许字母、数字、下划线和连字符，最长 64 位）' }
+    }
+    const oldCode = properties.code !== undefined && properties.code !== null ? String(properties.code).trim() : ''
+    if (raw === oldCode) return { error: '代码与原值相同，无需提交修订' }
+  } else if (field === 'note') {
+    if (raw.length > MAX_NOTE) return { error: `备注不能超过 ${MAX_NOTE} 个字符` }
+  } else {
+    return { error: '字段无效' }
+  }
+  return { value: raw }
+}
+
+async function submitProposal() {
+  if (submitting.value) return
+  formError.value = ''
+  successProposal.value = null
+  if (!selectedFeature.value) {
+    formError.value = '请先选择要修订的要素'
+    return
+  }
+  const field = activeField.value
+  const built = buildNewValueForSubmit()
+  if (built.error) {
+    formError.value = built.error
+    return
+  }
+  const trimmedSource = source.value.trim()
+  const trimmedReason = reason.value.trim()
+  if (!trimmedSource) {
+    formError.value = '请填写依据来源（如年鉴页码、政府公告链接或文献出处）'
+    return
+  }
+  if (trimmedSource.length > MAX_SOURCE) {
+    formError.value = `依据来源不能超过 ${MAX_SOURCE} 个字符`
+    return
+  }
+  if (!trimmedReason) {
+    formError.value = '请填写修订理由'
+    return
+  }
+  if (trimmedReason.length > MAX_REASON) {
+    formError.value = `修订理由不能超过 ${MAX_REASON} 个字符`
+    return
+  }
+
+  const properties = selectedProperties.value
+  const submitProvince =
+    level.value === 'province'
+      ? String(properties.provinceCode || properties.code || province.value || '')
+      : String(province.value || properties.provinceCode || '')
+  if (!/^\d{6}$/.test(submitProvince)) {
+    formError.value = '缺少有效的六位省级代码，无法提交提案'
+    return
+  }
+  const featureId = featureIdOf(selectedFeature.value)
+  if (!featureId) {
+    formError.value = '缺少 featureId，无法提交提案'
+    return
+  }
+
+  const payload = {
+    year: Number(year.value),
+    level: level.value,
+    province: submitProvince,
+    featureId,
+    field,
+    newValue: built.value,
+    reason: trimmedReason,
+    source: trimmedSource
+  }
+
+  submitting.value = true
+  try {
+    const response = await requestJson('/api/proposals', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    })
+    if (!response || !response.proposal) {
+      throw new Error('提交接口返回格式不符合预期')
+    }
+    const proposal = response.proposal
+    successProposal.value = proposal
+    formError.value = ''
+    removeCurrentDraft()
+    proposals.value = [proposal, ...proposals.value.filter((item) => item.id !== proposal.id)]
+    await loadHistory({ silent: true })
+    notice.value = `已提交修订提案 #${proposal.id}，当前状态：${featureStatusLabel(proposal.status)}。`
+  } catch (error) {
+    formError.value = describeError(error, '提交修订提案失败')
+  } finally {
+    submitting.value = false
+  }
+}
+
+function formatLocalTime(value) {
+  if (!value) return '时间未知'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return String(value)
+  const pad = (number) => String(number).padStart(2, '0')
+  return `${date.getMonth() + 1} 月 ${date.getDate()} 日 ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+function displayFieldOldValue() {
+  return oldValueDisplay.value
+}
+
+function featureStatusLabel(status) {
+  const labels = {
+    pending: '待复核',
+    accepted: '已采纳',
+    approved: '已采纳',
+    rejected: '未采纳',
+    needs_info: '需补充'
+  }
+  return status ? labels[status] || `状态：${status}` : '待复核'
+}
+
+async function loadSession() {
+  sessionLoading.value = true
+  sessionError.value = ''
+  try {
+    const response = await fetch('/api/session', {
+      cache: 'no-store',
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' }
+    })
+    let payload = null
+    try {
+      payload = await response.json()
+    } catch (error) {
+      payload = null
+    }
+    if (
+      response.ok &&
+      payload &&
+      typeof payload === 'object' &&
+      typeof payload.authenticated === 'boolean'
+    ) {
+      sessionMode.value = 'cloud'
+      sessionAuthenticated.value = payload.authenticated
+      sessionRole.value = payload.role !== undefined && payload.role !== null ? String(payload.role) : ''
+      return { mode: 'cloud', authenticated: payload.authenticated }
+    }
+    if (response.status === 401 || response.status === 403) {
+      sessionMode.value = 'cloud'
+      sessionAuthenticated.value = false
+      sessionRole.value = ''
+      return { mode: 'cloud', authenticated: false }
+    }
+    // 云端会话接口异常：明确提示服务不可用，绝不回退为本机模式。
+    sessionMode.value = 'unavailable'
+    sessionAuthenticated.value = false
+    sessionRole.value = ''
+    if (response.status === 404) {
+      sessionError.value =
+        '会话校验服务不可用（/api/session 返回 404）。请确认云端服务已正确部署，当前不会回退到本机模式。'
+    } else if (response.status === 503) {
+      sessionError.value =
+        '会话校验服务暂时不可用（/api/session 返回 503）。请稍后重试，当前不会回退到本机模式。'
+    } else if (response.ok) {
+      sessionError.value = '会话校验服务返回格式异常，请稍后重试。'
+    } else {
+      sessionError.value = `会话校验服务不可用（/api/session 返回 ${response.status}），请稍后重试。`
+    }
+    return { mode: 'unavailable', authenticated: false, status: response.status }
+  } catch (error) {
+    sessionMode.value = 'unavailable'
+    sessionAuthenticated.value = false
+    sessionRole.value = ''
+    sessionError.value = '无法连接会话校验服务，请检查网络后重试；当前不会回退到本机模式。'
+    return { mode: 'unavailable', authenticated: false }
+  } finally {
+    sessionLoading.value = false
+  }
+}
+
+async function initializeEditor() {
+  if (editorInitialized) return
+  editorInitialized = true
+  const query = parseQuery()
+  year.value = query.year
+  level.value = query.level
+  province.value = query.province
+  initialFeatureId = query.featureId
+  notice.value = ''
+  const payload = await loadCatalog(year.value)
+  if (!payload) return
+  reconcileProvince()
+  await loadFeatures({
+    selectFeatureId: initialFeatureId,
+    autoSelect: !initialFeatureId
+  })
+}
+
+async function retrySession() {
+  const session = await loadSession()
+  if (session.mode === 'unavailable') return
+  if (session.mode === 'cloud' && !session.authenticated) return
+  await initializeEditor()
+}
+
+onMounted(async () => {
+  // 本机回环地址直接按本机模式工作，不探测 /api/session，避免本地 404 干扰。
+  if (isLoopbackHost()) {
+    sessionMode.value = 'local'
+    sessionAuthenticated.value = true
+    sessionRole.value = ''
+    sessionError.value = ''
+    sessionLoading.value = false
+    await initializeEditor()
+    return
+  }
+  const session = await loadSession()
+  if (session.mode === 'unavailable') return
+  if (session.mode === 'cloud' && !session.authenticated) return
+  await initializeEditor()
+})
+</script>
+
+<template>
+  <article class="editor-page">
+    <header class="editor-hero">
+      <div class="editor-hero__copy">
+        <p class="kicker">COLLABORATIVE REVISION · 协作修订</p>
+        <h1>协作修订台</h1>
+        <p class="lede">
+          选择地区 → 修改内容 → 填写依据并提交审核。
+          <template v-if="isLocal || isCloud">审核前不会影响正式数据。</template>
+          <template v-else>当前会话校验服务不可用，已暂停修订与提交；不会回退到本机模式。</template>
+        </p>
+      </div>
+      <aside class="scope-card" aria-label="修订范围与入口">
+        <span class="scope-card__tag">{{ scopeTag }}</span>
+        <p v-if="sessionUnavailable">
+          会话校验服务暂不可用，已禁用修订与提交，避免错误回退到本机模式；请稍后重新检查服务状态或重新访问 /edit/。
+        </p>
+        <p v-else-if="isCloud">
+          <template v-if="sessionAuthenticated">已通过 Access 验证<span v-if="sessionRole">（当前角色：{{ sessionRole }}）</span>。提交后进入云端审核队列。</template><template v-else>请先通过 Access 登录，再提交至云端审核队列。</template> 草稿仅保存在当前浏览器，不随账号同步。
+        </p>
+        <p v-else>
+          本机模式无需登录，提交后进入本机审核队列。草稿仅保存在当前浏览器，不属于账号，也不会同步到其他设备。
+        </p>
+        <div class="scope-card__actions">
+          <a class="btn btn--small btn--accent" href="/review/">进入审阅入口 →</a>
+          <a class="btn btn--small" href="/atlas/">年度地图 →</a>
+        </div>
+      </aside>
+    </header>
+
+    <div v-if="notice" class="notice-banner" role="status">
+      <span>{{ notice }}</span>
+      <button type="button" class="notice-banner__close" aria-label="关闭提示" @click="notice = ''">×</button>
+    </div>
+
+    <section v-if="sessionLoading" class="session-gate panel" aria-busy="true">
+      <p class="panel__kicker">ACCESS · 访问验证</p>
+      <h2>正在确认访问会话…</h2>
+      <p>正在检查访问会话与登录状态，请稍候。</p>
+    </section>
+
+    <section v-else-if="sessionRequired" class="session-gate panel" role="alert">
+      <p class="panel__kicker">ACCESS · 访问验证</p>
+      <h2>需要重新通过 Access 访问</h2>
+      <p>
+        当前访问会话未登录或已过期。请通过 Cloudflare Access 重新访问协作修订页
+        <code>/edit/</code> 完成登录后再继续；登录后将自动回到当前选择参数。
+      </p>
+      <div class="session-gate__actions">
+        <a class="btn btn--accent" :href="reaccessHref">重新访问 /edit/ →</a>
+        <button type="button" class="btn" :disabled="sessionLoading" @click="retrySession">
+          重新检查登录状态
+        </button>
+      </div>
+    </section>
+
+    <section v-else-if="sessionUnavailable" class="session-gate session-gate--error panel" role="alert">
+      <p class="panel__kicker">ACCESS · 服务状态</p>
+      <h2>会话校验服务不可用</h2>
+      <p>
+        {{ sessionError || '会话校验服务不可用，请稍后重试。' }}
+        为避免错误回退到本机模式，当前已禁用修订内容、历史读取与提交。
+      </p>
+      <div class="session-gate__actions">
+        <button type="button" class="btn btn--accent" :disabled="sessionLoading" @click="retrySession">
+          重新检查服务状态
+        </button>
+        <a class="btn" :href="reaccessHref">重新访问 /edit/ →</a>
+      </div>
+    </section>
+
+    <div v-else class="editor-workspace">
+      <aside class="selector-panel panel" aria-label="要素选择">
+        <div class="panel-head">
+          <p class="panel__kicker">01 · 选择地区</p>
+          <h2>找到要修改的地区</h2>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="editor-year">年份</label>
+          <div class="select-wrap">
+            <select
+              id="editor-year"
+              v-model.number="year"
+              class="input-select"
+              :disabled="catalogLoading || featuresLoading"
+              @change="handleYearChange"
+            >
+              <option v-for="item in years" :key="item" :value="item">{{ item }} 年</option>
+            </select>
+          </div>
+          <p v-if="catalogMeta" class="field-note" :class="{ 'is-warn': catalog && catalog.inherited }">
+            {{ catalogMeta }}<template v-if="catalog && catalog.inherited">（该年沿用 {{ catalog.sourceYear }} 年目录）</template>
+          </p>
+          <p v-else-if="catalogLoading" class="field-note">正在读取年度目录…</p>
+        </div>
+
+        <div v-if="catalogError" class="inline-error" role="alert">
+          <span>{{ catalogError }}</span>
+          <button type="button" class="btn btn--small" @click="retryCatalog">重试</button>
+        </div>
+
+        <div class="field-group">
+          <span class="field-label">层级</span>
+          <div class="segmented" role="group" aria-label="行政层级">
+            <button
+              v-for="item in levelItems"
+              :key="item.key"
+              type="button"
+              class="segmented__btn"
+              :class="{ 'is-active': level === item.key }"
+              :aria-pressed="level === item.key"
+              :disabled="catalogLoading || featuresLoading"
+              @click="handleLevelChange(item.key)"
+            >
+              <span class="segmented__long">{{ item.label }}</span>
+              <span class="segmented__short">{{ item.short }}</span>
+            </button>
+          </div>
+          <p class="field-note">{{ levelHint }}</p>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="editor-province">省份</label>
+          <div class="select-wrap">
+            <select
+              id="editor-province"
+              v-model="province"
+              class="input-select"
+              :disabled="catalogLoading || featuresLoading || !provinceOptions.length"
+              @change="handleProvinceChange"
+            >
+              <option v-if="level === 'province'" value="">全部省份（按列表选择）</option>
+              <option v-else-if="!provinceOptions.length" value="">请先加载目录</option>
+              <option
+                v-for="item in provinceOptions"
+                :key="item.code"
+                :value="item.code"
+              >{{ item.name || item.code }}（{{ item.code }}）{{ item.count !== undefined && item.count !== null ? ` · ${item.count}` : '' }}</option>
+            </select>
+          </div>
+          <p class="field-note">
+            {{ level === 'province' ? '选择省份会定位到对应的省级要素。' : `该省份在当前层级下共 ${provinceOptions.find((item) => item.code === province)?.count ?? '—'} 个要素。` }}
+          </p>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="editor-search">查找要素</label>
+          <div class="search-wrap">
+            <input
+              id="editor-search"
+              v-model="searchTerm"
+              class="input-text"
+              type="search"
+              placeholder="输入名称、代码或 featureId"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </div>
+          <p class="field-note">
+            <template v-if="featuresLoading">正在加载要素列表…</template>
+            <template v-else-if="featuresError">列表加载失败</template>
+            <template v-else-if="featureListLoaded">
+              共 {{ features.length }} 个要素<template v-if="searchTerm.trim()">，筛选出 {{ filteredFeatures.length }} 个</template>
+            </template>
+            <template v-else>等待目录与省份选择。</template>
+          </p>
+        </div>
+
+        <div v-if="featuresError" class="inline-error" role="alert">
+          <span>{{ featuresError }}</span>
+          <button type="button" class="btn btn--small" @click="retryFeatures">重试</button>
+        </div>
+
+        <div class="feature-list" :class="{ 'is-loading': featuresLoading }">
+          <p v-if="featuresLoading" class="feature-list__state">正在读取要素列表…</p>
+          <p v-else-if="!featureListLoaded && !featuresError" class="feature-list__state">
+            选择年份与省份后，这里会列出可修订的要素。
+          </p>
+          <p v-else-if="featureListLoaded && !filteredFeatures.length" class="feature-list__state">
+            {{ searchTerm.trim() ? '没有匹配的要素，请调整关键词。' : '当前条件下没有要素。' }}
+          </p>
+          <ul v-else-if="filteredFeatures.length" class="feature-list__items">
+            <li v-for="feature in filteredFeatures" :key="featureIdOf(feature)">
+              <button
+                type="button"
+                class="feature-item"
+                :class="{ 'is-selected': selectedId === featureIdOf(feature) }"
+                :aria-pressed="selectedId === featureIdOf(feature)"
+                @click="selectFeature(feature)"
+              >
+                <span class="feature-item__name">{{ feature.properties.name || '未命名要素' }}</span>
+                <span class="feature-item__meta">
+                  <span class="feature-item__code">{{ feature.properties.code !== undefined && feature.properties.code !== null ? feature.properties.code : '—' }}</span>
+                  <span v-if="feature.properties.kind" class="feature-item__kind">{{ feature.properties.kind }}</span>
+                </span>
+              </button>
+            </li>
+          </ul>
+        </div>
+      </aside>
+
+      <div class="editor-content">
+        <section v-if="!selectedFeature" class="empty-panel panel" aria-live="polite">
+          <p class="panel__kicker">02 · 要素预览与修订</p>
+          <h2>请选择一个要素开始修订</h2>
+          <p class="empty-panel__text">
+            使用左侧筛选条件查找目标要素。选中后可在地图上预览边界，并修订名称、代码、备注，或基于完整几何选择部件与孔洞环提出边界建议。
+          </p>
+          <p v-if="featuresLoading" class="empty-panel__state">正在读取要素列表…</p>
+          <p v-else-if="catalogError || featuresError" class="empty-panel__state is-error">数据加载遇到问题，请按左侧提示重试。</p>
+        </section>
+
+        <template v-else>
+          <section class="feature-head panel">
+            <div class="feature-head__main">
+              <div>
+                <p class="panel__kicker">已选择地区</p>
+                <h2 class="feature-head__name">{{ selectedProperties.name || '未命名要素' }}</h2>
+              </div>
+              <div class="feature-head__tags">
+                <span class="tag tag--level">{{ LEVEL_LABELS[selectedProperties.level] || LEVEL_LABELS[level] || level }}</span>
+                <span v-if="selectedProperties.kind" class="tag">{{ selectedProperties.kind }}</span>
+                <span class="tag tag--year">{{ selectedProperties.year || year }} 年</span>
+              </div>
+            </div>
+            <dl class="feature-meta">
+              <div>
+                <dt>代码</dt>
+                <dd class="mono">{{ selectedProperties.code !== undefined && selectedProperties.code !== null ? selectedProperties.code : '—' }}</dd>
+              </div>
+              <div>
+                <dt>所属省份</dt>
+                <dd>{{ selectedProperties.provinceName || '—' }}<span v-if="selectedProperties.provinceCode" class="mono feature-meta__code"> {{ selectedProperties.provinceCode }}</span></dd>
+              </div>
+              <div>
+                <dt>地区标识</dt>
+                <dd><details class="feature-id-details"><summary>查看 featureId</summary><span class="mono feature-meta__fid" :title="selectedId">{{ selectedId }}</span></details></dd>
+              </div>
+              <div>
+                <dt>边界范围</dt>
+                <dd class="mono">{{ formatBbox(selectedBbox) }}</dd>
+              </div>
+            </dl>
+            <div class="feature-head__links">
+              <a :href="atlasHref">在年度地图查看该区域 →</a>
+              <a href="/review/">审阅入口 →</a>
+            </div>
+          </section>
+
+          <section class="form-panel panel" aria-labelledby="form-title">
+            <div class="panel-head">
+              <p class="panel__kicker">02 · 修改内容</p>
+              <h2 id="form-title">选择要修改的内容</h2>
+            </div>
+
+            <div v-if="availableDraft" class="draft-banner" role="status">
+              <div>
+                <strong>发现本地草稿</strong>
+                <span>保存于 {{ formatLocalTime(availableDraft.savedAt) }}，仅存于当前浏览器，不随账号同步；可恢复上次填写的字段与几何。</span>
+              </div>
+              <div class="draft-banner__actions">
+                <button type="button" class="btn btn--small btn--accent" @click="restoreDraft">恢复草稿</button>
+                <button type="button" class="btn btn--small" @click="discardDraft">丢弃草稿</button>
+              </div>
+            </div>
+
+            <div class="field-tabs" role="group" aria-label="选择修订字段">
+              <button
+                v-for="item in FIELD_ITEMS"
+                :key="item.key"
+                type="button"
+                class="field-tab"
+                :class="{ 'is-active': activeField === item.key }"
+                :aria-pressed="activeField === item.key"
+                @click="setField(item.key)"
+              >
+                {{ item.label }}
+                <span v-if="item.key === 'geometry' && geometryDirty" class="field-tab__dot" aria-label="已修改"></span>
+              </button>
+            </div>
+            <p class="field-note field-note--form" aria-live="polite">{{ activeFieldItem.hint }} 每次提交一个字段。</p>
+
+          <details class="map-disclosure" :open="activeField === 'geometry'">
+            <summary>查看地图与边界</summary>
+          <section class="map-panel panel map-panel--embedded" aria-labelledby="map-title">
+            <div class="panel-head panel-head--row">
+              <div>
+                <p class="panel__kicker">地图 · 边界预览{{ activeField === 'geometry' ? '与完整几何编辑' : '' }}</p>
+                <h2 id="map-title">{{ activeField === 'geometry' ? '在地图上调整边界顶点' : '选中要素边界' }}</h2>
+              </div>
+              <div class="map-panel__mode" aria-live="polite">
+                <span v-if="activeField !== 'geometry'" class="mode-chip">原始边界预览</span>
+                <span v-else-if="geometryLimitIssue" class="mode-chip mode-chip--warn">几何过大 · 仅可备注</span>
+                <span v-else-if="geometryPreview" class="mode-chip mode-chip--teal">建议边界预览</span>
+                <span v-else class="mode-chip mode-chip--teal">完整几何编辑中</span>
+              </div>
+            </div>
+
+            <EditorMap
+              :feature="selectedFeature"
+              :geometry="mapGeometry"
+              :original-geometry="originalGeometry"
+              :fit-geometry="mapFitGeometry"
+              :editable="mapEditable"
+              :context-features="features"
+              :component-index="componentIndex"
+              :ring-index="ringIndex"
+              @drag-start="handleGeometryDragStart"
+              @update:geometry="handleGeometryUpdate"
+              @select-component="handleMapSelectComponent"
+            />
+
+            <div v-if="activeField === 'geometry' && geometryLimitIssue" class="form-alert form-alert--error geometry-limit-alert" role="alert">
+              {{ geometryLimitIssue }} 已禁用在线边界编辑与几何提交，请切换到「备注」字段说明边界修订建议。
+            </div>
+
+            <div v-if="activeField === 'geometry'" class="geometry-toolbar">
+              <details class="geometry-advanced">
+                <summary>高级设置：选择岛屿、飞地或孔洞</summary>
+              <div class="component-selectors">
+                <div class="component-selectors__item">
+                  <label class="field-label" for="editor-component">编辑部件</label>
+                  <select
+                    id="editor-component"
+                    v-model.number="componentIndex"
+                    class="input-select"
+                    :disabled="!geometryEditable || polygonComponents.length <= 1"
+                    @change="handleComponentChange"
+                  >
+                    <option v-if="!polygonComponents.length" :value="0">无可选部件</option>
+                    <option v-for="item in polygonComponents" :key="item.index" :value="item.index">
+                      {{ item.label }}
+                    </option>
+                  </select>
+                </div>
+                <div class="component-selectors__item">
+                  <label class="field-label" for="editor-ring">编辑环</label>
+                  <select
+                    id="editor-ring"
+                    v-model.number="ringIndex"
+                    class="input-select"
+                    :disabled="!geometryEditable || selectedRingOptions.length <= 1"
+                    @change="handleRingChange"
+                  >
+                    <option v-if="!selectedRingOptions.length" :value="0">无环</option>
+                    <option v-for="item in selectedRingOptions" :key="item.index" :value="item.index">
+                      {{ item.label }}
+                    </option>
+                  </select>
+                </div>
+              </div>
+              </details>
+              <div class="geometry-toolbar__actions">
+                <button type="button" class="btn btn--small" :disabled="!geometryEditable || !canUndo" @click="undoGeometry">撤销</button>
+                <button type="button" class="btn btn--small" :disabled="!geometryEditable || !canRedo" @click="redoGeometry">重做</button>
+                <button type="button" class="btn btn--small" :disabled="!geometryEditable || !originalGeometry" @click="resetGeometry">重置为原始几何</button>
+                <button
+                  type="button"
+                  class="btn btn--small"
+                  :class="{ 'btn--accent': !geometryPreview }"
+                  :disabled="!geometryEditable || !editableGeometry"
+                  @click="geometryPreview = !geometryPreview"
+                >{{ geometryPreview ? '返回边界编辑' : '预览建议边界' }}</button>
+                <button
+                  type="button"
+                  class="btn btn--small"
+                  :class="{ 'btn--accent': focusSelectedComponent }"
+                  :disabled="!geometryEditable || !selectedComponentGeometry"
+                  @click="focusSelectedComponent = !focusSelectedComponent"
+                >{{ focusSelectedComponent ? '显示全部部件' : '聚焦所选部件' }}</button>
+              </div>
+              <p class="geometry-toolbar__hint">
+                拖动顶点可调整边界；点击「线段增点」再点击线段可增加点；点选顶点后点击「删除所选点」可删点。每次操作均可撤销。
+                <template v-if="geometryDirty">当前已手动调整。</template>
+                <template v-else>当前与原始完整几何一致。</template>
+              </p>
+            </div>
+
+            <div class="geometry-disclaimer" :class="{ 'is-strong': activeField === 'geometry' }">
+              <template v-if="activeField === 'geometry'">
+                <strong>完整几何说明：</strong>{{ geometryEditorHint }}
+                预览与提交均使用完整几何，不截断任何多边形、外环或孔洞；提交仅作为修订建议保存到{{ queueName }}待复核队列，不会替换原始几何数据。
+              </template>
+              <template v-else>
+                <strong>边界修订提示：</strong>选择「边界」可拖动、增加或删除顶点提出建议；完整边界、岛屿和孔洞都会保留。
+              </template>
+            </div>
+          </section>
+          </details>
+
+
+            <div v-if="activeField !== 'geometry'" class="edit-field">
+              <div class="old-value">
+                <span class="old-value__label">当前值（原始要素）</span>
+                <span class="old-value__text" :class="{ 'is-placeholder': !selectedProperties[activeField] }">{{ displayFieldOldValue() }}</span>
+              </div>
+
+              <label class="field-label" :for="`editor-new-${activeField}`">
+                修订后的{{ FIELD_LABELS[activeField] || '新值' }}
+              </label>
+              <textarea
+                v-if="activeField === 'note'"
+                :id="`editor-new-${activeField}`"
+                v-model="values.note"
+                class="input-textarea"
+                rows="4"
+                :maxlength="MAX_NOTE"
+                placeholder="填写补充备注，例如口径、沿革或边界说明…"
+                @input="clearFormFeedback"
+              ></textarea>
+              <input
+                v-else
+                :id="`editor-new-${activeField}`"
+                v-model="values[activeField]"
+                class="input-text"
+                type="text"
+                :maxlength="activeField === 'name' ? MAX_NAME : MAX_CODE_LENGTH"
+                :placeholder="activeField === 'name' ? '输入修订后的名称' : '输入修订后的代码'"
+                autocomplete="off"
+                spellcheck="false"
+                @input="clearFormFeedback"
+              />
+              <p class="field-note">
+                <template v-if="activeField === 'name'">名称上限 {{ MAX_NAME }} 个字符；需与原值不同。</template>
+                <template v-else-if="activeField === 'code'">字母、数字、下划线和连字符，最长 {{ MAX_CODE_LENGTH }} 位；需与原值不同。</template>
+                <template v-else>备注上限 {{ MAX_NOTE }} 个字符。</template>
+              </p>
+            </div>
+
+            <div v-else class="edit-field geometry-field">
+              <dl class="geometry-stats">
+                <div>
+                  <dt>多边形部件</dt>
+                  <dd>{{ originalStats.polygonCount }} 个（含 {{ Math.max(0, originalStats.polygonCount - 1) }} 个岛屿/飞地）</dd>
+                </div>
+                <div>
+                  <dt>环与孔洞</dt>
+                  <dd>{{ originalStats.ringCount }} 个环 · {{ originalStats.holeCount }} 个孔洞</dd>
+                </div>
+                <div>
+                  <dt>坐标点</dt>
+                  <dd>{{ originalStats.positionCount }} 个（提交时完整保留）</dd>
+                </div>
+                <div>
+                  <dt>当前编辑</dt>
+                  <dd>
+                    <template v-if="selectedComponentInfo">部件 {{ selectedComponentInfo.index + 1 }} / {{ selectedRingOptions[ringIndex]?.label || '外环' }}</template>
+                    <template v-else>—</template>
+                    · 共 {{ editableVertexCount }} 个顶点
+                  </dd>
+                </div>
+              </dl>
+              <p v-if="!originalGeometry || !editableGeometry" class="geometry-field__warn">
+                当前要素缺少可编辑的几何数据，无法提交边界修订。
+              </p>
+              <p v-else-if="geometryLimitIssue" class="geometry-field__warn">
+                {{ geometryLimitIssue }} 请切换到「备注」字段提交边界修订说明。
+              </p>
+              <details v-else class="geometry-json">
+                <summary>查看将要提交的完整几何 JSON（{{ geometryByteLength }} 字节）</summary>
+                <pre>{{ geometryPrettyJson }}</pre>
+              </details>
+            </div>
+
+            <div class="basis-heading"><p class="panel__kicker">03 · 给出依据并提交审核</p><h3>让审核人能够核查</h3><p>填写来源和修改理由，然后提交审核。</p></div>
+            <div class="basis-grid">
+              <div class="field-group">
+                <label class="field-label" for="editor-source">依据来源 <span class="required">*</span></label>
+                <input
+                  id="editor-source"
+                  v-model="source"
+                  class="input-text"
+                  type="text"
+                  :maxlength="MAX_SOURCE"
+                  placeholder="如：2024 年中国民政统计年鉴 P.xx；民政部官网公告链接"
+                  autocomplete="off"
+                  @input="clearFormFeedback"
+                />
+                <p class="field-note">必填，最多 {{ MAX_SOURCE }} 个字符；请写明可核查的出处。</p>
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="editor-reason">修订理由 <span class="required">*</span></label>
+                <textarea
+                  id="editor-reason"
+                  v-model="reason"
+                  class="input-textarea"
+                  rows="3"
+                  :maxlength="MAX_REASON"
+                  placeholder="说明依据来源、变更内容与需要复核的点…"
+                  @input="clearFormFeedback"
+                ></textarea>
+                <p class="field-note">必填，最多 {{ MAX_REASON }} 个字符。</p>
+              </div>
+            </div>
+
+            <div v-if="formError" class="form-alert form-alert--error" role="alert">
+              {{ formError }}
+            </div>
+
+            <div v-if="successProposal" class="form-alert form-alert--success" role="status">
+              <strong>已提交修订提案 #{{ successProposal.id }} · {{ featureStatusLabel(successProposal.status) }}</strong>
+              <p>
+                提案已{{ isCloud ? '提交到云端待复核队列' : '保存到本机待复核队列' }}，不会自动写回原始数据。可在下方历史记录查看状态；审阅入口：
+                <a href="/review/">进入审阅入口</a>。
+              </p>
+            </div>
+
+            <div class="form-actions">
+              <button type="button" class="btn btn--small" :disabled="submitting" @click="saveDraft">
+                保存本地草稿
+              </button>
+              <button
+                v-if="draftSavedAt"
+                type="button"
+                class="btn btn--small btn--ghost"
+                :disabled="submitting"
+                @click="clearDraftManually"
+              >清除草稿</button>
+              <span v-if="draftSavedAt" class="draft-saved">
+                草稿仅存当前浏览器，不随账号同步 · {{ formatLocalTime(draftSavedAt) }}
+              </span>
+              <span class="form-actions__spacer"></span>
+              <button
+                type="button"
+                class="btn btn--accent btn--submit"
+                :disabled="submitting || !selectedFeature || geometrySubmitBlocked || sessionBlocked"
+                @click="submitProposal"
+              >
+                {{ submitting ? '正在提交…' : geometrySubmitBlocked ? '几何不可提交 · 请改用备注' : '提交审核' }}
+              </button>
+            </div>
+            <p class="form-footnote">
+              <template v-if="isCloud">
+                提交仅生成待复核提案并进入云端审核流程，不直接修改目录、原始 GeoPackage 或业务数据；访问与登录由 Access 管理。
+              </template>
+              <template v-else>
+                提交仅生成本机待复核提案，不修改目录、原始 GeoPackage 或任何业务数据；无正式登录与线上发布。
+              </template>
+            </p>
+          </section>
+
+          <ProposalHistory
+            :proposals="proposals"
+            :loading="historyLoading"
+            :error="historyError"
+            :cloud-mode="isCloud"
+            @refresh="loadHistory()"
+          />
+        </template>
+      </div>
+    </div>
+  </article>
+</template>
+
+<style scoped>
+.map-disclosure { margin-bottom: 18px; }
+.map-disclosure > summary { cursor: pointer; color: var(--teal-deep); font-size: 13px; font-weight: 700; }
+.map-disclosure[open] > summary { margin-bottom: 10px; }
+.map-panel--embedded { margin: 0 0 20px; box-shadow: none; }
+.geometry-advanced { margin-bottom: 12px; }
+.geometry-advanced summary { cursor: pointer; color: var(--teal-deep); font-size: 13px; font-weight: 700; }
+.geometry-advanced[open] summary { margin-bottom: 12px; }
+.basis-heading { margin: 24px 0 14px; }
+.basis-heading h3 { font-size: 18px; }
+.basis-heading > p:last-child { color: var(--ink-soft); font-size: 13px; margin-top: 5px; }
+
+.editor-page {
+  width: min(1320px, calc(100% - 48px));
+  margin: 0 auto;
+  padding: 44px 0 24px;
+}
+
+.editor-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
+  gap: 28px;
+  align-items: start;
+  margin-bottom: 26px;
+}
+
+.kicker {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: var(--teal-deep);
+  margin-bottom: 8px;
+}
+
+.editor-hero h1 {
+  font-size: clamp(30px, 4vw, 42px);
+  letter-spacing: 0.02em;
+  margin-bottom: 12px;
+}
+
+.lede {
+  max-width: 720px;
+  font-size: 15.5px;
+  line-height: 1.8;
+  color: var(--ink-soft);
+}
+
+.scope-card {
+  padding: 16px 18px;
+  border: 1px solid rgba(8, 127, 120, 0.22);
+  border-radius: 12px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.8), rgba(250, 249, 245, 0.65)),
+    radial-gradient(300px 120px at 100% 0%, rgba(8, 127, 120, 0.1), transparent 70%);
+  box-shadow: var(--shadow-soft);
+}
+
+.scope-card__tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  margin-bottom: 8px;
+  border-radius: 999px;
+  background: rgba(8, 127, 120, 0.11);
+  color: var(--teal-deep);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+
+.scope-card p {
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--ink-soft);
+}
+
+.scope-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.notice-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 18px;
+  padding: 11px 14px;
+  border: 1px solid rgba(8, 127, 120, 0.24);
+  border-radius: 10px;
+  background: rgba(8, 127, 120, 0.07);
+  color: var(--teal-deep);
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+
+.notice-banner__close {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 20px;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.notice-banner__close:hover {
+  opacity: 1;
+}
+
+.editor-workspace {
+  display: grid;
+  grid-template-columns: 310px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.panel {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.76);
+  box-shadow: 0 1px 2px rgba(20, 47, 64, 0.03), 0 14px 34px rgba(20, 47, 64, 0.05);
+}
+
+.panel__kicker {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--teal-deep);
+  margin-bottom: 3px;
+}
+
+.panel-head {
+  margin-bottom: 16px;
+}
+
+.panel-head--row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.panel-head h2 {
+  font-size: 19px;
+  line-height: 1.35;
+}
+
+.selector-panel {
+  position: sticky;
+  top: calc(var(--header-h) + 18px);
+  padding: 18px 18px 16px;
+  max-height: calc(100vh - var(--header-h) - 36px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.selector-panel .panel-head {
+  margin-bottom: 14px;
+  flex: none;
+}
+
+.field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 13px;
+  min-width: 0;
+}
+
+.field-label {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: 0.02em;
+}
+
+.required {
+  color: #a44732;
+}
+
+.field-note {
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--ink-muted);
+}
+
+.field-note.is-warn {
+  color: #8a5a08;
+}
+
+.field-note--form {
+  margin: -6px 0 14px;
+  font-size: 12.5px;
+}
+
+.input-select,
+.input-text,
+.input-textarea {
+  width: 100%;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: #fffefb;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  line-height: 1.5;
+  padding: 8px 10px;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.input-select {
+  appearance: none;
+  padding-right: 30px;
+  cursor: pointer;
+}
+
+.input-textarea {
+  resize: vertical;
+  min-height: 84px;
+}
+
+.input-select:hover,
+.input-text:hover,
+.input-textarea:hover {
+  border-color: #b9ae98;
+}
+
+.input-select:focus,
+.input-text:focus,
+.input-textarea:focus {
+  outline: none;
+  border-color: var(--teal);
+  box-shadow: 0 0 0 3px rgba(8, 127, 120, 0.12);
+}
+
+.input-select:disabled {
+  cursor: not-allowed;
+  background: #f3f1ea;
+  color: var(--ink-muted);
+}
+
+.select-wrap {
+  position: relative;
+}
+
+.select-wrap::after {
+  content: '';
+  position: absolute;
+  right: 11px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border-right: 1.5px solid var(--ink-soft);
+  border-bottom: 1.5px solid var(--ink-soft);
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
+
+.segmented {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f5f2e9;
+}
+
+.segmented__btn {
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 6px 4px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.segmented__btn:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+.segmented__btn.is-active {
+  background: #ffffff;
+  color: var(--teal-deep);
+  box-shadow: 0 1px 4px rgba(20, 47, 64, 0.12);
+}
+
+.segmented__btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.segmented__short {
+  display: none;
+}
+
+.inline-error {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 9px 11px;
+  border: 1px solid rgba(178, 74, 60, 0.3);
+  border-radius: 8px;
+  background: #fdf4f1;
+  color: #8a3327;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.feature-list {
+  flex: 1;
+  min-height: 140px;
+  overflow-y: auto;
+  border-top: 1px solid var(--line);
+  margin-top: 2px;
+  padding-top: 10px;
+  scrollbar-width: thin;
+}
+
+.feature-list.is-loading {
+  opacity: 0.75;
+}
+
+.feature-list__state {
+  margin: 10px 2px;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--ink-muted);
+}
+
+.feature-list__items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.feature-item {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.feature-item:hover {
+  background: rgba(20, 47, 64, 0.045);
+}
+
+.feature-item.is-selected {
+  background: rgba(8, 127, 120, 0.09);
+  border-color: rgba(8, 127, 120, 0.28);
+  box-shadow: inset 3px 0 0 var(--teal);
+}
+
+.feature-item__name {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.feature-item.is-selected .feature-item__name {
+  color: var(--teal-deep);
+}
+
+.feature-item__meta {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  flex: none;
+  max-width: 45%;
+}
+
+.feature-item__code {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.feature-item__kind {
+  font-size: 10px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.editor-content {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+.empty-panel {
+  padding: 40px 32px;
+  text-align: center;
+}
+
+.empty-panel h2 {
+  font-size: 22px;
+  margin-bottom: 10px;
+}
+
+.empty-panel__text {
+  max-width: 540px;
+  margin: 0 auto;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--ink-soft);
+}
+
+.empty-panel__state {
+  margin-top: 14px;
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+.empty-panel__state.is-error {
+  color: #8a3327;
+}
+
+.session-gate {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 34px 32px;
+}
+
+.session-gate h2 {
+  font-size: 22px;
+  margin-bottom: 10px;
+}
+
+.session-gate p {
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--ink-soft);
+}
+
+.session-gate code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(20, 47, 64, 0.07);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.session-gate__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.session-gate--error {
+  border-color: rgba(178, 74, 60, 0.32);
+  background: #fdf8f6;
+}
+
+.session-gate--error .panel__kicker {
+  color: #8a3327;
+}
+
+.feature-head {
+  padding: 18px 20px;
+}
+
+.feature-head__main {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 12px;
+}
+
+.feature-head__name {
+  font-size: 23px;
+  line-height: 1.3;
+}
+
+.feature-head__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(20, 47, 64, 0.07);
+  color: var(--ink-soft);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.65;
+  white-space: nowrap;
+}
+
+.tag--level {
+  background: rgba(8, 127, 120, 0.11);
+  color: var(--teal-deep);
+}
+
+.tag--year {
+  font-family: var(--font-mono);
+}
+
+.feature-meta {
+  display: grid;
+  grid-template-columns: 0.8fr 1.1fr 1.4fr 1.4fr;
+  gap: 10px 18px;
+  margin: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.feature-meta div {
+  min-width: 0;
+}
+
+.feature-meta dt {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--ink-muted);
+  margin-bottom: 2px;
+}
+
+.feature-meta dd {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.feature-meta__code {
+  color: var(--ink-muted);
+}
+
+.feature-id-details summary { cursor: pointer; color: var(--teal-deep); }
+
+.feature-meta__fid {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+  white-space: normal;
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+.feature-head__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 12px;
+  font-size: 12.5px;
+}
+
+.feature-head__links a {
+  font-weight: 600;
+}
+
+.map-panel,
+.form-panel {
+  padding: 18px 20px 20px;
+}
+
+.map-panel__mode {
+  flex: none;
+}
+
+.mode-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: #fbfaf6;
+  color: var(--ink-soft);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.mode-chip--teal {
+  border-color: rgba(8, 127, 120, 0.3);
+  background: rgba(8, 127, 120, 0.09);
+  color: var(--teal-deep);
+}
+
+.mode-chip--warn {
+  border-color: rgba(191, 132, 32, 0.35);
+  background: rgba(191, 132, 32, 0.1);
+  color: #7a5209;
+}
+
+.geometry-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.component-selectors {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 10px 14px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: rgba(8, 127, 120, 0.045);
+  border: 1px solid rgba(8, 127, 120, 0.12);
+}
+
+.component-selectors__item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.geometry-limit-alert {
+  margin-top: 12px;
+  margin-bottom: 0;
+}
+
+.geometry-toolbar__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.geometry-toolbar__hint {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink-muted);
+}
+
+.geometry-disclaimer {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(20, 47, 64, 0.035);
+  border: 1px solid rgba(20, 47, 64, 0.07);
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.geometry-disclaimer.is-strong {
+  background: rgba(191, 132, 32, 0.07);
+  border-color: rgba(191, 132, 32, 0.22);
+  color: #6e4d0b;
+}
+
+.draft-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border: 1px solid rgba(8, 127, 120, 0.26);
+  border-radius: 9px;
+  background: rgba(8, 127, 120, 0.065);
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--teal-deep);
+}
+
+.draft-banner strong {
+  margin-right: 8px;
+}
+
+.draft-banner__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.field-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #f5f2e9;
+}
+
+.field-tab {
+  position: relative;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  font-weight: 600;
+  padding: 8px 6px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.field-tab:hover {
+  color: var(--ink);
+}
+
+.field-tab.is-active {
+  background: #ffffff;
+  color: var(--teal-deep);
+  box-shadow: 0 1px 4px rgba(20, 47, 64, 0.13);
+}
+
+.field-tab__dot {
+  position: absolute;
+  top: 7px;
+  right: 8px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--teal);
+}
+
+.edit-field {
+  margin-bottom: 16px;
+}
+
+.old-value {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-bottom: 12px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: rgba(20, 47, 64, 0.035);
+  border: 1px solid rgba(20, 47, 64, 0.06);
+}
+
+.old-value__label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--ink-muted);
+}
+
+.old-value__text {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+
+.old-value__text.is-placeholder {
+  color: var(--ink-muted);
+  font-weight: 400;
+  font-style: normal;
+}
+
+.geometry-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px 14px;
+  margin: 0 0 12px;
+}
+
+.geometry-stats div {
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(8, 127, 120, 0.055);
+  border: 1px solid rgba(8, 127, 120, 0.1);
+}
+
+.geometry-stats dt {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--ink-muted);
+  margin-bottom: 2px;
+}
+
+.geometry-stats dd {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.geometry-field__warn {
+  margin-bottom: 10px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: #fdf4f1;
+  border: 1px solid rgba(178, 74, 60, 0.26);
+  color: #8a3327;
+  font-size: 12.5px;
+}
+
+.geometry-json {
+  margin-bottom: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fbfaf6;
+  font-size: 12px;
+}
+
+.geometry-json summary {
+  padding: 7px 10px;
+  cursor: pointer;
+  color: var(--ink-soft);
+  font-weight: 600;
+  user-select: none;
+}
+
+.geometry-json pre {
+  margin: 0;
+  padding: 0 10px 10px;
+  max-height: 200px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--ink-soft);
+  white-space: pre;
+}
+
+.basis-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.basis-grid .field-group {
+  margin-bottom: 0;
+}
+
+.form-alert {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.form-alert--error {
+  background: #fdf4f1;
+  border: 1px solid rgba(178, 74, 60, 0.32);
+  color: #8a3327;
+}
+
+.form-alert--success {
+  background: rgba(8, 127, 120, 0.075);
+  border: 1px solid rgba(8, 127, 120, 0.28);
+  color: var(--teal-deep);
+}
+
+.form-alert--success p {
+  margin-top: 4px;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+}
+
+.form-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-top: 16px;
+}
+
+.form-actions__spacer {
+  flex: 1;
+}
+
+.draft-saved {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+.form-footnote {
+  margin-top: 10px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--ink-muted);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: #fffefb;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+  text-decoration: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.btn:hover:not(:disabled) {
+  border-color: #b6ab93;
+  background: #ffffff;
+  color: var(--ink);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn--small {
+  padding: 5px 10px;
+  font-size: 12px;
+  border-radius: 6px;
+}
+
+.btn--ghost {
+  background: transparent;
+}
+
+.btn--accent {
+  border-color: var(--teal);
+  background: var(--teal);
+  color: #ffffff;
+}
+
+.btn--accent:hover:not(:disabled) {
+  border-color: var(--teal-deep);
+  background: var(--teal-deep);
+  color: #ffffff;
+}
+
+.btn--submit {
+  padding: 8px 18px;
+  font-size: 13.5px;
+  box-shadow: 0 4px 14px rgba(8, 127, 120, 0.22);
+}
+
+@media (max-width: 1120px) {
+  .editor-workspace {
+    grid-template-columns: 280px minmax(0, 1fr);
+    gap: 18px;
+  }
+
+  .feature-meta {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .geometry-stats {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 900px) {
+  .editor-page {
+    width: min(100% - 32px, 760px);
+    padding-top: 30px;
+  }
+
+  .editor-hero {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
+  .editor-workspace {
+    grid-template-columns: 1fr;
+  }
+
+  .selector-panel {
+    position: static;
+    max-height: none;
+    overflow: visible;
+  }
+
+  .feature-list {
+    max-height: 320px;
+  }
+}
+
+@media (max-width: 640px) {
+  .editor-page {
+    width: calc(100% - 24px);
+    padding-top: 22px;
+  }
+
+  .feature-head,
+  .map-panel,
+  .form-panel,
+  .selector-panel {
+    padding: 14px;
+  }
+
+  .feature-head__main {
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .feature-head__tags {
+    justify-content: flex-start;
+  }
+
+  .feature-meta {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .panel-head--row {
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .segmented__long {
+    display: none;
+  }
+
+  .segmented__short {
+    display: inline;
+  }
+
+  .field-tabs {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .basis-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .geometry-stats {
+    grid-template-columns: 1fr;
+  }
+
+  .component-selectors {
+    grid-template-columns: 1fr;
+  }
+
+  .form-actions__spacer {
+    display: none;
+  }
+
+  .btn--submit {
+    width: 100%;
+  }
+}
+</style>

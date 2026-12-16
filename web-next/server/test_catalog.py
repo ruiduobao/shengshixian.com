@@ -1,0 +1,830 @@
+"""catalog 模块回归测试：全 78 年结构 + 代表性记录 + 下载版本 + 边界校验。"""
+
+from __future__ import annotations
+
+import hashlib
+import http.client
+import http.server
+import io
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import types
+import unittest
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.request import urlopen
+
+SERVER_DIR = os.path.dirname(os.path.abspath(__file__))
+PROJECT_ROOT = os.path.dirname(SERVER_DIR)
+for _path in (SERVER_DIR, PROJECT_ROOT):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
+
+import catalog  # noqa: E402
+import island_overlay  # noqa: E402
+import local_paths  # noqa: E402
+
+PROPERTY_FIELDS = {
+    "featureId",
+    "code",
+    "name",
+    "level",
+    "provinceCode",
+    "provinceName",
+    "year",
+    "kind",
+}
+
+
+class _ApiAdapter(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        parsed = urlsplit(self.path)
+        query = {
+            key: values[-1]
+            for key, values in parse_qs(parsed.query, keep_blank_values=True).items()
+            if len(values) == 1
+        }
+        if not catalog.handle(self, unquote(parsed.path), query):
+            self.send_error(404)
+
+    def log_message(self, *args):
+        pass
+
+
+class _FakeHandler:
+    def __init__(self, command="GET", host="127.0.0.1"):
+        self.command = command
+        self.client_address = (host, 54321)
+        self.status = None
+        self.headers = []
+        self.wfile = io.BytesIO()
+
+    def send_response(self, status):
+        self.status = status
+
+    def send_header(self, name, value):
+        self.headers.append((name, value))
+
+    def end_headers(self):
+        pass
+
+    def header(self, name):
+        lowered = name.lower()
+        for key, value in self.headers:
+            if key.lower() == lowered:
+                return value
+        return None
+
+
+class CatalogTestCase(unittest.TestCase):
+    def setUp(self):
+        # 无论本机 paths.json 是否启用修正，原始数据回归都使用不存在的目录。
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        env = patch.dict(os.environ, {"CTAMAP_ISLAND_DIR": str(Path(temp.name) / "disabled")})
+        env.start()
+        self.addCleanup(env.stop)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _ApiAdapter)
+        cls.server.daemon_threads = True
+        cls.port = cls.server.server_address[1]
+        cls.base = f"http://127.0.0.1:{cls.port}"
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+        # 直接从只读目录库取真值，用于核对 manifest 目录完整性。
+        uri = Path(catalog.CATALOG_PATH).resolve().as_uri() + "?mode=ro"
+        cls.actual_counts = {}
+        cls.actual_shards = {}
+        with closing(sqlite3.connect(uri, uri=True)) as connection:
+            for year, level, province, count in connection.execute(
+                "SELECT year, level, province, COUNT(*) FROM feature "
+                "GROUP BY year, level, province"
+            ):
+                cls.actual_counts[(year, level, province)] = count
+                cls.actual_shards.setdefault((year, level), set()).add(province)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.thread.join(timeout=10)
+
+    def get_json(self, path):
+        try:
+            with urlopen(self.base + path, timeout=30) as response:
+                return response.status, dict(response.headers), json.loads(
+                    response.read().decode("utf-8")
+                )
+        except HTTPError as error:
+            return error.code, dict(error.headers), json.loads(
+                error.read().decode("utf-8")
+            )
+
+    def assert_no_cors(self, headers):
+        keys = headers.keys() if isinstance(headers, dict) else [key for key, _ in headers]
+        for key in keys:
+            self.assertNotEqual(key.lower(), "access-control-allow-origin")
+            self.assertNotEqual(key.lower(), "access-control-allow-credentials")
+
+    def test_exports_and_module_contract(self):
+        self.assertIsInstance(catalog.CATALOG_PATH, str)
+        self.assertTrue(os.path.isabs(catalog.CATALOG_PATH))
+        self.assertTrue(os.path.isfile(catalog.CATALOG_PATH))
+        self.assertIsInstance(catalog.R1_GPKG_DIR, Path)
+        self.assertTrue(catalog.R1_GPKG_DIR.is_absolute())
+        self.assertIsInstance(catalog.R2_GPKG_DIR, Path)
+        self.assertTrue(catalog.R2_GPKG_DIR.is_absolute())
+        self.assertIsInstance(catalog.GRADED_DIR, Path)
+        self.assertTrue(catalog.GRADED_DIR.is_absolute())
+
+        env = dict(os.environ)
+        env["CTAMAP_CATALOG"] = "demo/catalog.sqlite"
+        env["CTAMAP_R1_GPKG_DIR"] = "demo/gpkg_r1"
+        env["CTAMAP_R2_GPKG_DIR"] = "demo/gpkg_r2/data"
+        env["CTAMAP_GRADED_DIR"] = "demo/graded"
+        env["CTAMAP_PATHS_FILE"] = "runtime/__missing_for_test__.json"
+        result = subprocess.run(
+            [sys.executable, "-c", "import catalog; print(catalog.CATALOG_PATH)"],
+            cwd=SERVER_DIR,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        expected = str((local_paths.PROJECT_ROOT / "demo/catalog.sqlite").resolve())
+        self.assertEqual(result.stdout.strip(), expected)
+
+    def test_local_paths_env_config_and_errors(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config_path = Path(temp_dir) / "paths.json"
+            config_path.write_text(
+                json.dumps(
+                    {
+                        "CTAMAP_CATALOG": "rel/catalog.sqlite",
+                        "CTAMAP_R1_GPKG_DIR": "rel/gpkg_r1",
+                        "CTAMAP_R2_GPKG_DIR": "rel/gpkg_r2/data",
+                        "CTAMAP_GRADED_DIR": "rel/graded",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            base_env = {
+                key: value
+                for key, value in os.environ.items()
+                if not key.startswith("CTAMAP_")
+            }
+            base_env["CTAMAP_PATHS_FILE"] = str(config_path)
+
+            # 配置文件回退，相对路径按项目根解析
+            with patch.dict(os.environ, base_env, clear=True):
+                resolved = local_paths.get_path("CTAMAP_CATALOG")
+                self.assertIsInstance(resolved, Path)
+                self.assertTrue(resolved.is_absolute())
+                self.assertEqual(
+                    resolved, (local_paths.PROJECT_ROOT / "rel/catalog.sqlite").resolve()
+                )
+                self.assertEqual(
+                    local_paths.get_path("CTAMAP_GRADED_DIR"),
+                    (local_paths.PROJECT_ROOT / "rel/graded").resolve(),
+                )
+
+            # 环境变量优先于配置文件
+            env_override = dict(base_env)
+            env_override["CTAMAP_CATALOG"] = "env/catalog.sqlite"
+            with patch.dict(os.environ, env_override, clear=True):
+                self.assertEqual(
+                    local_paths.get_path("CTAMAP_CATALOG"),
+                    (local_paths.PROJECT_ROOT / "env/catalog.sqlite").resolve(),
+                )
+
+            # 空白环境变量视为未设置，回退配置文件
+            env_blank = dict(base_env)
+            env_blank["CTAMAP_CATALOG"] = "   "
+            with patch.dict(os.environ, env_blank, clear=True):
+                self.assertEqual(
+                    local_paths.get_path("CTAMAP_CATALOG"),
+                    (local_paths.PROJECT_ROOT / "rel/catalog.sqlite").resolve(),
+                )
+
+            # 缺少同名键 -> 明确报错
+            with patch.dict(
+                os.environ,
+                {k: v for k, v in base_env.items() if k != "CTAMAP_PATHS_FILE"}
+                | {"CTAMAP_PATHS_FILE": str(Path(temp_dir) / "partial.json")},
+                clear=True,
+            ):
+                partial = Path(temp_dir) / "partial.json"
+                partial.write_text("{}", encoding="utf-8")
+                with self.assertRaises(RuntimeError) as ctx:
+                    local_paths.get_path("CTAMAP_R2_GPKG_DIR")
+                self.assertIn("CTAMAP_R2_GPKG_DIR", str(ctx.exception))
+
+            # 配置文件不存在 -> 明确报错
+            missing_config = Path(temp_dir) / "missing.json"
+            with patch.dict(
+                os.environ,
+                {k: v for k, v in base_env.items() if k != "CTAMAP_PATHS_FILE"}
+                | {"CTAMAP_PATHS_FILE": str(missing_config)},
+                clear=True,
+            ):
+                with self.assertRaises(RuntimeError) as ctx:
+                    local_paths.get_path("CTAMAP_CATALOG")
+                message = str(ctx.exception)
+                self.assertIn("CTAMAP_CATALOG", message)
+                self.assertIn(str(missing_config.resolve()), message)
+
+            # 非法 JSON -> 明确报错
+            bad_config = Path(temp_dir) / "bad.json"
+            bad_config.write_text("{not json", encoding="utf-8")
+            with patch.dict(
+                os.environ,
+                {k: v for k, v in base_env.items() if k != "CTAMAP_PATHS_FILE"}
+                | {"CTAMAP_PATHS_FILE": str(bad_config)},
+                clear=True,
+            ):
+                with self.assertRaises(RuntimeError) as ctx:
+                    local_paths.get_path("CTAMAP_CATALOG")
+                self.assertIn("JSON", str(ctx.exception))
+
+    def test_handle_unmatched_and_local_only(self):
+        fake = _FakeHandler()
+        self.assertFalse(catalog.handle(fake, "/api/unknown", {}))
+        self.assertIsNone(fake.status)
+
+        fake = _FakeHandler(host="10.1.2.3")
+        self.assertTrue(catalog.handle(fake, "/api/years", {}))
+        self.assertEqual(fake.status, 403)
+        payload = json.loads(fake.wfile.getvalue().decode("utf-8"))
+        self.assertEqual(set(payload), {"error"})
+        self.assertIsInstance(payload["error"], str)
+        self.assert_no_cors(fake.headers)
+
+        fake = _FakeHandler(command="POST")
+        self.assertTrue(catalog.handle(fake, "/api/years", {}))
+        self.assertEqual(fake.status, 405)
+        payload = json.loads(fake.wfile.getvalue().decode("utf-8"))
+        self.assertEqual(set(payload), {"error"})
+        self.assert_no_cors(fake.headers)
+
+    def test_years_endpoint(self):
+        status, headers, payload = self.get_json("/api/years")
+        self.assertEqual(status, 200)
+        self.assert_no_cors(headers)
+        self.assertEqual(payload, {"years": list(range(1949, 2027))})
+        self.assertEqual(len(payload["years"]), 78)
+
+    def test_all_78_years_catalog_structure_and_completeness(self):
+        for year in range(1949, 2027):
+            with self.subTest(year=year):
+                status, headers, payload = self.get_json(f"/api/catalog?year={year}")
+                self.assertEqual(status, 200)
+                self.assert_no_cors(headers)
+                self.assertEqual(set(payload), {"year", "sourceYear", "inherited", "levels"})
+                self.assertEqual(payload["year"], year)
+                self.assertIn(payload["sourceYear"], range(1949, 2027))
+                self.assertIsInstance(payload["inherited"], bool)
+                self.assertEqual(
+                    set(payload["levels"]), {"province", "prefecture", "county"}
+                )
+                for level in ("province", "prefecture", "county"):
+                    items = payload["levels"][level]
+                    self.assertIsInstance(items, list)
+                    self.assertGreater(len(items), 0)
+                    codes = set()
+                    total = 0
+                    for item in items:
+                        self.assertEqual(set(item), {"code", "name", "count", "bbox"})
+                        self.assertRegex(item["code"], r"^[0-9]{6}$")
+                        self.assertNotIn(item["code"], codes)
+                        codes.add(item["code"])
+                        self.assertIsInstance(item["name"], str)
+                        self.assertTrue(item["name"])
+                        self.assertIsInstance(item["count"], int)
+                        self.assertGreater(item["count"], 0)
+                        self.assertIsInstance(item["bbox"], list)
+                        self.assertEqual(len(item["bbox"]), 4)
+                        self.assertTrue(all(isinstance(v, (int, float)) for v in item["bbox"]))
+                        self.assertLessEqual(item["bbox"][0], item["bbox"][2])
+                        self.assertLessEqual(item["bbox"][1], item["bbox"][3])
+                        total += item["count"]
+                    self.assertEqual(codes, self.actual_shards[(year, level)])
+                    self.assertEqual(
+                        total,
+                        sum(
+                            count
+                            for (y, lv, _pv), count in self.actual_counts.items()
+                            if y == year and lv == level
+                        ),
+                    )
+
+    def test_representative_feature_collections(self):
+        # 1949 历史省级（含平原省），province=all 返回全国省级
+        status, headers, payload = self.get_json(
+            "/api/features?year=1949&level=province&province=all"
+        )
+        self.assertEqual(status, 200)
+        self.assert_no_cors(headers)
+        self.assertEqual(payload["type"], "FeatureCollection")
+        self.assertEqual(len(payload["features"]), 51)
+        by_code = {
+            feature["properties"]["code"]: feature for feature in payload["features"]
+        }
+        self.assertIn("160000", by_code)
+        self.assertEqual(by_code["160000"]["properties"]["name"], "平原省")
+        for feature in payload["features"][:5]:
+            self.assertEqual(set(feature["properties"]), PROPERTY_FIELDS)
+            self.assertEqual(feature["properties"]["level"], "province")
+            self.assertEqual(feature["properties"]["year"], 1949)
+            self.assertIn(feature["geometry"]["type"], ("Polygon", "MultiPolygon"))
+
+        # 1995 省级（30 省），并核对真实省码 lookup
+        status, _, payload = self.get_json(
+            "/api/features?year=1995&level=province&province=all"
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(len(payload["features"]), 30)
+        sample = next(
+            feature
+            for feature in payload["features"]
+            if feature["properties"]["code"] == "110000"
+        )
+        props = sample["properties"]
+        self.assertEqual(props["provinceCode"], "110000")
+        self.assertEqual(props["provinceName"], "北京市")
+        found = catalog.lookup_feature(
+            1995, "province", props["provinceCode"], props["featureId"]
+        )
+        self.assertIsNotNone(found)
+        self.assertEqual(found["properties"], props)
+        self.assertEqual(found["geometry"], sample["geometry"])
+        # 错配省码/未知 feature 返回 None
+        self.assertIsNone(
+            catalog.lookup_feature(1995, "province", "120000", props["featureId"])
+        )
+        self.assertIsNone(
+            catalog.lookup_feature(1995, "province", "110000", "not-a-feature")
+        )
+
+        # 2026 地级（110000）与 1995 县级（130000）
+        for year, level, province in (
+            (2026, "prefecture", "110000"),
+            (1995, "county", "130000"),
+            (1949, "county", "000000"),
+        ):
+            with self.subTest(year=year, level=level, province=province):
+                status, _, payload = self.get_json(
+                    f"/api/features?year={year}&level={level}&province={province}"
+                )
+                self.assertEqual(status, 200)
+                self.assertEqual(payload["type"], "FeatureCollection")
+                expected = sum(
+                    count
+                    for (y, lv, pv), count in self.actual_counts.items()
+                    if (y, lv, pv) == (year, level, province)
+                )
+                self.assertEqual(len(payload["features"]), expected)
+                self.assertGreater(expected, 0)
+                first = payload["features"][0]
+                self.assertEqual(set(first["properties"]), PROPERTY_FIELDS)
+                self.assertEqual(first["properties"]["level"], level)
+                self.assertEqual(first["properties"]["year"], year)
+                self.assertEqual(first["properties"]["provinceCode"], province)
+                looked = catalog.lookup_feature(
+                    year, level, province, first["properties"]["featureId"]
+                )
+                self.assertEqual(looked, first)
+
+    def test_province_all_features_findable_by_real_province_code(self):
+        for year in (1949, 1995, 2026):
+            status, _, payload = self.get_json(
+                f"/api/features?year={year}&level=province&province=all"
+            )
+            self.assertEqual(status, 200)
+            self.assertGreater(len(payload["features"]), 0)
+            for feature in payload["features"][:: max(1, len(payload["features"]) // 5)]:
+                props = feature["properties"]
+                real_code = props["provinceCode"]
+                self.assertRegex(real_code, r"^[0-9]{6}$")
+                found = catalog.lookup_feature(
+                    str(year), "province", real_code, props["featureId"]
+                )
+                self.assertIsNotNone(found, (year, real_code, props["featureId"]))
+                self.assertEqual(found["properties"]["featureId"], props["featureId"])
+                self.assertEqual(found["properties"]["provinceCode"], real_code)
+
+    def test_files_and_download_versions(self):
+        status, headers, payload = self.get_json("/api/files")
+        self.assertEqual(status, 200)
+        self.assert_no_cors(headers)
+        files = payload["files"]
+        self.assertEqual(len(files), 78)
+        self.assertEqual([item["year"] for item in files], list(range(1949, 2027)))
+        for item in files:
+            self.assertEqual(set(item), {"year", "bytes", "version", "url"})
+            year = item["year"]
+            if 1995 <= year <= 1999:
+                self.assertEqual(item["version"], "R2")
+                expected_path = catalog.R2_GPKG_DIR / f"T{year}_R2.gpkg"
+            else:
+                self.assertEqual(item["version"], "R1")
+                expected_path = catalog.R1_GPKG_DIR / f"T{year}.gpkg"
+            self.assertEqual(item["bytes"], expected_path.stat().st_size)
+            self.assertEqual(item["url"], f"/api/download?year={year}")
+
+        for year, expected_version in ((1994, "R1"), (1995, "R2"), (1999, "R2"), (2000, "R1")):
+            with self.subTest(year=year):
+                connection = http.client.HTTPConnection(
+                    "127.0.0.1", self.port, timeout=30
+                )
+                try:
+                    connection.request("GET", f"/api/download?year={year}")
+                    response = connection.getresponse()
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(response.getheader("X-CTAmap-Version"), expected_version)
+                    self.assertEqual(response.getheader("X-CTAmap-Year"), str(year))
+                    disposition = response.getheader("Content-Disposition") or ""
+                    self.assertIn(f"CTAmap_{year}_{expected_version}.gpkg", disposition)
+                    expected_size = int(response.getheader("Content-Length"))
+                    if expected_version == "R2":
+                        expected_file = catalog.R2_GPKG_DIR / f"T{year}_R2.gpkg"
+                    else:
+                        expected_file = catalog.R1_GPKG_DIR / f"T{year}.gpkg"
+                    self.assertEqual(expected_size, expected_file.stat().st_size)
+                    self.assertEqual(response.read(16), b"SQLite format 3\x00")
+                finally:
+                    connection.close()
+
+    def test_optional_island_overlay_consistency(self):
+        year = 1995
+        raw = _FakeHandler()
+        catalog.handle(raw, "/api/features", {"year": str(year), "level": "province", "province": "110000"})
+        feature = json.loads(raw.wfile.getvalue())["features"][0]
+        feature_id = feature["properties"]["featureId"]
+        changed_geometry = {"type": "Point", "coordinates": [113.8, 22.4]}
+        marker = object()
+        calls = []
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            overlay_dir = root / "overlay"
+            corrected_dir = root / "corrected"
+            overlay_dir.mkdir()
+            corrected_dir.mkdir()
+            (overlay_dir / f"{year}.json").write_text("{}", encoding="utf-8")
+            corrected = corrected_dir / f"T{year}_NLD.gpkg"
+            corrected.write_bytes(b"corrected content")
+
+            def load(directory, requested_year, catalog_path, source_path, corrected_path, version):
+                calls.append(
+                    (
+                        Path(directory),
+                        requested_year,
+                        Path(catalog_path),
+                        Path(source_path),
+                        Path(corrected_path),
+                        version,
+                    )
+                )
+                return marker if requested_year == year else None
+
+            def apply_features(overlay, requested_year, level, province, features):
+                self.assertIs(overlay, marker)
+                return [dict(f, geometry=changed_geometry) if f["properties"]["featureId"] == feature_id else f for f in features]
+
+            def apply_catalog(overlay, requested_year, entry):
+                entry["levels"]["province"][0]["count"] = 999
+                return entry
+
+            def resolve_download(overlay, requested_year, original_path, original_version):
+                self.assertIs(overlay, marker)
+                self.assertEqual(original_version, "R2")
+                return corrected, original_version
+
+            fake_module = types.SimpleNamespace(
+                load_overlay=load,
+                apply_features=apply_features,
+                apply_catalog=apply_catalog,
+                resolve_download=resolve_download,
+            )
+            with patch.dict(os.environ, {"CTAMAP_ISLAND_DIR": str(overlay_dir)}), patch.dict(
+                sys.modules, {"island_overlay": fake_module}
+            ):
+                for province in ("110000", "all"):
+                    h = _FakeHandler()
+                    catalog.handle(h, "/api/features", {"year": str(year), "level": "province", "province": province})
+                    found = next(f for f in json.loads(h.wfile.getvalue())["features"] if f["properties"]["featureId"] == feature_id)
+                    self.assertEqual(found["geometry"], changed_geometry)
+                found = catalog.lookup_feature(year, "province", "110000", feature_id)
+                self.assertEqual(found["geometry"], changed_geometry)
+                h = _FakeHandler()
+                catalog.handle(h, "/api/catalog", {"year": str(year)})
+                data = json.loads(h.wfile.getvalue())
+                self.assertEqual(data["revision"], "neilingding-island")
+                self.assertEqual(data["levels"]["province"][0]["count"], 999)
+                h = _FakeHandler()
+                catalog.handle(h, "/api/files", {})
+                file_item = next(x for x in json.loads(h.wfile.getvalue())["files"] if x["year"] == year)
+                self.assertEqual(
+                    (file_item["version"], file_item["revision"], file_item["bytes"]),
+                    ("R2", "neilingding-island", corrected.stat().st_size),
+                )
+                h = _FakeHandler()
+                catalog.handle(h, "/api/download", {"year": str(year)})
+                self.assertEqual(h.wfile.getvalue(), corrected.read_bytes())
+                self.assertEqual(h.header("X-CTAmap-Version"), "R2")
+                self.assertEqual(h.header("X-CTAmap-Revision"), file_item["revision"])
+                self.assertIn("_R2_neilingding-island.gpkg", h.header("Content-Disposition"))
+                # 六参数契约：目录指向 overlay，修正版指向父目录 corrected/T{year}_NLD.gpkg。
+                self.assertEqual(len(calls), 1)
+                directory, requested_year, catalog_path, source_path, corrected_path, version = calls[0]
+                self.assertEqual(directory, overlay_dir)
+                self.assertEqual(requested_year, year)
+                self.assertEqual(catalog_path, Path(catalog.CATALOG_PATH))
+                self.assertEqual(source_path, catalog.R2_GPKG_DIR / f"T{year}_R2.gpkg")
+                self.assertEqual(corrected_path, corrected)
+                self.assertEqual(version, "R2")
+            # 修正目录不能修改缓存的原始清单。
+            h = _FakeHandler()
+            catalog.handle(h, "/api/catalog", {"year": str(year)})
+            data = json.loads(h.wfile.getvalue())
+            self.assertNotIn("revision", data)
+            self.assertNotEqual(data["levels"]["province"][0]["count"], 999)
+
+    def test_overlay_versions_cache_and_invalidation(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            overlay_dir = root / "overlay"
+            corrected_dir = root / "corrected"
+            overlay_dir.mkdir()
+            corrected_dir.mkdir()
+            for year in (1994, 1995):
+                (overlay_dir / f"{year}.json").write_text(json.dumps({"receipts": []}), encoding="utf-8")
+                (corrected_dir / f"T{year}_NLD.gpkg").write_bytes(f"fixed-{year}".encode())
+            marker = object()
+            calls = []
+
+            def load(directory, requested_year, catalog_path, source_path, corrected_path, version):
+                calls.append((requested_year, Path(source_path), Path(corrected_path), version))
+                return marker
+
+            def apply_catalog(overlay, requested_year, entry):
+                self.assertIs(overlay, marker)
+                return entry
+
+            def apply_features(overlay, requested_year, level, province, features):
+                return features
+
+            def resolve_download(overlay, requested_year, original_path, original_version):
+                return original_path, original_version
+
+            fake = types.SimpleNamespace(
+                load_overlay=load,
+                apply_catalog=apply_catalog,
+                apply_features=apply_features,
+                resolve_download=resolve_download,
+            )
+            with patch.dict(os.environ, {"CTAMAP_ISLAND_DIR": str(overlay_dir)}), patch.dict(
+                sys.modules, {"island_overlay": fake}
+            ):
+                for year, expected_version, expected_source in (
+                    (1994, "R1", catalog.R1_GPKG_DIR / "T1994.gpkg"),
+                    (1995, "R2", catalog.R2_GPKG_DIR / "T1995_R2.gpkg"),
+                ):
+                    h = _FakeHandler()
+                    catalog.handle(h, "/api/catalog", {"year": str(year)})
+                    self.assertEqual(h.status, 200)
+                    self.assertEqual(json.loads(h.wfile.getvalue())["revision"], "neilingding-island")
+                    self.assertEqual(
+                        calls[-1],
+                        (
+                            year,
+                            expected_source,
+                            corrected_dir / f"T{year}_NLD.gpkg",
+                            expected_version,
+                        ),
+                    )
+                self.assertEqual(len(calls), 2)
+
+                # 相同输入命中缓存，不重复校验/哈希。
+                h = _FakeHandler()
+                catalog.handle(h, "/api/catalog", {"year": "1994"})
+                self.assertEqual(len(calls), 2)
+
+                # 清单变化失效。
+                manifest = overlay_dir / "1994.json"
+                manifest.write_text(json.dumps({"receipts": [], "changed": 1}), encoding="utf-8")
+                h = _FakeHandler()
+                catalog.handle(h, "/api/catalog", {"year": "1994"})
+                self.assertEqual(len(calls), 3)
+
+                # 回执变化失效（清单需引用该回执）。
+                receipt = overlay_dir / "receipt.txt"
+                receipt.write_text("a", encoding="utf-8")
+                manifest.write_text(
+                    json.dumps({"receipts": [{"path": "receipt.txt"}]}), encoding="utf-8"
+                )
+                h = _FakeHandler()
+                catalog.handle(h, "/api/catalog", {"year": "1994"})
+                self.assertEqual(len(calls), 4)
+                receipt.write_text("ab", encoding="utf-8")
+                h = _FakeHandler()
+                catalog.handle(h, "/api/catalog", {"year": "1994"})
+                self.assertEqual(len(calls), 5)
+
+                # 修正版 GPKG 变化失效。
+                (corrected_dir / "T1994_NLD.gpkg").write_bytes(b"fixed-1994-longer")
+                h = _FakeHandler()
+                catalog.handle(h, "/api/catalog", {"year": "1994"})
+                self.assertEqual(len(calls), 6)
+
+                # 源 GPKG 变化失效（用临时源文件验证 stat 指纹）。
+                source = root / "source.gpkg"
+                source.write_bytes(b"a")
+                with patch.object(catalog, "_resolve_gpkg", return_value=(source, "R1")):
+                    h = _FakeHandler()
+                    catalog.handle(h, "/api/catalog", {"year": "1994"})
+                    self.assertEqual(len(calls), 7)
+                    source.write_bytes(b"ab")
+                    h = _FakeHandler()
+                    catalog.handle(h, "/api/catalog", {"year": "1994"})
+                    self.assertEqual(len(calls), 8)
+
+    def test_overlay_validation_error_cached_until_inputs_change(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            overlay_dir = root / "overlay"
+            corrected_dir = root / "corrected"
+            overlay_dir.mkdir()
+            corrected_dir.mkdir()
+            manifest = overlay_dir / "1995.json"
+            manifest.write_text("{}", encoding="utf-8")
+            (corrected_dir / "T1995_NLD.gpkg").write_bytes(b"fixed")
+            state = {"fail": True, "calls": 0}
+
+            def load(*args):
+                state["calls"] += 1
+                if state["fail"]:
+                    raise ValueError("bad overlay")
+                return object()
+
+            fake = types.SimpleNamespace(
+                load_overlay=load,
+                apply_catalog=lambda overlay, year, entry: entry,
+                apply_features=lambda overlay, year, level, province, features: features,
+                resolve_download=lambda overlay, year, path, version: (path, version),
+            )
+            with patch.dict(os.environ, {"CTAMAP_ISLAND_DIR": str(overlay_dir)}), patch.dict(
+                sys.modules, {"island_overlay": fake}
+            ):
+                for _ in range(2):
+                    h = _FakeHandler()
+                    catalog.handle(h, "/api/catalog", {"year": "1995"})
+                    self.assertEqual(h.status, 503)
+                    self.assertIn("error", json.loads(h.wfile.getvalue()))
+                self.assertEqual(state["calls"], 1)
+
+                state["fail"] = False
+                manifest.write_text("{} ", encoding="utf-8")
+                h = _FakeHandler()
+                catalog.handle(h, "/api/catalog", {"year": "1995"})
+                self.assertEqual(h.status, 200)
+                self.assertEqual(state["calls"], 2)
+
+    def test_island_overlay_digest_cache_invalidates_on_stat_change(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "sample.bin"
+            path.write_bytes(b"abc")
+            real_sha256 = hashlib.sha256
+            hashes = []
+
+            def counting_sha256(*args, **kwargs):
+                hashes.append(1)
+                return real_sha256(*args, **kwargs)
+
+            with patch.object(
+                island_overlay, "hashlib", types.SimpleNamespace(sha256=counting_sha256)
+            ):
+                first = island_overlay._digest(path)
+                second = island_overlay._digest(path)
+                self.assertEqual(first, second)
+                self.assertEqual(len(hashes), 1)
+                path.write_bytes(b"abcd")
+                third = island_overlay._digest(path)
+                self.assertNotEqual(third, first)
+                self.assertEqual(len(hashes), 2)
+
+    def test_invalid_parameters(self):
+        cases = [
+            ("/api/catalog", "缺少 year"),
+            ("/api/catalog?year=1948", "越界年份"),
+            ("/api/catalog?year=2027", "越界年份"),
+            ("/api/catalog?year=abcd", "非数字年份"),
+            ("/api/features?year=2026&level=town&province=all", "非法 level"),
+            ("/api/features?year=2026&level=county&province=all", "县级不支持 all"),
+            ("/api/features?year=2026&level=province&province=12345", "省码长度错误"),
+            ("/api/features?year=2026&level=prefecture", "缺少 province"),
+            ("/api/features?year=1899&level=province&province=all", "越界年份"),
+            ("/api/download?year=1900", "下载越界年份"),
+        ]
+        for path, label in cases:
+            with self.subTest(label=label, path=path):
+                status, headers, payload = self.get_json(path)
+                self.assertEqual(status, 400)
+                self.assert_no_cors(headers)
+                self.assertEqual(set(payload), {"error"})
+                self.assertIsInstance(payload["error"], str)
+                self.assertTrue(payload["error"].strip())
+
+
+class ConfiguredIslandIntegrationTest(unittest.TestCase):
+    def test_real_configured_overlay(self):
+        # 使用实际配置；只有没有配置时跳过，已配置但数据损坏必须失败。
+        if not os.environ.get("CTAMAP_ISLAND_DIR", "").strip():
+            config = local_paths._config_path()
+            if not config.exists():
+                self.skipTest("未配置 CTAMAP_ISLAND_DIR")
+            settings = json.loads(config.read_text(encoding="utf-8"))
+            if not settings.get("CTAMAP_ISLAND_DIR"):
+                self.skipTest("未配置 CTAMAP_ISLAND_DIR")
+        directory = local_paths.get_path("CTAMAP_ISLAND_DIR")
+        self.assertTrue(directory.is_dir(), "已配置的岛屿修正目录不存在")
+        years = sorted(int(p.stem) for p in directory.glob("[0-9][0-9][0-9][0-9].json")
+                       if 1949 <= int(p.stem) <= 2026)
+        self.assertTrue(years, "已配置的岛屿修正目录没有年度清单")
+        year = years[-1]
+        manifest = json.loads((directory / f"{year}.json").read_text(encoding="utf-8"))
+        original_path, version = catalog._resolve_gpkg(year)
+        corrected = directory.parent / "corrected" / f"T{year}_NLD.gpkg"
+        self.assertTrue(corrected.is_file())
+        self.assertEqual(manifest["version"], version)
+
+        h = _FakeHandler()
+        catalog.handle(h, "/api/catalog", {"year": str(year)})
+        self.assertEqual(h.status, 200, h.wfile.getvalue()[:500])
+        self.assertEqual(json.loads(h.wfile.getvalue())["revision"], "neilingding-island")
+
+        for level in ("prefecture", "county"):
+            h = _FakeHandler()
+            catalog.handle(h, "/api/features", {"year": str(year), "level": level, "province": "440000"})
+            self.assertEqual(h.status, 200, h.wfile.getvalue()[:500])
+            features = json.loads(h.wfile.getvalue())["features"]
+            by_id = {f["properties"]["featureId"]: f for f in features}
+            spec = manifest["levels"][level]
+            for role in ("source", "target"):
+                fid = spec[f"{role}_feature_id"]
+                self.assertIn(fid, by_id)
+                self.assertEqual(catalog.lookup_feature(year, level, "440000", fid), by_id[fid])
+            point = spec["point"]
+            source = by_id[spec["source_feature_id"]]["geometry"]
+            target = by_id[spec["target_feature_id"]]["geometry"]
+            self.assertFalse(any(island_overlay._contains(p, point) for p in island_overlay._polygons(source)))
+            self.assertTrue(any(island_overlay._contains(p, point) for p in island_overlay._polygons(target)))
+
+        h = _FakeHandler()
+        catalog.handle(h, "/api/files", {})
+        self.assertEqual(h.status, 200, h.wfile.getvalue()[:500])
+        files = {item["year"]: item for item in json.loads(h.wfile.getvalue())["files"]}
+        item = files[year]
+        self.assertEqual(item["version"], version)
+        self.assertEqual(item["revision"], "neilingding-island")
+        self.assertEqual(item["bytes"], corrected.stat().st_size)
+        self.assertEqual(item["url"], f"/api/download?year={year}")
+        other = next((y for y in files if y not in years), None)
+        if other is not None:
+            self.assertNotIn("revision", files[other])
+
+        class DigestSink:
+            def __init__(self):
+                self.hash = hashlib.sha256()
+                self.size = 0
+            def write(self, data):
+                self.hash.update(data)
+                self.size += len(data)
+                return len(data)
+
+        h = _FakeHandler()
+        h.wfile = DigestSink()
+        catalog.handle(h, "/api/download", {"year": str(year)})
+        self.assertEqual(h.status, 200)
+        self.assertEqual(h.header("X-CTAmap-Version"), version)
+        self.assertEqual(h.header("X-CTAmap-Revision"), item["revision"])
+        self.assertIn(f"{year}_{version}_neilingding-island.gpkg", h.header("Content-Disposition"))
+        self.assertEqual(int(h.header("Content-Length")), item["bytes"])
+        self.assertEqual(h.wfile.size, item["bytes"])
+        self.assertEqual(h.wfile.hash.hexdigest(), manifest["corrected_gpkg_sha256"])
+        self.assertIsNotNone(original_path)
+
+
+if __name__ == "__main__":
+    unittest.main()
