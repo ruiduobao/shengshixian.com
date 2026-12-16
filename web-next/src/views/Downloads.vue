@@ -5,10 +5,8 @@ import BatchDownload from '../components/BatchDownload.vue'
 /*
  * 数据下载页。
  * 文件清单只读取 GET /api/files：
- *   { files: [{ year, bytes, version, url, revision? }] }
- * url 指向 /api/download?year=YYYY，不在此处拼装静态下载地址。
- * revision=neilingding-island 表示内伶仃岛归属修正；
- * version=public-simplified 表示公开简化版。
+ *   { files: [{ year, bytes, version, url }] }
+ * 下载使用同源 /api/download?year=YYYY，确保链接与选中年份一致。
  */
 
 const SEGMENT_DEFS = [
@@ -26,21 +24,17 @@ const error = ref('')
 const selectedYear = ref(null)
 const activeSegment = ref('')
 const statusMessage = ref('')
-
 let requestId = 0
 
 function normalizeFile(raw) {
   const year = Number(raw && raw.year)
-  if (!Number.isInteger(year)) return null
+  if (!Number.isInteger(year) || year < 1949 || year > 2026) return null
   const rawBytes = raw && raw.bytes
   const bytes = rawBytes === null || rawBytes === undefined || rawBytes === '' ? null : Number(rawBytes)
-  const rawRevision = raw && raw.revision
   return {
     year,
-    bytes: Number.isFinite(bytes) ? bytes : null,
-    version: raw && raw.version !== null && raw.version !== undefined ? String(raw.version).trim() : '',
-    revision: rawRevision !== null && rawRevision !== undefined ? String(rawRevision).trim() : '',
-    url: raw && raw.url ? String(raw.url) : `/api/download?year=${year}`
+    bytes: Number.isFinite(bytes) && bytes >= 0 ? bytes : null,
+    url: `/api/download?year=${year}`
   }
 }
 
@@ -49,152 +43,30 @@ const sortedFiles = computed(() => files.value)
 const segments = computed(() => {
   const result = []
   const knownYears = new Set()
-
   for (const def of SEGMENT_DEFS) {
     const years = sortedFiles.value.filter((file) => file.year >= def.from && file.year <= def.to)
     if (!years.length) continue
     const first = years[0].year
     const last = years[years.length - 1].year
-    result.push({
-      key: def.key,
-      label: first === last ? String(first) : `${first}–${last}`,
-      years,
-      count: years.length
-    })
+    result.push({ key: def.key, label: first === last ? String(first) : `${first}–${last}`, years, count: years.length })
     years.forEach((file) => knownYears.add(file.year))
   }
-
   const rest = sortedFiles.value.filter((file) => !knownYears.has(file.year))
   if (rest.length) {
-    result.push({
-      key: 'other',
-      label: `${rest[0].year}–${rest[rest.length - 1].year}`,
-      years: rest,
-      count: rest.length
-    })
+    result.push({ key: 'other', label: `${rest[0].year}–${rest[rest.length - 1].year}`, years: rest, count: rest.length })
   }
-
   return result
 })
 
 const currentSegment = computed(() => {
-  return (
-    segments.value.find((segment) => segment.key === activeSegment.value) ||
-    segments.value[0] || { key: '', label: '', years: [], count: 0 }
-  )
+  return segments.value.find((segment) => segment.key === activeSegment.value) || segments.value[0] || { key: '', label: '', years: [], count: 0 }
 })
 
 const visibleYears = computed(() => [...currentSegment.value.years].reverse())
 
-const selectedFile = computed(() => {
-  return sortedFiles.value.find((file) => file.year === selectedYear.value) || null
-})
+const selectedFile = computed(() => sortedFiles.value.find((file) => file.year === selectedYear.value) || null)
 
-const totalBytes = computed(() => {
-  return sortedFiles.value.reduce((sum, file) => {
-    return sum + (file.bytes === null ? 0 : file.bytes)
-  }, 0)
-})
-
-function tierName(year) {
-  return year >= 1995 && year <= 1999 ? 'R2' : 'R1'
-}
-
-function tierNote(year) {
-  return year >= 1995 && year <= 1999 ? '1995–1999 修正批次' : '常规年度批次'
-}
-
-function isPublicSimplified(file) {
-  return Boolean(file && file.version === 'public-simplified')
-}
-
-function revisionLabel(file) {
-  return file && file.revision === 'neilingding-island' ? '内伶仃岛归属修正' : ''
-}
-
-function optionLabel(file) {
-  const rev = revisionLabel(file)
-  return rev ? `${file.year} 年 · ${rev}` : `${file.year} 年`
-}
-
-function displayVersion(file) {
-  if (!file) return '—'
-  if (isPublicSimplified(file)) return '公开简化版'
-  return file.version || tierName(file.year)
-}
-
-function batchNote(file) {
-  if (!file) return ''
-  if (isPublicSimplified(file)) return '公开简化版 · 边界经过简化'
-  return tierNote(file.year)
-}
-
-const scopeKind = computed(() => {
-  if (!sortedFiles.value.length) return 'empty'
-  const publicCount = sortedFiles.value.filter((file) => isPublicSimplified(file)).length
-  if (publicCount === sortedFiles.value.length) return 'public'
-  if (publicCount > 0) return 'mixed'
-  return 'local'
-})
-
-const headerKicker = computed(() => {
-  if (loading.value) return 'DATA · 年度数据'
-  if (scopeKind.value === 'public') return 'DATA · 公开简化版'
-  if (scopeKind.value === 'local') return 'DATA · 本机研究镜像'
-  return 'DATA · 年度数据'
-})
-
-const scopeNote = computed(() => {
-  if (loading.value) {
-    return {
-      label: '使用范围',
-      summary: '正在确认可用版本与使用范围。',
-      text: '正在确认可用版本与使用范围；公开简化版与本地研究批次的说明见资料页。'
-    }
-  }
-  if (scopeKind.value === 'public') {
-    return {
-      label: '公开简化版',
-      summary: '边界经过简化，适合浏览与一般制图，不是原始高精度包。',
-      text: '边界经过简化，适合浏览与一般制图，不是原始高精度包，也不是本地私有研究镜像。引用与许可以原站和 Zenodo 存档为准。'
-    }
-  }
-  if (scopeKind.value === 'mixed') {
-    return {
-      label: '版本说明',
-      summary: '清单包含公开简化版与本地批次，请按版本标识选择。',
-      text: '清单包含公开简化版与本地批次：公开简化版不是原始高精度包或本地私有文件；本地批次仅限本地研究，不代表已公开发布。'
-    }
-  }
-  if (scopeKind.value === 'empty') {
-    return {
-      label: '使用范围',
-      summary: '暂未提供年度文件。',
-      text: '暂未提供年度文件。数据使用范围与许可请以资料说明和原站存档为准。'
-    }
-  }
-  return {
-    label: '使用范围',
-    summary: '仅限本地研究使用，不表示已公开发布或授权再分发。',
-    text: '仅限本地研究使用。本页不表示数据已经公开发布，也不授予再分发或再许可。'
-  }
-})
-
-const yearChangesHref = computed(() => {
-  return selectedFile.value ? `/changes/?year=${selectedFile.value.year}` : '/changes/'
-})
-
-const hasRevisedFiles = computed(() => sortedFiles.value.some((file) => revisionLabel(file)))
-
-const footerSource = computed(() => {
-  if (scopeKind.value === 'public') {
-    return '公开简化版边界经过简化，不适合高精度空间分析；引用与许可以原站与 Zenodo 存档为准。'
-  }
-  if (scopeKind.value === 'mixed') {
-    return '请按各文件版本与修订标识使用；本地批次不代表已公开发布，公开简化版不是原始高精度包。'
-  }
-  return '数据仅限本地研究，不代表已公开发布。'
-})
+const totalBytes = computed(() => sortedFiles.value.reduce((sum, file) => sum + (file.bytes === null ? 0 : file.bytes), 0))
 
 function formatSize(bytes) {
   if (bytes === null || bytes === undefined || !Number.isFinite(Number(bytes))) return '体积未知'
@@ -210,13 +82,12 @@ function formatSize(bytes) {
   return `${value.toFixed(index === 0 ? 0 : digits)} ${units[index]}`
 }
 
-function exactBytes(bytes) {
-  if (bytes === null || bytes === undefined || !Number.isFinite(Number(bytes))) return '未提供字节数'
-  return `${new Intl.NumberFormat('zh-CN').format(Math.round(Number(bytes)))} 字节`
-}
-
 function downloadUrl(file) {
   return file && file.url ? file.url : `/api/download?year=${file ? file.year : ''}`
+}
+
+function fileName(file) {
+  return file ? `CTAmap_${file.year}.gpkg` : 'CTAmap.gpkg'
 }
 
 function updateUrl(year) {
@@ -235,12 +106,11 @@ function readYearParam() {
 function selectYear(year, options = {}) {
   const file = sortedFiles.value.find((item) => item.year === Number(year))
   if (!file) return
-
   selectedYear.value = file.year
   const segment = segments.value.find((item) => item.years.some((entry) => entry.year === file.year))
   if (segment) activeSegment.value = segment.key
   if (options.updateUrl !== false) updateUrl(file.year)
-  statusMessage.value = `当前选年 ${file.year} 年，版本 ${displayVersion(file)}${revisionLabel(file) ? '，' + revisionLabel(file) : ''}，文件体积 ${formatSize(file.bytes)}。`
+  statusMessage.value = `已选择 ${file.year} 年，文件大小 ${formatSize(file.bytes)}。`
 }
 
 function selectSegment(segment) {
@@ -257,35 +127,29 @@ async function loadFiles() {
   const currentRequest = ++requestId
   loading.value = true
   error.value = ''
-
   try {
     const response = await fetch('/api/files', {
       cache: 'no-store',
       headers: { Accept: 'application/json' }
     })
     if (!response.ok) throw new Error(`请求失败（HTTP ${response.status}）`)
-
     const payload = await response.json()
     if (!payload || !Array.isArray(payload.files)) {
       throw new Error('文件清单格式不正确')
     }
-
     const byYear = new Map()
     for (const raw of payload.files) {
       const file = normalizeFile(raw)
       if (file) byYear.set(file.year, file)
     }
-
     const nextFiles = [...byYear.values()].sort((a, b) => a.year - b.year)
     if (currentRequest !== requestId) return
     files.value = nextFiles
-
     if (!nextFiles.length) {
       selectedYear.value = null
       loading.value = false
       return
     }
-
     const requested = readYearParam()
     const initial = nextFiles.find((file) => file.year === requested) || nextFiles[nextFiles.length - 1]
     selectYear(initial.year)
@@ -318,18 +182,8 @@ onUnmounted(() => {
 <template>
   <div class="downloads">
     <header class="page-head">
-      <div class="page-head__main">
-        <p class="kicker">{{ headerKicker }}</p>
-        <h1>下载年度行政区划数据</h1>
-        <p class="lede">
-          选年即可一键下载 CTAmap 年度三层 GeoPackage；下载前核对文件体积、版本与修订信息。
-        </p>
-      </div>
-      <aside class="scope-note" aria-label="使用范围说明">
-        <p class="scope-note__label">{{ scopeNote.label }}</p>
-        <p>{{ scopeNote.summary }}</p>
-        <a href="/guide/">阅读资料与使用说明</a>
-      </aside>
+      <h1>下载年度行政区划数据</h1>
+      <p class="lede">选择年份，一键下载当年 GeoPackage 数据。</p>
     </header>
 
     <p v-if="loading" class="state" role="status">正在读取文件清单…</p>
@@ -340,82 +194,51 @@ onUnmounted(() => {
     </div>
 
     <p v-else-if="!sortedFiles.length" class="state" role="status">
-      暂未提供可下载的年度文件，请稍后重试或查看资料说明。
+      暂未提供可下载的年度文件，请稍后重试。
     </p>
 
     <template v-else>
       <section v-if="selectedFile" class="selection" aria-labelledby="selection-title">
         <div class="selection__year">
-          <label for="quick-year" id="selection-title" class="kicker">选择年份</label>
+          <label for="quick-year" id="selection-title" class="field-label">选择年份</label>
           <select id="quick-year" class="quick-year" :value="selectedYear" @change="selectYear($event.target.value)">
-            <option v-for="file in [...sortedFiles].reverse()" :key="file.year" :value="file.year">{{ optionLabel(file) }}</option>
+            <option v-for="file in [...sortedFiles].reverse()" :key="file.year" :value="file.year">{{ file.year }} 年</option>
           </select>
-          <p class="selection__number">{{ selectedFile.year }}<span>年</span></p>
-          <p class="selection__name">
-            {{ isPublicSimplified(selectedFile) ? '年度三层 GeoPackage · 公开简化版' : '年度三层 GeoPackage' }}
-          </p>
-          <p class="selection__batch">
-            <span class="badge">{{ displayVersion(selectedFile) }}</span>
-            {{ batchNote(selectedFile) }}
-          </p>
-          <p v-if="revisionLabel(selectedFile)" class="selection__revision">
-            <span class="badge badge--revision">修订</span>
-            {{ revisionLabel(selectedFile) }}
-          </p>
+          <p class="selection__number">{{ selectedYear }}<span>年</span></p>
+          <p class="selection__batch">省 / 市 / 县三层</p>
         </div>
-
         <div class="selection__facts">
-          <p class="panel-label">下载前核对</p>
-          <dl class="facts" aria-label="当前年度的文件校验信息">
+          <p class="panel-label">文件信息</p>
+          <dl class="facts" aria-label="当前年度的文件信息">
             <div class="fact">
-              <dt>文件体积</dt>
+              <dt>大小</dt>
               <dd>{{ formatSize(selectedFile.bytes) }}</dd>
-              <p>{{ exactBytes(selectedFile.bytes) }}</p>
             </div>
             <div class="fact">
-              <dt>版本 / 批次</dt>
-              <dd>{{ displayVersion(selectedFile) }}</dd>
-              <p>{{ isPublicSimplified(selectedFile) ? '边界经过简化 · 省 / 市 / 县三层' : '省 / 市 / 县三层' }}</p>
-            </div>
-            <div class="fact">
-              <dt>坐标参考</dt>
-              <dd>WGS 84</dd>
-              <p>EPSG:4326</p>
+              <dt>格式</dt>
+              <dd>GeoPackage</dd>
             </div>
           </dl>
         </div>
 
         <div class="selection__actions">
-          <p class="panel-label">选年即下</p>
           <a
             class="button button--primary download-cta"
             :href="downloadUrl(selectedFile)"
+            :download="fileName(selectedFile)"
           >
             <span class="download-cta__title">一键下载 {{ selectedFile.year }} 年数据</span>
-            <span class="download-cta__meta">{{ displayVersion(selectedFile) }} · {{ formatSize(selectedFile.bytes) }} · 三层 GeoPackage</span>
+            <span class="download-cta__meta">GeoPackage · {{ formatSize(selectedFile.bytes) }}</span>
           </a>
-          <a class="button button--atlas" :href="`/atlas/?year=${selectedFile.year}`">进入 {{ selectedFile.year }} 年地图集</a>
-          <div class="selection__links">
-            <a class="text-link" :href="`/years/${selectedFile.year}/`">查看年度资料详情 →</a>
-            <a
-              class="changes-link"
-              :href="yearChangesHref"
-              :aria-label="`查看 ${selectedFile.year} 年区划变更`"
-            >该年区划变更 →</a>
-          </div>
+          <BatchDownload :year="selectedYear" />
+          <a class="text-link" :href="`/years/${selectedFile.year}/`">查看 {{ selectedFile.year }} 年资料 →</a>
         </div>
       </section>
 
       <section class="browse" aria-labelledby="browse-title">
         <div class="section-head">
-          <div>
-            <p class="kicker">年份分段浏览</p>
-            <h2 id="browse-title">按年份选择</h2>
-          </div>
-          <div class="browse-actions">
-            <p class="section-meta">共 {{ sortedFiles.length }} 个年度 · 合计 {{ formatSize(totalBytes) }}</p>
-            <BatchDownload :year="selectedYear" />
-          </div>
+          <h2 id="browse-title">按年份选择</h2>
+          <p class="section-meta">共 {{ sortedFiles.length }} 个年度 · 合计 {{ formatSize(totalBytes) }}</p>
         </div>
 
         <div class="segments" role="group" aria-label="选择年份区间">
@@ -444,22 +267,21 @@ onUnmounted(() => {
               type="button"
               class="year-card__select"
               :aria-pressed="selectedYear === file.year ? 'true' : 'false'"
-              :title="`${file.year} 年 · ${formatSize(file.bytes)} · ${displayVersion(file)}${revisionLabel(file) ? ' · ' + revisionLabel(file) : ''} · ${exactBytes(file.bytes)}`"
+              :title="`${file.year} 年 · ${formatSize(file.bytes)} · GeoPackage`"
               @click="selectYear(file.year)"
             >
               <span class="year-card__year">{{ file.year }}</span>
               <span class="year-card__meta">
                 <span>{{ formatSize(file.bytes) }}</span>
                 <span class="dot" aria-hidden="true"></span>
-                <span>{{ displayVersion(file) }}</span>
-                <span v-if="revisionLabel(file)" class="year-card__revision">{{ revisionLabel(file) }}</span>
+                <span>GeoPackage</span>
                 <span v-if="selectedYear === file.year" class="year-card__current">当前</span>
               </span>
-              <span class="year-card__bytes">{{ exactBytes(file.bytes) }}</span>
             </button>
             <a
               class="year-card__download"
               :href="downloadUrl(file)"
+              :download="fileName(file)"
               :aria-label="`下载 ${file.year} 年 GeoPackage`"
             >下载</a>
           </li>
@@ -469,30 +291,17 @@ onUnmounted(() => {
       <footer class="page-foot">
         <details class="page-notes">
           <summary>
-            <span>使用范围、批次与早期数据说明</span>
+            <span>版本说明与引用</span>
             <span class="page-notes__hint">展开查看</span>
           </summary>
           <div class="page-notes__body">
             <p>
-              <strong>{{ scopeNote.label }}：</strong>{{ scopeNote.text }}
-            </p>
-            <p v-if="hasRevisedFiles">
-              标注“内伶仃岛归属修正”的年度已包含该岛归属修正；下载前请核对年份、版本与修订标识。
-            </p>
-            <p v-if="scopeKind === 'local'">
-              1995–1999 年度使用 R2 修正批次，其余年度使用 R1；R1 / R2 是本地整理批次标识，不是公开版本号。
-            </p>
-            <p v-else-if="scopeKind === 'public'">
-              当前为公开简化版，边界经过简化，不是原始高精度包；如需高精度研究数据，请核对原站与 Zenodo 的完整版本。
-            </p>
-            <p v-else>
-              清单包含公开简化版与本地批次，请按各文件的版本与修订标识使用。
+              公开简化版边界经过简化，适合浏览与一般制图，不是原始高精度包；本地研究批次仅供本地研究，不代表已公开发布或授权再分发。
             </p>
             <p>
-              1949 年初为名义快照，早期原生县面不可直接用作位置图层，详见
-              <a href="/guide/#early-data">早期数据说明</a>。
+              引用与许可以原站及 Zenodo 存档为准；1949 年为名义快照，详见
+              <a href="/guide/#early-data">早期数据说明</a>。也可<a href="/guide/">阅读完整资料与使用说明</a>。
             </p>
-            <p class="page-foot__source">{{ footerSource }}</p>
           </div>
         </details>
       </footer>
@@ -503,6 +312,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+
 .downloads {
   max-width: 1120px;
   margin: 0 auto;
@@ -510,64 +320,25 @@ onUnmounted(() => {
   color: var(--ink, #142f40);
 }
 
-.kicker {
-  margin: 0;
-  font-family: var(--font-sans, sans-serif);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.22em;
-  line-height: 1.5;
-  text-transform: uppercase;
-  color: var(--teal, #087f78);
-}
-
 .page-head {
-  display: grid;
-  grid-template-columns: minmax(0, 1.7fr) minmax(260px, 0.78fr);
-  gap: 36px;
-  align-items: center;
   padding-bottom: 24px;
   border-bottom: 1px solid var(--line, #e3ded2);
 }
 
 .page-head h1 {
-  margin: 10px 0 0;
+  margin: 0;
   font-family: var(--font-serif, Georgia, serif);
-  font-size: clamp(32px, 4vw, 48px);
+  font-size: clamp(32px, 4vw, 46px);
   font-weight: 600;
   line-height: 1.16;
   letter-spacing: -0.015em;
 }
 
 .lede {
-  max-width: 43em;
   margin-top: 12px;
   font-size: 15.5px;
   line-height: 1.75;
   color: var(--ink-soft, #3c5766);
-}
-
-.scope-note {
-  padding: 4px 0 4px 16px;
-  border-left: 2px solid var(--teal, #087f78);
-  font-size: 12.5px;
-  line-height: 1.65;
-  color: var(--ink-soft, #3c5766);
-}
-
-.scope-note__label {
-  margin-bottom: 3px;
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.18em;
-  color: var(--ink-muted, #6b7f8a);
-}
-
-.scope-note a {
-  display: inline-block;
-  margin-top: 6px;
-  font-weight: 600;
-  color: var(--teal-deep, #05635e);
 }
 
 .state {
@@ -576,7 +347,7 @@ onUnmounted(() => {
   border: 1px dashed var(--line-strong, #cfc7b6);
   background: rgba(255, 255, 255, 0.42);
   font-size: 14px;
-  color: var(--ink-soft, #3c5766);
+  color: var(--ink, #3c5766);
 }
 
 .state--error {
@@ -591,7 +362,7 @@ onUnmounted(() => {
 
 .selection {
   display: grid;
-  grid-template-columns: minmax(230px, 0.92fr) minmax(270px, 1.02fr) minmax(290px, 1.08fr);
+  grid-template-columns: minmax(220px, 0.9fr) minmax(230px, 0.8fr) minmax(290px, 1.15fr);
   margin-top: 24px;
   border: 1px solid var(--line-strong, #cfc7b6);
   background: linear-gradient(180deg, #ffffff 0%, #fdfcf8 100%);
@@ -611,6 +382,13 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   justify-content: center;
+}
+
+.field-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: var(--ink-muted, #6b7f8a);
 }
 
 .quick-year {
@@ -651,51 +429,13 @@ onUnmounted(() => {
   color: var(--ink-muted, #6b7f8a);
 }
 
-.selection__name {
-  margin-top: 10px;
-  font-size: 13.5px;
-  letter-spacing: 0.03em;
-  color: var(--ink-soft, #3c5766);
-}
-
 .selection__batch {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
   margin-top: 8px;
   font-size: 12px;
+  line-height: 1.5;
   color: var(--ink-muted, #6b7f8a);
 }
 
-.selection__revision {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 6px;
-  font-size: 12px;
-  color: var(--ink-soft, #3c5766);
-}
-
-.badge {
-  display: inline-block;
-  padding: 1px 7px;
-  border: 1px solid var(--teal, #087f78);
-  border-radius: 2px;
-  font-family: var(--font-mono, monospace);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  color: var(--teal-deep, #05635e);
-  background: rgba(8, 127, 120, 0.05);
-}
-
-.badge--revision {
-  border-color: #b07a3c;
-  color: #7a5124;
-  background: rgba(176, 122, 60, 0.08);
-}
 
 .panel-label {
   margin: 0 0 10px;
@@ -708,16 +448,16 @@ onUnmounted(() => {
 
 .facts {
   display: grid;
-  gap: 10px;
+  gap: 12px;
   margin: 0;
 }
 
 .fact {
   display: grid;
-  grid-template-columns: 68px minmax(0, 1fr);
+  grid-template-columns: 44px minmax(0, 1fr);
   column-gap: 10px;
   align-items: baseline;
-  padding-bottom: 9px;
+  padding-bottom: 11px;
   border-bottom: 1px dotted var(--line, #e3ded2);
 }
 
@@ -727,17 +467,14 @@ onUnmounted(() => {
 }
 
 .fact dt {
-  grid-column: 1;
-  grid-row: 1 / span 2;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   line-height: 1.8;
   color: var(--ink-muted, #6b7f8a);
 }
 
 .fact dd {
-  grid-column: 2;
   margin: 0;
   font-family: var(--font-serif, Georgia, serif);
   font-size: 18px;
@@ -746,26 +483,32 @@ onUnmounted(() => {
   font-variant-numeric: tabular-nums;
 }
 
-.fact p {
-  grid-column: 2;
-  margin-top: 1px;
-  font-size: 11px;
-  line-height: 1.45;
-  color: var(--ink-muted, #6b7f8a);
-  font-variant-numeric: tabular-nums;
-}
-
 .selection__actions {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 9px;
+  gap: 10px;
   background: linear-gradient(180deg, rgba(8, 127, 120, 0.06), rgba(8, 127, 120, 0.02));
 }
 
-.selection__actions .panel-label {
-  margin-bottom: 0;
+.selection__actions :deep(.batch-trigger) {
+  width: 100%;
+  padding: 10px 14px;
+  border: 1px solid var(--teal-deep, #05635e);
+  border-radius: 4px;
+  background: #ffffff;
+  color: var(--teal-deep, #05635e);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  cursor: pointer;
+  transition: background-color 0.18s ease;
 }
+
+.selection__actions :deep(.batch-trigger:hover) {
+  background: rgba(8, 127, 120, 0.07);
+}
+
 
 .button {
   display: block;
@@ -807,8 +550,8 @@ onUnmounted(() => {
   justify-content: center;
   align-items: center;
   gap: 2px;
-  min-height: 64px;
-  padding: 11px 16px;
+  min-height: 68px;
+  padding: 12px 16px;
   border-width: 2px;
   border-radius: 5px;
   box-shadow: 0 8px 20px rgba(5, 99, 94, 0.2);
@@ -832,105 +575,49 @@ onUnmounted(() => {
   opacity: 0.9;
 }
 
-.button--atlas {
-  padding: 9px 12px;
-  border-color: var(--line-strong, #cfc7b6);
-  background: rgba(255, 255, 255, 0.72);
-  font-size: 12.5px;
-}
-
-.button--atlas:hover {
-  border-color: var(--teal, #087f78);
-  background: #ffffff;
-}
-
 .button--quiet {
   display: inline-block;
   padding: 7px 14px;
 }
 
-.selection__links {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 6px 12px;
-  padding-top: 2px;
-}
-
-.text-link,
-.changes-link {
+.text-link {
+  align-self: center;
   font-size: 12px;
   font-weight: 600;
   line-height: 1.5;
-  white-space: nowrap;
   color: var(--teal-deep, #05635e);
 }
 
-.text-link:hover,
-.changes-link:hover {
+.text-link:hover {
   color: var(--teal, #087f78);
   text-decoration: underline;
 }
 
-.micro {
-  font-size: 10.5px;
-  line-height: 1.5;
-  text-align: center;
-  color: var(--ink-muted, #6b7f8a);
-  overflow-wrap: anywhere;
-}
-
-.micro code,
-.page-foot code {
-  font-family: var(--font-mono, monospace);
-  font-size: 0.94em;
-  color: var(--ink-soft, #3c5766);
-}
 
 .browse {
-  margin-top: 38px;
+  margin-top: 40px;
 }
 
 .section-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: end;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 10px 24px;
+  gap: 8px 24px;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--line, #e3ded2);
 }
 
 .section-head h2 {
-  margin: 4px 0 0;
+  margin: 0;
   font-family: var(--font-serif, Georgia, serif);
   font-size: clamp(24px, 2.4vw, 29px);
   font-weight: 600;
   line-height: 1.25;
 }
 
-.browse-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 18px;
-}
-
-.browse-actions :deep(.batch-trigger) {
-  border: 1px solid var(--teal-deep, #05635e);
-  border-radius: 4px;
-  padding: 9px 14px;
-  background: #ffffff;
-  color: var(--teal-deep, #05635e);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.browse-actions :deep(.batch-trigger:hover) {
-  background: rgba(8, 127, 120, 0.07);
-}
-
 .section-meta {
+  margin: 0;
   font-size: 12px;
   color: var(--ink-muted, #6b7f8a);
   font-variant-numeric: tabular-nums;
@@ -989,6 +676,7 @@ onUnmounted(() => {
   list-style: none;
 }
 
+
 .year-card {
   display: flex;
   align-items: stretch;
@@ -1014,9 +702,8 @@ onUnmounted(() => {
   flex: 1;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: auto auto;
-  column-gap: 12px;
-  align-items: baseline;
+  align-items: center;
+  gap: 0 12px;
   min-width: 0;
   padding: 10px 12px;
   border: 0;
@@ -1028,7 +715,6 @@ onUnmounted(() => {
 }
 
 .year-card__year {
-  grid-row: 1 / span 2;
   font-family: var(--font-serif, Georgia, serif);
   font-size: 23px;
   font-weight: 600;
@@ -1049,18 +735,6 @@ onUnmounted(() => {
   font-variant-numeric: tabular-nums;
 }
 
-.year-card__revision {
-  padding: 0 5px;
-  border: 1px solid #b07a3c;
-  border-radius: 2px;
-  background: rgba(176, 122, 60, 0.07);
-  font-size: 9.5px;
-  line-height: 1.5;
-  letter-spacing: 0.04em;
-  color: #7a5124;
-  white-space: nowrap;
-}
-
 .year-card__current {
   padding: 0 5px;
   border: 1px solid var(--teal, #087f78);
@@ -1071,16 +745,6 @@ onUnmounted(() => {
   color: var(--teal-deep, #05635e);
 }
 
-.year-card__bytes {
-  margin-top: 2px;
-  font-size: 10px;
-  line-height: 1.45;
-  color: var(--ink-muted, #6b7f8a);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 
 .year-card__download {
   display: inline-flex;
@@ -1120,8 +784,9 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 
+
 .page-foot {
-  margin-top: 38px;
+  margin-top: 40px;
   padding-top: 14px;
   border-top: 1px solid var(--line, #e3ded2);
   font-size: 12px;
@@ -1188,19 +853,17 @@ onUnmounted(() => {
   background: rgba(255, 255, 255, 0.42);
 }
 
-.page-foot p + p {
+.page-notes__body p {
+  margin: 0;
+}
+
+.page-notes__body p + p {
   margin-top: 4px;
 }
 
-.page-foot strong {
+.page-notes__body a {
   font-weight: 600;
-  color: var(--ink-soft, #3c5766);
-}
-
-.page-foot__source {
-  margin-top: 8px !important;
-  padding-top: 8px;
-  border-top: 1px dotted var(--line-strong, #cfc7b6);
+  color: var(--teal-deep, #05635e);
 }
 
 .sr-only {
@@ -1215,6 +878,7 @@ onUnmounted(() => {
   border: 0;
 }
 
+
 @media (max-width: 960px) {
   .selection {
     grid-template-columns: minmax(200px, 0.9fr) minmax(0, 1.1fr);
@@ -1227,42 +891,30 @@ onUnmounted(() => {
   .selection__actions {
     grid-column: 1 / -1;
     display: grid;
-    grid-template-columns: minmax(240px, 1.15fr) minmax(0, 0.85fr);
+    grid-template-columns: minmax(240px, 1.1fr) minmax(0, 0.9fr);
     align-items: center;
-    gap: 9px 14px;
+    gap: 10px 16px;
     border-top: 1px solid var(--line, #e3ded2);
   }
 
-  .selection__actions .panel-label {
-    grid-column: 1 / -1;
-  }
-
-  .download-cta {
+  .selection__actions .download-cta {
     grid-column: 1;
-    grid-row: 2 / span 2;
-    min-height: 58px;
+    grid-row: 1 / span 2;
   }
 
-  .button--atlas {
+  .selection__actions :deep(.batch-trigger) {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .selection__actions .text-link {
     grid-column: 2;
     grid-row: 2;
-  }
-
-  .selection__links {
-    grid-column: 2;
-    grid-row: 3;
-    justify-content: flex-start;
-    padding-top: 0;
+    justify-self: center;
   }
 }
 
 @media (max-width: 820px) {
-  .page-head {
-    grid-template-columns: 1fr;
-    gap: 20px;
-    align-items: start;
-  }
-
   .selection {
     grid-template-columns: 1fr;
   }
@@ -1277,19 +929,17 @@ onUnmounted(() => {
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    gap: 9px;
   }
 
-  .selection__actions .panel-label,
-  .download-cta,
-  .button--atlas,
-  .selection__links {
+  .selection__actions .download-cta,
+  .selection__actions :deep(.batch-trigger) {
     grid-column: auto;
     grid-row: auto;
+    width: 100%;
   }
 
-  .selection__links {
-    justify-content: space-between;
+  .selection__actions .text-link {
+    align-self: center;
   }
 
   .year-list {
@@ -1318,61 +968,26 @@ onUnmounted(() => {
     font-size: 62px;
   }
 
-  .facts {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
-  }
-
-  .fact {
-    display: block;
-    padding: 0 9px 0 0;
-    border-bottom: 0;
-  }
-
-  .fact:not(:last-child) {
-    border-right: 1px dotted var(--line, #e3ded2);
-  }
-
-  .fact:last-child {
-    padding-right: 0;
-  }
-
-  .fact dt {
-    display: block;
-    line-height: 1.5;
-    letter-spacing: 0.03em;
-  }
-
-  .fact dd {
-    font-size: 16px;
-    line-height: 1.35;
-  }
-
-  .fact p {
-    margin-top: 2px;
-    font-size: 9.5px;
-    line-height: 1.35;
-    overflow-wrap: anywhere;
-  }
-
   .section-head {
     align-items: start;
   }
 
-  .section-meta {
-    margin-left: 0;
-  }
-
   .page-notes__body {
     padding: 10px 12px;
+  }
+
+  .download-cta__title {
+    font-size: 15px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .button,
   .segment,
-  .year-card {
+  .year-card,
+  .selection__actions :deep(.batch-trigger) {
     transition: none;
   }
 }
+
 </style>

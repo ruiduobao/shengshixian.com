@@ -26,19 +26,12 @@ const chosen = computed(() => files.value.filter(file => selected.value.includes
 const totalBytes = computed(() => chosen.value.reduce((sum, file) => sum + file.bytes, 0))
 const percent = computed(() => progressTotal.value ? Math.min(100, Math.round(transferred.value / progressTotal.value * 100)) : 0)
 const allPublicSimplified = computed(() => files.value.length > 0 && files.value.every(file => file.version === 'public-simplified'))
-const hasPublicSimplified = computed(() => files.value.some(file => file.version === 'public-simplified'))
-const hasLocalVersion = computed(() => files.value.some(file => file.version !== 'public-simplified'))
-const correctedYears = computed(() => files.value.filter(file => file.revision === 'neilingding-island').map(file => file.year))
 
 function versionLabel(version) {
   return version === 'public-simplified' ? '公开简化版' : version
 }
-function revisionLabel(file) {
-  return file.revision === 'neilingding-island' ? '内伶仃岛归属修正' : ''
-}
 const listText = computed(() => chosen.value.map(file => {
-  const version = `${versionLabel(file.version)}${revisionLabel(file) ? `（${revisionLabel(file)}）` : ''}`
-  return `${file.year}\t${file.bytes} bytes\t${version}\t${location.origin}${file.url}`
+  return `${file.year}\t${file.bytes} bytes\t${versionLabel(file.version)}\t${location.origin}${file.url}`
 }).join('\n'))
 
 function size(bytes) {
@@ -50,15 +43,11 @@ function size(bytes) {
 
 function normalize(raw) {
   const year = String(raw?.year ?? '')
-  const rawRevision = raw?.revision
   if (!/^\d{4}$/.test(year) || !Number.isSafeInteger(raw?.bytes) || raw.bytes < 0 || typeof raw.version !== 'string' || !raw.version.trim() || typeof raw.url !== 'string') return null
-  if (rawRevision !== undefined && rawRevision !== null && typeof rawRevision !== 'string') return null
   try {
     const url = new URL(raw.url, location.origin)
     if (url.origin !== location.origin || url.username || url.password || url.pathname !== '/api/download' || url.hash || url.searchParams.size !== 1 || url.searchParams.get('year') !== year) return null
-    const file = { year, bytes: raw.bytes, version: raw.version, url: `/api/download?year=${year}` }
-    if (typeof rawRevision === 'string' && rawRevision.trim()) file.revision = rawRevision.trim()
-    return file
+    return { year, bytes: raw.bytes, version: raw.version, url: `/api/download?year=${year}` }
   } catch { return null }
 }
 
@@ -130,8 +119,7 @@ function exportList() {
 }
 function filename(file) {
   const version = file.version.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 100)
-  const revision = file.revision === 'neilingding-island' ? '_neilingding-island' : ''
-  return `CTAmap_${file.year}_${version}${revision}.gpkg`
+  return `CTAmap_${file.year}_${version}.gpkg`
 }
 async function startDownload() {
   if (!chosen.value.length || working.value || !supportsDirectory) return
@@ -210,12 +198,11 @@ onBeforeUnmount(() => { requestId++; controller?.abort() })
     <div v-if="visible" class="batch-overlay" @click.self="close">
       <section ref="dialog" class="batch-dialog" role="dialog" aria-modal="true" aria-labelledby="batch-title" tabindex="-1" @keydown="keydown">
         <header class="batch-header">
-          <div><span class="batch-eyebrow">CTAMAP · DOWNLOAD</span><h2 id="batch-title">选择年份，轻松下载</h2><p>勾选需要的年度文件，或添加连续年份区间。</p></div>
+          <div><span class="batch-eyebrow">CTAMAP · DOWNLOAD</span><h2 id="batch-title">批量下载</h2><p>选择年份，复制列表或直接下载。</p></div>
           <button class="batch-close" type="button" aria-label="关闭" :disabled="working" @click="close">×</button>
         </header>
         <div class="batch-body">
-          <p v-if="allPublicSimplified" class="batch-version-note" role="note">当前清单为公开简化版：边界经过简化，适合浏览与一般制图，不是原始高精度包，也不是本地私有研究镜像。</p>
-          <p v-else-if="hasPublicSimplified && hasLocalVersion" class="batch-version-note" role="note">清单包含公开简化版与本地批次，请按版本标识选择；公开简化版不是原始高精度包。</p>
+          <p v-if="allPublicSimplified" class="batch-version-note" role="note">当前为公开简化版，适合浏览与一般制图，不是原始高精度包。</p>
           <p v-if="loading" class="batch-state" role="status">正在读取文件清单…</p>
           <div v-else-if="error" class="batch-state" role="alert">{{ error }} <button class="batch-text-button" type="button" @click="loadFiles">重试</button></div>
           <p v-else-if="!files.length" class="batch-state">当前没有可下载的年度文件。</p>
@@ -224,14 +211,13 @@ onBeforeUnmount(() => { requestId++; controller?.abort() })
               <div class="batch-range"><label>从 <select v-model="rangeStart" :disabled="working"><option v-for="file in files" :key="file.year" :value="file.year">{{ file.year }}</option></select></label><label>至 <select v-model="rangeEnd" :disabled="working"><option v-for="file in files" :key="file.year" :value="file.year">{{ file.year }}</option></select></label><button type="button" :disabled="working" @click="addRange">添加区间</button></div>
               <button class="batch-text-button" type="button" :disabled="working || !selected.length" @click="selected = []">清空选择</button>
             </div>
-            <p v-if="correctedYears.length" class="batch-revision-note">含内伶仃岛归属修正的年度：{{ correctedYears.join('、') }}</p>
-            <div class="batch-years" aria-label="选择下载年份"><label v-for="file in files" :key="file.year" class="batch-year" :class="{ active: selected.includes(file.year) }" :title="revisionLabel(file) || versionLabel(file.version)"><input v-model="selected" type="checkbox" :value="file.year" :disabled="working" :aria-label="`${file.year} 年${revisionLabel(file) ? '，' + revisionLabel(file) : ''}`"><span>{{ file.year }}</span><span v-if="revisionLabel(file)" class="batch-year__rev" aria-hidden="true">修</span></label></div>
+            <div class="batch-years" aria-label="选择下载年份"><label v-for="file in files" :key="file.year" class="batch-year" :class="{ active: selected.includes(file.year) }" :title="versionLabel(file.version)"><input v-model="selected" type="checkbox" :value="file.year" :disabled="working" :aria-label="`${file.year} 年`"><span>{{ file.year }}</span></label></div>
             <div class="batch-summary"><strong>已选 {{ chosen.length }} 年</strong><span>合计 {{ size(totalBytes) }}</span></div>
             <div v-if="chosen.length" class="batch-list" aria-label="已选文件信息">
-              <div v-for="file in chosen" :key="file.year" class="batch-file"><div><strong>{{ file.year }}</strong><span>{{ size(file.bytes) }} · {{ file.bytes.toLocaleString() }} 字节 · {{ versionLabel(file.version) }}</span><span v-if="revisionLabel(file)" class="batch-file__revision">{{ revisionLabel(file) }}</span></div><a :href="file.url" download>下载链接 ↗</a><small>{{ file.url }}</small></div>
+              <div v-for="file in chosen" :key="file.year" class="batch-file"><div><strong>{{ file.year }}</strong><span>{{ size(file.bytes) }} · {{ file.bytes.toLocaleString() }} 字节 · {{ versionLabel(file.version) }}</span></div><a :href="file.url" download>下载链接 ↗</a><small>{{ file.url }}</small></div>
             </div>
             <div class="batch-actions"><button type="button" :disabled="!chosen.length || working" @click="copyList">复制列表</button><button type="button" :disabled="!chosen.length || working" @click="exportList">导出列表</button><button v-if="supportsDirectory" class="batch-primary" type="button" :disabled="!chosen.length || working" @click="startDownload">选择目录并逐年下载</button><button v-if="working" class="batch-cancel" type="button" @click="cancelDownload">取消下载</button></div>
-            <p class="batch-hint">{{ supportsDirectory ? '选择目录后开始下载；同名文件将跳过。请保持页面打开。' : '当前浏览器不支持选择目录逐年写入，请使用上方各年份的直接下载链接。' }}</p>
+            <p class="batch-hint">{{ supportsDirectory ? '选择目录后开始下载；同名文件跳过，请保持页面打开。' : '当前浏览器不支持选择目录写入，请使用上方直接下载链接。' }}</p>
             <div v-if="working" class="batch-progress" role="status"><div><strong>正在下载 {{ currentYear }} 年</strong><span>{{ size(transferred) }} / {{ size(progressTotal) }}</span></div><progress :value="transferred" :max="progressTotal || 1" :aria-label="`${currentYear} 年下载进度`"></progress><small>{{ percent }}%</small></div>
             <p v-if="notice" class="batch-notice" role="status">{{ notice }}</p>
             <ul v-if="results.length" class="batch-results"><li v-for="result in results" :key="result.year" :class="{ failed: !result.ok }">{{ result.year }} 年：{{ result.message }}</li></ul>
@@ -257,9 +243,6 @@ onBeforeUnmount(() => { requestId++; controller?.abort() })
 .batch-body { overflow-y: auto; padding: 22px 30px 30px; }
 .batch-state { padding: 1rem 0; color: #536e73; }
 .batch-version-note { margin: 0 0 14px; padding: 10px 12px; border-left: 3px solid #087f78; background: #eaf4f1; color: #264b50; font-size: .84rem; line-height: 1.65; }
-.batch-revision-note { margin: 0 0 12px; color: #7a5124; font-size: .84rem; line-height: 1.6; }
-.batch-year__rev { padding: 0 3px; border: 1px solid #b07a3c; border-radius: 2px; color: #7a5124; background: #fbf4ea; font-size: .68rem; line-height: 1.4; }
-.batch-file__revision { display: inline-block; margin-left: .5rem; padding: 0 5px; border: 1px solid #b07a3c; border-radius: 2px; color: #7a5124 !important; background: #fbf4ea; font-size: .72rem; }
 .batch-controls,.batch-range,.batch-summary,.batch-actions { display: flex; align-items: center; gap: .65rem; flex-wrap: wrap; }
 .batch-controls { justify-content: space-between; margin-bottom: 16px; }
 .batch-range label { display: flex; align-items: center; gap: .4rem; color: #536e73; font-size: .85rem; }

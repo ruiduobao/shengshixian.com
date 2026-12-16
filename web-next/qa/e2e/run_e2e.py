@@ -90,6 +90,29 @@ def wait_for_text(page, text, timeout=15000):
 
 def assert_layout(result: ScenarioResult, page, label, *, allow_types=()):
     issues = layout_issues(page)
+    # Inline links can wrap across lines: their bounding boxes overlap even
+    # when the individual painted fragments do not. Closed details also have
+    # measurable descendants in Chromium, although they are not visible.
+    false_overlap = 'a "早期数据说明" / a "阅读完整资料与使用说明"'
+    if any(i.get("type") == "sibling-control-overlap" and i.get("detail") == false_overlap for i in issues):
+        real_overlap = page.evaluate("""() => {
+          const links = [...document.querySelectorAll('.page-notes__body a')];
+          const a = links.find(el => el.textContent.trim() === '早期数据说明');
+          const b = links.find(el => el.textContent.trim() === '阅读完整资料与使用说明');
+          if (!a || !b) return true;
+          const closed = el => {
+            for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+              if (parent.tagName === 'DETAILS' && !parent.open) return true;
+            }
+            return false;
+          };
+          if (closed(a) || closed(b)) return false;
+          return [...a.getClientRects()].some(x => [...b.getClientRects()].some(y =>
+            Math.min(x.right, y.right) - Math.max(x.left, y.left) > 3 &&
+            Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top) > 3));
+        }""")
+        if not real_overlap:
+            issues = [i for i in issues if not (i.get("type") == "sibling-control-overlap" and i.get("detail") == false_overlap)]
     if allow_types:
         issues = [i for i in issues if i.get("type") not in allow_types]
     if issues:
@@ -125,6 +148,115 @@ def capture(result: ScenarioResult, page, rel_path, *, full_page=False):
     path = screenshot(page, rel_path, full_page=full_page)
     result.extra_screenshots.append(str(path.resolve()))
     return path
+
+
+# Outward-facing pages, JSON payloads and dialogs must not expose internal
+# island-revision identifiers or wording. Keep these only as negative checks.
+ISLAND_MARKERS = ("内伶仃", "伶仃", "neilingding", "归属修正", "岛屿修正")
+
+SELECTED_DOWNLOAD_FORMATS = [
+    ("geojson", "下载 GeoJSON"),
+    ("jpg", "下载 JPG"),
+    ("svg", "下载 SVG"),
+    ("kml", "下载 KML"),
+    ("shp", "下载 SHP（ZIP）"),
+    ("csv", "下载 CSV"),
+]
+
+
+def normalize_ws(text: str) -> str:
+    return " ".join((text or "").split())
+
+
+def island_hits(text: str) -> list[str]:
+    haystack = (text or "").lower()
+    return [marker for marker in ISLAND_MARKERS if marker.lower() in haystack]
+
+
+def assert_no_island_markers(result: ScenarioResult, text: str, label: str):
+    hits = island_hits(text)
+    result.check(not hits, f"{label} exposes forbidden island/revision markers: {hits}")
+
+
+def assert_no_island_fields(result: ScenarioResult, payload, label: str):
+    hits: list[str] = []
+
+    def walk(node, trail="$"):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                key_text = str(key)
+                if key_text.lower() in ("revision", "neilingding") or island_hits(key_text):
+                    hits.append(f"{trail}.{key_text}")
+                walk(value, f"{trail}.{key_text}")
+        elif isinstance(node, list):
+            for index, value in enumerate(node):
+                walk(value, f"{trail}[{index}]")
+        elif isinstance(node, str) and island_hits(node):
+            hits.append(f"{trail}={node[:80]!r}")
+
+    walk(payload)
+    result.check(not hits, f"{label} exposes forbidden island/revision fields: {hits[:8]}")
+
+
+def assert_no_yearly_download_links(result: ScenarioResult, scope, label: str):
+    hrefs = scope.locator("a[href]").evaluate_all(
+        "els => els.map(el => el.getAttribute('href') || '')"
+    )
+    bad = [href for href in hrefs if "/download" in href or "/api/download" in href]
+    result.check(
+        not bad,
+        f"{label} still jumps to the yearly download entry: {bad}",
+    )
+
+
+def assert_selected_download_dialog(
+    result: ScenarioResult,
+    page,
+    dialog,
+    *,
+    year,
+    level_label: str,
+    name: str,
+    code: str,
+    label: str,
+):
+    if name or code:
+        page.wait_for_function(
+            """([name, code]) => {
+              const text = document.querySelector('.re-dialog .re-context')?.textContent || '';
+              return (!name || text.includes(name)) && (!code || text.includes(code));
+            }""",
+            arg=[name or "", code or ""],
+            timeout=15000,
+        )
+    title = normalize_ws(dialog.locator("#re-title").inner_text())
+    result.check(title == "下载所选区划", f"{label} dialog title unexpected: {title!r}")
+    context = normalize_ws(dialog.locator(".re-context").inner_text())
+    result.check(str(year) in context, f"{label} dialog context lacks year {year}: {context!r}")
+    result.check(level_label in context, f"{label} dialog context lacks level {level_label!r}: {context!r}")
+    if name:
+        result.check(name in context, f"{label} dialog context lacks selected name {name!r}: {context!r}")
+    if code:
+        result.check(code in context, f"{label} dialog context lacks selected code {code!r}: {context!r}")
+    buttons = dialog.locator(".re-downloads .re-format-btn")
+    result.check(buttons.count() == len(SELECTED_DOWNLOAD_FORMATS),
+                 f"{label} dialog format count unexpected: {buttons.count()}")
+    labels = [normalize_ws(text) for text in buttons.all_inner_texts()]
+    expected_labels = [label_text for _, label_text in SELECTED_DOWNLOAD_FORMATS]
+    result.check(labels == expected_labels,
+                 f"{label} dialog format labels unexpected: {labels!r} != {expected_labels!r}")
+    formats = buttons.evaluate_all("els => els.map(el => el.dataset.format || '')")
+    expected_formats = [key for key, _ in SELECTED_DOWNLOAD_FORMATS]
+    result.check(formats == expected_formats,
+                 f"{label} dialog format keys unexpected: {formats!r} != {expected_formats!r}")
+    hrefs = dialog.locator("a[href]").evaluate_all(
+        "els => els.map(el => el.getAttribute('href') || '')"
+    )
+    result.check(
+        not hrefs,
+        f"{label} selected download dialog must not link to yearly download: {hrefs}",
+    )
+    assert_no_island_markers(result, dialog.inner_text(), f"{label} dialog")
 
 
 class Runner:
@@ -226,6 +358,34 @@ def open_quick_search(page, trigger="click"):
     page.wait_for_selector(".quick-search-dialog", timeout=8000)
 
 
+def open_attribute_editor(page, result: ScenarioResult):
+    page.wait_for_selector(".topology-editor", timeout=15000)
+    page.wait_for_function(
+        """() => {
+          const year = document.querySelector('.topology-editor select[aria-label="年份"]');
+          return year && !year.disabled;
+        }""",
+        timeout=30000,
+    )
+    before = parse_qs(urlsplit(page.url).query, keep_blank_values=True)
+    result.check("mode" not in before, f"default editor unexpectedly has a mode: {page.url}")
+    result.check(page.locator(".editor-page").count() == 0,
+                 "attribute form appeared before clicking 属性编辑")
+    page.get_by_role("button", name="属性编辑", exact=True).click()
+    page.wait_for_function(
+        "() => new URL(location.href).searchParams.get('mode') === 'attributes'",
+        timeout=15000,
+    )
+    page.wait_for_selector(".editor-page", timeout=15000)
+    after = parse_qs(urlsplit(page.url).query, keep_blank_values=True)
+    result.check(after.get("mode") == ["attributes"]
+                 and all(after.get(key) == value for key, value in before.items())
+                 and set(after) <= set(before) | {"mode", "featureId"},
+                 f"attribute editor did not preserve query parameters: before={before}, after={after}")
+    result.check(page.locator(".topology-editor").count() == 0,
+                 "map editor still displayed after switching to attributes")
+
+
 def close_quick_search(page):
     page.keyboard.press("Escape")
     page.wait_for_selector(".quick-search-dialog", state="detached", timeout=5000)
@@ -267,24 +427,53 @@ def scenario_home_desktop(page, r: ScenarioResult, log: PageLog, ctx):
     r.step("检查标题、主导航与快捷查找入口")
     page.wait_for_function("() => document.title.includes('CTAmap')")
     h1 = page.locator("#home-title").inner_text()
-    r.check("中国历史" in h1 and "行政区划" in h1, f"home h1 unexpected: {h1!r}")
+    r.check(normalize_ws(h1) == "中国历史 行政区划", f"home h1 unexpected: {h1!r}")
+    r.check(normalize_ws(page.locator(".years").inner_text()) == "1949 — 2026",
+            f"home year range unexpected: {page.locator('.years').inner_text()!r}")
     nav_labels = [
         t.strip() for t in page.locator(".site-nav a.nav-link").all_inner_texts()
     ]
-    for needed in ("首页", "年度地图", "双年对照", "数据下载", "协作修订"):
-        r.check(needed in nav_labels, f"nav missing {needed!r}: {nav_labels}")
+    r.check(
+        nav_labels == ["首页", "年度地图", "双年对照", "区划变更", "数据下载", "协作修订"],
+        f"main nav labels unexpected: {nav_labels}",
+    )
+    footer_labels = [
+        t.strip() for t in page.locator(".site-footer__links a").all_inner_texts()
+    ]
     footer_hrefs = page.locator(".site-footer__links a").evaluate_all(
         "els => els.map(e => e.getAttribute('href'))"
     )
-    r.check("/guide/" in footer_hrefs, f"footer missing guide link: {footer_hrefs}")
+    r.check(footer_labels == ["文档"] and footer_hrefs == ["/guide/"],
+            f"footer links unexpected: labels={footer_labels!r} hrefs={footer_hrefs!r}")
     r.check(page.locator(".site-nav .quick-search-trigger").is_visible(), "quick search trigger hidden")
     r.check(page.locator(".site-nav .nav-github").is_visible(), "github link hidden")
+    primary = page.locator(".actions a.primary").first
+    secondary = page.locator(".actions a.secondary").first
+    change_link = page.locator(".actions a.change-link").first
+    r.check(normalize_ws(primary.inner_text()) == "进入地图 →", f"primary action text unexpected: {primary.inner_text()!r}")
+    r.check(primary.get_attribute("href") == "/atlas/?year=2026", f"primary action href unexpected: {primary.get_attribute('href')!r}")
+    r.check(normalize_ws(secondary.inner_text()) == "下载数据 ↓", f"download action text unexpected: {secondary.inner_text()!r}")
+    r.check(secondary.get_attribute("href") == "/api/download?year=2026",
+            f"home download must target the direct download endpoint: {secondary.get_attribute('href')!r}")
+    r.check(
+        "查变更" in change_link.inner_text()
+        and "区划调整记录" in change_link.inner_text()
+        and change_link.get_attribute("href") == "/changes/?year=2026",
+        f"changes action unexpected: {change_link.inner_text()!r} / {change_link.get_attribute('href')!r}",
+    )
+    r.check(normalize_ws(page.locator(".hero-note .stats-label").inner_text()) == "区划统计",
+            f"home stats label unexpected: {page.locator('.hero-note .stats-label').inner_text()!r}")
+    r.check(normalize_ws(page.locator(".map-heading").inner_text()) == "2026 年 · 省级区划",
+            f"home map heading unexpected: {page.locator('.map-heading').inner_text()!r}")
+    r.check(page.locator('.actions a[href^="/download/"]').count() == 0,
+            "home still links to the old /download/?year= page instead of direct download")
+    r.check(page.locator(".home .intro").count() == 0, "retired home intro copy is still rendered")
 
     r.step("检查首页布局（无横向溢出/控件重叠/标题被页头遮挡）")
     assert_layout(r, page, "home desktop")
     capture(r, page, "desktop/home.png", full_page=True)
 
-    r.step("真实点击时间轴刻度按钮 1949，确认年份显示与地图切换")
+    r.step("真实点击时间轴刻度按钮 1949，确认年份显示、地图与下载目标同步")
     page.locator(".ticks button", has_text="1949").first.click()
     page.wait_for_function(
         """() => document.querySelector('.year-display strong')?.textContent.trim() === '1949'
@@ -294,16 +483,58 @@ def scenario_home_desktop(page, r: ScenarioResult, log: PageLog, ctx):
     )
     atlas_link = page.locator(".timeline-bottom a").first
     href = atlas_link.get_attribute("href") or ""
-    r.check("/atlas/?year=1949" in href, f"timeline atlas link after 1949 click: {href!r}")
-    arrow_label = atlas_link.inner_text()
-    r.check("1949" in arrow_label, f"timeline link text not updated: {arrow_label!r}")
+    r.check(href == "/atlas/?year=1949", f"timeline atlas link after 1949 click: {href!r}")
+    arrow_label = normalize_ws(atlas_link.inner_text())
+    r.check(arrow_label == "查看完整地图 →", f"timeline link text not updated: {arrow_label!r}")
+    r.check(normalize_ws(page.locator(".map-heading").inner_text()) == "1949 年 · 省级区划",
+            f"map heading not updated after 1949: {page.locator('.map-heading').inner_text()!r}")
+    r.check(primary.get_attribute("href") == "/atlas/?year=1949", f"primary href not synced after 1949: {primary.get_attribute('href')!r}")
+    r.check(secondary.get_attribute("href") == "/api/download?year=1949",
+            f"home download href not synced after 1949: {secondary.get_attribute('href')!r}")
+    r.check(change_link.get_attribute("href") == "/changes/?year=1949", f"changes href not synced after 1949: {change_link.get_attribute('href')!r}")
+
+    r.step("真实点击首页“下载数据”，确认直接触发 1949 年下载且不跳转旧下载页")
+    home_download_requests = []
+
+    def _home_download_route(route):
+        url = route.request.url
+        if "/api/download" not in url:
+            route.continue_()
+            return
+        home_download_requests.append(url)
+        route.fulfill(
+            status=200,
+            headers={
+                "Content-Type": "application/octet-stream",
+                "Content-Disposition": 'attachment; filename="CTAmap_1949_home-download.gpkg"',
+            },
+            body=b"home-download-e2e",
+        )
+
+    page.route("**/api/download**", _home_download_route)
+    with page.expect_download(timeout=15000) as dl_info:
+        secondary.click()
+    home_download = dl_info.value
+    r.check(home_download.suggested_filename == "CTAmap_1949_home-download.gpkg",
+            f"home download filename unexpected: {home_download.suggested_filename!r}")
+    r.check(
+        len(home_download_requests) == 1 and "year=1949" in home_download_requests[0],
+        f"home download request unexpected: {home_download_requests!r}",
+    )
+    page.wait_for_timeout(200)
+    r.check(urlsplit(page.url).path == "/" and page.locator(".home").count() == 1,
+            f"home download navigated away from the homepage: {page.url}")
+    page.unroute("**/api/download**", _home_download_route)
 
     r.step("真实点击“进入地图”，确认跳转到 /atlas/?year=1949")
-    page.locator(".actions a.primary").first.click()
+    primary.click()
     page.wait_for_url("**/atlas/?year=1949", timeout=15000)
     parsed = urlsplit(page.url)
     r.check(parsed.path == "/atlas/" and parse_qs(parsed.query).get("year") == ["1949"],
             f"unexpected atlas url after click: {page.url}")
+    page.wait_for_selector(".atlas", timeout=15000)
+    wait_atlas_loaded(page, 1949)
+    assert_no_island_markers(r, page.locator("body").inner_text(), "home atlas target")
     assert_clean(r, log, label="home")
 
 
@@ -320,7 +551,15 @@ def scenario_search_desktop(page, r: ScenarioResult, log: PageLog, ctx):
     r.check("莱芜" in text, f"search results lack 莱芜: {text[:200]!r}")
     capture(r, page, "desktop/search-results.png")
     first_href = results.first.locator("a").get_attribute("href") or ""
-    r.check("/atlas/?" in first_href, f"search result link unexpected: {first_href!r}")
+    first_params = parse_qs(urlsplit(first_href).query)
+    r.check(urlsplit(first_href).path == "/atlas/", f"search result link unexpected: {first_href!r}")
+    r.check(
+        first_params.get("year") == ["2018"]
+        and first_params.get("province") == ["370000"]
+        and first_params.get("level") == ["prefecture"]
+        and bool(first_params.get("featureId")),
+        f"search result link params unexpected: {first_href!r}",
+    )
     results.first.locator("a").click()
     page.wait_for_url("**/atlas/**", timeout=15000)
     q = parse_qs(urlsplit(page.url).query)
@@ -370,25 +609,50 @@ def scenario_download_1995(page, r: ScenarioResult, log: PageLog, ctx):
     r.check(resp is not None and resp.status == 200, f"download status {resp.status if resp else None}")
     wait_for_app(page)
     page.wait_for_selector(".selection__number", timeout=20000)
+    r.check(normalize_ws(page.locator(".downloads h1").inner_text()) == "下载年度行政区划数据",
+            f"download h1 unexpected: {page.locator('.downloads h1').inner_text()!r}")
+    r.check(normalize_ws(page.locator(".downloads .lede").inner_text()) == "选择年份，一键下载当年 GeoPackage 数据。",
+            f"download lede unexpected: {page.locator('.downloads .lede').inner_text()!r}")
     sel = page.locator(".selection__number").inner_text()
     r.check(sel.strip().startswith("1995"), f"initial selected year not 1995: {sel!r}")
-    batch_text = page.locator(".selection__batch").inner_text()
-    r.check("R2" in batch_text and "1995–1999" in batch_text, f"1995 batch label unexpected: {batch_text!r}")
+    batch_text = normalize_ws(page.locator(".selection__batch").inner_text())
+    r.check(batch_text == "省 / 市 / 县三层", f"1995 visible batch label unexpected: {batch_text!r}")
+    r.check(page.locator(".selection__batch .sr-only").count() == 0,
+            "download page still renders hidden batch/version copy in .selection__batch")
     major = page.locator(".selection__actions a.button--primary").get_attribute("href") or ""
     r.check(major == "/api/download?year=1995", f"primary download link unexpected: {major!r}")
+    r.check(normalize_ws(page.locator(".selection__actions .download-cta__title").inner_text()) == "一键下载 1995 年数据",
+            f"primary download CTA title unexpected: {page.locator('.selection__actions .download-cta__title').inner_text()!r}")
+    r.check("GeoPackage" in page.locator(".selection__actions .download-cta__meta").inner_text(),
+            f"primary download CTA meta unexpected: {page.locator('.selection__actions .download-cta__meta').inner_text()!r}")
     detail_link = page.locator(".selection__actions a.text-link").get_attribute("href") or ""
     r.check(detail_link == "/years/1995/", f"year detail link unexpected: {detail_link!r}")
+    r.check(normalize_ws(page.locator(".selection__actions a.text-link").inner_text()) == "查看 1995 年资料 →",
+            f"year detail link text unexpected: {page.locator('.selection__actions a.text-link').inner_text()!r}")
+    r.check("批量下载" in normalize_ws(page.locator(".batch-trigger").inner_text()),
+            f"batch trigger text unexpected: {page.locator('.batch-trigger').inner_text()!r}")
+    assert_no_island_markers(r, page.locator("body").inner_text(), "download page")
+    assert_no_island_markers(r, page.content(), "download page HTML")
 
-    r.step("检查 API 清单为 78 个年度且 1995–1999 标记为 R2")
+    r.step("检查 API 清单为 78 个年度、字段干净且 1995–1999 标记为 R2")
     status, data = self_site().request("GET", "/api/files")
     r.check(status == 200 and isinstance(data, dict), f"/api/files status {status}")
     files = data.get("files", [])
     r.check(len(files) == 78 and [f.get("year") for f in files] == list(range(1949, 2027)),
             f"/api/files years unexpected: count={len(files)}")
     for f in files:
+        r.check(set(f.keys()) == {"year", "bytes", "version", "url"},
+                f"file keys unexpected for {f.get('year')}: {sorted(f.keys())}")
         expected = "R2" if 1995 <= f["year"] <= 1999 else "R1"
         r.check(bool(f.get("version")) and expected in str(f.get("version")),
                 f"file version unexpected for {f.get('year')}: {f.get('version')!r}")
+        r.check(f.get("url") == f"/api/download?year={f['year']}",
+                f"file url unexpected for {f.get('year')}: {f.get('url')!r}")
+    assert_no_island_fields(r, data, "/api/files")
+    status, catalog_1995 = self_site().request("GET", "/api/catalog?year=1995")
+    r.check(status == 200 and isinstance(catalog_1995, dict), f"/api/catalog?year=1995 status {status}")
+    r.check("revision" not in catalog_1995, f"/api/catalog?year=1995 must not expose revision: {list(catalog_1995)[:8]}")
+    assert_no_island_fields(r, catalog_1995, "/api/catalog?year=1995")
 
     assert_layout(r, page, "download desktop")
     capture(r, page, "desktop/download-1995.png")
@@ -416,17 +680,39 @@ def scenario_download_1995(page, r: ScenarioResult, log: PageLog, ctx):
     r.step("点击“批量下载”，检查 78 年列表、默认勾选 1995 与清单条目")
     page.locator(".batch-trigger").click()
     page.wait_for_selector(".batch-dialog", timeout=10000)
+    r.check(normalize_ws(page.locator(".batch-dialog #batch-title").inner_text()) == "批量下载",
+            f"batch dialog heading unexpected: {page.locator('.batch-dialog #batch-title').inner_text()!r}")
+    r.check(
+        normalize_ws(page.locator(".batch-dialog .batch-header p").inner_text()) == "选择年份，复制列表或直接下载。",
+        f"batch dialog hint unexpected: {page.locator('.batch-dialog .batch-header p').inner_text()!r}",
+    )
+    r.check("选择年份，轻松下载" not in page.locator(".batch-dialog").inner_text(),
+            "batch dialog still shows the retired heading copy")
+    r.check(page.locator(".batch-dialog .batch-year__rev").count() == 0,
+            "batch dialog still renders island revision badges")
+    r.check(page.locator(".batch-dialog .batch-revision-note").count() == 0,
+            "batch dialog still renders island revision notes")
     page.wait_for_function(
         "() => document.querySelectorAll('.batch-year input[type=checkbox]').length === 78",
         timeout=15000,
     )
     r.check(page.locator(".batch-year input[type=checkbox]").count() == 78, "batch list does not have 78 years")
+    checkbox_labels = page.locator(".batch-year input[type=checkbox]").evaluate_all(
+        "els => els.map(el => el.getAttribute('aria-label') || '')"
+    )
+    r.check(all(re.fullmatch(r"\d{4} 年", label) for label in checkbox_labels),
+            f"batch checkbox aria labels leaked extra wording: {checkbox_labels[:5]}")
+    r.check(page.locator(".batch-dialog .batch-file__revision").count() == 0,
+            "batch list still renders island revision labels")
+    assert_no_island_markers(r, page.locator(".batch-dialog").inner_text(), "batch dialog")
+    assert_no_island_markers(r, page.locator(".batch-dialog").evaluate("el => el.outerHTML"), "batch dialog HTML")
     summary = page.locator(".batch-summary").inner_text()
     r.check("已选 1 年" in summary, f"batch default summary unexpected: {summary!r}")
     rows = page.locator(".batch-list .batch-file")
     r.check(rows.count() == 1, f"batch default list count unexpected: {rows.count()}")
     row_text = rows.first.inner_text()
     r.check("1995" in row_text and "R2" in row_text, f"batch 1995 row unexpected: {row_text!r}")
+    r.check("内伶仃" not in row_text and "伶仃" not in row_text, f"batch 1995 row leaked island label: {row_text!r}")
     link_href = rows.first.locator("a").get_attribute("href") or ""
     r.check(link_href == "/api/download?year=1995", f"batch download link unexpected: {link_href!r}")
 
@@ -478,14 +764,38 @@ def scenario_guide_and_years(page, r: ScenarioResult, log: PageLog, ctx):
     r.check(resp is not None and resp.status == 200, f"guide status {resp.status if resp else None}")
     wait_for_app(page)
     page.wait_for_selector("article.guide", timeout=15000)
-    r.check("资料目录与使用说明" in page.locator("article.guide h1").inner_text(), "guide h1 unexpected")
-    r.check(page.locator(".toc a").count() >= 5, "guide toc missing entries")
+    r.check(normalize_ws(page.locator("article.guide h1").inner_text()) == "资料目录与使用说明",
+            f"guide h1 unexpected: {page.locator('article.guide h1').inner_text()!r}")
+    r.check(page.locator(".toc a").count() == 5, f"guide toc entries unexpected: {page.locator('.toc a').count()}")
+    r.check(
+        [normalize_ws(t) for t in page.locator(".toc a").all_inner_texts()]
+        == ["快速开始", "资料目录", "使用说明", "引用与许可", "旧站反馈"],
+        f"guide toc labels unexpected: {[t.strip() for t in page.locator('.toc a').all_inner_texts()]}",
+    )
     hrefs = page.locator("article.guide a[href]").evaluate_all("els => els.map(e => e.getAttribute('href'))")
     for needed in ("/download/", "/atlas/", "/years/1949/"):
         r.check(needed in hrefs or any(h and h.endswith(needed) for h in hrefs),
                 f"guide missing link {needed!r}")
+    r.check(
+        [normalize_ws(t) for t in page.locator(".steps .step h3").all_inner_texts()]
+        == ["下载一个地区", "下载一整年", "查历年变更"],
+        f"guide quick-start step titles unexpected: {page.locator('.steps .step h3').all_inner_texts()}",
+    )
+    r.check(
+        [el.get_attribute("href") for el in page.locator(".steps .step a").all()]
+        == ["/atlas/", "/download/", "/changes/"],
+        f"guide quick-start links unexpected: {[a.get_attribute('href') for a in page.locator('.steps .step a').all()]}",
+    )
+    guide_text = page.locator("article.guide").inner_text()
+    r.check("在地图上选中地区，点“下载”并选择格式。" in guide_text,
+            "guide quick-start does not describe the selected-region download flow")
+    r.check("选择年份，一次下载省、市、县三层数据。" in guide_text,
+            "guide quick-start does not describe the yearly download flow")
+    for retired in ("GUIDE · 资料与说明", "选择年份并下载", "进入年度地图", "版本与使用范围"):
+        r.check(retired not in guide_text, f"guide still contains retired copy: {retired!r}")
+    assert_no_island_markers(r, guide_text, "guide")
     r.check(page.locator("#early-data").count() == 1, "guide missing #early-data section")
-    r.check("呼中区" in page.locator("article.guide").inner_text(), "legacy feedback quote missing")
+    r.check("呼中区" in guide_text, "legacy feedback quote missing")
     r.step("真实点击目录“引用与许可”，确认滚动到对应章节")
     page.locator(".toc a", has_text="引用与许可").click()
     page.wait_for_function(
@@ -536,8 +846,8 @@ def scenario_compare_desktop(page, r: ScenarioResult, log: PageLog, ctx):
         "els => els.map(e => e.querySelectorAll('path').length)"
     )
     r.check(all(c > 0 for c in counts), f"compare layer feature counts unexpected: {counts}")
-    caption = page.locator(".map-caption").inner_text()
-    r.check("2018" in caption and "2019" in caption and "370000" in caption,
+    caption = normalize_ws(page.locator(".map-caption").inner_text())
+    r.check(caption == "370000 / 地级 / 2018 — 2019",
             f"compare caption unexpected: {caption!r}")
     left_opts = page.locator(".controls select").nth(0).locator("option").count()
     right_opts = page.locator(".controls select").nth(1).locator("option").count()
@@ -558,8 +868,8 @@ def scenario_compare_desktop(page, r: ScenarioResult, log: PageLog, ctx):
         }""",
         timeout=30000,
     )
-    caption = page.locator(".map-caption").inner_text()
-    r.check("县级" in caption or "县" in caption, f"caption did not update level: {caption!r}")
+    caption = normalize_ws(page.locator(".map-caption").inner_text())
+    r.check(caption == "370000 / 县级 / 2018 — 2019", f"caption did not update level: {caption!r}")
     r.check("level=county" in page.url, f"URL not synced for level: {page.url}")
 
     r.step("调整分割线（键盘 Right/Home/End）与缩放按钮")
@@ -580,17 +890,68 @@ def scenario_compare_desktop(page, r: ScenarioResult, log: PageLog, ctx):
     r.check(page.locator(".map-layer").first.get_attribute("viewBox") != after_box,
             "fit button did not change viewBox back")
 
-    r.step("点击地图区域，确认区域信息与跳转链接出现")
+    r.step("点击地图区域，确认区域信息、修订入口与“下载”所选区划弹窗（不再跳全年下载）")
     target = page.locator(".map-layer").first.locator("path").first
     target.click(force=True)
     page.wait_for_selector(".detail-content", timeout=12000)
     detail = page.locator(".detail-content")
     r.check(detail.is_visible(), "detail panel did not appear after map click")
     detail_text = detail.inner_text()
-    r.check("查看年度地图" in detail_text and "提交修订" in detail_text,
-            f"detail actions missing: {detail_text[:200]!r}")
-    detail_hrefs = detail.locator("a").evaluate_all("els => els.map(e => e.getAttribute('href'))")
-    r.check(any(h and h.startswith("/atlas/") for h in detail_hrefs), f"detail atlas link missing: {detail_hrefs}")
+    r.check(
+        "查看年度地图" in detail_text and "提交修订" in detail_text and "查看变更" in detail_text,
+        f"detail actions missing: {detail_text[:200]!r}",
+    )
+    assert_no_yearly_download_links(r, detail, "compare selected detail")
+    r.check("下载数据" not in detail_text and "下载全年" not in detail_text,
+            f"compare detail still shows yearly-download copy: {detail_text[:240]!r}")
+    detail_hrefs = detail.locator("a").evaluate_all(
+        "els => els.map(e => ({ href: e.getAttribute('href') || '', text: (e.textContent || '').trim() }))"
+    )
+    atlas_links = [item for item in detail_hrefs if item["href"].startswith("/atlas/")]
+    r.check(len(atlas_links) >= 1, f"detail atlas link missing: {detail_hrefs}")
+    atlas_params = parse_qs(urlsplit(atlas_links[0]["href"]).query)
+    selected_code = normalize_ws(detail.locator(".selected-name code").inner_text())
+    selected_name = normalize_ws(detail.locator(".selected-name strong").inner_text())
+    selected_crumb = normalize_ws(detail.locator(".selected-name span").inner_text())
+    r.check(bool(selected_name) and bool(selected_code),
+            f"compare selected identity unexpected: name={selected_name!r} code={selected_code!r}")
+    r.check(selected_crumb == "2018 年 · 县级", f"compare selected crumb unexpected: {selected_crumb!r}")
+    r.check(
+        atlas_params.get("year") == ["2018"]
+        and atlas_params.get("province") == ["370000"]
+        and atlas_params.get("level") == ["county"]
+        and atlas_params.get("code") == [selected_code]
+        and bool(atlas_params.get("featureId")),
+        f"detail atlas link params unexpected: {atlas_links[0]['href']!r}",
+    )
+    r.check(
+        any(item["href"].startswith("/edit/") and "提交修订" in item["text"] for item in detail_hrefs),
+        f"detail edit link missing: {detail_hrefs}",
+    )
+    r.check(
+        any(item["href"].startswith("/changes/") and "查看变更" in item["text"] for item in detail_hrefs),
+        f"detail changes link missing: {detail_hrefs}",
+    )
+    download_trigger = detail.locator(".actions .re-trigger")
+    r.check(download_trigger.count() == 1 and normalize_ws(download_trigger.inner_text()) == "下载",
+            f"compare selected download trigger unexpected: count={download_trigger.count()} text={download_trigger.inner_text() if download_trigger.count() else ''!r}")
+    download_trigger.click()
+    page.wait_for_selector(".re-dialog", timeout=8000)
+    compare_dialog = page.locator(".re-dialog")
+    assert_selected_download_dialog(
+        r,
+        page,
+        compare_dialog,
+        year=2018,
+        level_label="县级",
+        name=selected_name,
+        code=selected_code,
+        label="compare selected download",
+    )
+    page.locator(".re-dialog .re-close").click()
+    page.wait_for_selector(".re-dialog", state="detached", timeout=8000)
+    assert_no_island_markers(r, detail.inner_text(), "compare detail")
+    assert_no_island_markers(r, page.locator("body").inner_text(), "compare page")
     assert_clean(r, log, label="compare")
 
 
@@ -634,28 +995,80 @@ def scenario_atlas_1949(page, r: ScenarioResult, log: PageLog, ctx):
     r.check(page.locator(".rail__title").inner_text().strip() == "年度地图", "atlas rail title unexpected")
     r.check(page.locator('.seg__btn', has_text="省级").get_attribute("aria-pressed") == "true",
             "atlas default level is not 省级")
-    r.check(page.locator(".re-trigger").is_visible(), "RegionExport trigger hidden on atlas")
+    rail_export = page.locator(".rail__utils .re-trigger")
+    r.check(rail_export.count() == 1 and normalize_ws(rail_export.inner_text()) == "导出当前范围",
+            f"atlas rail export trigger unexpected: {rail_export.inner_text() if rail_export.count() else ''!r}")
     compare_href = page.locator(".rail__link").get_attribute("href") or ""
     r.check("/compare/" in compare_href and "year=1949" in compare_href,
             f"atlas compare link unexpected: {compare_href!r}")
 
-    r.step("检查 atlas 布局（无横向溢出/控件重叠/页头遮挡）")
+    r.step("检查 atlas 布局（无横向溢出/控件重叠/页头遮挡）与数据说明（无岛屿修订标识）")
     assert_layout(r, page, "atlas desktop")
     capture(r, page, "desktop/atlas-1949.png")
+    notes = page.locator(".rail__notes details")
+    r.check(notes.count() == 1, "atlas data notes disclosure missing")
+    if notes.get_attribute("open") is None:
+        notes.locator("summary").click()
+    r.check(notes.get_attribute("open") is not None, "atlas notes did not open")
+    notes_text = page.locator(".rail__notes-body").inner_text()
+    r.check("参考数据" in notes_text and "边界声明" in notes_text and "非官方研究边界" in notes_text,
+            f"atlas 1949 notes content unexpected: {notes_text[:240]!r}")
+    assert_no_island_markers(r, notes_text, "atlas notes")
+    assert_no_island_markers(r, page.locator("body").inner_text(), "atlas page")
+    assert_no_island_markers(r, page.content(), "atlas page HTML")
 
-    r.step("在 atlas 检索框输入“山东”并点击结果，确认详情抽屉与 URL featureId")
+    r.step("在 atlas 检索框输入“山东”并点击结果，确认详情抽屉、URL featureId 与“下载”所选区划弹窗")
     page.locator("#atlas-search").fill("山东")
     page.wait_for_selector(".search__item", timeout=10000)
     first_result = page.locator(".search__item").first
     name_text = first_result.locator(".search__name").inner_text()
-    r.check("山东" in name_text, f"atlas search result unexpected: {name_text!r}")
+    r.check(first_result.locator(".search__name").inner_text().strip() == "山东省",
+            f"atlas search result name unexpected: {first_result.locator('.search__name').inner_text()!r}")
+    r.check("370000" in first_result.locator(".search__meta").inner_text(),
+            f"atlas search result meta unexpected: {first_result.locator('.search__meta').inner_text()!r}")
     first_result.click()
     page.wait_for_selector(".detail", timeout=10000)
-    detail_name = page.locator(".detail__title h2").inner_text()
+    detail = page.locator(".detail")
+    detail_name = normalize_ws(detail.locator(".detail__title h2").inner_text())
     r.check("山东" in detail_name, f"detail feature unexpected: {detail_name!r}")
-    r.check("featureId=" in page.url, f"atlas URL missing featureId after selection: {page.url}")
+    detail_code = normalize_ws(detail.locator(".detail__sub code").inner_text())
+    r.check(detail_code == "370000", f"detail feature code unexpected: {detail_code!r}")
+    detail_params = parse_qs(urlsplit(page.url).query)
+    r.check(
+        bool(detail_params.get("featureId"))
+        and detail_params.get("year") == ["1949"]
+        and detail_params.get("level") == ["province"],
+        f"atlas URL after selection unexpected: {page.url}",
+    )
+    assert_no_yearly_download_links(r, detail, "atlas selected detail")
+    detail_text = detail.inner_text()
+    r.check("下载数据" not in detail_text and "下载全年" not in detail_text,
+            f"atlas detail still shows yearly-download copy: {detail_text[:240]!r}")
+    edit_link = detail.locator('.detail__actions a[href^="/edit/"]')
+    r.check(edit_link.count() == 1 and "协作修订" in edit_link.inner_text(),
+            f"atlas detail edit link unexpected: {edit_link.count()}")
+    selected_trigger = detail.locator(".detail__export .re-trigger")
+    r.check(selected_trigger.count() == 1 and normalize_ws(selected_trigger.inner_text()) == "下载",
+            f"atlas detail download trigger unexpected: {selected_trigger.inner_text() if selected_trigger.count() else ''!r}")
+    selected_trigger.click()
+    page.wait_for_selector(".re-dialog", timeout=8000)
+    atlas_dialog = page.locator(".re-dialog")
+    assert_selected_download_dialog(
+        r,
+        page,
+        atlas_dialog,
+        year=1949,
+        level_label="省级",
+        name=detail_name,
+        code=detail_code,
+        label="atlas selected download",
+    )
+    page.locator(".re-dialog .re-close").click()
+    page.wait_for_selector(".re-dialog", state="detached", timeout=8000)
+    r.check(page.locator(".detail").is_visible(), "atlas detail closed unexpectedly after download dialog")
     page.locator(".detail__close").click()
     page.wait_for_selector(".detail", state="detached", timeout=8000)
+    assert_no_island_markers(r, page.locator("body").inner_text(), "atlas after selection")
     assert_clean(r, log, label="atlas")
 
 
@@ -667,6 +1080,11 @@ def scenario_atlas_years(page, r: ScenarioResult, log: PageLog, ctx):
     years = data.get("years")
     r.check(isinstance(years, list) and [int(y) for y in years] == list(range(1949, 2027)),
             f"/api/years unexpected: {years!r}")
+    status, catalog_2026 = self_site().request("GET", "/api/catalog?year=2026")
+    r.check(status == 200 and isinstance(catalog_2026, dict), f"/api/catalog?year=2026 status {status}")
+    r.check("revision" not in catalog_2026,
+            f"/api/catalog?year=2026 must not expose revision: {list(catalog_2026)[:8]}")
+    assert_no_island_fields(r, catalog_2026, "/api/catalog?year=2026")
     r.step("打开 /atlas/?year=1949，检查时间轴 range 覆盖 78 个年份")
     goto(page, base, "/atlas/?year=1949")
     wait_for_app(page)
@@ -727,25 +1145,51 @@ def scenario_region_export_download(page, r: ScenarioResult, log: PageLog, ctx):
     page.wait_for_selector(".atlas", timeout=15000)
     wait_atlas_loaded(page, 1949)
     page.wait_for_selector(".re-trigger", timeout=15000)
+    rail_export = page.locator(".rail__utils .re-trigger")
+    r.check(rail_export.count() == 1 and normalize_ws(rail_export.inner_text()) == "导出当前范围",
+            f"rail export trigger unexpected: {rail_export.inner_text() if rail_export.count() else ''!r}")
     r.step("真实点击“导出当前范围”，打开导出弹窗")
-    page.locator(".re-trigger").first.click()
+    rail_export.click()
     page.wait_for_selector(".re-dialog", timeout=8000)
     assert_modal(r, page, ".re-dialog", "region export")
-    r.check("1949" in page.locator(".re-context").inner_text(), "export dialog context lacks 1949")
+    r.check(normalize_ws(page.locator(".re-dialog #re-title").inner_text()) == "导出当前范围",
+            f"region export dialog title unexpected: {page.locator('.re-dialog #re-title').inner_text()!r}")
+    context_text = normalize_ws(page.locator(".re-context").inner_text())
+    r.check("1949" in context_text and "省级" in context_text and "全国" in context_text,
+            f"export dialog context unexpected: {context_text!r}")
+    r.check(page.locator('.re-dialog input[name="re-scope"][value="selected"]').is_disabled(),
+            "selected-scope export radio should be disabled before choosing a region")
+    annual_link = page.locator(".re-dialog .re-link")
+    r.check(
+        annual_link.count() == 1
+        and normalize_ws(annual_link.inner_text()) == "下载 1949 年 GeoPackage"
+        and annual_link.get_attribute("href") == "/api/download?year=1949",
+        f"region export yearly link unexpected: count={annual_link.count()} text={annual_link.inner_text() if annual_link.count() else ''!r}",
+    )
 
     r.step("选择 GeoJSON 并点击“下载展示数据”，等待浏览器实际下载并校验文件")
     with page.expect_download(timeout=60000) as dl_info:
         page.locator(".re-primary").click()
     download = dl_info.value
     suggested = download.suggested_filename
-    r.check(suggested.startswith("CTAmap_1949_") and suggested.endswith(".geojson"),
-            f"unexpected export filename: {suggested!r}")
+    expected_geojson = "CTAmap_1949_province_all_region.geojson"
+    r.check(suggested == expected_geojson, f"unexpected export filename: {suggested!r}")
     dest = downloads_dir / suggested
     download.save_as(str(dest))
     r.check(dest.is_file() and dest.stat().st_size > 0, f"downloaded file missing/empty: {dest}")
-    payload = json.loads(dest.read_text(encoding="utf-8"))
+    raw_geojson = dest.read_text(encoding="utf-8")
+    payload = json.loads(raw_geojson)
     r.check(payload.get("type") == "FeatureCollection" and len(payload.get("features", [])) > 0,
             f"exported geojson invalid: keys={list(payload)[:5]}")
+    r.check(all(feature.get("type") == "Feature" for feature in payload.get("features", [])),
+            "exported GeoJSON contains non-Feature entries")
+    r.check(
+        set(payload["features"][0].get("properties", {}).keys())
+        == {"featureId", "code", "name", "level", "provinceCode", "provinceName", "year", "kind"},
+        f"exported GeoJSON properties unexpected: {sorted(payload['features'][0].get('properties', {}).keys())}",
+    )
+    assert_no_island_fields(r, payload, "region export GeoJSON")
+    assert_no_island_markers(r, raw_geojson, "region export GeoJSON raw")
     page.wait_for_function(
         "() => (document.querySelector('.re-status')?.textContent || '').includes('已生成')",
         timeout=15000,
@@ -756,16 +1200,89 @@ def scenario_region_export_download(page, r: ScenarioResult, log: PageLog, ctx):
         page.locator(".re-primary").click()
     download2 = dl_info2.value
     suggested2 = download2.suggested_filename
-    r.check(suggested2.startswith("CTAmap_1949_") and suggested2.endswith(".csv"),
-            f"unexpected CSV export filename: {suggested2!r}")
+    expected_csv = "CTAmap_1949_province_all_region.csv"
+    r.check(suggested2 == expected_csv, f"unexpected CSV export filename: {suggested2!r}")
     dest2 = downloads_dir / suggested2
     download2.save_as(str(dest2))
     csv_text = dest2.read_text(encoding="utf-8-sig")
-    r.check("featureId" in csv_text.splitlines()[0] and len(csv_text.splitlines()) > 2,
-            "exported CSV header/rows unexpected")
+    csv_lines = csv_text.splitlines()
+    expected_header = '"featureId","code","name","level","provinceCode","provinceName","year","kind"'
+    r.check(csv_lines[0] == expected_header, f"exported CSV header unexpected: {csv_lines[0]!r}")
+    r.check(len(csv_lines) == len(payload["features"]) + 1,
+            f"exported CSV rows unexpected: {len(csv_lines)} vs features {len(payload['features'])}")
+    assert_no_island_markers(r, csv_text, "region export CSV")
     r.step("真实点击关闭按钮关闭导出弹窗")
     page.locator(".re-close").click()
     page.wait_for_selector(".re-dialog", state="detached", timeout=8000)
+
+    r.step("选中山东后确认详情“下载”打开“下载所选区划”弹窗并真实下载单个区划")
+    page.locator("#atlas-search").fill("山东")
+    page.wait_for_selector(".search__item", timeout=10000)
+    page.locator(".search__item").first.click()
+    page.wait_for_selector(".detail", timeout=10000)
+    detail = page.locator(".detail")
+    selected_name = normalize_ws(detail.locator(".detail__title h2").inner_text())
+    selected_code = normalize_ws(detail.locator(".detail__sub code").inner_text())
+    selected_params = parse_qs(urlsplit(page.url).query)
+    r.check(selected_name == "山东省" and selected_code == "370000",
+            f"selected feature unexpected: {selected_name!r}/{selected_code!r}")
+    r.check(bool(selected_params.get("featureId")),
+            f"atlas URL missing featureId after selecting region: {page.url}")
+    assert_no_yearly_download_links(r, detail, "atlas selected detail")
+    selected_trigger = detail.locator(".detail__export .re-trigger")
+    r.check(selected_trigger.count() == 1 and normalize_ws(selected_trigger.inner_text()) == "下载",
+            f"selected download trigger unexpected: {selected_trigger.inner_text() if selected_trigger.count() else ''!r}")
+    selected_trigger.click()
+    page.wait_for_selector(".re-dialog", timeout=8000)
+    selected_dialog = page.locator(".re-dialog")
+    assert_selected_download_dialog(
+        r,
+        page,
+        selected_dialog,
+        year=1949,
+        level_label="省级",
+        name=selected_name,
+        code=selected_code,
+        label="selected region download",
+    )
+    expected_selected = f"CTAmap_{selected_name}_1949_{selected_code}.geojson"
+    with page.expect_download(timeout=60000) as dl_info3:
+        selected_dialog.locator('.re-format-btn[data-format="geojson"]').click()
+    download3 = dl_info3.value
+    r.check(download3.suggested_filename == expected_selected,
+            f"selected download filename unexpected: {download3.suggested_filename!r}")
+    dest3 = downloads_dir / download3.suggested_filename
+    download3.save_as(str(dest3))
+    r.check(dest3.is_file() and dest3.stat().st_size > 0,
+            f"selected download missing/empty: {dest3}")
+    raw_selected = dest3.read_text(encoding="utf-8")
+    selected_payload = json.loads(raw_selected)
+    features = selected_payload.get("features", [])
+    r.check(selected_payload.get("type") == "FeatureCollection" and len(features) == 1,
+            f"selected download must contain exactly one feature: {len(features) if isinstance(features, list) else features!r}")
+    props = features[0].get("properties", {})
+    r.check(
+        props.get("name") == selected_name
+        and str(props.get("code")) == selected_code
+        and str(props.get("featureId")) == selected_params.get("featureId", [""])[0]
+        and props.get("year") == 1949
+        and props.get("level") == "province"
+        and str(props.get("provinceCode")) == "370000",
+        f"selected feature identity unexpected: {props}",
+    )
+    r.check(features[0].get("geometry", {}).get("type") in ("Polygon", "MultiPolygon"),
+            "selected download geometry unexpected")
+    assert_no_island_fields(r, selected_payload, "selected region GeoJSON")
+    assert_no_island_markers(r, raw_selected, "selected region GeoJSON raw")
+    page.wait_for_function(
+        """(name) => (document.querySelector('.re-status')?.textContent || '').includes(`已生成 CTAmap_${name}_1949_370000.geojson`)""",
+        arg=selected_name,
+        timeout=15000,
+    )
+    selected_dialog.locator(".re-close").click()
+    page.wait_for_selector(".re-dialog", state="detached", timeout=8000)
+    r.check(detail.is_visible(), "atlas detail should remain after selected download dialog closes")
+    assert_no_island_markers(r, page.locator("body").inner_text(), "region export page")
     assert_clean(r, log, label="region export")
 
 
@@ -774,11 +1291,15 @@ def scenario_edit_proposal(page, r: ScenarioResult, log: PageLog, ctx):
     runid = datetime.now().strftime("%H%M%S")
     new_name = f"E2E临时名称{runid}"
     new_note = f"E2E临时备注{runid}"
-    r.step("打开 /edit/?year=2018&level=prefecture&province=370000，等待目录与要素列表")
+    r.step("打开地图编辑，点击属性编辑并等待目录与要素列表")
     resp = goto(page, base, "/edit/?year=2018&level=prefecture&province=370000")
     r.check(resp is not None and resp.status == 200, f"edit status {resp.status if resp else None}")
     wait_for_app(page)
-    page.wait_for_selector(".editor-page", timeout=15000)
+    open_attribute_editor(page, r)
+    params = parse_qs(urlsplit(page.url).query)
+    r.check(params.get("year") == ["2018"] and params.get("level") == ["prefecture"]
+            and params.get("province") == ["370000"] and params.get("mode") == ["attributes"],
+            f"attribute editor scope unexpected: {page.url}")
     page.wait_for_function(
         """() => document.querySelector('#editor-year')?.value === '2018'
                  && document.querySelectorAll('.feature-item').length > 0""",
@@ -794,16 +1315,32 @@ def scenario_edit_proposal(page, r: ScenarioResult, log: PageLog, ctx):
     page.wait_for_selector(".feature-head__name", timeout=10000)
     head_name = page.locator(".feature-head__name").inner_text()
     r.check("莱芜" in head_name, f"selected feature unexpected: {head_name!r}")
+    r.check(normalize_ws(page.locator(".editor-hero h1").inner_text()) == "协作修订台",
+            f"editor h1 unexpected: {page.locator('.editor-hero h1').inner_text()!r}")
+    r.check(normalize_ws(page.locator(".editor-hero .lede").inner_text()) == "选择地区 → 修改内容 → 填写依据并提交审核。 审核前不影响正式数据。",
+            f"editor lede unexpected: {page.locator('.editor-hero .lede').inner_text()!r}")
+    r.check(
+        [normalize_ws(t) for t in page.locator(".field-tab").all_inner_texts()]
+        == ["名称", "代码", "备注", "边界几何"],
+        f"editor field tabs unexpected: {[t.strip() for t in page.locator('.field-tab').all_inner_texts()]}",
+    )
+    tags_text = normalize_ws(page.locator(".feature-head__tags").inner_text())
+    r.check("地级" in tags_text and "2018" in tags_text,
+            f"editor selected tags unexpected: {tags_text!r}")
+    r.check(normalize_ws(page.locator(".btn--submit").inner_text()) == "提交审核",
+            f"editor submit button text unexpected: {page.locator('.btn--submit').inner_text()!r}")
     feature_id = parse_qs(urlsplit(page.url).query).get("featureId", [""])[0]
     if not feature_id:
         page.wait_for_function("() => new URL(location.href).searchParams.get('featureId')", timeout=5000)
         feature_id = parse_qs(urlsplit(page.url).query).get("featureId", [""])[0]
     r.check(bool(feature_id), f"edit URL missing featureId after selection: {page.url}")
+    assert_no_island_markers(r, page.locator(".editor-page").inner_text(), "editor page")
+    assert_no_island_markers(r, page.content(), "editor page HTML")
 
     assert_layout(r, page, "edit desktop")
     capture(r, page, "desktop/edit.png", full_page=True)
 
-    r.step("填写名称修订（新值/来源/理由）并点击提交修订提案")
+    r.step("填写名称修订（新值/来源/理由）并点击提交审核")
     page.locator("#editor-new-name").fill(new_name)
     page.locator("#editor-source").fill(TEST_SOURCE)
     page.locator("#editor-reason").fill(TEST_REASON)
@@ -813,8 +1350,10 @@ def scenario_edit_proposal(page, r: ScenarioResult, log: PageLog, ctx):
     match = re.search(r"#(\d+)", success_text)
     r.check(match is not None, f"submit success lacks proposal id: {success_text[:120]!r}")
     proposal_name_id = int(match.group(1))
-    r.check("待复核" in success_text or "pending" in success_text,
-            f"submit success status unexpected: {success_text[:120]!r}")
+    r.check(
+        normalize_ws(success_text).startswith(f"已提交修订提案 #{proposal_name_id} · 待复核"),
+        f"submit success status unexpected: {success_text[:120]!r}",
+    )
 
     r.step("调用只读接口核对临时库中的待审议提案")
     status, data = self_site().request("GET", f"/api/proposals?year=2018&featureId={feature_id}")
@@ -831,6 +1370,12 @@ def scenario_edit_proposal(page, r: ScenarioResult, log: PageLog, ctx):
     )
     hist_text = page.locator("section.history").inner_text()
     r.check("待复核" in hist_text, "history does not show 待复核 for pending proposal")
+    r.check(normalize_ws(page.locator("section.history h2").inner_text()) == "本要素修订历史",
+            f"history heading unexpected: {page.locator('section.history h2').inner_text()!r}")
+    r.check(page.locator("section.history .history-item").count() == 1,
+            f"history should show exactly one pending proposal: {page.locator('section.history .history-item').count()}")
+    r.check(page.locator("section.history .status-badge").first.inner_text().strip() == "待复核",
+            f"history status badge unexpected: {page.locator('section.history .status-badge').first.inner_text()!r}")
 
     r.step("刷新页面（URL 保留 featureId），确认名称提案仍显示")
     reloaded = page.reload(wait_until="domcontentloaded")
@@ -845,6 +1390,10 @@ def scenario_edit_proposal(page, r: ScenarioResult, log: PageLog, ctx):
     )
     r.check("莱芜" in page.locator(".feature-head__name").inner_text(),
             "feature selection not restored after refresh")
+    refreshed_params = parse_qs(urlsplit(page.url).query)
+    r.check(refreshed_params.get("mode") == ["attributes"]
+            and refreshed_params.get("featureId") == [feature_id],
+            f"attribute mode or feature selection lost after refresh: {page.url}")
 
     r.step("切到“备注”字段，提交第二条修订提案，再刷新确认两条均保留")
     page.locator(".field-tab", has_text="备注").first.click()
@@ -859,6 +1408,10 @@ def scenario_edit_proposal(page, r: ScenarioResult, log: PageLog, ctx):
     r.check(match2 is not None, f"second submit success lacks proposal id: {success2[:120]!r}")
     proposal_note_id = int(match2.group(1))
     r.check(proposal_note_id != proposal_name_id, "second proposal reused same id")
+    r.check(
+        normalize_ws(success2).startswith(f"已提交修订提案 #{proposal_note_id} · 待复核"),
+        f"second submit success status unexpected: {success2[:120]!r}",
+    )
     status, data = self_site().request("GET", f"/api/proposals?year=2018&featureId={feature_id}")
     all_rows = data.get("proposals", []) if isinstance(data, dict) else []
     ids = {p.get("id") for p in all_rows}
@@ -880,6 +1433,14 @@ def scenario_edit_proposal(page, r: ScenarioResult, log: PageLog, ctx):
         timeout=30000,
     )
     r.check(True, "both proposals persisted after second refresh")
+    r.check(page.locator("section.history .history-item").count() == 2,
+            f"history should show both test proposals: {page.locator('section.history .history-item').count()}")
+    r.check(
+        all(badge.strip() == "待复核" for badge in page.locator("section.history .status-badge").all_inner_texts()),
+        f"history statuses unexpected: {page.locator('section.history .status-badge').all_inner_texts()}",
+    )
+    assert_no_island_markers(r, page.locator(".editor-page").inner_text(), "editor after proposals")
+    assert_no_island_markers(r, page.content(), "editor HTML after proposals")
 
     _SHARED["edit"] = {
         "proposal_ids": [proposal_name_id, proposal_note_id],
@@ -1170,12 +1731,17 @@ def scenario_mobile_home_atlas_edit(page, r: ScenarioResult, log: PageLog, ctx):
         assert_modal(r, page, ".re-dialog", "mobile region export")
         page.keyboard.press("Escape")
 
-    # Edit
+    # Edit: inspect the default map editor, then the attribute form via its UI.
     _mobile_layout_pass(
         page, r, base, "mobile",
-        [("/edit/?year=2018", ".editor-page")],
-        screenshots={"/edit/?year=2018": "mobile/edit.png"},
+        [("/edit/?year=2018", ".topology-editor")],
     )
+    r.step("移动端点击属性编辑，检查属性表单布局")
+    open_attribute_editor(page, r)
+    r.check(parse_qs(urlsplit(page.url).query).get("year") == ["2018"],
+            f"mobile attribute editor lost year: {page.url}")
+    capture(r, page, "mobile/edit.png", full_page=True)
+    assert_layout(r, page, "attribute edit @mobile")
     page.set_viewport_size(VIEWPORTS["narrow"])
     assert_layout(r, page, "edit @narrow")
 
@@ -1207,10 +1773,16 @@ def scenario_mobile_home_atlas_edit(page, r: ScenarioResult, log: PageLog, ctx):
             except PlaywrightTimeoutError:
                 pass
         assert_layout(r, page, f"{path} @narrow")
-    # /review/ intentionally issues one unauthenticated 401 while locked.
-    log.bad_responses = [b for b in log.bad_responses if '/api/reviews' not in b]
+    # Locked review pages request both pending queues without a token; only
+    # their expected 401 responses are excluded from the network check.
+    log.bad_responses = [
+        b for b in log.bad_responses
+        if not (b.startswith('401 ') and any(
+            path in b for path in ('/api/reviews?status=pending', '/api/topology/reviews?status=pending')
+        ))
+    ]
     log.console_errors = [c for c in log.console_errors if '401' not in c]
-    assert_clean(r, log, allowed_bad=("/api/reviews",), label="mobile")
+    assert_clean(r, log, label="mobile")
 
 
 def scenario_mobile_dialogs(page, r: ScenarioResult, log: PageLog, ctx):

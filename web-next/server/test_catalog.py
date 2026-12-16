@@ -530,21 +530,28 @@ class CatalogTestCase(unittest.TestCase):
                 h = _FakeHandler()
                 catalog.handle(h, "/api/catalog", {"year": str(year)})
                 data = json.loads(h.wfile.getvalue())
-                self.assertEqual(data["revision"], "neilingding-island")
+                self.assertNotIn("revision", data)
+                self.assertNotIn(b"neilingding", h.wfile.getvalue().lower())
                 self.assertEqual(data["levels"]["province"][0]["count"], 999)
                 h = _FakeHandler()
                 catalog.handle(h, "/api/files", {})
-                file_item = next(x for x in json.loads(h.wfile.getvalue())["files"] if x["year"] == year)
+                files_payload = json.loads(h.wfile.getvalue())
+                file_item = next(x for x in files_payload["files"] if x["year"] == year)
+                self.assertNotIn(b"neilingding", h.wfile.getvalue().lower())
                 self.assertEqual(
-                    (file_item["version"], file_item["revision"], file_item["bytes"]),
-                    ("R2", "neilingding-island", corrected.stat().st_size),
+                    (file_item["version"], file_item["bytes"]),
+                    ("R2", corrected.stat().st_size),
                 )
+                self.assertEqual(set(file_item), {"year", "bytes", "version", "url"})
                 h = _FakeHandler()
                 catalog.handle(h, "/api/download", {"year": str(year)})
                 self.assertEqual(h.wfile.getvalue(), corrected.read_bytes())
                 self.assertEqual(h.header("X-CTAmap-Version"), "R2")
-                self.assertEqual(h.header("X-CTAmap-Revision"), file_item["revision"])
-                self.assertIn("_R2_neilingding-island.gpkg", h.header("Content-Disposition"))
+                self.assertIsNone(h.header("X-CTAmap-Revision"))
+                self.assertIn(
+                    f"CTAmap_{year}_R2.gpkg", h.header("Content-Disposition")
+                )
+                self.assertNotIn("neilingding", h.header("Content-Disposition").lower())
                 # 六参数契约：目录指向 overlay，修正版指向父目录 corrected/T{year}_NLD.gpkg。
                 self.assertEqual(len(calls), 1)
                 directory, requested_year, catalog_path, source_path, corrected_path, version = calls[0]
@@ -604,7 +611,9 @@ class CatalogTestCase(unittest.TestCase):
                     h = _FakeHandler()
                     catalog.handle(h, "/api/catalog", {"year": str(year)})
                     self.assertEqual(h.status, 200)
-                    self.assertEqual(json.loads(h.wfile.getvalue())["revision"], "neilingding-island")
+                    data = json.loads(h.wfile.getvalue())
+                    self.assertNotIn("revision", data)
+                    self.assertNotIn(b"neilingding", h.wfile.getvalue().lower())
                     self.assertEqual(
                         calls[-1],
                         (
@@ -772,7 +781,9 @@ class ConfiguredIslandIntegrationTest(unittest.TestCase):
         h = _FakeHandler()
         catalog.handle(h, "/api/catalog", {"year": str(year)})
         self.assertEqual(h.status, 200, h.wfile.getvalue()[:500])
-        self.assertEqual(json.loads(h.wfile.getvalue())["revision"], "neilingding-island")
+        catalog_payload = json.loads(h.wfile.getvalue())
+        self.assertNotIn("revision", catalog_payload)
+        self.assertNotIn(b"neilingding", h.wfile.getvalue().lower())
 
         for level in ("prefecture", "county"):
             h = _FakeHandler()
@@ -794,15 +805,18 @@ class ConfiguredIslandIntegrationTest(unittest.TestCase):
         h = _FakeHandler()
         catalog.handle(h, "/api/files", {})
         self.assertEqual(h.status, 200, h.wfile.getvalue()[:500])
-        files = {item["year"]: item for item in json.loads(h.wfile.getvalue())["files"]}
+        files_payload = json.loads(h.wfile.getvalue())
+        self.assertNotIn(b"neilingding", h.wfile.getvalue().lower())
+        files = {item["year"]: item for item in files_payload["files"]}
         item = files[year]
         self.assertEqual(item["version"], version)
-        self.assertEqual(item["revision"], "neilingding-island")
+        self.assertEqual(set(item), {"year", "bytes", "version", "url"})
         self.assertEqual(item["bytes"], corrected.stat().st_size)
         self.assertEqual(item["url"], f"/api/download?year={year}")
         other = next((y for y in files if y not in years), None)
         if other is not None:
             self.assertNotIn("revision", files[other])
+            self.assertNotIn(b"neilingding", json.dumps(files[other]).encode("utf-8"))
 
         class DigestSink:
             def __init__(self):
@@ -818,11 +832,18 @@ class ConfiguredIslandIntegrationTest(unittest.TestCase):
         catalog.handle(h, "/api/download", {"year": str(year)})
         self.assertEqual(h.status, 200)
         self.assertEqual(h.header("X-CTAmap-Version"), version)
-        self.assertEqual(h.header("X-CTAmap-Revision"), item["revision"])
-        self.assertIn(f"{year}_{version}_neilingding-island.gpkg", h.header("Content-Disposition"))
+        self.assertIsNone(h.header("X-CTAmap-Revision"))
+        disposition = h.header("Content-Disposition")
+        self.assertIn(f"CTAmap_{year}_{version}.gpkg", disposition)
+        self.assertNotIn("neilingding", disposition.lower())
+        self.assertNotIn("_neilingding-island", disposition)
         self.assertEqual(int(h.header("Content-Length")), item["bytes"])
         self.assertEqual(h.wfile.size, item["bytes"])
         self.assertEqual(h.wfile.hash.hexdigest(), manifest["corrected_gpkg_sha256"])
+        self.assertEqual(
+            h.wfile.hash.hexdigest(),
+            hashlib.sha256(corrected.read_bytes()).hexdigest(),
+        )
         self.assertIsNotNone(original_path)
 
 

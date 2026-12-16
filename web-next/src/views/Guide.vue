@@ -36,18 +36,9 @@ const annualDocs = [
 <template>
   <article class="guide">
     <header class="guide-head">
-      <div>
-        <p class="kicker">GUIDE · 资料与说明</p>
-        <h1>资料目录与使用说明</h1>
-        <p class="lede">
-          CTAmap 年度数据的站内入口、原站已收录文档索引，以及使用前必须了解的口径、坐标边界限制与引用方式。
-        </p>
-      </div>
-      <aside class="scope-note" aria-label="版本与使用范围说明">
-        <p class="scope-note__label">版本与使用范围</p>
-        <p>
-          <strong>公开简化版</strong>（<code>public-simplified</code>）边界经过简化，不是原始高精度包，也不是本地私有研究镜像。本地研究批次仅限本地研究，不代表已公开发布，也不构成再分发或再许可；公开版信息以原站与 Zenodo 存档为准。
-        </p>
+      <h1>资料目录与使用说明</h1>
+      <aside class="scope-note" aria-label="使用范围说明">
+        <p>公开版边界经过简化，使用前请核对<a href="#notes">数据说明</a>与<a href="#citation">引用许可</a>。</p>
       </aside>
     </header>
 
@@ -67,22 +58,19 @@ const annualDocs = [
 
       <ol class="steps">
         <li class="step">
-          <span class="step__num">STEP 01</span>
-          <h3>选择年份并下载</h3>
-          <p>在数据下载页按年份分段浏览，确认文件体积、版本与修订标识后，下载该年度的三层 GeoPackage。</p>
-          <a href="/download/">前往数据下载 →</a>
+          <h3>下载一个地区</h3>
+          <p>在地图上选中地区，点“下载”并选择格式。</p>
+          <a href="/atlas/">打开地图 →</a>
         </li>
         <li class="step">
-          <span class="step__num">STEP 02</span>
-          <h3>进入年度地图</h3>
-          <p>按选定年份进入地图集，先核对空间覆盖范围、图层层级与目标区域边界。</p>
-          <a href="/atlas/">打开年度地图 →</a>
+          <h3>下载一整年</h3>
+          <p>选择年份，一次下载省、市、县三层数据。</p>
+          <a href="/download/">选择年份 →</a>
         </li>
         <li class="step">
-          <span class="step__num">STEP 03</span>
-          <h3>核对口径与限制</h3>
-          <p>早期年份、1949 年例外、原生县面与分级参考层的差异，以及坐标和引用要求，见下方说明。</p>
-          <a href="#notes">阅读使用说明 →</a>
+          <h3>查历年变更</h3>
+          <p>输入地名，查看前后边界与依据。</p>
+          <a href="/changes/">查变更 →</a>
         </li>
       </ol>
     </section>
@@ -92,25 +80,21 @@ const annualDocs = [
         <span class="section__index">02</span>
         <h2>资料目录</h2>
       </div>
-      <p class="section__lead">
-        站内入口使用新版路径；原站文档沿用旧站已收录的相对路径，在新标签页打开。
-      </p>
-
       <div class="catalog">
         <section class="catalog-group" aria-labelledby="catalog-site">
           <h3 id="catalog-site">站内入口</h3>
           <ul class="doc-list">
             <li>
               <a href="/download/">数据下载</a>
-              <span>年份分段浏览、当前选年、文件体积、版本与修订标识下载。</span>
+              <span>按年或批量下载。</span>
             </li>
             <li>
               <a href="/atlas/">年度地图</a>
-              <span>按年份查看行政区划空间数据，可与下载文件交叉核对。</span>
+              <span>按年份查看行政区划空间数据。</span>
             </li>
             <li>
-              <a href="/years/1949/">年度资料详情 /years/YYYY/</a>
-              <span>在下载页选定年份后进入；此处以 1949 年资料页为例。</span>
+              <a href="/years/1949/">年度资料详情</a>
+              <span>以 1949 年为例。</span>
             </li>
           </ul>
         </section>
@@ -120,27 +104,27 @@ const annualDocs = [
           <ul class="doc-list">
             <li>
               <a href="/pages/d35ae5/" target="_blank" rel="noopener noreferrer">公开旧版入口：数据下载</a>
-              <span>原站公开下载页，含 v2.0 说明、逐年下载与公开版引用。</span>
+              <span>原站公开下载页，含 v2.0 说明、逐年下载与引用。</span>
             </li>
             <li>
               <a href="/pages/9f2c41/" target="_blank" rel="noopener noreferrer">CTAmap 2.0 更新内容</a>
-              <span>2000–2026 年版本变化、混合重建框架、快照约定与坐标系。</span>
+              <span>2000–2026 年版本变化、重建框架、快照约定与坐标系。</span>
             </li>
             <li>
               <a href="/pages/b4a164/" target="_blank" rel="noopener noreferrer">更新日志</a>
-              <span>版本沿革与各次修订记录。</span>
+              <span>版本沿革与修订记录。</span>
             </li>
             <li>
               <a href="/pages/486c47/" target="_blank" rel="noopener noreferrer">数据处理代码</a>
-              <span>数据生产流程与处理代码说明。</span>
+              <span>数据生产流程与代码说明。</span>
             </li>
             <li>
               <a href="/pages/457d85212/" target="_blank" rel="noopener noreferrer">CTAmap 1.12</a>
-              <span>1.12 版本更新内容，含网站留言问题修正。</span>
+              <span>1.12 版本更新与网站留言问题修正。</span>
             </li>
             <li>
               <a href="/pages/2014shengshixian/" target="_blank" rel="noopener noreferrer">CTAmap 1.11</a>
-              <span>1.11 版本说明与问题回复（本文旧站反馈原文来源）。</span>
+              <span>1.11 版本说明与问题回复（旧站反馈原文来源）。</span>
             </li>
             <li>
               <a href="/pages/b3b70f/" target="_blank" rel="noopener noreferrer">CTAmap 1.2</a>
@@ -157,7 +141,7 @@ const annualDocs = [
       <section class="year-block" aria-labelledby="catalog-years">
         <div class="year-block__head">
           <h3 id="catalog-years">年度说明 · 2000–2024</h3>
-          <p>原站已收录的逐年省市县数据文档；2025–2026 年的变化见 CTAmap 2.0 更新内容。</p>
+          <p>原站逐年省市县文档；2025–2026 年变化见 CTAmap 2.0 更新内容。</p>
         </div>
         <ul class="year-links">
           <li v-for="doc in annualDocs" :key="doc.year">
@@ -180,11 +164,11 @@ const annualDocs = [
               target="_blank"
               rel="noopener noreferrer"
             >Zenodo 存档 · DOI 10.5281/zenodo.22179207</a>
-            <span>公开版 CTAmap v2.0 数据存档与许可页。</span>
+            <span>v2.0 数据存档与许可页。</span>
           </li>
           <li>
             <a href="/crowd/" target="_blank" rel="noopener noreferrer">众包工作台</a>
-            <span>旧站众包审改与提案入口。</span>
+            <span>旧站审改与提案入口。</span>
           </li>
           <li>
             <a
@@ -192,7 +176,7 @@ const annualDocs = [
               target="_blank"
               rel="noopener noreferrer"
             >五级数据查询与下载（map.ruiduobao.com）</a>
-            <span>原站介绍的数据可视化与查询站点。</span>
+            <span>数据可视化与查询站点。</span>
           </li>
           <li>
             <a
@@ -200,7 +184,7 @@ const annualDocs = [
               target="_blank"
               rel="noopener noreferrer"
             >GitHub · ruiduobao/shengshixian.com</a>
-            <span>旧站与数据说明的源码仓库。</span>
+            <span>旧站与数据说明源码。</span>
           </li>
         </ul>
       </section>
@@ -214,41 +198,36 @@ const annualDocs = [
 
       <div class="notes">
         <article class="note">
-          <h3>版本、批次与修订</h3>
-          <p>
-            年度文件为省 / 市 / 县三层 GeoPackage。本地批次文件中，1995–1999 年度使用
-            <strong>R2 修正批次</strong>，其余年度使用 <strong>R1</strong>。R1 / R2 是本地整理批次标识，不是公开版本号；下载页与批量下载按文件清单显示实际版本。各年度的图层应与同版本、同修订批次的文件配套使用，不要在未核对版本的情况下混拼。
-          </p>
-          <p>
-            文件清单中 <code>revision=neilingding-island</code> 表示该年度含<strong>内伶仃岛归属修正</strong>，下载页与批量下载会在对应年度标注这一修订。若版本为 <code>public-simplified</code>，则表示<strong>公开简化版</strong>：边界经过简化，适合浏览与一般制图，不是原始高精度包，也不是本地私有研究镜像。
-          </p>
+          <h3>选择下载格式</h3>
+          <p>插图可选 JPG 或 SVG；GIS 分析可选 GeoJSON 或 SHP；地球浏览器可选 KML。</p>
+          <p>年度 GeoPackage 包含省、地、县三层。同一年度请配套使用同一版本图层。</p>
         </article>
 
         <article class="note">
           <h3>快照口径与 1949 年例外</h3>
           <p>
-            年份 Y 的图层通常代表 Y 年 1 月 1 日 00:00 的行政区划状态（即 Y−1 年末），2026 年图层即 2025 年
+            年份 Y 的图层通常代表 Y 年 1 月 1 日 00:00 的状态（即 Y−1 年末）；2026 年图层即 2025 年
             12 月 31 日状态。
           </p>
           <p>
-            但 <strong>1949 年是观察例外</strong>：它是建国初期的分区名义快照，日期分区仍待核，不应按统一的元旦实测口径使用，也不应把它与其他年份当作同质的时间截面直接比较。
+            但 <strong>1949 年是观察例外</strong>：建国初期分区名义快照，日期分区仍待核，不应按统一元旦口径使用，也不宜与其他年份直接比较。
           </p>
         </article>
 
         <article id="early-data" class="note note--alert">
           <h3>早期原生县面与网站分级参考层</h3>
           <p>
-            <strong>1949 原生县面存在严重错位，不要把原生导出当作可用位置图层。</strong>
-            早期位置请优先使用同级配套的分级参考包
-            <code>CTAmap_1949_1979_R1_分级参考/</code> 的分级结果，例如
-            <code>1958/T1958_reference.gpkg</code>；逐年原生图层包位于
+            <strong>1949 原生县面存在严重错位，不要将原生导出当作可用位置图层。</strong>
+            早期位置请用配套分级参考包
+            <code>CTAmap_1949_1979_R1_分级参考/</code>，例如
+            <code>1958/T1958_reference.gpkg</code>；逐年原生包位于
             <code>CTAmap_1949_2026_R1_GPKG/</code>。
           </p>
           <p>
-            网站所用的分级参考层（<code>reference</code>）与原生导出层不是同一层：前者经过位置分级与筛选，用于展示与定位；后者保留原始记录，可能含错位、NULL 几何与未复核属性。原生记录数和名录匹配数都不是行政单位统计。
+            网站的分级参考层（<code>reference</code>）经位置分级与筛选，用于展示与定位；原生导出层保留原始记录，可能含错位、NULL 几何与未复核属性。原生记录数与名录匹配数都不是行政单位统计。
           </p>
           <p>
-            1949–1979 年的旧层属参考级，仍待逐界证实；早期同年强参照可能与伯克利同源，不能当作独立史证或认证结论。辅助点图层也不是当年实测点，使用时须查看其点类型、证据类型、来源年份与借用年限。
+            1949–1979 年旧层属参考级，仍待逐界证实；早期同年强参照可能与伯克利同源，不能当作独立史证或认证结论。辅助点图层也非当年实测点，使用时须查看点类型、证据类型、来源年份与借用年限。
           </p>
         </article>
 
@@ -258,7 +237,7 @@ const annualDocs = [
             全部图层为 WGS 84 地理坐标（EPSG:4326），GCJ-02 加偏已反解去除。边界为研究性重建，不是法定勘界成果，不得用于行政裁决、权属认定或官方边界主张。
           </p>
           <p>
-            早期图层与部分年份仍可能存在位置错位、拓扑错误或属性误差；少量 NULL 几何按原样保留，不以空面或零面积面替代。使用前应在目标区域做叠加核对，并在研究成果中说明所用版本与不确定性。
+            早期图层与部分年份可能存在位置错位、拓扑错误或属性误差；少量 NULL 几何按原样保留，不以空面或零面积面替代。使用前请在目标区域叠加核对，并在成果中说明所用版本与不确定性。
           </p>
         </article>
       </div>
@@ -271,7 +250,7 @@ const annualDocs = [
       </div>
 
       <p class="section__lead">
-        公开版 v2.0 存档于 Zenodo，以 CC BY 4.0 开放获取；引用与许可以该存档页为准。公开简化版（<code>public-simplified</code>）边界经过简化，不是原始高精度包，也不是本地私有研究镜像；本地研究批次只供本地研究，不构成新的公开发布，也不得据此宣称数据已公开或可再分发。
+        公开版 v2.0 存档于 Zenodo，以 CC BY 4.0 开放获取；引用与许可以该存档页为准。
       </p>
 
       <p class="link-line">
@@ -310,8 +289,8 @@ const annualDocs = [
       <div class="license-box">
         <p class="license-box__label">许可提示</p>
         <p>
-          公开版 CTAmap v2.0 采用 CC BY 4.0 许可，转载、改编或再分发时应遵守其署名要求，并以 Zenodo
-          存档页的许可文本为准。本地研究批次中的 R1 / R2 整理批次以及早期参考层不因出现在本站而成为公开数据；公开简化版也不是原始高精度包或本地私有研究镜像。对外使用前请回到原站与 Zenodo 核对适用版本与授权。
+          公开版 CTAmap v2.0 采用 CC BY 4.0，转载、改编或再分发须署名，并以 Zenodo
+          存档页许可文本为准。公开简化版（<code>public-simplified</code>）边界经过简化，不是原始高精度包或本地私有研究镜像；本站 R1 / R2 整理批次与早期参考层仅供本地研究，不构成公开发布，也不得据此宣称可再分发。
         </p>
       </div>
     </section>
@@ -337,7 +316,7 @@ const annualDocs = [
       </div>
       <p class="feedback__source">
         来源：<a href="/pages/2014shengshixian/" target="_blank" rel="noopener noreferrer">CTAmap 1.11 版本页</a>（原文照录）。
-        以上为历史问答，不代表当前数据范围或许可；当前版本以 v2.0 与原站说明为准。
+        以上为历史问答，不代表当前范围或许可；当前版本以 v2.0 与原站说明为准。
       </p>
     </section>
   </article>
@@ -351,17 +330,6 @@ const annualDocs = [
   color: var(--ink, #142f40);
 }
 
-.kicker {
-  margin: 0;
-  font-family: var(--font-sans, sans-serif);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.22em;
-  line-height: 1.5;
-  text-transform: uppercase;
-  color: var(--teal, #087f78);
-}
-
 .guide-head {
   display: grid;
   grid-template-columns: minmax(0, 1.55fr) minmax(250px, 0.7fr);
@@ -372,20 +340,12 @@ const annualDocs = [
 }
 
 .guide-head h1 {
-  margin: 12px 0 0;
+  margin: 0;
   font-family: var(--font-serif, Georgia, serif);
   font-size: clamp(34px, 4.2vw, 52px);
   font-weight: 600;
   line-height: 1.16;
   letter-spacing: -0.015em;
-}
-
-.lede {
-  max-width: 44em;
-  margin-top: 18px;
-  font-size: 16.5px;
-  line-height: 1.85;
-  color: var(--ink-soft, #3c5766);
 }
 
 .scope-note {
@@ -396,25 +356,8 @@ const annualDocs = [
   color: var(--ink-soft, #3c5766);
 }
 
-.scope-note__label {
-  margin-bottom: 6px;
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.18em;
-  color: var(--ink-muted, #6b7f8a);
-}
-
-.scope-note code {
-  padding: 1px 3px;
-  border-radius: 2px;
-  background: rgba(20, 47, 64, 0.055);
-  font-family: var(--font-mono, monospace);
-  font-size: 0.88em;
-  overflow-wrap: anywhere;
-}
-
-.scope-note strong {
-  color: var(--ink, #142f40);
+.scope-note a {
+  display: inline-block;
 }
 
 .toc {
@@ -499,14 +442,6 @@ const annualDocs = [
   border: 1px solid var(--line, #e3ded2);
   border-top: 2px solid var(--ink, #142f40);
   background: rgba(255, 255, 255, 0.62);
-}
-
-.step__num {
-  font-family: var(--font-mono, monospace);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.12em;
-  color: var(--teal, #087f78);
 }
 
 .step h3 {
@@ -805,10 +740,6 @@ const annualDocs = [
 
   .guide-head {
     padding-bottom: 26px;
-  }
-
-  .lede {
-    font-size: 15.5px;
   }
 
   .section {

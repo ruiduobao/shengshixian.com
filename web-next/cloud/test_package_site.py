@@ -267,6 +267,34 @@ class PackageSiteTest(unittest.TestCase):
         self.assertFalse(fx.output.exists())
         self.assertEqual(self._staging_leftovers(fx.runtime), [])
 
+    def test_rejects_stale_public_year_pages_with_internal_markers(self):
+        markers = (
+            "neilingding-island",
+            "内伶仃岛归属修正",
+            "_NLD.gpkg",
+        )
+        for index, marker in enumerate(markers):
+            with self.subTest(marker=index):
+                fx = Fixture(self.base / f"stale-year-{index}")
+                page = (fx.public / "years" / "2011" / "index.html")
+                page.write_text(
+                    "<!doctype html>PUBLIC YEAR 2011 " + marker, encoding="utf-8"
+                )
+                with self.assertRaises(ps.PackageError) as ctx:
+                    fx.build()
+                self.assertIn("internal maintenance marker", str(ctx.exception))
+                self.assertIn("2011", str(ctx.exception))
+                self.assertFalse(fx.output.exists())
+                self.assertEqual(self._staging_leftovers(fx.runtime), [])
+
+        # A year-directory HTML other than index.html is rejected as well.
+        fx = Fixture(self.base / "stale-year-extra")
+        fx._write(fx.public / "years" / "2011" / "notes.html",
+                  "revision=neilingding-island")
+        with self.assertRaises(ps.PackageError):
+            fx.build()
+        self.assertFalse(fx.output.exists())
+
     def test_refuses_local_dist_or_local_years_as_public_pages(self):
         fx = self.fixture()
         for candidate in (fx.dist, fx.dist / "years"):
@@ -368,6 +396,17 @@ class PackageSiteTest(unittest.TestCase):
                 fx2.build()
         self.assertIn("file count", str(ctx.exception).lower())
         self.assertFalse(fx2.output.exists())
+
+    def test_worker_resolves_package_with_main_entry(self):
+        fx = self.fixture()
+        package = fx.root / "node_modules" / "main-only-package"
+        fx._write(package / "package.json", '{"main":"index.js"}')
+        fx._write(package / "index.js", "module.exports = 'MAIN_ENTRY_SENTINEL';")
+        fx._write(fx.worker,
+                  "import message from 'main-only-package';\n"
+                  "export default { fetch() { return new Response(message); } };\n")
+        fx.build()
+        self.assertIn("MAIN_ENTRY_SENTINEL", (fx.output / "_worker.js").read_text(encoding="utf-8"))
 
     def test_rejects_oversized_worker_bundle(self):
         fx = self.fixture()

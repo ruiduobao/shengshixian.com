@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import RegionExport from '../components/RegionExport.vue'
 
 const params = new URLSearchParams(window.location.search)
 const validYear = (value, fallback) => /^\d{4}$/.test(value || '') && +value >= 1949 && +value <= 2026 ? +value : fallback
@@ -179,6 +180,9 @@ const counterpart = computed(() => {
   return matches.length === 1 ? matches[0] : null
 })
 const selectedProps = computed(() => selected.value?.feature?.properties || {})
+const selectedYear = computed(() => selected.value?.side === 1 ? to.value : year.value)
+const selectedFeatureId = computed(() => String(selectedProps.value.featureId ?? ''))
+const fullYearDownloadUrl = computed(() => `/api/download?${new URLSearchParams({ year: String(year.value) })}`)
 const changesUrl = computed(() => {
   const name = String(selectedProps.value.name || '').trim()
   return name ? `/changes/?${new URLSearchParams({ q: name })}` : null
@@ -239,13 +243,13 @@ onBeforeUnmount(() => { ++requestNumber; controller?.abort(); resizeObserver?.di
 <template>
   <div class="compare-page">
     <div class="intro">
-      <div><div class="eyebrow">CTAmap / TEMPORAL COMPARISON</div><h1>时序对照<span>。</span></h1><p>在同一视野中，观察行政区划的年度差异。</p></div>
-      <div class="intro-note"><span>观察方法</span>拖动分割线比较两年边界；拖动画布或缩放，探索更多区域。</div>
+      <div><div class="eyebrow">CTAmap / TEMPORAL COMPARISON</div><h1>时序对照<span>。</span></h1><p>同一视野，比较两年行政区划差异。</p></div>
+      <div class="intro-note"><span>观察方法</span>拖动分割线比较边界，拖动画布平移，滚轮缩放。</div>
     </div>
 
     <section class="workspace" aria-label="行政区划对照">
       <div class="controls">
-        <div class="control-title"><span class="control-number">01</span><div><strong>设置对照</strong><small>选择年份与范围</small></div></div>
+        <div class="control-title"><span class="control-number">01</span><div><strong>设置对照</strong><small>年份与范围</small></div></div>
         <label>左侧年份<select v-model.number="year"><option v-for="y in years" :key="y" :value="y">{{ y }} 年</option></select></label>
         <span class="arrow" aria-hidden="true">→</span>
         <label>右侧年份<select v-model.number="to"><option v-for="y in years" :key="y" :value="y">{{ y }} 年</option></select></label>
@@ -253,7 +257,7 @@ onBeforeUnmount(() => { ++requestNumber; controller?.abort(); resizeObserver?.di
         <label>行政层级<select v-model="level"><option v-for="l in levels" :key="l.value" :value="l.value">{{ l.label }}</option></select></label>
         <button type="button" class="swap-button" title="交换左右年份" @click="[year, to] = [to, year]">⇄ 交换</button>
       </div>
-      <div class="map-heading"><div><span class="live-dot"></span><strong>{{ provinceName }}</strong><span class="subheading">{{ label }}边界 · 同视野对照</span></div><span class="hint">拖动地图平移 · 滚轮缩放</span></div>
+      <div class="map-heading"><div><span class="live-dot"></span><strong>{{ provinceName }}</strong><span class="subheading">{{ label }}边界 · 同视野对照</span></div><span class="hint">拖动平移 · 滚轮缩放</span></div>
       <div ref="mapElement" class="map" @pointerdown="startPan" @pointermove="movePan" @pointerup="endPan" @pointercancel="endPan" @wheel.prevent="zoom($event.deltaY < 0 ? 0.8 : 1.25)">
         <div class="map-grid"></div>
         <template v-for="(side, index) in shapes" :key="index">
@@ -271,22 +275,22 @@ onBeforeUnmount(() => { ++requestNumber; controller?.abort(); resizeObserver?.di
         <div v-if="loading" class="map-status" role="status">正在加载两年地图…</div>
         <div v-else-if="!shapes[0].length && !shapes[1].length" class="map-status">当前范围没有可显示的地图数据</div>
         <div class="map-caption">{{ province }} <span>/</span> {{ label }} <span>/</span> {{ year }} — {{ to }}</div>
-        <div class="guide-tip" aria-hidden="true">拖动圆形手柄，左右切换两年边界</div>
+        <div class="guide-tip" aria-hidden="true">拖动手柄切换两年边界</div>
       </div>
       <p v-if="showLaiwuNote" class="case-note"><strong>案例说明</strong>2018 年莱芜市在地级层单列，2019 年并入济南市。</p>
       <div v-if="errors.length" class="error" role="alert">{{ errors.join('；') }}。请检查本地数据服务。<button type="button" @click="load(false)">重试</button></div>
-      <div class="map-footer"><span><b></b> 点击区域查看名称与代码</span><span>边界呈现以年度数据为准</span></div>
+      <div class="map-footer"><span><b></b> 点击区域查看信息</span><span>以年度数据为准</span></div>
     </section>
 
     <section class="details">
-      <div class="detail-heading"><span class="control-number">02</span><div><h2>区域信息</h2><p>点击地图中的区域，查看该年记录。</p></div></div>
+      <div class="detail-heading"><span class="control-number">02</span><div><h2>区域信息</h2><p>点击地图区域查看记录。</p></div></div>
       <div v-if="selected" class="detail-content">
         <div class="selected-name"><span>{{ selected.side === 0 ? year : to }} 年 · {{ label }}</span><strong>{{ selectedProps.name || '未提供名称' }}</strong><code>{{ selectedProps.code || '未提供代码' }}</code></div>
-        <div class="comparison"><span>另一年份的同代码记录</span><strong v-if="counterpart">{{ counterpart.properties?.name || '未提供名称' }} <code>{{ counterpart.properties?.code }}</code></strong><strong v-else>未找到唯一的同代码记录</strong><p>仅按代码查找，不代表行政区划沿革或空间范围一致。</p></div>
-        <div class="actions"><a v-if="changesUrl" class="change-link" :href="changesUrl">查看变更 ↗</a><a :href="targetUrl('/atlas')">查看年度地图 ↗</a><a :href="targetUrl('/edit')">提交修订 ↗</a><a :href="targetUrl('/download')">下载数据 ↗</a></div>
+        <div class="comparison"><span>另一年份的同代码记录</span><strong v-if="counterpart">{{ counterpart.properties?.name || '未提供名称' }} <code>{{ counterpart.properties?.code }}</code></strong><strong v-else>未找到唯一的同代码记录</strong><p>仅按代码匹配，不代表沿革或范围一致。</p></div>
+        <div class="actions"><a v-if="changesUrl" class="change-link" :href="changesUrl">查看变更 ↗</a><a :href="targetUrl('/atlas')">查看年度地图 ↗</a><a :href="targetUrl('/edit')">提交修订 ↗</a><RegionExport v-if="selectedFeatureId" :selected-only="true" :year="selectedYear" :level="level" :province="province" :feature-id="selectedFeatureId" /><a v-else :href="fullYearDownloadUrl">下载全年数据 ↗</a></div>
       </div>
-      <div v-else class="empty-detail"><span>↖</span><p>点击地图上的区域<br><small>在这里查看名称、代码及相关入口</small></p></div>
-      <p class="caution">阅读提示：年份间的名称、代码及要素数量可能不同；这些差异本身不能自动推断撤并或其他行政沿革，需结合权威资料核实。</p>
+      <div v-else class="empty-detail"><span>↖</span><p>点击地图上的区域<br><small>查看名称、代码及相关入口</small><br><a :href="fullYearDownloadUrl">下载全年数据 ↗</a></p></div>
+      <p class="caution">提示：年份间名称、代码及要素数量可能不同，差异需结合权威资料核实。</p>
     </section>
   </div>
 </template>

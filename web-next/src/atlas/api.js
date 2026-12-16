@@ -160,8 +160,6 @@ export async function fetchCatalog(year, signal) {
     year: Number.isFinite(Number(data.year)) ? Number(data.year) : Number(year),
     sourceYear: Number.isFinite(rawSourceYear) ? rawSourceYear : null,
     inherited: Boolean(data.inherited),
-    // 本地数据服务在启用内伶仃岛修正时返回 revision；云端公开目录无此字段
-    revision: typeof data.revision === 'string' ? data.revision : '',
     levels: {}
   }
   for (const level of LEVELS) {

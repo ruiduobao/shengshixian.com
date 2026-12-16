@@ -442,80 +442,45 @@ class YearPagesTest(unittest.TestCase):
             self.assertEqual(len(list((out / "years").glob("*/index.html"))), 78)
             self.assertTrue((out / "sitemap-years.xml").is_file())
 
-    # ---- 岛屿修正年份标注（CTAMAP_ISLAND_DIR） ----
+    # ---- 不向用户暴露内伶仃岛专项说明、标识与文件名后缀 ----
 
-    def test_island_corrections_read_from_config_dir(self):
-        with tempfile.TemporaryDirectory(prefix="ctamap_island_dir_") as tmp:
-            root = Path(tmp)
-            (root / "2020.json").write_text(
-                json.dumps(
-                    {
-                        "schema": 1,
-                        "year": 2020,
-                        "status": "approved",
-                        "version": "R1",
-                        "receipts": [{"path": "SECRET-RECEIPT-PATH"}],
-                        "source_gpkg_sha256": "SECRET-SHA-VALUE",
-                    },
-                    ensure_ascii=False,
-                ),
-                encoding="utf-8",
-            )
-            (root / "2021.json").write_text("{not-json", encoding="utf-8")
-            (root / "1999.txt").write_text("not a year manifest", encoding="utf-8")
-            with mock.patch.dict(os.environ, {"CTAMAP_ISLAND_DIR": str(root)}):
-                resolved = byp.get_config_path("CTAMAP_ISLAND_DIR")
-                self.assertEqual(resolved, root.resolve())
-                corrections = byp.load_island_corrections(resolved)
-            self.assertEqual(set(corrections), {2020, 2021})
-            self.assertEqual(corrections[2020]["version"], "R1")
-            self.assertTrue(corrections[2020]["approved"])
-            self.assertEqual(corrections[2021]["version"], "")
-            self.assertFalse(corrections[2021]["approved"])
+    def test_no_user_facing_island_special_content(self):
+        for year in (1949, 1995, 2020, 2026):
+            page = self.pages[year]
+            text = _text_of(page)
+            self.assertNotIn("island", page.lower())
+            for token in (
+                "内伶仃",
+                "NLD",
+                "neilingding-island",
+                "island-correction",
+                "data-island",
+                "修正年份标注",
+                "归属修正",
+            ):
+                self.assertNotIn(token, page)
+                self.assertNotIn(token, text)
 
-            sample = copy.deepcopy(self.by_year[2020])
-            sample["island"] = corrections[2020]
-            page = byp.render_year_html(sample, [sample])
-            self.assertIn('id="island-correction"', page)
-            self.assertIn('data-island-correction="neilingding-island"', page)
-            self.assertIn('data-island-version="R1"', page)
-            self.assertIn("修正年份标注", page)
-            self.assertIn("内伶仃岛", page)
-            # 内部清单字段不得出现在页面上
-            for secret in ("SECRET-RECEIPT-PATH", "SECRET-SHA-VALUE", "receipts", "source_gpkg_sha256"):
-                self.assertNotIn(secret, page)
+        # 即使注入历史 island 字段，渲染也不得输出专项说明或标识。
+        sample = copy.deepcopy(self.by_year[2020])
+        sample["island"] = {"year": 2020, "version": "R1", "approved": True}
+        rendered = byp.render_year_html(sample, [sample])
+        self.assertNotIn("island", rendered.lower())
+        for token in ("内伶仃", "neilingding-island", "修正年份标注", "归属修正"):
+            self.assertNotIn(token, rendered)
 
-            plain = copy.deepcopy(self.by_year[2019])
-            plain["island"] = None
-            plain_page = byp.render_year_html(plain, [plain])
-            self.assertNotIn("island-correction", plain_page)
-            self.assertNotIn("修正年份标注：内伶仃岛", plain_page)
-
-    def test_island_correction_missing_config_is_tolerated(self):
-        self.assertEqual(byp.load_island_corrections(None), {})
-        with tempfile.TemporaryDirectory(prefix="ctamap_island_missing_") as tmp:
-            self.assertEqual(byp.load_island_corrections(Path(tmp) / "missing"), {})
-
-    def test_main_local_mode_reads_island_config_dir(self):
-        with tempfile.TemporaryDirectory(prefix="ctamap_island_cli_") as tmp:
-            island = Path(tmp) / "island"
-            island.mkdir()
-            (island / "2020.json").write_text(
-                '{"schema":1,"year":2020,"status":"approved","version":"R2","secret":"SECRET"}',
-                encoding="utf-8",
-            )
-            out = Path(tmp) / "dist"
-            with mock.patch.dict(os.environ, {"CTAMAP_ISLAND_DIR": str(island)}):
-                rc = byp.main(["--dist", str(out)])
-            self.assertEqual(rc, 0)
-            page2020 = (out / "years" / "2020" / "index.html").read_text(encoding="utf-8")
-            page2019 = (out / "years" / "2019" / "index.html").read_text(encoding="utf-8")
-            page2021 = (out / "years" / "2021" / "index.html").read_text(encoding="utf-8")
-            self.assertIn("修正年份标注：内伶仃岛归属修正", page2020)
-            self.assertIn('data-island-version="R2"', page2020)
-            self.assertNotIn("SECRET", page2020)
-            self.assertNotIn("island-correction", page2019)
-            self.assertNotIn("island-correction", page2021)
+        source = (TOOLS_DIR / "build_year_pages.py").read_text(encoding="utf-8")
+        for token in (
+            "CTAMAP_ISLAND_DIR",
+            "island_dir",
+            "load_island_corrections",
+            "--island-dir",
+            "island-correction",
+            "data-island",
+            "内伶仃岛",
+            "修正年份标注",
+        ):
+            self.assertNotIn(token, source)
 
     # ---- 云端公开简化版（--public-root） ----
 
@@ -614,40 +579,25 @@ class YearPagesTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="ctamap_public_root_") as tmp:
             root = Path(tmp)
             original_index = self._make_public_fixture(root)
-            island_dir = root.parent / (root.name + "_island")
-            island_dir.mkdir(parents=True, exist_ok=True)
-            try:
-                (island_dir / "1949.json").write_text(
-                    '{"schema":1,"status":"approved","private":"SECRET_ISLAND"}',
-                    encoding="utf-8",
-                )
-                # 公开模式不得读取本机私有配置（即使环境变量存在）
-                with mock.patch.dict(
-                    os.environ,
-                    {
-                        "CTAMAP_ISLAND_DIR": str(island_dir),
-                        "CTAMAP_CATALOG": "SHOULD-NOT-BE-USED",
-                    },
-                ), mock.patch.object(
-                    byp,
-                    "get_config_path",
-                    side_effect=AssertionError("public mode must not read local config"),
-                ):
-                    rc = byp.main(["--public-root", str(root)])
-                self.assertEqual(rc, 0)
-                pages = sorted((root / "years").glob("*/index.html"))
-                self.assertEqual([p.parent.name for p in pages], ["1949", "1950"])
-                self.assertTrue((root / "sitemap-years.xml").is_file())
-                self.assertFalse((root / "years" / "1951").exists())
-                # 不修改公开根目录中的原始数据
-                self.assertEqual(
-                    json.loads((root / "downloads" / "index.json").read_text(encoding="utf-8")),
-                    original_index,
-                )
-            finally:
-                for p in island_dir.glob("*"):
-                    p.unlink()
-                island_dir.rmdir()
+            # 公开模式不得读取本机私有配置（即使环境变量存在）
+            with mock.patch.dict(
+                os.environ, {"CTAMAP_CATALOG": "SHOULD-NOT-BE-USED"}
+            ), mock.patch.object(
+                byp,
+                "get_config_path",
+                side_effect=AssertionError("public mode must not read local config"),
+            ):
+                rc = byp.main(["--public-root", str(root)])
+            self.assertEqual(rc, 0)
+            pages = sorted((root / "years").glob("*/index.html"))
+            self.assertEqual([p.parent.name for p in pages], ["1949", "1950"])
+            self.assertTrue((root / "sitemap-years.xml").is_file())
+            self.assertFalse((root / "years" / "1951").exists())
+            # 不修改公开根目录中的原始数据
+            self.assertEqual(
+                json.loads((root / "downloads" / "index.json").read_text(encoding="utf-8")),
+                original_index,
+            )
 
             page1949 = (root / "years" / "1949" / "index.html").read_text(encoding="utf-8")
             page1950 = (root / "years" / "1950" / "index.html").read_text(encoding="utf-8")
@@ -693,7 +643,11 @@ class YearPagesTest(unittest.TestCase):
                     "证据等级",
                     "原生记录",
                     "快照",
-                    "内伶仃岛",
+                    "内伶仃",
+                    "island",
+                    "neilingding-island",
+                    "NLD",
+                    "修正年份标注",
                 ):
                     self.assertNotIn(secret, page)
                 self.assertNotIn("http://", page)
@@ -764,7 +718,6 @@ class YearPagesTest(unittest.TestCase):
                     "url": "/downloads/a.gpkg",
                     "version": "R1",
                     "bytes": 100,
-                    "revision": "",
                 }
             ],
         )
@@ -788,6 +741,42 @@ class YearPagesTest(unittest.TestCase):
         )
         self.assertEqual(nested_years[1950][0]["name"], "d.gpkg")
         self.assertEqual(nested_years[1950][0]["url"], "/downloads/d.gpkg")
+        self.assertNotIn("revision", json.dumps(parsed, ensure_ascii=False))
+
+        # 内部维护批次后缀不得保留在公开文件名或下载地址中。
+        stripped = byp.parse_public_download_index(
+            {
+                "files": [
+                    {
+                        "year": 2020,
+                        "name": "CTAmap_2020_R2_neilingding-island.gpkg",
+                        "url": "/downloads/CTAmap_2020_R2_neilingding-island.gpkg",
+                        "version": "R2",
+                        "bytes": 1024,
+                        "revision": "neilingding-island",
+                    },
+                    {
+                        "year": 2021,
+                        "name": "T2021_NLD.gpkg",
+                        "url": "/downloads/T2021_NLD.gpkg",
+                    },
+                ]
+            }
+        )
+        self.assertEqual(
+            stripped[2020],
+            [
+                {
+                    "year": 2020,
+                    "name": "CTAmap_2020_R2.gpkg",
+                    "url": "/downloads/CTAmap_2020_R2.gpkg",
+                    "version": "R2",
+                    "bytes": 1024,
+                }
+            ],
+        )
+        self.assertEqual(stripped[2021][0]["name"], "T2021.gpkg")
+        self.assertEqual(stripped[2021][0]["url"], "/downloads/T2021.gpkg")
 
     def test_public_data_escaping_and_catalog_validation(self):
         with tempfile.TemporaryDirectory(prefix="ctamap_public_escape_") as tmp:
@@ -833,6 +822,55 @@ class YearPagesTest(unittest.TestCase):
             )
             with self.assertRaises(RuntimeError):
                 byp.load_public_catalog(root, 2025)
+
+
+    def test_public_page_hides_island_suffix_and_revision_label(self):
+        with tempfile.TemporaryDirectory(prefix="ctamap_public_island_") as tmp:
+            root = Path(tmp)
+            self._write_json(
+                root / "packages" / "2020" / "catalog.json",
+                {
+                    "year": 2020,
+                    "sourceYear": 2020,
+                    "inherited": False,
+                    "levels": {
+                        "province": [{"code": "110000", "name": "北京市", "count": 1}],
+                        "prefecture": [{"code": "110000", "name": "北京市", "count": 1}],
+                        "county": [{"code": "110000", "name": "北京市", "count": 2}],
+                    },
+                },
+            )
+            self._write_json(
+                root / "downloads" / "index.json",
+                {
+                    "files": [
+                        {
+                            "year": 2020,
+                            "name": "CTAmap_2020_R2_neilingding-island.gpkg",
+                            "url": "/downloads/CTAmap_2020_R2_neilingding-island.gpkg",
+                            "bytes": 1024,
+                            "version": "R2",
+                            "revision": "neilingding-island",
+                        }
+                    ]
+                },
+            )
+            rc = byp.main(["--public-root", str(root)])
+            self.assertEqual(rc, 0)
+            page = (root / "years" / "2020" / "index.html").read_text(encoding="utf-8")
+            text = _text_of(page)
+            self.assertIn("CTAmap_2020_R2.gpkg", text)
+            self.assertIn('href="/downloads/CTAmap_2020_R2.gpkg"', page)
+            for token in (
+                "内伶仃",
+                "island",
+                "neilingding-island",
+                "NLD",
+                "修正年份标注",
+                "归属修正",
+            ):
+                self.assertNotIn(token, page)
+                self.assertNotIn(token, text)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,258 @@
+<script setup>
+import { computed, ref, watch } from 'vue'
+
+const props = defineProps({
+  features: { type: Array, default: () => [] },
+  selectedId: { type: String, default: '' },
+  mode: { type: String, default: 'select' },
+  line: { type: Array, default: () => [] }
+})
+const emit = defineEmits(['select', 'operation', 'line'])
+const svg = ref(null)
+const zoom = ref(1)
+const pan = ref({ x: 0, y: 0 })
+const preview = ref(null)
+const pointers = new Map()
+let gesture = null
+const W = 1000
+const H = 600
+const valid = p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])
+const equal = (a, b) => valid(a) && valid(b) && a[0] === b[0] && a[1] === b[1]
+const idOf = f => String(f?.properties?.featureId ?? f?.id ?? f?.properties?.id ?? '')
+const polygons = geometry => geometry?.type === 'Polygon' ? [geometry.coordinates] : geometry?.type === 'MultiPolygon' ? geometry.coordinates : []
+const ringsOf = feature => (polygons(feature?.geometry) || []).flatMap(p => Array.isArray(p) ? p.filter(Array.isArray) : [])
+const base = computed(() => {
+  const points = props.features.flatMap(ringsOf).flat().filter(valid)
+  if (!points.length) return { cx: 0, cy: 0, scale: 1 }
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+  for (const [x, y] of points) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y) }
+  const dx = maxX - minX, dy = maxY - minY
+  return { cx: (minX + maxX) / 2, cy: (minY + maxY) / 2, scale: Math.min((W - 80) / (dx || 1), (H - 80) / (dy || 1)) }
+})
+function project(p) { return [W / 2 + (p[0] - base.value.cx) * base.value.scale, H / 2 - (p[1] - base.value.cy) * base.value.scale] }
+function unproject(p) { return [(p[0] - W / 2) / base.value.scale + base.value.cx, (H / 2 - p[1]) / base.value.scale + base.value.cy] }
+// Match topology.js: permit floating-point roundoff, never geographic snapping.
+function collinear(a, b, c) {
+  const x = (b[0] - a[0]) * (c[1] - a[1]), y = (b[1] - a[1]) * (c[0] - a[0])
+  const error = Number.EPSILON * 8 * (Math.abs(x) + Math.abs(y) +
+    (Math.abs(b[0] - a[0]) + Math.abs(c[0] - a[0])) * Math.max(Math.abs(a[1]), Math.abs(b[1]), Math.abs(c[1])) +
+    (Math.abs(b[1] - a[1]) + Math.abs(c[1] - a[1])) * Math.max(Math.abs(a[0]), Math.abs(b[0]), Math.abs(c[0])))
+  return Math.abs(x - y) <= error
+}
+const onSegment = (p, a, b) => collinear(a, b, p) && p[0] >= Math.min(a[0], b[0]) && p[0] <= Math.max(a[0], b[0]) && p[1] >= Math.min(a[1], b[1]) && p[1] <= Math.max(a[1], b[1])
+function overlap(a, b, c, d) {
+  if (equal(a, b) || equal(c, d) || !collinear(a, b, c) || !collinear(a, b, d)) return false
+  const axis = a[0] !== b[0] ? 0 : 1
+  return Math.max(Math.min(a[axis], b[axis]), Math.min(c[axis], d[axis])) < Math.min(Math.max(a[axis], b[axis]), Math.max(c[axis], d[axis]))
+}
+function sameScope(feature) {
+  const a = selected.value?.properties, b = feature?.properties
+  return a && b && a.year != null && a.year !== '' && a.level != null && a.level !== '' && String(a.year) === String(b.year) && String(a.level) === String(b.level)
+}
+function shown(p, feature) { return preview.value && sameScope(feature) && equal(p, preview.value.from) ? preview.value.to : p }
+function path(feature) {
+  return ringsOf(feature).map(ring => {
+    const source = ring.filter(valid), points = []
+    for (let i = 0; i < source.length; i++) {
+      const p = source[i], next = source[(i + 1) % source.length]
+      points.push(project(shown(p, feature)))
+      if (preview.value && sameScope(feature) && !equal(p, preview.value.from) && !equal(next, preview.value.from) && onSegment(preview.value.from, p, next) && shared.value.incident.get(pointKey(preview.value.from))?.some(edge => overlap(p, next, edge.a, edge.b))) points.push(project(preview.value.to))
+    }
+    return points.length >= 3 ? `M${points.map(p => p.join(',')).join('L')}Z` : ''
+  }).join(' ')
+}
+const rendered = computed(() => props.features.map((feature, index) => {
+  const id = idOf(feature)
+  const outer = polygons(feature?.geometry).flatMap(p => Array.isArray(p?.[0]) ? [p[0]] : []).sort((a, b) => b.length - a.length)[0] || []
+  const pts = outer.filter(valid).map(p => project(shown(p, feature)))
+  const label = pts.length ? [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length] : null
+  return { feature, id, key: `${id}-${index}`, d: path(feature), label, name: String(feature?.properties?.name ?? feature?.properties?.NAME ?? id) }
+}))
+const selected = computed(() => props.features.find(f => idOf(f) === props.selectedId))
+const pointKey = p => `${p[0]},${p[1]}`
+function edgesOf(feature) {
+  const result = []
+  for (const ring of ringsOf(feature)) {
+    if (ring.length < 4 || !equal(ring[0], ring[ring.length - 1]) || !ring.every(p => valid(p) && p.length === 2)) continue
+    for (let i = 0; i < ring.length - 1; i++) if (!equal(ring[i], ring[i + 1])) result.push({ a: ring[i], b: ring[i + 1] })
+  }
+  return result
+}
+const shared = computed(() => {
+  const edges = edgesOf(selected.value), incident = new Map(), move = new Map(), del = new Map(), portions = []
+  for (const edge of edges) for (const p of [edge.a, edge.b]) {
+    const key = pointKey(p)
+    if (!incident.has(key)) incident.set(key, [])
+    incident.get(key).push(edge)
+  }
+  if (!edges.length || !sameScope(selected.value)) return { incident, move, del, portions }
+  const all = props.features.filter(sameScope).flatMap(feature => edgesOf(feature).map(edge => ({ ...edge, feature })))
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+  for (const { a, b } of all) for (const p of [a, b]) { minX = Math.min(minX, p[0]); minY = Math.min(minY, p[1]); maxX = Math.max(maxX, p[0]); maxY = Math.max(maxY, p[1]) }
+  const cells = new Map(), size = 128
+  const cellX = x => Math.max(0, Math.min(size - 1, Math.floor((x - minX) / (maxX - minX || 1) * size)))
+  const cellY = y => Math.max(0, Math.min(size - 1, Math.floor((y - minY) / (maxY - minY || 1) * size)))
+  function visit(a, b, fn) {
+    if (Math.max(a[0], b[0]) < minX || Math.min(a[0], b[0]) > maxX || Math.max(a[1], b[1]) < minY || Math.min(a[1], b[1]) > maxY) return
+    for (let x = cellX(Math.min(a[0], b[0])); x <= cellX(Math.max(a[0], b[0])); x++) for (let y = cellY(Math.min(a[1], b[1])); y <= cellY(Math.max(a[1], b[1])); y++) fn(x * size + y)
+  }
+  all.forEach((edge, i) => visit(edge.a, edge.b, key => { if (!cells.has(key)) cells.set(key, []); cells.get(key).push(i) }))
+  function candidates(a, b) {
+    const found = new Set()
+    visit(a, b, key => { for (const i of cells.get(key) || []) found.add(i) })
+    return [...found].map(i => all[i])
+  }
+  // Same interval-union test as topology.js, excluding the feature being checked.
+  function covered(a, b, owner) {
+    const axis = a[0] !== b[0] ? 0 : 1
+    const lo = Math.min(a[axis], b[axis]), hi = Math.max(a[axis], b[axis])
+    const intervals = candidates(a, b).filter(e => e.feature !== owner && overlap(a, b, e.a, e.b))
+      .map(e => [Math.max(lo, Math.min(e.a[axis], e.b[axis])), Math.min(hi, Math.max(e.a[axis], e.b[axis]))]).sort((x, y) => x[0] - y[0])
+    let end = lo
+    for (const [start, stop] of intervals) { if (start > end) return false; end = Math.max(end, stop); if (end >= hi) return true }
+    return false
+  }
+  for (const edge of edges) {
+    if (covered(edge.a, edge.b, selected.value)) portions.push({ ...edge, start: edge.a, end: edge.b })
+  }
+  for (const [key, branches] of incident) {
+    const p = branches[0].a && (pointKey(branches[0].a) === key ? branches[0].a : branches[0].b)
+    const touching = candidates(p, p).filter(e => onSegment(p, e.a, e.b))
+    if (!touching.some(e => e.feature !== selected.value)) continue
+    if (!touching.every(e => [e.a, e.b].every(endpoint => equal(endpoint, p) || covered(p, endpoint, e.feature)))) continue
+    move.set(key, p)
+    if (touching.some(e => e.feature !== selected.value && (equal(p, e.a) || equal(p, e.b)))) del.set(key, p)
+  }
+  return { incident, move, del, portions }
+})
+const vertices = computed(() => {
+  const points = [...(props.mode === 'delete' ? shared.value.del : shared.value.move).values()]
+  const grid = new Map(), gap = 14 / zoom.value
+  const result = points.map((point, i) => ({ point, xy: project(shown(point, selected.value)), key: i, radius: 7 / zoom.value }))
+  for (const v of result) {
+    const x = Math.floor(v.xy[0] / gap), y = Math.floor(v.xy[1] / gap)
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const other of grid.get((x + dx) + ',' + (y + dy)) || []) {
+      const distance = Math.hypot(v.xy[0] - other.xy[0], v.xy[1] - other.xy[1])
+      v.radius = Math.min(v.radius, distance * 0.45); other.radius = Math.min(other.radius, distance * 0.45)
+    }
+    const key = x + ',' + y
+    if (!grid.has(key)) grid.set(key, [])
+    grid.get(key).push(v)
+  }
+  return result
+})
+const segments = computed(() => shared.value.portions.map(edge => ({ ...edge, pa: project(edge.start), pb: project(edge.end) })))
+const linePoints = computed(() => props.line.filter(valid).map(project).map(p => p.join(',')).join(' '))
+function screenPoint(event) {
+  const point = svg.value.createSVGPoint()
+  point.x = event.clientX; point.y = event.clientY
+  const matrix = svg.value.getScreenCTM()
+  if (!matrix) return [0, 0]
+  const p = point.matrixTransform(matrix.inverse())
+  return [p.x, p.y]
+}
+function localPoint(event) {
+  const [x, y] = screenPoint(event)
+  return [(x - pan.value.x) / zoom.value, (y - pan.value.y) / zoom.value]
+}
+function zoomAt(factor, center) {
+  const old = zoom.value, next = Math.max(0.5, Math.min(2000, old * factor))
+  pan.value = { x: center[0] - (center[0] - pan.value.x) * next / old, y: center[1] - (center[1] - pan.value.y) * next / old }
+  zoom.value = next
+}
+function wheel(event) { zoomAt(Math.exp(-Math.max(-1000, Math.min(1000, event.deltaY)) * 0.0015), screenPoint(event)) }
+function start(event, kind = 'background', data = null) {
+  if (event.button !== undefined && event.button !== 0) return
+  event.preventDefault()
+  svg.value.setPointerCapture(event.pointerId)
+  pointers.set(event.pointerId, screenPoint(event))
+  if (pointers.size === 2) {
+    preview.value = null
+    const [a, b] = [...pointers.values()]
+    gesture = { kind: 'pinch', distance: Math.hypot(a[0] - b[0], a[1] - b[1]), center: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] }
+    return
+  }
+  if (pointers.size > 2) return
+  const p = screenPoint(event)
+  gesture = { kind, data, start: p, last: p, moved: false, pointerId: event.pointerId }
+  if (kind === 'vertex' && props.mode === 'move') preview.value = { from: data.slice(0, 2), to: data.slice(0, 2) }
+}
+function move(event) {
+  if (!pointers.has(event.pointerId)) return
+  const p = screenPoint(event)
+  pointers.set(event.pointerId, p)
+  if (gesture?.kind === 'pinch' && pointers.size >= 2) {
+    const [a, b] = [...pointers.values()]
+    const center = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]
+    const distance = Math.hypot(a[0] - b[0], a[1] - b[1])
+    pan.value = { x: pan.value.x + center[0] - gesture.center[0], y: pan.value.y + center[1] - gesture.center[1] }
+    if (gesture.distance > 0) zoomAt(distance / gesture.distance, center)
+    gesture.center = center; gesture.distance = distance
+    return
+  }
+  if (!gesture || gesture.pointerId !== event.pointerId) return
+  if (Math.hypot(p[0] - gesture.start[0], p[1] - gesture.start[1]) > 3) gesture.moved = true
+  if (gesture.kind === 'vertex' && props.mode === 'move' && preview.value) {
+    const scale = base.value.scale * zoom.value
+    preview.value = { ...preview.value, to: [preview.value.from[0] + (p[0] - gesture.start[0]) / scale, preview.value.from[1] - (p[1] - gesture.start[1]) / scale] }
+  } else if (gesture.moved) {
+    pan.value = { x: pan.value.x + p[0] - gesture.last[0], y: pan.value.y + p[1] - gesture.last[1] }
+  }
+  gesture.last = p
+}
+function finish(event, cancelled = false) {
+  if (!pointers.has(event.pointerId)) return
+  pointers.delete(event.pointerId)
+  if (gesture?.kind === 'pinch') { if (!pointers.size) gesture = null; return }
+  if (!gesture || gesture.pointerId !== event.pointerId) return
+  if (!cancelled) {
+    if (gesture.kind === 'vertex' && props.mode === 'move' && gesture.moved && preview.value && !equal(preview.value.from, preview.value.to)) emit('operation', { type: 'move', from: preview.value.from, to: preview.value.to })
+    else if (!gesture.moved) {
+      if (props.mode === 'split') emit('line', [...props.line, unproject(localPoint(event))])
+      else if (gesture.kind === 'vertex' && props.mode === 'delete') emit('operation', { type: 'delete', from: gesture.data.slice(0, 2) })
+      else if (gesture.kind === 'edge' && props.mode === 'insert') {
+        const { a, b, start, end, pa, pb } = gesture.data
+        const p = localPoint(event), dx = pb[0] - pa[0], dy = pb[1] - pa[1]
+        const t = Math.max(0, Math.min(1, ((p[0] - pa[0]) * dx + (p[1] - pa[1]) * dy) / (dx * dx + dy * dy)))
+        const point = [t, 0.5].map(value => [start[0] + value * (end[0] - start[0]), start[1] + value * (end[1] - start[1])]).find(candidate => onSegment(candidate, a, b) && !equal(candidate, a) && !equal(candidate, b))
+        if (point) emit('operation', { type: 'insert', edge: [a.slice(0, 2), b.slice(0, 2)], point })
+      } else if (gesture.kind === 'feature') emit('select', gesture.data)
+    }
+  }
+  preview.value = null; gesture = null
+}
+watch(() => props.mode, () => { preview.value = null; gesture = null; pointers.clear() })
+</script>
+
+<template>
+  <svg ref="svg" class="topology-canvas" viewBox="0 0 1000 600" role="application" aria-label="地图拓扑编辑画布" data-testid="topology-canvas" @wheel.prevent="wheel" @pointerdown="start($event)" @pointermove="move" @pointerup="finish($event)" @pointercancel="finish($event, true)" @lostpointercapture="finish($event, true)">
+    <g :transform="`translate(${pan.x} ${pan.y}) scale(${zoom})`">
+      <path v-for="item in rendered" :key="item.key" :d="item.d" fill-rule="evenodd" class="topology-canvas__feature" :class="{ 'is-selected': item.id === selectedId }" :data-feature-id="item.id" @pointerdown.stop="start($event, 'feature', item.id)" />
+      <text v-for="item in rendered.filter(f => f.label && f.name)" :key="`label-${item.key}`" :x="item.label[0]" :y="item.label[1]" :font-size="14 / zoom" class="topology-canvas__label">{{ item.name }}</text>
+      <template v-if="mode === 'insert'">
+        <g v-for="(edge, i) in segments" :key="`edge-${i}`">
+          <line :x1="edge.pa[0]" :y1="edge.pa[1]" :x2="edge.pb[0]" :y2="edge.pb[1]" :stroke-width="4 / zoom" class="topology-canvas__shared" />
+          <line :x1="edge.pa[0]" :y1="edge.pa[1]" :x2="edge.pb[0]" :y2="edge.pb[1]" :stroke-width="18 / zoom" class="topology-canvas__edge" data-testid="topology-edge" @pointerdown.stop="start($event, 'edge', edge)" />
+        </g>
+      </template>
+      <template v-if="mode === 'move' || mode === 'delete'">
+        <circle v-for="vertex in vertices" :key="vertex.key" :cx="vertex.xy[0]" :cy="vertex.xy[1]" :r="vertex.radius" :stroke-width="Math.min(2 / zoom, vertex.radius / 2)" class="topology-canvas__vertex" data-testid="topology-vertex" @pointerdown.stop="start($event, 'vertex', vertex.point)" />
+      </template>
+      <polyline v-if="linePoints" :points="linePoints" :stroke-width="3 / zoom" class="topology-canvas__split" />
+      <circle v-for="(point, i) in line.filter(valid)" :key="`line-${i}`" :cx="project(point)[0]" :cy="project(point)[1]" :r="4 / zoom" class="topology-canvas__split-point" />
+    </g>
+  </svg>
+</template>
+
+<style scoped>
+.topology-canvas { display: block; width: 100%; height: 100%; min-height: 300px; background: #eef4f7; touch-action: none; user-select: none; cursor: grab; }
+.topology-canvas:active { cursor: grabbing; }
+.topology-canvas__feature { fill: #dce8dc; stroke: #789289; stroke-width: 1.2; vector-effect: non-scaling-stroke; cursor: pointer; }
+.topology-canvas__feature.is-selected { fill: #b6d6ed; stroke: #1769aa; stroke-width: 2.5; }
+.topology-canvas__label { fill: #364b46; text-anchor: middle; dominant-baseline: middle; pointer-events: none; paint-order: stroke; stroke: #fff; stroke-width: 3px; stroke-linejoin: round; }
+.topology-canvas__shared { stroke: #e77716; pointer-events: none; }
+.topology-canvas__edge { stroke: transparent; cursor: crosshair; }
+.topology-canvas__vertex { fill: #ffb340; stroke: #8a3a00; cursor: pointer; pointer-events: fill; }
+.topology-canvas__split { fill: none; stroke: #df572d; stroke-dasharray: 8 5; pointer-events: none; }
+.topology-canvas__split-point { fill: #df572d; pointer-events: none; }
+</style>

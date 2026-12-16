@@ -101,6 +101,11 @@ PLACEHOLDER = re.compile(
     r"(?i)^(?:your[-_ ]|example|dummy|placeholder|changeme|replace|test[-_ ]|<|\$\{|\*+|x{4,}|redacted|none|null)"
 )
 PROPOSAL_CONTENT = re.compile(r'(?i)["\'](?:proposals?|提案|议案)["\']\s*:\s*\[\s*\{')
+# 旧公开年度页可能残留内部维护批次的岛屿修订标记；组装前必须拒绝，
+# 防止把上一次未清理的年度页误当公开版打包发布。
+INTERNAL_YEAR_PAGE_MARKER = re.compile(
+    r"(?i)neilingding-island|内伶仃岛归属修正|_NLD\.gpkg"
+)
 TOKEN_PATTERN = re.compile(
     r"(?i)(?:AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}"
     r"|sk-[A-Za-z0-9]{20,}|cf_(?:api|token)[A-Za-z0-9_-]{10,})"
@@ -230,6 +235,19 @@ def _validate_public_years(public_pages: Path):
             year = int(parts[0])
             if year not in YEARS:
                 raise PackageError(f"public pages contain unsupported year directory: {parts[0]}")
+            # Reject stale public annual pages carrying internal maintenance
+            # markers before anything is staged or copied.
+            if path.suffix.lower() in {".html", ".htm"}:
+                if info.st_size > MAX_TEXT_SCAN_BYTES:
+                    raise PackageError(f"public annual page exceeds scan size limit: {parts[0]}")
+                try:
+                    text = path.read_bytes().decode("utf-8", errors="replace")
+                except OSError as exc:
+                    raise PackageError(f"public annual page is unreadable: {parts[0]}") from exc
+                if INTERNAL_YEAR_PAGE_MARKER.search(text):
+                    raise PackageError(
+                        f"public annual page contains an internal maintenance marker: {rel}"
+                    )
     for year in YEARS:
         path = years_root / str(year) / "index.html"
         try:
@@ -377,6 +395,7 @@ def _bundle_worker(worker: Path, target: Path, root: Path):
         "--bundle",
         "--format=esm",
         "--platform=neutral",
+        "--main-fields=module,main",
         "--target=es2022",
         "--charset=utf8",
         "--legal-comments=none",

@@ -112,6 +112,9 @@ def main():
                     report(path, "private key pattern")
                 if any(not PLACEHOLDER.match(match.group(1).strip()) for match in SECRET.finditer(text)):
                     report(path, "credential assignment pattern")
+                # 维护批次名仅供内部核验，不应进入界面、年度页和用户文件名。
+                if path.suffix in {'.js', '.html'} and re.search(r'neilingding-island|内伶仃岛归属修正|_NLD\.gpkg', text, re.I):
+                    report(path, 'internal revision label')
                 if PROPOSAL_CONTENT.search(text):
                     report(path, "proposal record pattern")
             except OSError:

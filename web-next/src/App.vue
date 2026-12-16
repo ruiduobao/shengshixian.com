@@ -108,11 +108,11 @@ const session = ref({ mode: 'checking', authenticated: false, role: null })
 const sessionController = new AbortController()
 const accountLabel = computed(() => {
   if (session.value.mode === 'local') return '本机模式'
-  if (session.value.mode === 'checking') return '账户检测中'
-  if (session.value.mode === 'error') return '账户状态不可用'
-  if (session.value.forbidden) return '账户访问受限'
-  if (!session.value.authenticated) return '登录 / 账户'
-  if (isReviewRole(session.value.role)) return '已登录 · 审阅'
+  if (session.value.mode === 'checking') return '检测账户'
+  if (session.value.mode === 'error') return '账户不可用'
+  if (session.value.forbidden) return '无审阅权限'
+  if (!session.value.authenticated) return '登录'
+  if (isReviewRole(session.value.role)) return '进入审阅'
   return '已登录 · 协作'
 })
 const accountHref = computed(() =>
@@ -286,19 +286,8 @@ onUnmounted(() => {
 
     <footer class="site-footer">
       <div class="wrap site-footer__inner">
-        <p class="site-footer__brand">CTAmap · 中国时序行政区划地图集</p>
         <nav class="site-footer__links" aria-label="页脚导航">
-          <a href="/atlas/">年度地图</a>
-          <a href="/compare/">双年对照</a>
-          <a href="/changes/">区划变更</a>
-          <a href="/download/">数据下载</a>
-          <a href="/edit/">协作修订</a>
           <a href="/guide/">文档</a>
-          <a
-            href="https://github.com/ruiduobao/shengshixian.com"
-            target="_blank"
-            rel="noopener noreferrer"
-          >GitHub</a>
         </nav>
         <p>© 2026 CTAmap 项目组 · 供学术研究使用</p>
       </div>

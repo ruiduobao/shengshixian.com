@@ -6,8 +6,9 @@ SHA-256 (expected delivery vs received), SQLite quick_check, province/prefecture
 county row counts, MIME type and Content-Disposition. Uses the project's
 configured paths via local_paths.get_path and never modifies source files or
 the repo. When CTAMAP_ISLAND_DIR points at a verified overlay directory, years
-with an approved overlay deliver parent/corrected/T{year}_NLD.gpkg with the
-original version, revision=neilingding-island and the matching filename suffix.
+with approved manifests deliver parent/corrected/T{year}_NLD.gpkg,
+but outward fields, headers and filenames must not expose any island or
+revision identifier.
 
 Run: python -B qa/download_smoke.py [--api-base http://127.0.0.1:8912]
 Exit 0 on success, 1 on acceptance failure, 2 on setup error.
@@ -40,7 +41,9 @@ from local_paths import get_path  # noqa: E402
 YEARS = (1949, 1995, 2026)
 LEVELS = ("province", "prefecture", "county")
 EXPECTED_MIME = "application/geopackage+sqlite3"
-ISLAND_REVISION = "neilingding-island"
+EXTERNAL_IDENTIFIER_KEYS = ("revision", "neilingding")
+EXTERNAL_IDENTIFIER_VALUES = ("neilingding", "revision", "\u5185\u4f36\u4ed4", "\u4f36\u4ed4",
+                              "\u5f52\u5c5e\u4fee\u6b63", "\u5c9b\u5c7f\u4fee\u6b63")
 CHUNK = 256 * 1024
 DEFAULT_API = "http://127.0.0.1:8912"
 
@@ -50,6 +53,23 @@ def _optional_path(name: str) -> Path | None:
         return get_path(name)
     except (RuntimeError, OSError, ValueError):
         return None
+
+
+def _external_identifier_hits(value, path=""):
+    hits = []
+    if isinstance(value, dict):
+        for key, item in value.items():
+            key_text = str(key)
+            if any(token in key_text.lower() for token in EXTERNAL_IDENTIFIER_KEYS):
+                hits.append(f"{path}.{key_text}" if path else key_text)
+            hits.extend(_external_identifier_hits(item, f"{path}.{key_text}" if path else key_text))
+    elif isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            hits.extend(_external_identifier_hits(item, f"{path}[{index}]"))
+    elif isinstance(value, str):
+        if any(token in value.lower() for token in EXTERNAL_IDENTIFIER_VALUES):
+            hits.append(f"{path}={value[:80]!r}")
+    return hits
 
 
 def _island_overlay(year: int, source: Path, version: str, island_dir: Path | None, catalog: Path):
@@ -226,12 +246,11 @@ def _stop_proc(proc: subprocess.Popen | None) -> None:
             pass
 
 
-def _expected_filename(year: int, version: str, revision: str | None) -> str:
-    suffix = f"_{revision}" if revision else ""
-    return f"CTAmap_{year}_{version}{suffix}.gpkg"
+def _expected_filename(year: int, version: str) -> str:
+    return f"CTAmap_{year}_{version}.gpkg"
 
 
-def _check_headers(headers, year: int, version: str, revision: str | None) -> tuple[str, str]:
+def _check_headers(headers, year: int, version: str) -> tuple[str, str]:
     content_type = headers.get("Content-Type", "")
     mime = content_type.split(";", 1)[0].strip().lower()
     if mime != EXPECTED_MIME:
@@ -240,14 +259,21 @@ def _check_headers(headers, year: int, version: str, revision: str | None) -> tu
         raise AssertionError(
             f"X-CTAmap-Version={headers.get('X-CTAmap-Version')!r}, expected={version!r}"
         )
-    if headers.get("X-CTAmap-Revision") != revision:
+    if headers.get("X-CTAmap-Revision") is not None:
         raise AssertionError(
-            f"X-CTAmap-Revision={headers.get('X-CTAmap-Revision')!r}, expected={revision!r}"
+            f"X-CTAmap-Revision must be absent, got {headers.get('X-CTAmap-Revision')!r}"
         )
+    header_hits = []
+    for name, value in headers.items():
+        text = f"{name}: {value}"
+        if _external_identifier_hits(text):
+            header_hits.append(text)
+    if header_hits:
+        raise AssertionError(f"download headers expose forbidden identifiers: {header_hits[:5]}")
     disposition = headers.get("Content-Disposition", "")
     msg = Message()
     msg["content-disposition"] = disposition
-    expected_name = _expected_filename(year, version, revision)
+    expected_name = _expected_filename(year, version)
     if msg.get_content_disposition() != "attachment" or msg.get_filename() != expected_name:
         raise AssertionError(
             f"Content-Disposition={disposition!r}, expected attachment; "
@@ -305,6 +331,7 @@ def main(argv: list[str] | None = None) -> int:
             if manifest is None:
                 raise RuntimeError("spawned service did not expose /api/files")
 
+        manifest_hits = _external_identifier_hits(manifest)
         listed = {item.get("year"): item for item in manifest["files"] if isinstance(item, dict)}
         for year in YEARS:
             dest = temp_root / f"received_{year}.gpkg"
@@ -312,21 +339,21 @@ def main(argv: list[str] | None = None) -> int:
                 source, version = _source_for(year, r1_dir, r2_dir)
                 overlay = _island_overlay(year, source, version, island_dir, catalog)
                 delivery = overlay.corrected_path if overlay is not None else source
-                revision = ISLAND_REVISION if overlay is not None else None
+                if manifest_hits:
+                    raise AssertionError(f"/api/files exposes forbidden identifiers: {manifest_hits[:5]}")
                 delivery_size = delivery.stat().st_size
                 item = listed.get(year)
                 if not item or item.get("version") != version:
                     raise AssertionError(f"/api/files mismatch for {year}: {item!r}")
-                if item.get("revision") != revision:
-                    raise AssertionError(
-                        f"/api/files revision={item.get('revision')!r}, expected={revision!r}"
-                    )
+                item_hits = _external_identifier_hits(item)
+                if item_hits:
+                    raise AssertionError(f"/api/files item exposes forbidden identifiers: {item_hits[:5]}")
                 if item.get("bytes") != delivery_size:
                     raise AssertionError(
                         f"/api/files bytes={item.get('bytes')}, delivery={delivery_size}"
                     )
                 headers, received = _download(year, api_base, dest)
-                mime, disposition = _check_headers(headers, year, version, revision)
+                mime, disposition = _check_headers(headers, year, version)
                 content_length = headers.get("Content-Length")
                 if received != delivery_size:
                     raise AssertionError(f"received bytes={received}, delivery={delivery_size}")
@@ -354,13 +381,12 @@ def main(argv: list[str] | None = None) -> int:
                         f"sqlite check mismatch source={source_info} received={received_info}"
                     )
                 counts = received_info["counts"]
-                expected_name = _expected_filename(year, version, revision)
+                expected_name = _expected_filename(year, version)
                 disp_ok = "attachment" in disposition and f'filename="{expected_name}"' in disposition
                 if not disp_ok:
                     raise AssertionError(f"Content-Disposition={disposition!r}")
-                revision_part = f" revision={revision}" if revision else ""
                 lines.append(
-                    f"{year} PASS {version}{revision_part} bytes={received} sha256={received_sha} "
+                    f"{year} PASS {version} bytes={received} sha256={received_sha} "
                     f"quick_check=ok province={counts['province']} "
                     f"prefecture={counts['prefecture']} county={counts['county']} "
                     f"mime={mime} disposition={disposition}"

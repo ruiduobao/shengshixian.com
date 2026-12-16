@@ -11,10 +11,9 @@
   - CTAMAP_R1_GPKG_DIR  从同层 CTAmap_1949_2026_R1/data/ctamap.sqlite 读版本信息与原生记录数
   - CTAMAP_GRADED_DIR   1949–1979 分级参考年度报告（主层/受限层/名录层）
   - CTAMAP_R2_GPKG_DIR  1995–1999 R2 修正版 GPKG（仅用于展示 R2 下载与 R1 展示差异）
-  - CTAMAP_ISLAND_DIR   若存在 YYYY.json，则在该年页面加“修正年份标注”（不展示清单内部字段）
 
 运行：
-  python tools/build_year_pages.py [--dist DIR] [--island-dir DIR]
+  python tools/build_year_pages.py [--dist DIR]
   python tools/build_year_pages.py --public-root PUBLIC_ROOT [--dist DIR]
       （云端公开简化版：只读 PUBLIC_ROOT/packages/YYYY/catalog.json 与
        PUBLIC_ROOT/downloads/index.json，输出公开简化年度页；默认写回 PUBLIC_ROOT）
@@ -50,11 +49,13 @@ LEVELS = ("province", "prefecture", "county")
 LEVEL_CN = {"province": "省级", "prefecture": "地级", "county": "县级"}
 
 _CODE6_RE = re.compile(r"^[0-9]{6}$")
-_ISLAND_REVISION = "neilingding-island"
 _PUBLIC_NAME_MAX = 128
 _PUBLIC_URL_MAX = 500
 _PUBLIC_VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")
-_PUBLIC_REVISION_LABELS = {"neilingding-island": "内伶仃岛归属修正"}
+# 内部维护批次的文件后缀不应出现在用户界面或下载文件名中。
+_INTERNAL_SUFFIX_RE = re.compile(
+    r"(?i)_(?:neilingding-island|nld)(?=\.(?:gpkg|zip|7z)(?:[?#]|$)|[?#/]|$)"
+)
 
 BASIS_LABELS = {
     "partitioned_not_unified_jan1": "分区建国初期：按各分区资料时间分别观察，不是全国统一元旦状态。",
@@ -259,37 +260,6 @@ def load_year_db(year_db: Path) -> tuple[dict, dict]:
     return meta, native
 
 
-def load_island_corrections(island_dir: Path | None) -> dict:
-    """读取 CTAMAP_ISLAND_DIR 下 YYYY.json 的存在性，返回 {year: 精简标注}。
-
-    仅把年份、批准状态和一个公开版本号（R1/R2）用于页面标注；不读取或
-    展示清单中的 SHA、回执路径、坐标、要素 ID 等内部字段。
-    """
-    result = {}
-    if island_dir is None:
-        return result
-    root = Path(island_dir)
-    if not root.is_dir():
-        return result
-    for year in YEARS:
-        path = root / f"{year}.json"
-        if not path.is_file():
-            continue
-        info = {"year": year, "version": "", "approved": False}
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            raw = None
-        if isinstance(raw, dict):
-            version = raw.get("version")
-            if version in ("R1", "R2"):
-                info["version"] = version
-            if raw.get("status") == "approved":
-                info["approved"] = True
-        result[year] = info
-    return result
-
-
 def load_grade_reports(graded_dir: Path | None) -> dict:
     """读取 1949–1979 分级参考年度报告（缺失时返回 {}）。"""
     result = {}
@@ -404,7 +374,6 @@ def collect_year_data(
     r1_gpkg_dir: Path | None = None,
     graded_dir: Path | None = None,
     r2_dir: Path | None = None,
-    island_dir: Path | None = None,
 ) -> list[dict]:
     """汇总 78 个年度的页面数据。"""
     catalog = None
@@ -432,7 +401,6 @@ def collect_year_data(
     meta, native = load_year_db(Path(year_db_path))
     grades = load_grade_reports(graded_dir)
     r2_counts = load_r2_counts(r2_dir)
-    island_corrections = load_island_corrections(island_dir)
 
     all_data = []
     for year in YEARS:
@@ -460,7 +428,6 @@ def collect_year_data(
                 "others": others,
                 "grade": grades.get(year),
                 "r2": r2_counts.get(year),
-                "island": island_corrections.get(year),
             }
         )
     return all_data
@@ -487,10 +454,19 @@ def _as_nonneg_int(value):
     return value
 
 
+def _strip_internal_suffix(value: str) -> str:
+    """去掉内部维护批次追加的文件名后缀，避免进入用户界面。"""
+    while True:
+        cleaned = _INTERNAL_SUFFIX_RE.sub("", value)
+        if cleaned == value:
+            return cleaned
+        value = cleaned
+
+
 def _sanitize_public_name(value) -> str:
     if not isinstance(value, str):
         return ""
-    text = value.strip()
+    text = _strip_internal_suffix(value.strip())
     if not text or len(text) > _PUBLIC_NAME_MAX:
         return ""
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
@@ -506,7 +482,7 @@ def _sanitize_public_url(value) -> str | None:
     """仅接受站内相对地址或 https 公共地址；拒绝 file:/盘符/穿越/控制字符。"""
     if not isinstance(value, str):
         return None
-    text = value.strip()
+    text = _strip_internal_suffix(value.strip())
     if not text or len(text) > _PUBLIC_URL_MAX:
         return None
     if any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in text):
@@ -627,11 +603,9 @@ def parse_public_download_index(raw) -> dict:
             byte_count = _as_nonneg_int(item.get(field))
             if byte_count is not None:
                 break
-        revision = item.get("revision")
-        revision = revision if isinstance(revision, str) and revision in _PUBLIC_REVISION_LABELS else ""
         if not name and not url:
             continue
-        key = (year, name, url, version, byte_count, revision)
+        key = (year, name, url, version, byte_count)
         if key in seen:
             continue
         seen.add(key)
@@ -642,7 +616,6 @@ def parse_public_download_index(raw) -> dict:
                 "url": url,
                 "version": version,
                 "bytes": byte_count,
-                "revision": revision,
             }
         )
     return result
@@ -956,7 +929,6 @@ def _render_version_section(data: dict) -> str:
         caliber = (
             f"本页地图集要素与原生记录数一致：省级 {native['province']} 条、"
             f"地级 {native['prefecture']} 条、县级 {native['county']} 条。"
-            "记录数描述图层内容，不等同法定行政单位数。"
         )
     else:
         catalog_only = data["grade"]["catalog_native"] if data.get("grade") else None
@@ -965,7 +937,6 @@ def _render_version_section(data: dict) -> str:
             f"地图集要素：省级 {display['province']} 条、地级 {display['prefecture']} 条、"
             f"县级 {display['county']} 条；原生记录：省级 {native['province']} 条、"
             f"地级 {native['prefecture']} 条、县级 {native['county']} 条{extra}。"
-            "记录数描述图层内容，不等同法定行政单位数。"
         )
     notes_html = f"<dt>年度备注</dt><dd>{esc(notes)}</dd>" if notes else ""
     annex_html = ""
@@ -1007,8 +978,8 @@ def _render_grade_section(data: dict) -> str:
         extra = ""
         if year == 1949:
             extra = (
-                "<p>1949 年早期位置优先使用同级分级参考包的分级结果，"
-                "不把原生县面当作可用位置图层；原生县面存在严重错位。</p>"
+                "<p>1949 年早期位置优先使用本级分级参考结果，"
+                "不把原生县面当作可用位置图层。</p>"
             )
         return f"""
 <section class="card" id="grades" aria-labelledby="grades-title">
@@ -1022,7 +993,7 @@ def _render_grade_section(data: dict) -> str:
   </div>
   <p>{esc(conservation_note)}</p>
   <p>主层只表示按本版规则通过当年位置、身份与几何核验的参考要素；受限层保留有原生几何但带限制或风险的要素，不得等同主层定位；原生名录层只记录属性和来源，不提供几何，不能据此推断行政单位不存在或原始名录没有记录。</p>
-  <p>本年地图集可展示空间要素为 {spatial} 条（主层 + 受限层），仅名录 {g['catalog_native']} 条；主层为 0 的年份属于筛选结果，不表示该年没有数据。{esc('')}</p>{extra}
+  <p>本年地图集可展示空间要素为 {spatial} 条（主层 + 受限层），仅名录 {g['catalog_native']} 条；主层为 0 的年份属于筛选结果，不表示该年没有数据。</p>{extra}
 </section>"""
     return f"""
 <section class="card" id="grades" aria-labelledby="grades-title">
@@ -1035,16 +1006,15 @@ def _render_grade_section(data: dict) -> str:
 def _render_r2_section(data: dict) -> str:
     year = data["year"]
     common = (
-        "本页统计与地图集交互视图展示 R1 当前选版；下载接口按年份返回文件："
-        "1995–1999 年返回 R2 定向修正版 GeoPackage，其他年份返回 R1 原生 GeoPackage。"
-        "R1 主包、原生空间包和验收目录未因 R2 被修改。"
+        "本页统计与地图集展示 R1 当前选版；下载接口 1995–1999 年返回 R2 定向修正版 GeoPackage，"
+        "其他年份返回 R1 原生 GeoPackage。R1 主包与验收目录未因 R2 修改。"
     )
     if year not in R2_YEARS:
         return f"""
 <section class="card" id="r2" aria-labelledby="r2-title">
   <h2 id="r2-title">R2 下载与 R1 展示差异</h2>
   <p>{esc(common)}</p>
-  <p>本年不在 R2 修正范围内，下载与展示均使用 R1 版本，记录数一致。R2 修正版仅覆盖 1995–1999 年。</p>
+  <p>本年不在 R2 修正范围内，下载与展示均使用 R1 版本，记录数一致。</p>
 </section>"""
     r2 = data.get("r2")
     if not r2:
@@ -1134,9 +1104,9 @@ def _render_province_section(data: dict) -> str:
     return f"""
 <section class="card" id="provinces" aria-labelledby="provinces-title">
   <h2 id="provinces-title">{year} 年省级目录</h2>
-  <p>按当年省级载体列出的地图集要素数量，共 {len(provinces)} 个省级条目；点击省级名称可在新站地图集中按年份与省级代码筛选查看。</p>
+  <p>按当年省级载体列出地图集要素数量，共 {len(provinces)} 个省级条目；点击省级名称可在新站地图集中按年份与省级代码筛选查看。</p>
   <ul class="prov-list">{''.join(rows_html)}</ul>{other_html}
-  <p class="note">省级目录中的地级、县级数字为地图集要素数（与地图集筛选口径一致），不是法定行政单位数。{esc(note_extra)}</p>
+  <p class="note">地级、县级数字为地图集要素数（与地图集筛选口径一致）。{esc(note_extra)}</p>
 </section>"""
 
 
@@ -1229,14 +1199,11 @@ def render_year_html(data: dict, all_data: list[dict] | None = None) -> str:
     )
     early_note = ""
     if year in GRADE_YEARS:
-        early_note = f" 本年适用 1949–1979 分级参考限制与位置说明，详见下文。"
-    island = data.get("island")
-    island_note = " 本年另含内伶仃岛归属修正年份标注。" if island else ""
+        early_note = " 本年适用 1949–1979 分级参考限制，详见下文。"
     description = (
         f"{year} 年中国省市县行政区划数据（CTAmap）：地图集要素 省级 {display['province']} 条、"
         f"地级 {display['prefecture']} 条、县级 {display['county']} 条，原生记录县级 {native['county']} 条。"
-        "含数据版本说明、分级参考限制、R2 下载与 R1 展示差异、省级目录与地图集/下载/修订入口。"
-        + island_note
+        "含数据版本、分级参考、R2 说明、省级目录与地图集/下载/修订入口。"
     )
     keywords = (
         f"{year}年行政区划,{year}年省市县,{year}年中国行政区划,CTAmap,"
@@ -1294,19 +1261,6 @@ def render_year_html(data: dict, all_data: list[dict] | None = None) -> str:
     else:
         early_callout = ""
 
-    if island:
-        version_text = f"（对应源版本 {esc(island.get('version'))}）" if island.get("version") else ""
-        data_version = f' data-island-version="{esc(island.get("version"))}"' if island.get("version") else ""
-        island_callout = f"""
-<aside class="callout callout-teal" id="island-correction" data-island-correction="{_ISLAND_REVISION}"{data_version} aria-labelledby="island-title">
-  <h2 id="island-title">修正年份标注：内伶仃岛归属修正</h2>
-  <p>本年（{year}）存在已登记的内伶仃岛（NLD）归属修正清单{version_text}。该修正仅调整相关岛屿要素的归属，广东省界范围不变；本页展示的目录记录数不因该修正增减。</p>
-</aside>"""
-        island_chip = "<li>修正标注：内伶仃岛归属修正</li>"
-    else:
-        island_callout = ""
-        island_chip = ""
-
     quality = data["quality"]
     snapshot = data["snapshot"]
     edition = data["edition"]
@@ -1314,7 +1268,6 @@ def render_year_html(data: dict, all_data: list[dict] | None = None) -> str:
     main_sections = (
         _render_version_section(data)
         + early_callout
-        + island_callout
         + _render_grade_section(data)
         + _render_r2_section(data)
         + _render_province_section(data)
@@ -1364,17 +1317,16 @@ def render_year_html(data: dict, all_data: list[dict] | None = None) -> str:
   <section class="hero">
     <p class="eyebrow">年度数据 · {year}</p>
     <h1>{year} 年中国省市县行政区划数据</h1>
-    <p class="lead">{year} 年省级、地级、县级三层行政区划记录。地图集要素：省级 {display['province']} 条、地级 {display['prefecture']} 条、县级 {display['county']} 条；原生记录：省级 {native['province']} 条、地级 {native['prefecture']} 条、县级 {native['county']} 条。快照：{esc(snapshot)}；数据版本：{esc(_edition_short(edition))}；证据等级：{esc(_quality_full(quality))}。{esc(early_note)}</p>
+    <p class="lead">{year} 年省级、地级、县级三层行政区划记录；地图集要素与原生记录数量见下方统计。{esc(early_note)}</p>
     <ul class="chips">
       <li>快照：{esc(snapshot)}</li>
       <li>证据等级：{esc(_quality_full(quality))}</li>
       <li>版本：{esc(_edition_short(edition))}</li>
       <li>年度：{year} / 1949–2026</li>
-      {island_chip}
     </ul>
   </section>
   <section class="stats" aria-label="省地县记录数量">{''.join(stat_cards)}</section>
-  <p class="note">主数字为地图集要素记录数，副文字为原生记录数；记录数描述图层内容，不等同法定行政单位数。{esc('')}</p>
+  <p class="note">主数字为地图集要素记录数，副文字为原生记录数；记录数描述图层内容，不等同法定行政单位数。</p>
   {delta_html}
   <div class="actions">
     <a class="btn btn-primary" href="{esc(_atlas_link(year))}">在地图集中查看 {year} 年</a>
@@ -1396,7 +1348,7 @@ def render_year_html(data: dict, all_data: list[dict] | None = None) -> str:
       <a href="/edit/">协作修订</a>
       <a href="/guide/">文档</a>
     </nav>
-    <p class="footer-note">研究参考，不替代法定界线或行政区划文件。本页为年度静态资料说明，数据以对应版本为准。</p>
+    <p class="footer-note">研究参考，不替代法定界线或行政区划文件；数据以对应版本为准。</p>
   </div>
 </footer>
 </body>
@@ -1426,7 +1378,7 @@ def _render_public_note(data: dict) -> str:
 <section class="card" id="public-note" aria-labelledby="public-title">
   <h2 id="public-title">公开简化版说明</h2>
   <p>本页由云端公开目录 <code>packages/{year}/catalog.json</code> 与公开下载索引 <code>downloads/index.json</code> 直接生成，仅展示公开的省地县统计、省级目录与公开下载条目。</p>
-  <p>目录年份 {year}。{esc(inherit.strip())}记录数描述公开目录要素，不等同法定行政单位数。</p>
+  <p>目录年份 {year}。{esc(inherit.strip())}</p>
 </section>"""
 
 
@@ -1443,8 +1395,6 @@ def _render_public_downloads(data: dict) -> str:
                 meta_parts.append(f"版本 {item['version']}")
             if item.get("bytes") is not None:
                 meta_parts.append(_format_bytes(item["bytes"]))
-            if item.get("revision") in _PUBLIC_REVISION_LABELS:
-                meta_parts.append(_PUBLIC_REVISION_LABELS[item["revision"]])
             meta = " · ".join(meta_parts)
             link = ""
             if item.get("url"):
@@ -1487,8 +1437,7 @@ def render_public_year_html(data: dict, all_data: list[dict] | None = None) -> s
         stat_cards.append(
             f'<div class="stat"><span class="stat-label">{LEVEL_CN[level]}</span>'
             f'<strong class="stat-num" id="stat-{level}" data-count="{display[level]}">{display[level]}</strong>'
-            f'<span class="stat-unit">条公开目录记录</span>'
-            f'<span class="stat-sub">来源：packages/{year}/catalog.json</span></div>'
+            f'<span class="stat-unit">条公开目录记录</span></div>'
         )
     jsonld = _jsonld(data, canonical, description)
     sections = (
@@ -1540,7 +1489,7 @@ def render_public_year_html(data: dict, all_data: list[dict] | None = None) -> s
   <section class="hero">
     <p class="eyebrow">公开数据页 · {year}</p>
     <h1>{year} 年中国省市县行政区划数据（公开简化版）</h1>
-    <p class="lead">{year} 年公开目录收录省级 {display['province']} 条、地级 {display['prefecture']} 条、县级 {display['county']} 条记录。本页为公开简化版，数据直接取自公开目录与公开下载索引。</p>
+    <p class="lead">{year} 年公开简化页；公开目录记录数量见下方统计，来源为公开目录与公开下载索引。</p>
     <ul class="chips">
       <li>公开简化版</li>
       <li>年度：{year}</li>
@@ -1651,7 +1600,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--r1-gpkg-dir", help="R1 年度 GPKG 目录（默认 local_paths.get_path('CTAMAP_R1_GPKG_DIR')）")
     parser.add_argument("--graded-dir", help="分级参考目录（默认 local_paths.get_path('CTAMAP_GRADED_DIR')）")
     parser.add_argument("--r2-dir", help="R2 修正版 GPKG 目录（默认 local_paths.get_path('CTAMAP_R2_GPKG_DIR')）")
-    parser.add_argument("--island-dir", help="岛屿修正清单目录（默认 local_paths.get_path('CTAMAP_ISLAND_DIR')，存在 YYYY.json 即标注该年）")
     parser.add_argument(
         "--public-root",
         help="云端公开根目录（含 packages/YYYY/catalog.json 与 downloads/index.json）；指定后仅用公开数据生成公开简化版年度页，默认输出到该目录（可用 --dist 覆盖）",
@@ -1673,7 +1621,6 @@ def main(argv: list[str] | None = None) -> int:
     r1_gpkg_dir = get_config_path("CTAMAP_R1_GPKG_DIR", args.r1_gpkg_dir)
     graded_dir = get_config_path("CTAMAP_GRADED_DIR", args.graded_dir)
     r2_dir = get_config_path("CTAMAP_R2_GPKG_DIR", args.r2_dir)
-    island_dir = get_config_path("CTAMAP_ISLAND_DIR", args.island_dir)
     year_db_path = resolve_year_db_path(args.year_db, r1_gpkg_dir)
 
     result = build(
@@ -1683,7 +1630,6 @@ def main(argv: list[str] | None = None) -> int:
         r1_gpkg_dir=r1_gpkg_dir,
         graded_dir=graded_dir,
         r2_dir=r2_dir,
-        island_dir=island_dir,
     )
     print(
         f"已生成 {result['pages']} 个年度页 → {Path(result['dist']) / 'years'}"

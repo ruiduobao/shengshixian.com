@@ -155,6 +155,7 @@ function buildData() {
     year: 2026,
     sourceYear: 2026,
     inherited: false,
+    revision: 'neilingding-island',
     levels: {
       province: [{ code: '110000', name: '北京市', count: 1, bbox: [115, 39, 117, 41] }],
       prefecture: [{ code: '110000', name: '北京市', count: 1, bbox: [115, 39, 117, 41] }],
@@ -255,8 +256,13 @@ test('years/catalog/features/search follow the local public API contract', async
 
   res = await call(env, '/api/catalog?year=2026');
   assert.equal(res.status, 200);
-  const catalog = await json(res);
+  const catalogText = await res.text();
+  assert.equal(catalogText.includes('neilingding-island'), false);
+  const catalog = JSON.parse(catalogText);
   assert.equal(catalog.year, 2026);
+  assert.equal(catalog.sourceYear, 2026);
+  assert.equal(catalog.inherited, false);
+  assert.equal(Object.prototype.hasOwnProperty.call(catalog, 'revision'), false);
   assert.deepEqual(Object.keys(catalog.levels), ['province', 'prefecture', 'county']);
   assertNoCors(res);
 
@@ -385,9 +391,9 @@ test('files/download are gated by downloads/index.json and never expose research
       version: 'public-simplified',
       url: '/api/download?year=2026',
       sha256: GPKG_SHA,
-      revision: 'neilingding-island',
     }],
   });
+  assert.equal(JSON.stringify(await call(env, '/api/files').then((r) => r.json())).includes('neilingding-island'), false);
 
   data.reset();
   res = await call(env, '/api/download?year=2026');
@@ -396,10 +402,15 @@ test('files/download are gated by downloads/index.json and never expose research
   assert.equal(res.headers.get('content-length'), String(GPKG_2026.length));
   assert.equal(res.headers.get('x-ctamap-version'), 'public-simplified');
   assert.equal(res.headers.get('x-ctamap-year'), '2026');
-  assert.equal(res.headers.get('x-ctamap-revision'), 'neilingding-island');
+  assert.equal(res.headers.get('x-ctamap-revision'), null);
   assert.equal(res.headers.get('x-ctamap-layers'), 'province,prefecture,county');
-  assert.match(res.headers.get('content-disposition'), /CTAmap_2026_public-simplified_neilingding-island\.gpkg/);
-  assert.deepEqual(new Uint8Array(await res.arrayBuffer()), GPKG_2026);
+  assert.equal(res.headers.get('content-disposition'), 'attachment; filename="CTAmap_2026_public-simplified.gpkg"');
+  const body = new Uint8Array(await res.arrayBuffer());
+  assert.deepEqual(body, GPKG_2026);
+  assert.equal(createHash('sha256').update(body).digest('hex'), GPKG_SHA);
+  for (const [name, value] of res.headers) {
+    assert.doesNotMatch(`${name}: ${value}`, /revision|neilingding/i);
+  }
   assert.ok(data.calls.includes('downloads/index.json'));
   assert.ok(data.calls.includes('downloads/T2026.gpkg'));
 
@@ -452,6 +463,45 @@ test('files/download are gated by downloads/index.json and never expose research
   res = await call({ DATA: badIndex, ASSETS: env.ASSETS }, '/api/files');
   assert.equal(res.status, 503);
   assert.equal((await json(res)).error, '下载索引暂不可用');
+
+  const badRevision = new FakeR2({
+    'downloads/index.json': {
+      files: [{
+        year: 2026,
+        bytes: 1,
+        version: 'public-simplified',
+        url: '/api/download?year=2026',
+        revision: '../escape',
+      }],
+    },
+  });
+  res = await call({ DATA: badRevision, ASSETS: env.ASSETS }, '/api/files');
+  assert.equal(res.status, 503);
+  assert.equal((await json(res)).error, '下载索引暂不可用');
+});
+
+test('island revision metadata is accepted internally but never exposed by API', async () => {
+  const { env } = makeEnv();
+
+  let res = await call(env, '/api/files');
+  assert.equal(res.status, 200);
+  const filesPayload = await json(res);
+  assert.equal(JSON.stringify(filesPayload).includes('neilingding-island'), false);
+  assert.deepEqual(Object.keys(filesPayload.files[0]), [
+    'year', 'bytes', 'version', 'url', 'sha256',
+  ]);
+
+  res = await call(env, '/api/catalog?year=2026');
+  assert.equal(res.status, 200);
+  const catalog = await json(res);
+  assert.equal(Object.prototype.hasOwnProperty.call(catalog, 'revision'), false);
+
+  res = await call(env, '/api/download?year=2026');
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('x-ctamap-revision'), null);
+  assert.equal(res.headers.get('content-disposition'),
+    'attachment; filename="CTAmap_2026_public-simplified.gpkg"');
+  assert.deepEqual(new Uint8Array(await res.arrayBuffer()), GPKG_2026);
 });
 
 test('missing or malformed R2 data fails closed without leaking details', async () => {

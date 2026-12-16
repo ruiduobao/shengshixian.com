@@ -44,3 +44,71 @@ CREATE TABLE IF NOT EXISTS web_rate_limits (
   subject TEXT NOT NULL, window INTEGER NOT NULL, count INTEGER NOT NULL,
   PRIMARY KEY(subject,window)
 );
+
+-- Lock each edited scope to the exact trusted base used for its proposals.
+CREATE TABLE IF NOT EXISTS topology_base_locks (
+  year INTEGER NOT NULL, level TEXT NOT NULL, province TEXT NOT NULL,
+  base_hash TEXT NOT NULL, PRIMARY KEY(year,level,province)
+);
+-- One row per changed feature and directed adjacency within a published scope.
+CREATE TABLE IF NOT EXISTS topology_features (
+  year INTEGER NOT NULL, level TEXT NOT NULL, province TEXT NOT NULL,
+  feature_id TEXT NOT NULL, feature TEXT CHECK(feature IS NULL OR json_valid(feature)),
+  version INTEGER NOT NULL CHECK(version > 0),
+  PRIMARY KEY(year,level,province,feature_id)
+);
+CREATE TABLE IF NOT EXISTS topology_neighbors (
+  year INTEGER NOT NULL, level TEXT NOT NULL, province TEXT NOT NULL,
+  feature_id TEXT NOT NULL, neighbor_id TEXT NOT NULL,
+  PRIMARY KEY(year,level,province,feature_id,neighbor_id)
+);
+CREATE TABLE IF NOT EXISTS topology_proposals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL,
+  year INTEGER NOT NULL, level TEXT NOT NULL, province TEXT NOT NULL,
+  reason TEXT NOT NULL, source TEXT NOT NULL, changes TEXT NOT NULL CHECK(json_valid(changes)),
+  neighbors TEXT NOT NULL CHECK(json_valid(neighbors)), old_neighbors TEXT NOT NULL CHECK(json_valid(old_neighbors)),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','accepted','rejected')),
+  version INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS topology_proposals_status ON topology_proposals(status,id DESC);
+CREATE TABLE IF NOT EXISTS topology_review_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, proposal_id INTEGER NOT NULL REFERENCES topology_proposals(id),
+  actor TEXT NOT NULL, action TEXT NOT NULL CHECK(action IN ('accept','reject','revert')),
+  expected_version INTEGER NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS topology_review_check BEFORE INSERT ON topology_review_events BEGIN
+  SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM topology_proposals p WHERE p.id=NEW.proposal_id
+    AND p.owner<>NEW.actor AND p.version=NEW.expected_version AND
+    ((NEW.action IN ('accept','reject') AND p.status='pending') OR
+     (NEW.action='revert' AND p.status IN ('accepted','rejected'))))
+    THEN RAISE(ABORT,'review conflict') END;
+  SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM topology_proposals p, json_each(p.changes) c
+    LEFT JOIN topology_features f ON f.year=p.year AND f.level=p.level AND f.province=p.province
+      AND f.feature_id=json_extract(c.value,'$.id')
+    WHERE p.id=NEW.proposal_id AND (NEW.action='accept' OR (NEW.action='revert' AND p.status='accepted'))
+      AND coalesce(f.version,0) <> json_extract(c.value,'$.version') + CASE WHEN NEW.action='revert' THEN 1 ELSE 0 END
+  ) THEN RAISE(ABORT,'version conflict') END;
+END;
+CREATE TRIGGER IF NOT EXISTS topology_review_apply AFTER INSERT ON topology_review_events BEGIN
+  INSERT INTO topology_features(year,level,province,feature_id,feature,version)
+    SELECT p.year,p.level,p.province,json_extract(c.value,'$.id'),
+      json_extract(c.value,CASE WHEN NEW.action='accept' THEN '$.after' ELSE '$.before' END),
+      json_extract(c.value,'$.version') + CASE WHEN NEW.action='accept' THEN 1 ELSE 2 END
+    FROM topology_proposals p, json_each(p.changes) c WHERE p.id=NEW.proposal_id
+      AND (NEW.action='accept' OR (NEW.action='revert' AND p.status='accepted'))
+    ON CONFLICT(year,level,province,feature_id) DO UPDATE SET feature=excluded.feature,version=excluded.version;
+  DELETE FROM topology_neighbors WHERE (year,level,province) IN
+    (SELECT year,level,province FROM topology_proposals WHERE id=NEW.proposal_id AND
+      (NEW.action='accept' OR (NEW.action='revert' AND status='accepted')))
+    AND feature_id IN (SELECT n.key FROM topology_proposals p, json_each(p.neighbors) n WHERE p.id=NEW.proposal_id);
+  INSERT INTO topology_neighbors(year,level,province,feature_id,neighbor_id)
+    SELECT p.year,p.level,p.province,n.key,v.value FROM topology_proposals p,
+      json_each(CASE WHEN NEW.action='accept' THEN p.neighbors ELSE p.old_neighbors END) n, json_each(n.value) v
+    WHERE p.id=NEW.proposal_id AND (NEW.action='accept' OR (NEW.action='revert' AND p.status='accepted'));
+  UPDATE topology_proposals SET status=CASE NEW.action WHEN 'accept' THEN 'accepted' WHEN 'reject' THEN 'rejected' ELSE 'pending' END,
+    version=version+1 WHERE id=NEW.proposal_id;
+END;
+CREATE TRIGGER IF NOT EXISTS topology_event_no_update BEFORE UPDATE ON topology_review_events BEGIN SELECT RAISE(ABORT,'immutable event'); END;
+CREATE TRIGGER IF NOT EXISTS topology_event_no_delete BEFORE DELETE ON topology_review_events BEGIN SELECT RAISE(ABORT,'immutable event'); END;
+CREATE TRIGGER IF NOT EXISTS topology_content_no_update BEFORE UPDATE OF owner,year,level,province,reason,source,changes,neighbors,old_neighbors,created_at ON topology_proposals BEGIN SELECT RAISE(ABORT,'immutable content'); END;

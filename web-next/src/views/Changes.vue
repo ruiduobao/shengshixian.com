@@ -436,8 +436,8 @@ const sideCards = computed(() => {
     let notice = ''
     if (!object) {
       notice = indexName || indexCode
-        ? '索引有该阶段的名称或代码线索，但尚未绑定可定位对象。'
-        : '索引未提供该阶段的名称、代码或可定位对象。'
+        ? '仅有索引线索，尚未绑定可定位对象。'
+        : '未提供可定位对象。'
     } else if (!located) {
       const missing = []
       if (!/^\d{4}$/.test(object.year)) missing.push('有效年份')
@@ -485,12 +485,12 @@ const compareHref = computed(() => {
 const compareNote = computed(() => {
   const event = selected.value
   if (!event) return ''
-  if (!event.before || !event.after) return '前后对象未全部提供，暂不生成双年对照入口。'
+  if (!event.before || !event.after) return '前后对象未全部提供，暂无双年对照入口。'
   if (!validLocator(event.before) || !validLocator(event.after)) {
-    return '存在未定位的对象，暂不生成双年对照入口。'
+    return '存在未定位对象，暂无双年对照入口。'
   }
   if (event.before.level !== event.after.level || event.before.provinceCode !== event.after.provinceCode) {
-    return '两期对象的省份或层级不一致，双年对照页无法同时呈现；请分别查看年度地图。'
+    return '两期省份或层级不一致，请分别查看年度地图。'
   }
   return ''
 })
@@ -520,7 +520,7 @@ const copyLabel = computed(() => {
 const shareNotice = computed(() => {
   const state = active.value
   if (!state.loaded || state.error || !state.sharedPendingId) return ''
-  return '分享链接中的记录未找到，可能已失效或不在当前筛选结果内；未自动替换为其他记录。请调整或清除筛选，或从列表重新选择。'
+  return '分享链接已失效，或记录不在筛选结果中。请清除筛选或重选记录。'
 })
 
 const copyMessage = computed(() => {
@@ -903,15 +903,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="changes-page">
     <header class="page-header">
-      <div>
-        <div class="eyebrow">CTAmap / ADMINISTRATIVE CHANGES</div>
-        <h1>区划变更<span>。</span></h1>
-        <p>按年份、地区、类型与关键词查阅历史变更，并检查相邻年度快照差异。</p>
-      </div>
-      <aside class="page-note">
-        <strong>阅读方法</strong>
-        从列表选择记录查看边界地图与对象信息；仅对可定位对象提供地图、双年对照和修订入口。
-      </aside>
+      <h1>区划变更</h1>
     </header>
 
     <div class="mode-tabs" role="tablist" aria-label="查看内容">
@@ -973,12 +965,12 @@ onBeforeUnmount(() => {
     >
       <div v-if="loading" class="state-card" role="status">
         <div class="spinner" aria-hidden="true"></div>
-        <p>{{ isDiffMode ? `正在读取 ${diffYear} 年度差异…` : '正在读取历史区划变更索引…' }}</p>
+        <p>{{ isDiffMode ? `正在读取 ${diffYear} 年差异…` : '正在读取历史变更…' }}</p>
       </div>
 
       <div v-else-if="loadError" class="state-card" role="alert">
         <div class="state-icon" aria-hidden="true">!</div>
-        <h2>{{ isDiffMode ? '年度差异加载失败' : '变更索引加载失败' }}</h2>
+        <h2>{{ isDiffMode ? '年度差异加载失败' : '历史变更加载失败' }}</h2>
         <p>{{ loadError }}</p>
         <button class="state-action" type="button" @click="retryActive">重新加载</button>
       </div>
@@ -986,17 +978,14 @@ onBeforeUnmount(() => {
       <template v-else>
         <div v-if="!items.length" class="state-card">
           <div class="state-icon" aria-hidden="true">∅</div>
-          <h2>{{ isDiffMode ? `${diffYear} 年暂无年度差异数据` : '暂无历史区划变更记录' }}</h2>
-          <p v-if="isDiffMode">
-            年度差异来自相邻年份快照的要素或属性差异，可能源于资料精度、制图口径或整理时点，不能直接视作法定行政区划变更。
-          </p>
-          <p v-if="isDiffMode">该年份差异文件为空、尚未生成或暂不可用，可切换年份再试。</p>
+          <h2>{{ isDiffMode ? `${diffYear} 年暂无年度差异` : '暂无历史区划变更记录' }}</h2>
+          <p v-if="isDiffMode">该年份可能尚未生成或暂不可用，可切换年份重试；相邻年份差异也可能来自制图精度变化。</p>
           <label v-if="isDiffMode" class="empty-year">选择年份
             <select :value="diffYear" @change="changeDiffYear">
               <option v-for="year in diffYearOptions" :key="year" :value="year">{{ year }} 年</option>
             </select>
           </label>
-          <p v-else>变更索引目前没有可选记录，可稍后再来查看。</p>
+          <p v-else>暂无可查看的记录，请稍后再试。</p>
           <button v-if="isDiffMode" class="state-action" type="button" @click="loadDiff">重新加载</button>
         </div>
 
@@ -1047,7 +1036,7 @@ onBeforeUnmount(() => {
                 <input
                   v-model="qFilter"
                   type="search"
-                  :placeholder="isDiffMode ? '搜索标题、名称、代码或对照口径' : '搜索标题、名称、代码或公文依据'"
+                  :placeholder="isDiffMode ? '地名或代码' : '地名、代码或文号'"
                   autocomplete="off"
                   aria-label="按关键词筛选"
                 >
@@ -1058,14 +1047,9 @@ onBeforeUnmount(() => {
             </button>
           </section>
 
-          <p class="scope-note" :class="isDiffMode ? 'warn' : 'pending'">
-            <strong>{{ isDiffMode ? '差异说明' : '线索说明' }}</strong>
-            <span v-if="isDiffMode">
-              年度差异来自相邻年份快照的要素或属性差异，可能源于资料精度、制图口径或整理时点，不能直接视作法定行政区划变更。
-            </span>
-            <span v-else>
-              历史事件为索引整理的待核线索，可能未覆盖全部变更，不声称全量；请结合原始公文与年度数据核验。
-            </span>
+          <p v-if="isDiffMode" class="scope-note">
+            <strong>差异说明</strong>
+            <span>相邻年份的地图差异也可能来自制图精度变化。</span>
           </p>
 
           <div class="results-bar">
@@ -1085,10 +1069,10 @@ onBeforeUnmount(() => {
             <h2>没有符合条件的记录</h2>
             <p>
               {{ isDiffMode
-                ? '当前年份与筛选条件下暂无年度差异，请调整或清除筛选。'
-                : '当前筛选组合下暂无历史区划变更，请调整或清除筛选。' }}
+                ? '当前年份与筛选条件下暂无差异，请调整筛选。'
+                : '当前筛选条件下暂无记录，请调整筛选。' }}
             </p>
-            <p v-if="!isDiffMode && yearFilter === '1949'">1949 年是年度快照基准年，没有上一年可供对照。</p>
+            <p v-if="!isDiffMode && yearFilter === '1949'">1949 年为基准年，没有上一年可供对照。</p>
             <button v-if="!isDiffMode && validDiffYear(yearFilter)" class="state-action" type="button" @click="openDiffForHistoryYear">查看 {{ yearFilter }} 年度差异</button>
             <button class="state-action" type="button" @click="resetFilters">清除全部筛选</button>
           </div>
@@ -1198,13 +1182,13 @@ onBeforeUnmount(() => {
 
                 <p v-if="!isDiffMode" class="detail-scope" role="note">
                   <strong>待核线索</strong>
-                  本记录为索引整理的待核线索，可能未覆盖全部变更；请结合原始公文与年度数据核验。
+                  历史线索尚未收齐，请结合原始公文核对。
                 </p>
 
-                  <section class="source-box" :aria-label="isDiffMode ? '对照口径' : '公文依据'">
+                <section class="source-box" :aria-label="isDiffMode ? '对照口径' : '公文依据'">
                   <span class="section-kicker">{{ isDiffMode ? '对照口径' : '公文依据' }}</span>
                   <p v-if="sourceParts.length"><template v-for="(part, index) in sourceParts" :key="index"><a v-if="part.href" :href="part.href" target="_blank" rel="noopener noreferrer">{{ part.text }}</a><template v-else>{{ part.text }}</template></template></p>
-                  <p v-else class="muted">{{ isDiffMode ? '未提供对照口径。' : '索引未提供公文依据。' }}</p>
+                  <p v-else class="muted">{{ isDiffMode ? '未提供对照口径。' : '未提供公文依据。' }}</p>
                 </section>
 
                 <div class="map-wrap">
@@ -1217,7 +1201,7 @@ onBeforeUnmount(() => {
                       <span class="section-kicker">对象对照</span>
                       <h3>前后对象与入口</h3>
                     </div>
-                    <p>仅依据索引提供的搜索结果对象生成定位入口；未定位对象不绘制替代边界。</p>
+                    <p>仅按索引对象定位；未定位者不绘制边界。</p>
                   </div>
 
                   <div class="compare-grid">
@@ -1247,14 +1231,14 @@ onBeforeUnmount(() => {
                       </dl>
 
                       <details v-if="card.object?.featureId" class="object-details">
-                        <summary>详细资料</summary>
+                        <summary>定位信息</summary>
                         <div>要素 ID：<code>{{ card.object.featureId }}</code></div>
                       </details>
 
                       <p v-if="!card.located" class="object-notice">
                         {{ card.notice }}
                         <span v-if="card.indexNote" class="index-note">
-                          索引记载：{{ card.indexNote }}（仅供识别，非已定位对象）
+                          索引记载：{{ card.indexNote }}（仅索引线索）
                         </span>
                       </p>
 
@@ -1305,8 +1289,8 @@ onBeforeUnmount(() => {
     >
       <p class="timeline-context">
         <strong>时间线范围</strong>
-        {{ selectedYear ? `当前选中记录年份为 ${selectedYear} 年。` : '当前未选中记录，展示全部年份。' }}
-        以下为已采纳的协作修订，与历史区划变更索引、年度差异分别记录。
+        {{ selectedYear ? `当前选中记录为 ${selectedYear} 年。` : '未选中记录，展示全部年份。' }}
+        以下为已采纳的协作修订，与历史变更、年度差异分开记录。
       </p>
       <RevisionTimeline :year="selectedYear" />
     </section>
@@ -1329,43 +1313,9 @@ onBeforeUnmount(() => {
   margin-bottom: 22px;
 }
 
-.eyebrow {
-  margin-bottom: 9px;
-  color: var(--teal);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.18em;
-}
-
 .page-header h1 {
   font-size: clamp(30px, 3.4vw, 44px);
   letter-spacing: 0.02em;
-}
-
-.page-header h1 span {
-  color: var(--teal);
-}
-
-.page-header p {
-  margin-top: 8px;
-  color: var(--ink-muted);
-  font-size: 15px;
-}
-
-.page-note {
-  max-width: 318px;
-  padding-left: 16px;
-  border-left: 2px solid var(--teal);
-  color: var(--ink-muted);
-  font-size: 13px;
-  line-height: 1.7;
-}
-
-.page-note strong {
-  display: block;
-  margin-bottom: 2px;
-  color: var(--ink);
-  font-weight: 700;
 }
 
 .mode-tabs {
@@ -1522,9 +1472,9 @@ onBeforeUnmount(() => {
   gap: 10px;
   margin: 12px 0 0;
   padding: 10px 13px;
-  border-left: 2px solid #6fb8ad;
+  border-left: 2px solid #c58a3e;
   border-radius: 0 6px 6px 0;
-  background: #f5faf7;
+  background: #fcf8f0;
   color: var(--ink-muted);
   font-size: 12px;
   line-height: 1.7;
@@ -1532,26 +1482,8 @@ onBeforeUnmount(() => {
 
 .scope-note strong {
   flex: none;
-  color: var(--teal-deep);
+  color: #8a5a20;
   font-weight: 700;
-}
-
-.scope-note.warn {
-  border-left-color: #c58a3e;
-  background: #fcf8f0;
-}
-
-.scope-note.warn strong {
-  color: #8a5a20;
-}
-
-.scope-note.pending {
-  border-left-color: #c58a3e;
-  background: #fcf8f0;
-}
-
-.scope-note.pending strong {
-  color: #8a5a20;
 }
 
 .share-notice {
@@ -1940,6 +1872,7 @@ onBeforeUnmount(() => {
 }
 
 .source-box {
+  margin-top: 14px;
   padding: 13px 16px;
   border: 1px solid #e3ebe4;
   border-left: 3px solid var(--teal);
@@ -2229,21 +2162,6 @@ onBeforeUnmount(() => {
   color: #fff;
 }
 
-.detail-caution {
-  margin-top: 16px;
-  padding-top: 13px;
-  border-top: 1px solid #eef1ec;
-  color: var(--ink-muted);
-  font-size: 11px;
-  line-height: 1.75;
-}
-
-.detail-caution strong {
-  margin-right: 6px;
-  color: var(--ink-soft);
-  font-weight: 600;
-}
-
 .detail-empty {
   display: grid;
   place-items: center;
@@ -2384,10 +2302,6 @@ onBeforeUnmount(() => {
     padding: 24px 20px 64px;
   }
 
-  .page-note {
-    display: none;
-  }
-
   .workspace {
     grid-template-columns: 1fr;
   }
@@ -2404,10 +2318,6 @@ onBeforeUnmount(() => {
 
   .page-header {
     margin-bottom: 18px;
-  }
-
-  .page-header p {
-    font-size: 14px;
   }
 
   .mode-tab {

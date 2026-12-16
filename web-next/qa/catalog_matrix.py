@@ -6,7 +6,7 @@ Exit 1 on an acceptance failure, 2 for inaccessible/invalid inputs. No reports w
 The catalog describes R1; R2 is used only for 1995–1999 downloads.
 When CTAMAP_ISLAND_DIR points at a verified overlay directory, years with an
 approved overlay use parent/corrected/T{year}_NLD.gpkg for delivery while the
-version stays unchanged and the revision is neilingding-island.
+version stays unchanged; the revision marker is internal and must not appear in the API.
 """
 import argparse
 import json
@@ -218,13 +218,15 @@ def main():
             if origin.scheme != 'http' or origin.hostname != '127.0.0.1' or origin.path not in ('', '/') or origin.query or origin.fragment or origin.username:
                 raise ValueError('--api-base must be a plain 127.0.0.1 HTTP origin')
             with urlopen(args.api_base.rstrip('/') + '/api/files', timeout=10) as response:
-                file_items = json.load(response)['files']
+                files_payload = json.load(response)
+            file_items = files_payload['files']
             api_files = {x['year']: x for x in file_items}
             check(len(file_items) == 78 and set(api_files) == set(YEARS), '/api/files must contain each year exactly once')
+            check('neilingding' not in json.dumps(files_payload, ensure_ascii=False).lower(), '/api/files exposes island revision metadata')
             for year, (path, version, revision) in selected.items():
                 item = api_files.get(year, {})
                 check(item.get('version') == version, f'/api/files {year} version={item.get("version")}, expected={version}')
-                check(item.get('revision') == revision, f'/api/files {year} revision={item.get("revision")}, expected={revision}')
+                check('revision' not in item, f'/api/files {year} exposes revision field')
                 check(item.get('bytes') == path.stat().st_size, f'/api/files {year} byte count does not match selected {version} file')
                 check(isinstance(item.get('url'), str) and bool(item['url']), f'/api/files {year} missing URL')
             print('API_FILES checked', len(file_items))

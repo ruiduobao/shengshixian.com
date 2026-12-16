@@ -20,7 +20,10 @@ Corrected mode (explicit directory; does not enable service configuration):
 Corrected mode resolves PATH/T<year>_NLD.gpkg for every requested year, compares the
 corrected GPKG with the current API and the raw GPKG, and checks --expect against
 the baseline expected side, --corrected-expect against the corrected side, and
---expect-delta against the relevant relations. Its default year range is
+--expect-delta against the relevant relations.  The catalog and feature API
+responses must expose no outward-facing island revision identifiers (no
+"revision" keys or island-name markers) while still serving the corrected
+geometry.  Its default year range is
 2011-2026, with built-in expectations for the inner/outer points in that batch
 (overridable per key by explicit flags). Requires shapely and fiona. No service
 or source files are modified.
@@ -49,6 +52,9 @@ BATCH_CORRECTED = {
     ('prefecture', 'inner'): '440300', ('prefecture', 'outer'): '440400',
     ('county', 'inner'): '440305', ('county', 'outer'): '440402',
 }
+EXTERNAL_IDENTIFIER_KEYS = ('revision', 'neilingding')
+EXTERNAL_IDENTIFIER_VALUES = ('neilingding', '\u5185\u4f36\u4ed4', '\u4f36\u4ed4',
+                              '\u5f52\u5c5e\u4fee\u6b63', '\u5c9b\u5c7f\u4fee\u6b63')
 
 
 def parse_years(text):
@@ -156,6 +162,23 @@ def relation(left, right):
     return 'same' if left == right else 'different'
 
 
+def external_identifier_hits(value, path=''):
+    hits = []
+    if isinstance(value, dict):
+        for key, item in value.items():
+            key_text = str(key)
+            if any(token in key_text.lower() for token in EXTERNAL_IDENTIFIER_KEYS):
+                hits.append(f'{path}.{key_text}' if path else key_text)
+            hits.extend(external_identifier_hits(item, f'{path}.{key_text}' if path else key_text))
+    elif isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            hits.extend(external_identifier_hits(item, f'{path}[{index}]'))
+    elif isinstance(value, str):
+        if any(token in value.lower() for token in EXTERNAL_IDENTIFIER_VALUES):
+            hits.append(f'{path}={value[:80]!r}')
+    return hits
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mode', choices=('original', 'corrected'), default='original',
@@ -252,6 +275,10 @@ def main():
                 r1 = Path(config['CTAMAP_R1_GPKG_DIR']) / f'T{year}.gpkg'
                 raw = r2 if 1995 <= year <= 1999 and r2.is_file() else r1
                 corrected_path = corrected_files.get(year)
+                catalog_query = urlencode({'year': year})
+                with urlopen(args.api.rstrip('/') + '/api/catalog?' + catalog_query, timeout=60) as response:
+                    api_catalog = json.load(response)
+                catalog_identifier_hits = external_identifier_hits(api_catalog)
                 for level in ('prefecture', 'county'):
                     rows = db.execute('SELECT f.properties,g.body FROM feature f LEFT JOIN geometry g ON f.geometry_id=g.geometry_id WHERE f.year=? AND f.level=? AND f.province=?', (year, level, args.province))
                     catalog_features = [{'properties': json.loads(p), 'geometry': json.loads(g) if g else None} for p, g in rows]
@@ -260,6 +287,10 @@ def main():
                         payload = json.load(response)
                     if payload.get('type') != 'FeatureCollection':
                         raise ValueError(f'invalid API response for {year} {level}')
+                    feature_identifier_hits = external_identifier_hits(payload)
+                    identifier_hits = list(dict.fromkeys(
+                        catalog_identifier_hits + feature_identifier_hits))[:10]
+                    identifiers_ok = not identifier_hits
                     api_features = payload['features']
                     cat = feature_hits(catalog_features, points)
                     api = feature_hits(api_features, points)
@@ -274,10 +305,12 @@ def main():
                             mismatch = catalog_codes != api_codes or catalog_codes != raw_codes
                             expectation_failed = want is not None and (
                                 catalog_codes != want or api_codes != want or raw_codes != want)
-                            failures += bool(mismatch or expectation_failed)
+                            failures += bool(mismatch or expectation_failed or not identifiers_ok)
                             print(json.dumps({'year': year, 'level': level, 'point': name,
                                   'raw_file': str(raw), 'raw': source[name], 'catalog': cat[name],
                                   'api': api[name], 'mismatch': mismatch,
+                                  'external_identifiers_clean': identifiers_ok,
+                                  'external_identifier_hits': identifier_hits,
                                   'expected': want, 'expectation_failed': expectation_failed}, ensure_ascii=False))
                             continue
 
@@ -314,7 +347,8 @@ def main():
                                 corrected_vs_api != delta_want or corrected_vs_raw != delta_want)
                         corrected_failed = corrected_want is not None and corrected_codes != corrected_want
                         failed = (baseline_mismatch or baseline_failed or corrected_failed
-                                  or delta_failed or api_mismatch or outer_mismatch)
+                                  or delta_failed or api_mismatch or outer_mismatch
+                                  or not identifiers_ok)
                         failures += bool(failed)
                         print(json.dumps({'mode': 'corrected', 'applied': applied,
                               'year': year, 'level': level, 'point': name,
@@ -340,6 +374,8 @@ def main():
                               'corrected_expectation_failed': corrected_failed,
                               'api_expectation_failed': api_failed,
                               'delta_expectation_failed': delta_failed,
+                              'external_identifiers_clean': identifiers_ok,
+                              'external_identifier_hits': identifier_hits,
                               'failed': failed}, ensure_ascii=False))
         return 1 if failures else 0
     except (OSError, ValueError, KeyError, sqlite3.Error) as exc:

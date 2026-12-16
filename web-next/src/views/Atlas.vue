@@ -104,19 +104,6 @@ const selected = computed(() => {
 })
 const activeProvince = computed(() => (level.value === 'province' ? 'all' : province.value))
 
-// 本地数据服务启用内伶仃岛归属修正时会在目录中标记 revision；云端公开目录无此字段
-const islandRevision = computed(() => catalog.value?.revision === 'neilingding-island')
-const selectedIslandRevision = computed(() => {
-  if (!islandRevision.value) return false
-  const feature = selected.value
-  if (!feature) return false
-  return feature.provinceCode === '440000' || (feature.level === 'province' && feature.code === '440000')
-})
-const guangdongContext = computed(() => {
-  if (level.value !== 'province' && province.value === '440000') return true
-  return selectedIslandRevision.value
-})
-
 const provinceOptions = computed(() => {
   const seen = new Set()
   const out = []
@@ -182,8 +169,8 @@ const emptyState = computed(() => {
       kind: 'empty',
       title: `${year.value || ''} 年暂无${levelLabel.value}数据`,
       text: level.value === 'province'
-        ? '该年份暂无可用的省级单元，可尝试切换年份查看。'
-        : '当前省级范围内没有该层级数据，可尝试切换年份、层级或省份。',
+        ? '可切换年份查看。'
+        : '可切换年份、层级或省份。',
       canRetry: false
     }
   }
@@ -198,41 +185,34 @@ const notes = computed(() => {
     list.push({
       key: 'inherit',
       label: '继承数据',
-      text: `${y} 年暂无独立成果，当前展示继承自 ${catalog.value.sourceYear ?? '—'} 年的数据。`
-    })
-  }
-  if (islandRevision.value && guangdongContext.value) {
-    list.push({
-      key: 'island',
-      label: '岛屿修正',
-      text: '本年度数据已应用内伶仃岛归属修正（广东省）：相关岛屿要素的归属已按审核结果调整，广东省界范围不变。'
+      text: `继承自 ${catalog.value.sourceYear ?? '—'} 年。`
     })
   }
   if (y >= 1949 && y <= 1979) {
     list.push({
       key: 'early',
       label: '参考数据',
-      text: '1949–1979 年为 R1 分级参考数据，早期边界、隶属关系与名称依据有限史料重建，仅供研究参考。'
+      text: '1949–1979 年为 R1 参考数据，仅供研究参考。'
     })
   }
   if (y === 1959) {
     list.push({
       key: 'y1959',
       label: '资料受限',
-      text: '1959 年原始资料受限，部分单元可能存在缺失、合并或推断处理，请核对后使用。'
+      text: '原始资料受限，部分单元可能缺失或推断处理。'
     })
   }
   if (y >= 1995 && y <= 1998) {
     list.push({
       key: 'r1',
       label: '已知局限',
-      text: '1995–1998 年沿用 R1 成果，存在边界衔接与代码一致性等已知局限，请谨慎使用。'
+      text: '沿用 R1 成果，存在已知局限，请谨慎使用。'
     })
   }
   list.push({
     key: 'boundary',
     label: '边界声明',
-    text: '本图边界为非官方研究边界，仅供学术研究，不作为行政区划或领土主张依据。'
+    text: '非官方研究边界，仅供学术研究。'
   })
   return list
 })
@@ -260,24 +240,39 @@ function provinceCodesForLevel(targetLevel) {
   return preferred.length ? preferred : base
 }
 
+// 记住用户明确选中的省份（地图点击、检索、下拉选择、URL 初始参数），
+// 避免切换层级或年份时被回退逻辑覆盖成默认省份（如北京）。
+function rememberProvinceSelection(feature) {
+  if (!feature || feature.level !== 'province') return
+  const raw = String(feature.code || feature.provinceCode || '')
+  const code = /^\d{6}$/.test(raw) ? raw : ''
+  province.value = code
+  lastProvince.value = code
+}
+
+function chooseProvinceCode(codes) {
+  if (!Array.isArray(codes) || !codes.length) return ''
+  if (codes.includes(lastProvince.value)) return lastProvince.value
+  if (codes.includes(province.value)) return province.value
+  return codes.includes('110000') ? '110000' : codes[0]
+}
+
 function repairProvince() {
   if (level.value === 'province') return
   const codes = provinceCodesForLevel(level.value)
   if (!codes.length) return
-  if (!codes.includes(province.value)) {
-    province.value = codes.includes(lastProvince.value)
-      ? lastProvince.value
-      : (codes.includes('110000') ? '110000' : codes[0])
-  }
-  if (province.value) lastProvince.value = province.value
+  const chosen = chooseProvinceCode(codes)
+  if (chosen && chosen !== province.value) province.value = chosen
 }
 
 function resolvePendingSelection() {
   if (!pendingFeatureId) return
   const wanted = pendingFeatureId
   pendingFeatureId = ''
-  if (features.value.some((item) => item.featureId === wanted)) {
+  const match = features.value.find((item) => item.featureId === wanted)
+  if (match) {
     featureId.value = wanted
+    rememberProvinceSelection(match)
   } else if (featureId.value === wanted) {
     featureId.value = ''
   }
@@ -305,20 +300,25 @@ async function loadReviews(y) {
   }
 }
 
+function resetFeatureState() {
+  featureSeq++
+  featureCtrl?.abort()
+  featureCtrl = null
+  inflightKey = ''
+  features.value = []
+  featuresKey.value = ''
+  featuresError.value = ''
+  hoverId.value = ''
+  featuresLoading.value = false
+}
+
 async function loadFeatures({ force = false } = {}) {
   const y = year.value
   const lv = level.value
   const pv = lv === 'province' ? 'all' : province.value
   if (!y) return
   if (lv !== 'province' && !/^\d{6}$/.test(pv)) {
-    featureSeq++
-    featureCtrl?.abort()
-    featureCtrl = null
-    inflightKey = ''
-    features.value = []
-    featuresKey.value = ''
-    featuresError.value = ''
-    featuresLoading.value = false
+    resetFeatureState()
     return
   }
   const key = `${y}|${lv}|${pv}`
@@ -368,6 +368,7 @@ async function loadCatalog(y) {
   catalogLoading.value = true
   catalogError.value = ''
   catalog.value = null
+  resetFeatureState()
   loadReviews(y)
   try {
     const data = await fetchCatalog(y, catalogCtrl.signal)
@@ -380,14 +381,7 @@ async function loadCatalog(y) {
     if (isAbortError(error) || seq !== catalogSeq) return
     catalog.value = null
     catalogError.value = error?.message || '目录加载失败'
-    featureSeq++
-    featureCtrl?.abort()
-    featureCtrl = null
-    inflightKey = ''
-    features.value = []
-    featuresKey.value = ''
-    featuresLoading.value = false
-    featuresError.value = ''
+    resetFeatureState()
     stopPlay()
   } finally {
     if (seq === catalogSeq) catalogLoading.value = false
@@ -463,12 +457,10 @@ function setLevel(value) {
   searchOpen.value = false
   if (next !== 'province') {
     const codes = provinceCodesForLevel(next)
-    if (codes.length && !codes.includes(province.value)) {
-      province.value = codes.includes(lastProvince.value)
-        ? lastProvince.value
-        : (codes.includes('110000') ? '110000' : codes[0])
+    if (codes.length) {
+      const chosen = chooseProvinceCode(codes)
+      if (chosen && chosen !== province.value) province.value = chosen
     }
-    if (province.value) lastProvince.value = province.value
   }
   syncUrl()
   loadFeatures()
@@ -494,9 +486,11 @@ function selectFeature(id, { focus = false } = {}) {
     clearSelection()
     return
   }
-  if (!features.value.some((item) => item.featureId === next)) return
+  const feature = features.value.find((item) => item.featureId === next)
+  if (!feature) return
   featureId.value = next
   pendingFeatureId = ''
+  rememberProvinceSelection(feature)
   syncUrl()
   if (focus) nextTick(() => mapRef.value?.focusOn(next))
 }
@@ -517,7 +511,7 @@ function onPopState() {
   year.value = nextYear
   scrubYear.value = nextYear
   level.value = query.level
-  if (query.level !== 'province' && query.province) {
+  if (query.province) {
     province.value = query.province
     lastProvince.value = query.province
   }
@@ -583,7 +577,6 @@ const searchResults = computed(() => {
 
 watch(searchQuery, () => {
   searchActive.value = 0
-  pendingFeatureId = ''
 })
 
 function onSearchInput() {
@@ -606,6 +599,7 @@ function clearSearch() {
 }
 
 function onSearchKeydown(event) {
+  if (event.isComposing) return
   if (event.key === 'ArrowDown') {
     event.preventDefault()
     searchOpen.value = true
@@ -617,8 +611,10 @@ function onSearchKeydown(event) {
     if (total) searchActive.value = (searchActive.value - 1 + total) % total
   } else if (event.key === 'Enter') {
     event.preventDefault()
-    const item = searchResults.value[searchActive.value]
-    if (item) selectSearchResult(item)
+    const list = searchResults.value
+    if (!list.length) return
+    const index = Math.min(Math.max(searchActive.value, 0), list.length - 1)
+    selectSearchResult(list[index])
   } else if (event.key === 'Escape') {
     searchOpen.value = false
     searchInput.value?.blur()
@@ -628,9 +624,11 @@ function onSearchKeydown(event) {
 function selectSearchResult(item) {
   if (!item) return
   featureId.value = item.featureId
-  pendingFeatureId = ''
+  pendingFeatureId = item.featureId
+  rememberProvinceSelection(item)
   searchQuery.value = ''
   searchOpen.value = false
+  searchActive.value = 0
   syncUrl()
   nextTick(() => mapRef.value?.focusOn(item.featureId))
 }
@@ -734,10 +732,10 @@ const revisionCount = computed(() => {
 const revisionsActive = computed(() => showRevisions.value && revisionCount.value > 0)
 const toggleAvailable = computed(() => !reviewsLoading.value && !reviewsError.value && revisionCount.value > 0)
 const revisionTitle = computed(() => {
-  if (reviewsLoading.value) return '正在加载协作修订…'
-  if (reviewsError.value) return `协作修订暂不可用：${reviewsError.value}`
-  if (!revisionCount.value) return '当前范围暂无已接受的协作修订'
-  return `叠加已接受的协作修订（${revisionCount.value} 条，琥珀色标记）`
+  if (reviewsLoading.value) return '正在加载修订…'
+  if (reviewsError.value) return `修订暂不可用：${reviewsError.value}`
+  if (!revisionCount.value) return '暂无协作修订'
+  return `叠加协作修订（${revisionCount.value} 条）`
 })
 
 function toggleRevision() {
@@ -968,7 +966,6 @@ const editHref = computed(() => {
   return `/edit/?${params.toString()}`
 })
 
-const downloadHref = computed(() => `/download/?year=${encodeURIComponent(String(year.value || ''))}`)
 const changesHref = computed(() => `/changes/?${new URLSearchParams({ q: displayName.value }).toString()}`)
 
 const compareToYear = computed(() => {
@@ -1041,9 +1038,7 @@ onBeforeUnmount(() => {
     <!-- 左侧工作栏 -->
     <aside class="rail" aria-label="地图控制">
       <header class="rail__head">
-        <p class="rail__eyebrow">CTAmap Atlas</p>
         <h1 class="rail__title">年度地图</h1>
-        <p class="rail__sub">1949—2026 · 逐年行政区划</p>
       </header>
 
       <div class="rail__group rail__group--level">
@@ -1065,7 +1060,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div v-if="level !== 'province'" class="rail__group rail__group--province">
-        <label class="rail__label" for="atlas-province">省级范围</label>
+        <label class="rail__label" for="atlas-province">省份</label>
         <div class="select-wrap">
           <select
             id="atlas-province"
@@ -1083,7 +1078,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="rail__group rail__group--search">
-        <label class="rail__label" for="atlas-search">检索当前图层</label>
+        <label class="rail__label" for="atlas-search">检索</label>
         <div ref="searchWrap" class="search">
           <svg class="search__icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
             <circle cx="7" cy="7" r="4.6" stroke="currentColor" stroke-width="1.4" />
@@ -1122,8 +1117,8 @@ onBeforeUnmount(() => {
             class="search__panel"
             role="listbox"
           >
-            <p v-if="loading" class="search__empty">正在加载当前图层…</p>
-            <p v-else-if="!searchResults.length" class="search__empty">未找到匹配的区划</p>
+            <p v-if="loading" class="search__empty">加载中…</p>
+            <p v-else-if="!searchResults.length" class="search__empty">无匹配结果</p>
             <button
               v-for="(item, index) in searchResults"
               :key="item.featureId"
@@ -1161,14 +1156,10 @@ onBeforeUnmount(() => {
       <div v-if="yearsWarning" class="rail__warn">{{ yearsWarning }}</div>
 
       <div v-if="notes.length" class="rail__notes">
-        <p class="rail__notice">非官方研究边界，仅供学术研究。</p>
-        <p v-if="notes.length > 1" class="rail__notice-labels">
-          {{ notes.filter(note => note.key !== 'boundary').map(note => note.label).join(' · ') }}
-        </p>
         <details>
           <summary>
-            <span>数据说明与使用限制</span>
-            <small>{{ notes.length }} 项</small>
+            <span>数据说明</span>
+            <small>{{ notes.length }}</small>
           </summary>
           <div class="rail__notes-body">
             <p v-for="note in notes" :key="note.key" class="note">
@@ -1305,13 +1296,13 @@ onBeforeUnmount(() => {
               <b>{{ note.label }}</b>{{ note.text }}
             </p>
             <p class="info__note">
-              <b>协作修订</b>地图主体为 CTAmap 原始研究数据；开启“协作修订”后，已接受的修订以琥珀色标记或虚线叠加显示。修订为本站协作修订，并非原始研究数据，也未经同行评议。
+              <b>协作修订</b>已接受的修订以琥珀色显示，非原始研究数据。
             </p>
             <p v-if="reviewsError" class="info__note info__note--warn">
-              <b>协作修订</b>{{ reviewsError }}（地图主体仍可正常查看）
+              <b>协作修订</b>{{ reviewsError }}（地图仍可查看）
             </p>
             <p v-else-if="reviewsLoading" class="info__note">
-              <b>协作修订</b>正在加载已接受的协作修订…
+              <b>协作修订</b>加载中…
             </p>
             <div class="info__keys" aria-hidden="true">
               <span><kbd>/</kbd> 检索</span>
@@ -1398,16 +1389,14 @@ onBeforeUnmount(() => {
               <span class="prov__dot" aria-hidden="true"></span>
               <div class="prov__text">
                 <template v-if="revisionsActive && featureReviews.length">
-                  <strong>包含协作修订 · 非原始研究数据</strong>
-                  <small>原始字段与几何仍保留，协作修订内容单独标示</small>
+                  <strong>含协作修订</strong>
+                  <small>修订内容单独标示，原始数据保留</small>
                 </template>
                 <template v-else>
-                  <strong>原始研究数据 · CTAmap {{ selected.year }} 年</strong>
-                  <small v-if="catalog?.inherited">该年数据继承自 {{ catalog.sourceYear ?? '—' }} 年</small>
-                  <small v-else-if="featureReviews.length">该要素有 {{ featureReviews.length }} 条协作修订，当前未叠加</small>
-                  <small v-else>来自原始研究数据，未经协作修订</small>
+                  <strong>CTAmap {{ selected.year }} 年</strong>
+                  <small v-if="catalog?.inherited">继承自 {{ catalog.sourceYear ?? '—' }} 年</small>
+                  <small v-else-if="featureReviews.length">有 {{ featureReviews.length }} 条修订未叠加</small>
                 </template>
-                <small v-if="selectedIslandRevision" class="prov__island">含内伶仃岛归属修正（广东省）</small>
               </div>
             </div>
 
@@ -1428,10 +1417,10 @@ onBeforeUnmount(() => {
             </dl>
 
             <p v-if="!revisionsActive && featureReviews.length" class="detail__hint">
-              此要素有 {{ featureReviews.length }} 条已接受的协作修订，可在工具栏开启“协作修订”叠加查看。
+              有 {{ featureReviews.length }} 条修订，开启“协作修订”查看。
             </p>
             <p v-if="reviewsError && !revisionsActive" class="detail__hint detail__hint--warn">
-              协作修订暂不可用，以上仅显示原始研究数据。
+              协作修订暂不可用。
             </p>
 
             <template v-if="revisionsActive">
@@ -1443,17 +1432,16 @@ onBeforeUnmount(() => {
                     <em class="tag" :class="item.ok ? 'tag--amber' : 'tag--warn'">{{ item.ok ? '已校验并叠加' : '未叠加' }}</em>
                   </p>
                   <p v-if="item.ok" class="rev__line">
-                    已通过本地安全校验（{{ item.points }} 个顶点），以琥珀色虚线叠加；原始几何保持不变。
+                    已校验并叠加（{{ item.points }} 个顶点）
                   </p>
                   <p v-else class="rev__line rev__line--warn">{{ item.reason }}</p>
-                  <p v-if="item.ok && item.warning" class="rev__line rev__line--warn">后端提示：{{ item.warning }}</p>
+                  <p v-if="item.ok && item.warning" class="rev__line rev__line--warn">提示：{{ item.warning }}</p>
                   <p class="rev__meta">{{ item.meta }}</p>
                 </div>
               </section>
 
               <section v-if="attributeReviews.length" class="revisions">
                 <h3 class="revisions__title">属性修订 <small>协作修订</small></h3>
-                <p class="revisions__disclaimer">以下内容来自本站已接受的协作修订提案，并非 CTAmap 原始研究数据。</p>
                 <article v-for="review in attributeReviews" :key="review.id" class="rev">
                   <p class="rev__field">
                     <span>{{ fieldLabel(review.field) }}</span>
@@ -1470,14 +1458,22 @@ onBeforeUnmount(() => {
               </section>
 
               <p v-if="featureReviews.length" class="detail__foot-note">
-                未标注“协作修订”的字段与几何均为 CTAmap 原始研究数据。
+                未标注“协作修订”的内容为原始研究数据。
               </p>
             </template>
           </div>
 
           <footer class="detail__actions">
             <a class="btn btn--primary" :href="editHref">协作修订</a>
-            <a class="btn" :href="downloadHref">数据下载</a>
+            <div class="detail__export">
+              <RegionExport
+                :year="year || ''"
+                :level="selected.level || level"
+                :province="(selected.level || level) === 'province' ? 'all' : (selected.provinceCode || province)"
+                :feature-id="selected.featureId"
+                :selected-only="true"
+              />
+            </div>
             <button type="button" class="btn btn--quiet" title="复制当前页面链接" @click="copyLink">复制链接</button>
           </footer>
         </aside>
@@ -1518,15 +1514,6 @@ onBeforeUnmount(() => {
   padding-bottom: 2px;
 }
 
-.rail__eyebrow {
-  margin: 0 0 4px;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.22em;
-  text-transform: uppercase;
-  color: var(--teal-deep, #05635e);
-}
-
 .rail__title {
   margin: 0;
   font-family: var(--font-serif, Georgia, serif);
@@ -1534,13 +1521,6 @@ onBeforeUnmount(() => {
   font-weight: 600;
   line-height: 1.15;
   letter-spacing: 0.01em;
-}
-
-.rail__sub {
-  margin: 5px 0 0;
-  font-size: 11.5px;
-  color: var(--ink-muted, #6b7f8a);
-  letter-spacing: 0.02em;
 }
 
 .rail__group {
@@ -1843,18 +1823,6 @@ onBeforeUnmount(() => {
   padding-top: 4px;
   border-top: 1px solid var(--line, #e3ded2);
   font-size: 11px;
-}
-
-.rail__notice,
-.rail__notice-labels {
-  margin: 4px 2px 0;
-  font-size: 11px;
-  line-height: 1.5;
-  color: var(--ink-soft, #3c5766);
-}
-
-.rail__notice-labels {
-  color: var(--teal-deep, #05635e);
 }
 
 .rail__notes summary {
@@ -2877,13 +2845,6 @@ onBeforeUnmount(() => {
   color: #85500e;
 }
 
-.revisions__disclaimer {
-  margin: 0 0 10px;
-  font-size: 11px;
-  line-height: 1.6;
-  color: var(--ink-muted, #6b7f8a);
-}
-
 .rev {
   margin-bottom: 10px;
   padding: 0 0 0 10px;
@@ -2963,6 +2924,41 @@ onBeforeUnmount(() => {
   padding: 12px 18px 14px;
   border-top: 1px solid var(--line, #e3ded2);
   background: rgba(250, 249, 245, 0.96);
+}
+
+.detail__export {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.detail__export :deep(.re-trigger) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 36px;
+  padding: 0 9px;
+  border: 1px solid var(--line-strong, #cfc7b6);
+  border-radius: 5px;
+  background: #fffdf8;
+  color: var(--ink, #142f40);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.detail__export :deep(.re-trigger:hover) {
+  border-color: var(--teal, #087f78);
+  color: var(--teal-deep, #05635e);
+}
+
+.detail__export :deep(.re-trigger:focus-visible) {
+  outline: 2px solid var(--teal, #087f78);
+  outline-offset: 2px;
 }
 
 .btn {

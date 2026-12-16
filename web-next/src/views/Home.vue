@@ -147,20 +147,19 @@ watch(year, (value, _, onCleanup) => {
         <div class="hero-copy">
           <h1 id="home-title"><span>中国历史</span><span>行政区划</span></h1>
           <p class="years">1949 <span>—</span> 2026</p>
-          <p class="intro">按年份查看全国省级行政区划地图。</p>
         </div>
 
         <div class="actions">
           <a class="primary" :href="`/atlas/?year=${year}`">进入地图 <span aria-hidden="true">→</span></a>
-          <a class="secondary" :href="`/download/?year=${year}`">下载数据 <span aria-hidden="true">↓</span></a>
+          <a class="secondary" :href="`/api/download?year=${year}`">下载数据 <span aria-hidden="true">↓</span></a>
           <a class="change-link" :href="`/changes/?year=${year}`" :aria-label="`查看 ${year} 年区划变更`">
-            <span><b>查变更</b><small>{{ year }} 年区划调整</small></span>
+            <span><b>查变更</b><small>区划调整记录</small></span>
             <span class="arrow" aria-hidden="true">→</span>
           </a>
         </div>
 
         <div class="hero-note" aria-live="polite" :aria-busy="statsLoading">
-          <span class="stats-label">{{ year }} 年展示要素</span>
+          <span class="stats-label">区划统计</span>
           <span v-if="statsLoading" class="stats-state">统计读取中…</span>
           <span v-else-if="statsError" class="stats-state">统计暂不可用</span>
           <span v-else-if="stats" class="stats-values">省级 <b>{{ stats.province.toLocaleString() }}</b><em>·</em>地级 <b>{{ stats.prefecture.toLocaleString() }}</b><em>·</em>县级 <b>{{ stats.county.toLocaleString() }}</b></span>
@@ -169,7 +168,7 @@ watch(year, (value, _, onCleanup) => {
 
       <div class="map-panel">
         <div class="map-top">
-          <div class="map-heading"><strong>{{ year }}</strong><span>年 · 省级行政区划</span></div>
+          <div class="map-heading"><strong>{{ year }}</strong><span>年 · 省级区划</span></div>
         </div>
         <div class="map-frame" :aria-busy="loading">
           <svg :viewBox="mapViewBox" role="img" :aria-label="`${year}年中国省级行政区划地图`">
@@ -191,7 +190,7 @@ watch(year, (value, _, onCleanup) => {
         <div class="timeline-head">
           <div class="timeline-title">
             <h2 id="timeline-title">时间轴</h2>
-            <p>拖动选择年份，地图同步更新</p>
+            <p>拖动选择年份</p>
           </div>
           <div class="year-display" aria-live="polite">
             <strong>{{ year }}</strong><span>年</span><i aria-hidden="true"></i>
@@ -205,8 +204,7 @@ watch(year, (value, _, onCleanup) => {
           <div class="ticks"><button v-for="tick in ticks" :key="tick" type="button" :class="{ selected: year === tick }" @click="year = tick">{{ tick }}</button></div>
         </div>
         <div class="timeline-bottom">
-          <span class="timeline-range">覆盖 1949—2026 年</span>
-          <a class="atlas-link" :href="`/atlas/?year=${year}`">查看 {{ year }} 年完整地图 <span aria-hidden="true">→</span></a>
+          <a class="atlas-link" :href="`/atlas/?year=${year}`">查看完整地图 <span aria-hidden="true">→</span></a>
         </div>
       </section>
     </div>
@@ -228,7 +226,6 @@ watch(year, (value, _, onCleanup) => {
 .hero-copy h1 span{display:block;white-space:nowrap}
 .years{font-family:var(--font-sans);font-size:16px;font-weight:600;letter-spacing:.08em;color:#087f78;margin-top:10px;font-variant-numeric:tabular-nums}
 .years span{color:#9ab0ac;margin:0 2px}
-.intro{margin-top:16px;color:#5f747c;font-size:14px;line-height:1.7;max-width:240px}
 
 .actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .actions a{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:0 12px;border-radius:10px;font-size:14px;font-weight:600;white-space:nowrap;transition:background .16s ease,color .16s ease,border-color .16s ease,transform .16s ease}
@@ -291,7 +288,7 @@ watch(year, (value, _, onCleanup) => {
 .ticks button{min-width:32px;min-height:32px;padding:0 2px;border:0;border-radius:6px;background:none;color:#7e949b;font:12px var(--font-sans);cursor:pointer;transition:color .16s ease,background .16s ease}
 .ticks button:hover{color:#087f78;background:#eef7f4}
 .ticks button.selected{color:#087f78;font-weight:700}
-.timeline-bottom{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px;margin-top:12px;color:#85999e;font-size:12px}
+.timeline-bottom{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:4px 12px;margin-top:12px;color:#85999e;font-size:12px}
 .atlas-link{display:inline-flex;align-items:center;gap:6px;min-height:32px;font-size:13px;font-weight:600;color:#05635e;white-space:nowrap}
 .atlas-link:hover{color:#087f78;text-decoration:underline}
 
@@ -317,7 +314,6 @@ watch(year, (value, _, onCleanup) => {
   .hero-copy h1{max-width:none;font-size:26px;line-height:1.3;letter-spacing:-.01em;white-space:nowrap}
   .hero-copy h1 span{display:inline}
   .years{margin-top:0;font-size:13px;letter-spacing:.04em;white-space:nowrap}
-  .intro{display:none}
 
   .map-panel{grid-area:map;border-radius:14px}
   .map-top{padding:11px 12px 6px}
@@ -347,7 +343,6 @@ watch(year, (value, _, onCleanup) => {
   .range-wrap{margin-top:18px}
   .ticks button:nth-child(even){display:none}
   .timeline-bottom{margin-top:8px}
-  .timeline-range{font-size:11.5px}
 
   .hero-note{grid-area:note;gap:4px 8px;margin-top:0;padding:12px 14px;border:1px solid #e1e8e3;border-radius:12px;background:#fff;font-size:12.5px}
   .more-links{gap:4px 14px;padding:6px 0 22px;font-size:12.5px}

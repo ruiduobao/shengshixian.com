@@ -344,7 +344,6 @@ def _handle_catalog(handler, query):
         if overlay is not None:
             import island_overlay
             result = island_overlay.apply_catalog(overlay, year, result)
-            result["revision"] = "neilingding-island"
     except (OSError, ValueError, sqlite3.Error, RuntimeError):
         _send_json(handler, 503, {"error": "岛屿修正数据暂不可用"})
         return
@@ -372,32 +371,108 @@ def _handle_features(handler, query):
         _send_json(handler, 400, {"error": "province 必须是六位省级代码，或省级层的 all"})
         return
 
-    base_sql = (
-        "SELECT f.feature_id, f.properties, g.body "
-        "FROM feature f LEFT JOIN geometry g ON g.geometry_id = f.geometry_id "
-        "WHERE f.year = ? AND f.level = ?"
-    )
-    if province == "all":
-        sql = base_sql + " ORDER BY f.province, f.fid"
-        params = (year, level)
-    else:
-        sql = base_sql + " AND f.province = ? ORDER BY f.fid"
-        params = (year, level, province)
-
-    features = []
     try:
-        with closing(_connect_ro()) as connection:
-            for _feature_id, props_json, geom_json in connection.execute(sql, params):
-                features.append(_feature_from_row(props_json, geom_json))
-        path, version = _resolve_gpkg(year)
-        overlay = _load_island_overlay(year, path, version)
-        if overlay is not None:
-            import island_overlay
-            features = island_overlay.apply_features(overlay, year, level, province, features)
+        scope_province = 'all' if level == 'province' else province
+        features = load_features(year, level, scope_province)
+        import topology
+        features = topology.overlay_features(year, level, scope_province, features, include_version=False)
+        if level == 'province' and province != 'all':
+            features = [feature for feature in features if feature['properties']['provinceCode'] == province]
     except (OSError, ValueError, sqlite3.Error, RuntimeError):
         _send_json(handler, 503, {"error": "目录暂不可用"})
         return
     _send_json(handler, 200, {"type": "FeatureCollection", "features": features})
+
+
+def load_features(year, level, province):
+    """从只读目录和已验证的岛屿修正加载同一范围的底图。"""
+    sql = ("SELECT f.properties, g.body FROM feature f LEFT JOIN geometry g "
+           "ON g.geometry_id = f.geometry_id WHERE f.year = ? AND f.level = ?")
+    params = [year, level]
+    if province != "all":
+        sql += " AND f.province = ?"
+        params.append(province)
+    sql += " ORDER BY f.province, f.fid"
+    with closing(_connect_ro()) as connection:
+        features = [_feature_from_row(props, geom) for props, geom in connection.execute(sql, params)]
+    path, version = _resolve_gpkg(year)
+    overlay = _load_island_overlay(year, path, version)
+    if overlay is not None:
+        import island_overlay
+        features = island_overlay.apply_features(overlay, year, level, province, features)
+    edit_path = _PROJECT_ROOT / 'runtime' / 'edit-layers' / str(year) / 'features' / level / (province + '.json')
+    if not edit_path.is_file():
+        return features
+    with edit_path.open('r', encoding='utf-8') as stream:
+        layer = json.load(stream, parse_constant=lambda value: (_ for _ in ()).throw(ValueError('非有限数值')))
+    if not isinstance(layer, dict) or layer.get('type') != 'FeatureCollection' or not isinstance(layer.get('features'), list):
+        raise ValueError('编辑底图格式无效')
+    original = {f['properties']['featureId']: f for f in features}
+    if len(original) != len(features):
+        raise ValueError('原始要素标识重复')
+    geometries = {}
+    for feature in layer['features']:
+        if not isinstance(feature, dict) or feature.get('type') != 'Feature' or not isinstance(feature.get('properties'), dict):
+            raise ValueError('编辑底图要素无效')
+        props = feature['properties']
+        fid = props.get('featureId')
+        if not isinstance(fid, str) or fid in geometries or fid not in original or set(props) != set(PROPERTY_FIELDS):
+            raise ValueError('编辑底图标识或字段不匹配')
+        if props != original[fid]['properties'] or props.get('year') != year or props.get('level') != level:
+            raise ValueError('编辑底图属性不匹配')
+        geometry = feature.get('geometry')
+        if not isinstance(geometry, dict) or geometry.get('type') not in ('Polygon', 'MultiPolygon') or not isinstance(geometry.get('coordinates'), list):
+            raise ValueError('编辑底图几何无效')
+        geometries[fid] = geometry
+    if set(geometries) != set(original):
+        raise ValueError('编辑底图要素集合不匹配')
+    result = [{'type': 'Feature', 'properties': f['properties'],
+               'geometry': geometries[f['properties']['featureId']]} for f in features]
+    if overlay is not None and province == '440000' and level in ('prefecture', 'county'):
+        result = _validate_edit_islands(result, level)
+    return result
+
+
+def _validate_edit_islands(features, level):
+    """保留编辑底图大陆边界，仅迁移内伶仃岛并验证内外岛归属。"""
+    import island_overlay
+    source_code, target_code = island_overlay._CODES[level]
+    by_code = {}
+    for feature in features:
+        code = feature['properties']['code']
+        if code in (source_code, target_code):
+            if code in by_code:
+                raise ValueError('岛屿归属要素不唯一')
+            by_code[code] = feature
+    if set(by_code) != {source_code, target_code}:
+        raise ValueError('岛屿归属要素缺失')
+    polygons = {f['properties']['featureId']: island_overlay._polygons(f['geometry']) for f in features}
+
+    def matches(point):
+        return [(f, index) for f in features
+                for index, poly in enumerate(polygons[f['properties']['featureId']])
+                if island_overlay._contains(poly, point)]
+
+    inner = matches([113.80, 22.412])
+    if len(inner) != 1 or inner[0][0]['properties']['code'] not in (source_code, target_code):
+        raise ValueError('内伶仃岛点位归属无效')
+    if inner[0][0]['properties']['code'] == source_code:
+        source = by_code[source_code]
+        target = by_code[target_code]
+        source_polys = polygons[source['properties']['featureId']]
+        target_polys = polygons[target['properties']['featureId']]
+        island = source_polys.pop(inner[0][1])
+        bbox = island_overlay._bbox(island)
+        if not (113.75 <= bbox[0] <= bbox[2] <= 113.85 and 22.38 <= bbox[1] <= bbox[3] <= 22.45):
+            raise ValueError('内伶仃岛几何范围无效')
+        target_polys.append(island)
+        source['geometry'] = island_overlay._make_geometry(source_polys)
+        target['geometry'] = island_overlay._make_geometry(target_polys)
+    for point, expected in (([113.80, 22.412], target_code), ([114.03, 22.10], source_code)):
+        found = matches(point)
+        if len(found) != 1 or found[0][0]['properties']['code'] != expected:
+            raise ValueError('岛屿点位归属校验失败')
+    return features
 
 
 def _handle_download(handler, query):
@@ -406,7 +481,7 @@ def _handle_download(handler, query):
         _send_json(handler, 400, {"error": "year 必须是 1949 至 2026 的四位年份"})
         return
     try:
-        path, version, overlay = _delivery(year)
+        path, version, _overlay = _delivery(year)
     except (OSError, ValueError, sqlite3.Error, RuntimeError):
         _send_json(handler, 503, {"error": "岛屿修正数据暂不可用"})
         return
@@ -423,14 +498,11 @@ def _handle_download(handler, query):
         handler.send_response(200)
         handler.send_header("Content-Type", "application/geopackage+sqlite3")
         handler.send_header("Content-Length", str(size))
-        suffix = "_neilingding-island" if overlay is not None else ""
         handler.send_header(
             "Content-Disposition",
-            f'attachment; filename="CTAmap_{year}_{version}{suffix}.gpkg"',
+            f'attachment; filename="CTAmap_{year}_{version}.gpkg"',
         )
         handler.send_header("X-CTAmap-Version", version)
-        if overlay is not None:
-            handler.send_header("X-CTAmap-Revision", "neilingding-island")
         handler.send_header("X-CTAmap-Year", str(year))
         handler.send_header("X-CTAmap-Layers", "province,prefecture,county")
         handler.send_header("Cache-Control", "no-store")
@@ -445,7 +517,7 @@ def _handle_files(handler):
     files = []
     for year in YEARS:
         try:
-            path, version, overlay = _delivery(year)
+            path, version, _overlay = _delivery(year)
             if path is None:
                 continue
             size = path.stat().st_size
@@ -458,8 +530,6 @@ def _handle_files(handler):
             "version": version,
             "url": f"/api/download?year={year}",
         }
-        if overlay is not None:
-            item["revision"] = "neilingding-island"
         files.append(item)
     _send_json(handler, 200, {"files": files})
 
@@ -513,30 +583,11 @@ def lookup_feature(year, level, province, feature_id):
     if not isinstance(feature_id, str) or not feature_id:
         return None
     try:
-        with closing(_connect_ro()) as connection:
-            row = connection.execute(
-                "SELECT f.properties, g.body "
-                "FROM feature f LEFT JOIN geometry g ON g.geometry_id = f.geometry_id "
-                "WHERE f.year = ? AND f.level = ? AND f.province = ? AND f.feature_id = ?",
-                (year, level, province, feature_id),
-            ).fetchone()
-    except (OSError, ValueError, sqlite3.Error):
-        return None
-    try:
-        features = [] if row is None else [_feature_from_row(row[0], row[1])]
-        path, version = _resolve_gpkg(year)
-        overlay = _load_island_overlay(year, path, version)
-        if overlay is not None:
-            import island_overlay
-            # 修正模块可能校验整个分片；传入与 features 接口相同的完整集合。
-            with closing(_connect_ro()) as connection:
-                rows = connection.execute(
-                    "SELECT f.properties, g.body FROM feature f LEFT JOIN geometry g "
-                    "ON g.geometry_id = f.geometry_id WHERE f.year = ? AND f.level = ? "
-                    "AND f.province = ? ORDER BY f.fid", (year, level, province))
-                features = [_feature_from_row(props, geom) for props, geom in rows]
-            features = island_overlay.apply_features(overlay, year, level, province, features)
-        return next((f for f in features if f.get("properties", {}).get("featureId") == feature_id
-                     and f.get("properties", {}).get("provinceCode") == province), None)
+        import topology
+        scope_province = 'all' if level == 'province' else province
+        features = load_features(year, level, scope_province)
+        features = topology.overlay_features(year, level, scope_province, features, include_version=False)
+        return next((f for f in features if f.get('properties', {}).get('featureId') == feature_id
+                     and f.get('properties', {}).get('provinceCode') == province), None)
     except (OSError, ValueError, TypeError, sqlite3.Error, RuntimeError):
         return None

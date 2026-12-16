@@ -1,27 +1,32 @@
 #!/usr/bin/env python3
-"""Independent browser acceptance for the T2026 Guangdong island correction.
+"""Independent browser acceptance for the 2026 Guangdong island geometry correction.
 
-Run from the project root (after the island overlay has been enabled):
+Run from the project root (after the site has been built):
     python -B qa/e2e/island_browser_test.py
 
 What it does (all against an isolated loopback server with a throw-away
 proposal database and random review token, never touching runtime data):
-  1. Preflight: T2026 catalog must report revision=neilingding-island and
-     /api/features must place the inner island point in 南山区 (440305) and the
-     outer island point in 香洲区 (440402).  If the overlay is not enabled the
-     script exits with code 2 and a clear message.
-  2. Opens /atlas/?year=2026&level=county&province=440000 in Chromium.
+  1. Preflight: the T2026 catalog and feature API must expose no island
+     revision or identifier wording; /api/features must still place the inner
+     island point in 南山区 (440305) and the outer island point in 香洲区
+     (440402).  If corrected geometry is not being served the script exits
+     with code 2 and a clear message.
+  2. Opens /atlas/?year=2026&level=county&province=440000 in Chromium and
+     checks that the expanded data notes and visible interface contain no
+     island identifier wording.
   3. Searches both 南山区 (by name and code 440305) and 香洲区 (by name and
      code 440402) in the map search box, clicking the real results.
   4. Uses the real RegionExport dialog (scope=selected, GeoJSON) and saves the
      browser download, checking:
+       - exported filename and contents contain no island/revision markers;
        - exported file is a single-feature FeatureCollection for the target;
        - inner island point (113.8, 22.4133) lies inside 南山区's exported geometry;
        - outer island point (114.036352, 22.10129) lies inside 香洲区's exported geometry;
        - the two exported geometries do not both contain either point.
   5. Clicks the detail panel's “协作修订” link and verifies the editor lands on
      /edit/?year=2026&level=county&province=440000&featureId=... with the same
-     feature selected (name/code/featureId).
+     feature selected (name/code/featureId) and no island identifiers in the
+     visible editor.
   6. Confirms no proposal rows were written to the isolated proposal database.
 
 Artifacts (paths derived from the project root, no machine paths hardcoded):
@@ -73,6 +78,14 @@ ATLAS_URL = f"/atlas/?year={YEAR}&level={LEVEL}&province={PROVINCE}"
 
 INNER_POINT = (113.8, 22.4133)
 OUTER_POINT = (114.036352, 22.10129)
+
+# Outward-facing pages, JSON payloads and filenames must not carry these
+# island revision identifiers.  Keep them here only as negative assertions.
+UI_IDENTIFIERS = ("\u5185\u4f36\u4ed4", "\u4f36\u4ed4", "neilingding", "\u5f52\u5c5e\u4fee\u6b63", "\u5c9b\u5c7f\u4fee\u6b63")
+
+FILENAME_IDENTIFIERS = ("neilingding", "revision", "内伶仃", "伶仃", "归属修正", "岛屿修正", "修订", "修正")
+JSON_IDENTIFIER_KEYS = ("revision", "neilingding")
+JSON_IDENTIFIER_VALUES = ("neilingding", "内伶仃", "伶仃", "归属修正", "岛屿修正")
 
 TARGETS = [
     {
@@ -173,6 +186,33 @@ def feature_containing(features, point):
                 "featureId": props.get("featureId"),
             })
     return hits
+
+
+def _contains_identifiers(text, markers):
+    haystack = str(text or "").lower()
+    return [marker for marker in markers if marker.lower() in haystack]
+
+
+def _json_identifier_hits(value, path=""):
+    hits = []
+    if isinstance(value, dict):
+        for key, item in value.items():
+            key_text = str(key)
+            if any(token in key_text.lower() for token in JSON_IDENTIFIER_KEYS):
+                hits.append(f"{path}.{key_text}" if path else key_text)
+            hits.extend(_json_identifier_hits(item, f"{path}.{key_text}" if path else key_text))
+    elif isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            hits.extend(_json_identifier_hits(item, f"{path}[{index}]"))
+    elif isinstance(value, str):
+        if any(token in value.lower() for token in JSON_IDENTIFIER_VALUES):
+            hits.append(f"{path}={value[:80]!r}")
+    return hits
+
+
+def _assert_no_identifiers(result, text, label, markers=UI_IDENTIFIERS):
+    hits = _contains_identifiers(text, markers)
+    result.check(not hits, f"{label} contains forbidden island identifiers: {hits}")
 
 
 # ---------------------------------------------------------------------------
@@ -348,15 +388,18 @@ def run_target(browser, site: IsolatedSite, target, export_dir: Path):
                      f"atlas level label unexpected: {page.locator('.stage__year-unit').inner_text()!r}")
         result.check(page.locator("#atlas-province").input_value() == PROVINCE,
                      f"atlas province selector unexpected: {page.locator('#atlas-province').input_value()!r}")
-        result.step("点击展开“数据说明与使用限制”，核验内伶仃岛修正说明")
+        result.step("点击展开“数据说明与使用限制”，核验界面不含岛屿修订标识")
         notes = page.locator(".rail__notes details")
         result.check(notes.count() == 1, "atlas data notes disclosure missing")
         if notes.get_attribute("open") is None:
             notes.locator("summary").click()
         result.check(notes.get_attribute("open") is not None, "atlas notes did not open")
-        note = notes.get_by_text("内伶仃岛归属修正", exact=False)
-        note.first.wait_for(state="visible", timeout=12000)
-        result.check(note.first.is_visible(), "atlas island revision note is not visible when expanded")
+        notes_text = notes.inner_text()
+        result.check("数据说明与使用限制" in notes_text or "非官方研究边界" in notes_text,
+                     "atlas notes content is not visible when expanded")
+        _assert_no_identifiers(result, notes_text, "atlas notes")
+        _assert_no_identifiers(result, page.locator("body").inner_text(), "atlas visible text")
+        _assert_no_identifiers(result, page.content(), "atlas page HTML")
         _layout(result, page, "atlas desktop")
 
         result.step(f"分别按名称“{target['name']}”和代码“{target['code']}”搜索并点击结果")
@@ -369,6 +412,7 @@ def run_target(browser, site: IsolatedSite, target, export_dir: Path):
         detail_text = page.locator(".detail").inner_text()
         result.check(target["name"] in detail_text and target["code"] in detail_text,
                      f"detail panel does not show {target['name']}/{target['code']}")
+        _assert_no_identifiers(result, detail_text, "detail panel")
 
         atlas_shot = screenshot(page, f"island/atlas-2026-{target['code']}.png")
         result.screenshots.append(str(atlas_shot.resolve()))
@@ -390,6 +434,8 @@ def run_target(browser, site: IsolatedSite, target, export_dir: Path):
         suggested = download.suggested_filename
         result.check(suggested == expected_filename,
                      f"export filename expected {expected_filename!r}, got {suggested!r}")
+        result.check(not _contains_identifiers(suggested, FILENAME_IDENTIFIERS),
+                     f"export filename contains forbidden island/revision marker: {suggested!r}")
         temp_file = site.downloads_dir / suggested
         download.save_as(str(temp_file))
         result.check(temp_file.is_file() and temp_file.stat().st_size > 0,
@@ -398,7 +444,12 @@ def run_target(browser, site: IsolatedSite, target, export_dir: Path):
             "() => (document.querySelector('.re-status')?.textContent || '').includes('已生成 1 个区划')",
             timeout=15000,
         )
-        payload = json.loads(temp_file.read_text(encoding="utf-8"))
+        raw_export = temp_file.read_text(encoding="utf-8")
+        payload = json.loads(raw_export)
+        result.check(not _json_identifier_hits(payload),
+                     f"exported GeoJSON contains forbidden island/revision markers: {_json_identifier_hits(payload)[:5]}")
+        result.check(not _contains_identifiers(raw_export, JSON_IDENTIFIER_VALUES + ("revision",)),
+                     "exported GeoJSON raw content contains forbidden island/revision markers")
         result.check(payload.get("type") == "FeatureCollection", "exported JSON is not a FeatureCollection")
         features = payload.get("features")
         result.check(isinstance(features, list) and len(features) == 1,
@@ -443,16 +494,29 @@ def run_target(browser, site: IsolatedSite, target, export_dir: Path):
                      and edit_params.get("province") == [PROVINCE]
                      and edit_params.get("featureId") == [first_fid],
                      f"edit link params unexpected: {edit_href!r}")
+        result.check(not _contains_identifiers(edit_href, FILENAME_IDENTIFIERS),
+                     f"edit link contains forbidden island/revision marker: {edit_href!r}")
         edit_link.click()
         page.wait_for_url("**/edit/**", timeout=15000)
         wait_app(page)
+        page.wait_for_selector(".topology-editor", timeout=15000)
+        page.wait_for_function(
+            """(name) => (document.querySelector('.topology-editor .sidebar p')?.innerText || '').includes(name)""",
+            arg=target["name"], timeout=30000,
+        )
+        result.step("在地图编辑页点击“属性编辑”，核验原有表单与选中要素")
+        page.get_by_role("button", name="属性编辑", exact=True).click()
+        page.wait_for_url(lambda url: query_of(str(url)).get("mode") == ["attributes"], timeout=15000)
         wait_editor_selected(page, target["name"])
+        _assert_no_identifiers(result, page.locator(".editor-page").inner_text(), "editor visible text")
+        _assert_no_identifiers(result, page.content(), "editor page HTML")
         result.step("等待编辑器完成要素加载并核验选中要素与 URL")
         url_params = query_of(page.url)
         result.check(url_params.get("year") == [str(YEAR)]
                      and url_params.get("level") == [LEVEL]
                      and url_params.get("province") == [PROVINCE]
-                     and url_params.get("featureId") == [first_fid],
+                     and url_params.get("featureId") == [first_fid]
+                     and url_params.get("mode") == ["attributes"],
                      f"editor URL params unexpected: {page.url}")
         result.check(page.locator(".feature-head__name").inner_text().strip() == target["name"],
                      f"editor selected feature name unexpected: {page.locator('.feature-head__name').inner_text()!r}")
@@ -512,32 +576,50 @@ def run_target(browser, site: IsolatedSite, target, export_dir: Path):
 
 
 def preflight(site: IsolatedSite):
-    """Return (ok, info, errors); ok=False with overlay disabled => exit 2."""
+    """Return (ok, info, errors, exit_code).
+
+    Exit code 2 means the corrected geometry is not being served (setup /
+    precondition failure); exit code 1 means outward-facing response
+    data leaked island/revision identifiers.
+    """
     errors = []
+    setup_error = False
     status, catalog = site.request("GET", f"/api/catalog?year={YEAR}")
     if status != 200 or not isinstance(catalog, dict):
-        return False, {"status": status}, [f"GET /api/catalog?year={YEAR} failed (status={status})"], True
-    revision = catalog.get("revision")
-    if revision != "neilingding-island":
-        return False, {"revision": revision}, [
-            f"T{YEAR} island correction overlay is not enabled: catalog revision={revision!r}, expected 'neilingding-island'. "
-            "Enable CTAMAP_ISLAND_DIR (and the reviewed T2026 overlay) before running this test."
-        ], True
+        msg = f"GET /api/catalog?year={YEAR} failed (status={status})"
+        return False, {"status": status}, [msg], 2
+    catalog_markers = _json_identifier_hits(catalog)
+    if catalog_markers:
+        errors.append(
+            f"GET /api/catalog?year={YEAR} exposes forbidden island/revision identifiers: {catalog_markers[:5]}"
+        )
     status, collection = site.request("GET", f"/api/features?year={YEAR}&level={LEVEL}&province={PROVINCE}")
     if status != 200 or not isinstance(collection, dict) or not isinstance(collection.get("features"), list):
-        return False, {"revision": revision, "features_status": status}, [
-            f"GET /api/features T{YEAR} county {PROVINCE} failed (status={status})"
-        ], False
+        msg = f"GET /api/features T{YEAR} county {PROVINCE} failed (status={status})"
+        info = {"catalog_marker_count": len(catalog_markers), "features_status": status}
+        return False, info, errors + [msg], 2
+    feature_markers = _json_identifier_hits(collection)
+    if feature_markers:
+        errors.append(
+            f"GET /api/features T{YEAR} county {PROVINCE} exposes forbidden island/revision identifiers: "
+            f"{feature_markers[:5]}"
+        )
     features = collection["features"]
     hits = {code: feature_containing(features, point) for code, point in
             (("440305", INNER_POINT), ("440402", OUTER_POINT))}
-    info = {"revision": revision, "feature_count": len(features),
-            "inner_hits": hits["440305"], "outer_hits": hits["440402"]}
+    info = {"feature_count": len(features),
+            "inner_hits": hits["440305"], "outer_hits": hits["440402"],
+            "external_identifiers_clean": not (catalog_markers or feature_markers),
+            "external_identifier_hits": (catalog_markers + feature_markers)[:10]}
     if [h["code"] for h in hits["440305"]] != ["440305"]:
         errors.append(f"API: inner point {INNER_POINT} should be covered by 440305 only, got {hits['440305']}")
+        setup_error = True
     if [h["code"] for h in hits["440402"]] != ["440402"]:
         errors.append(f"API: outer point {OUTER_POINT} should be covered by 440402 only, got {hits['440402']}")
-    return not errors, info, errors, False
+        setup_error = True
+    if errors:
+        return False, info, errors, 2 if setup_error else 1
+    return True, info, [], 0
 
 
 def main(argv=None):
@@ -564,14 +646,14 @@ def main(argv=None):
     site = IsolatedSite(keep_temp=args.keep_temp)
     try:
         with site:
-            ok, info, errors, overlay_missing = preflight(site)
+            ok, info, errors, preflight_code = preflight(site)
             report["preflight"] = {"ok": ok, **info, "errors": errors}
             if not ok:
                 print("PREFLIGHT FAIL:")
                 for message in errors:
                     print("  -", site.scrub(message))
-                report["exit_code"] = 2
-                exit_code = 2
+                report["exit_code"] = preflight_code
+                exit_code = preflight_code
                 return exit_code
             export_dir.mkdir(parents=True, exist_ok=True)
             with sync_playwright() as playwright:

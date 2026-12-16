@@ -14,6 +14,7 @@ import {
 } from '../review/format.js'
 import { compareGeometryShapes, formatBBox } from '../review/geometry.js'
 import { loadOriginalGeometry as fetchOriginalGeometry, clearFeatureCaches } from '../review/features.js'
+import TopologyReview from '../review/TopologyReview.vue'
 
 const STATUS_TABS = [
   { value: 'pending', label: '待审' },
@@ -88,6 +89,10 @@ const originalGeometryError = ref('')
 let originalGeometryController = null
 let originalGeometrySeq = 0
 
+// 多面拓扑变更独立审核：复用同一口令与会话；auth-needed 时高亮本机口令栏。
+const topologyNeedsToken = ref(false)
+const topologyRefreshTick = ref(0)
+
 const detailRef = ref(null)
 
 let mounted = false
@@ -158,9 +163,9 @@ const cloudGateTitle = computed(() => {
 const cloudGateText = computed(() => {
   if (sessionAuthenticated.value) {
     const role = sessionRole.value
-    const roleText = role ? `「${roleLabel(role)}」（${role}）` : '未授权角色'
+    const roleText = role ? `${roleLabel(role)}（${role}）` : '未授权角色'
     const extra = sessionMessage.value ? ` ${sessionMessage.value}` : ''
-    return `当前云端会话已登录，但角色为${roleText}，审阅面板仅对 reviewer 或 admin 开放。请使用具备审阅权限的账号通过 Access 访问 /review/，或联系管理员授权。如需切换账号，请在 Access 退出后重新访问本页。${extra}`
+    return `当前已登录，但角色为${roleText}；审阅仅对 reviewer 或 admin 开放。请联系管理员授权，或在 Access 退出后重新访问本页。${extra}`
   }
   return sessionMessage.value || '请通过 Access 登录 /review/ 后刷新本页。'
 })
@@ -183,6 +188,7 @@ function resetDataState() {
   rawOpen.old = false
   rawOpen.new = false
   reasonDraft.value = ''
+  topologyNeedsToken.value = false
 }
 
 function reloadForLogin() {
@@ -377,6 +383,8 @@ async function refresh() {
   if (refreshing.value) return
   refreshing.value = true
   clearActionFeedback()
+  // 顶层的“刷新数据 / 应用并刷新”同时驱动下方拓扑变更区块静默刷新
+  topologyRefreshTick.value++
   try {
     const ok = await loadList(status.value, {
       selectMode: 'keep',
@@ -561,7 +569,7 @@ const emptyListText = computed(() => {
 const needsToken = computed(
   () =>
     sessionMode.value === 'local' &&
-    (listErrorKind.value === 'auth' || actionErrorKind.value === 'auth')
+    (listErrorKind.value === 'auth' || actionErrorKind.value === 'auth' || topologyNeedsToken.value)
 )
 
 watch(
@@ -798,23 +806,21 @@ const placeholderTitle = computed(() => {
 })
 
 const placeholderText = computed(() => {
-  if (listState.value === 'loading') {
-    return cloudMode.value ? '正在通过云端同源会话读取建议列表…' : '正在从本机审阅后端读取建议列表…'
-  }
+  if (listState.value === 'loading') return '正在读取修订建议…'
   if (listState.value === 'error') {
     if (listErrorKind.value === 'auth') {
       if (cloudMode.value) {
         return '云端会话无权访问或已过期，请重新通过 Access 登录 /review/，确认角色为 reviewer 或 admin 后重新检测会话。'
       }
-      return '该筛选需要审阅口令。请在页面顶部填写后点击“应用并刷新”，或切换到「已采纳」查看公开记录。'
+      return '请在页面顶部填写审阅口令后点击“应用并刷新”，或切换到「已采纳」查看公开记录。'
     }
     return listError.value || '请稍后重试加载列表。'
   }
   if (!statusItems.value.length) return emptyListText.value
   if (!visible.value.length && hasActiveFilters.value) {
-    return '调整或清除筛选条件后，再从左侧列表选择一条建议。'
+    return '调整或清除筛选条件后，再选择一条建议。'
   }
-  return '从左侧列表中选择一条建议，查看修订前后对照、修订依据与审阅操作。'
+  return '从列表中选择一条建议，查看修订前后对照、修订依据与审阅操作。'
 })
 
 /* ---------- 提交审阅决定 ---------- */
@@ -1031,18 +1037,10 @@ onBeforeUnmount(() => {
     <div class="wrap review-wrap">
       <header class="review-head">
         <div class="head-copy">
-          <p class="eyebrow">CTA MAP · REVIEW</p>
           <h1>修订审阅</h1>
           <p class="lede">
-            逐条核对修订建议的旧值、新值与依据，明确采纳、驳回或撤回。所有操作只写入{{ scopeLabel }}，不会改动正式发布数据。
+            逐条核对修订建议，明确采纳、驳回或撤回。
           </p>
-        </div>
-        <div class="local-note" role="note">
-          <span class="local-mark" aria-hidden="true"></span>
-          <div>
-            <strong>仅作用于{{ scopeLabel }}</strong>
-            <span>采纳、驳回与撤回都不会直接改写已发布的正式数据，且可随时撤回。</span>
-          </div>
         </div>
       </header>
 
@@ -1124,8 +1122,7 @@ onBeforeUnmount(() => {
           <div>
             <strong>本机审阅口令</strong>
             <span>
-              维护者可从 <code>runtime/review_secret.txt</code> 读取本地审阅口令（首次受保护请求时自动生成，环境变量
-              <code>CTAMAP_REVIEW_TOKEN</code> 可覆盖）。口令只保留在当前页面内存，不写入本地存储或浏览器密码库，刷新即清除。
+              维护者口令见 <code>runtime/review_secret.txt</code>。口令仅保留在当前页面内存，不写入本地存储或浏览器密码库，刷新即清除。
             </span>
           </div>
         </div>
@@ -1172,7 +1169,7 @@ onBeforeUnmount(() => {
           <div>
             <strong>云端审阅会话</strong>
             <span>
-              已通过 Access 登录，当前角色：{{ roleLabel(sessionRole) }}（{{ sessionRole }}）。使用同源会话访问审阅接口，本机口令已隐藏。
+              已通过 Access 登录，当前角色：{{ roleLabel(sessionRole) }}（{{ sessionRole }}）。本机口令已隐藏。
             </span>
           </div>
         </div>
@@ -1275,7 +1272,6 @@ onBeforeUnmount(() => {
           {{ activeTabLabel }}：共 {{ statusItems.length }} 条<template v-if="hasActiveFilters">
             ，筛选后 {{ visible.length }} 条</template>
         </span>
-        <span class="result-line-note">状态筛选按后端 status 参数查询，其余条件在本页即时过滤</span>
       </p>
 
       <div v-if="listError && listState === 'ready'" class="alert alert-error banner" role="alert">
@@ -1320,7 +1316,7 @@ onBeforeUnmount(() => {
                   <p class="state-title">此列表需要审阅口令</p>
                   <p class="state-text">{{ listError }}</p>
                   <p class="state-text">
-                    请在页面顶部填写口令并点击“应用并刷新”。只想查看已采纳记录时，可直接切换到「已采纳」。
+                    请在页面顶部填写口令并点击“应用并刷新”；也可切换到「已采纳」查看公开记录。
                   </p>
                   <button type="button" class="btn-ghost small" @click="focusToken">填写口令</button>
                 </template>
@@ -1427,8 +1423,7 @@ onBeforeUnmount(() => {
                           重试读取原几何
                         </button>
                         <p v-else class="value-note">
-                          几何提案的 oldValue 为空以避免重复存储，修订前图形按 year / level / province 从
-                          <code>/api/features</code> 查询，并以 featureId 匹配。
+                          几何提案的 oldValue 为空；修订前图形按要素 ID 从 <code>/api/features</code> 读取。
                         </p>
                       </template>
 
@@ -1445,7 +1440,7 @@ onBeforeUnmount(() => {
                           <p>{{ view.a.stats.partsText }} · 顶点 {{ formatInteger(view.a.stats.vertexCount) }}</p>
                           <p class="geom-bbox">外包框 {{ formatBBox(view.a.stats.bbox) }}</p>
                           <p v-if="view.originalGeometry" class="value-note orig-note">
-                            修订前原几何来自要素库快照（oldValue 为空以避免重复存储）。
+                            修订前原几何来自要素库快照（oldValue 为空）。
                           </p>
                           <button
                             type="button"
@@ -1597,7 +1592,7 @@ onBeforeUnmount(() => {
               </p>
               <dl class="meta-grid">
                 <div class="meta-wide">
-                  <dt>来源（仅作文本展示，不自动打开外部链接）</dt>
+                  <dt>来源（纯文本展示）</dt>
                   <dd class="source-value">{{ selected.source || '未提供来源' }}</dd>
                 </div>
                 <div>
@@ -1644,13 +1639,13 @@ onBeforeUnmount(() => {
             </section>
 
             <section class="detail-section action-section">
-              <h3 class="section-title">{{ cloudMode ? '审阅操作' : '本机审阅操作' }}</h3>
+              <h3 class="section-title">审阅操作</h3>
               <p class="action-lead">
                 <template v-if="cloudMode">
-                  提交时使用 Access 同源会话（不发送本机口令）。采纳、驳回与撤回均需填写 1–1000 字审阅理由。操作结果只写入{{ scopeLabel }}，可随时撤回，不会改动已发布数据。
+                  通过 Access 同源会话提交，不发送本机口令。
                 </template>
                 <template v-else>
-                  提交时会携带页面顶部的审阅口令（<code>X-Review-Token</code>）。采纳、驳回与撤回均需填写 1–1000 字审阅理由。操作结果只写入{{ scopeLabel }}，可随时撤回，不会改动已发布数据。
+                  提交时携带页面顶部的审阅口令（<code>X-Review-Token</code>）。
                 </template>
               </p>
 
@@ -1755,12 +1750,12 @@ onBeforeUnmount(() => {
               </template>
 
               <p class="scope-note">
-                仅影响{{ scopeLabel }}：采纳、驳回与撤回都不会直接修改正式发布数据；正式发布仍需另行确认。
+                操作仅写入{{ scopeLabel }}，可随时撤回，不会改动正式发布数据。
               </p>
             </section>
           </article>
 
-          <div v-else class="detail-placeholder">
+            <div v-else class="detail-placeholder">
             <div class="placeholder-mark" aria-hidden="true">
               <svg viewBox="0 0 48 48" fill="none">
                 <rect x="7" y="9" width="34" height="30" rx="4" />
@@ -1781,6 +1776,16 @@ onBeforeUnmount(() => {
           </div>
         </section>
       </div>
+
+      <TopologyReview
+        :mode="apiMode"
+        :token="token"
+        :refresh-tick="topologyRefreshTick"
+        @auth-needed="topologyNeedsToken = true"
+        @auth-restored="topologyNeedsToken = false"
+        @focus-token="focusToken"
+        @session-expired="checkSession"
+      />
       </template>
     </div>
   </div>
@@ -1802,20 +1807,12 @@ onBeforeUnmount(() => {
   align-items: flex-end;
   justify-content: space-between;
   gap: 28px 40px;
-  padding-bottom: 24px;
+  padding-bottom: 20px;
   border-bottom: 1px solid var(--line);
 }
 
 .head-copy {
   min-width: 0;
-}
-
-.eyebrow {
-  margin-bottom: 10px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.22em;
-  color: var(--teal-deep);
 }
 
 .review-head h1 {
@@ -1825,44 +1822,9 @@ onBeforeUnmount(() => {
 
 .lede {
   max-width: 650px;
-  margin-top: 10px;
+  margin-top: 8px;
   font-size: 14.5px;
   line-height: 1.78;
-  color: var(--ink-soft);
-}
-
-.local-note {
-  flex: 0 1 310px;
-  display: flex;
-  gap: 12px;
-  padding: 13px 15px;
-  border: 1px solid rgba(8, 127, 120, 0.24);
-  border-radius: 9px;
-  background: rgba(8, 127, 120, 0.055);
-}
-
-.local-mark {
-  flex: 0 0 auto;
-  width: 9px;
-  height: 9px;
-  margin-top: 6px;
-  border-radius: 50%;
-  background: var(--teal);
-  box-shadow: 0 0 0 4px rgba(8, 127, 120, 0.13);
-}
-
-.local-note strong {
-  display: block;
-  font-size: 13px;
-  color: var(--ink);
-  letter-spacing: 0.01em;
-}
-
-.local-note span:not(.local-mark) {
-  display: block;
-  margin-top: 3px;
-  font-size: 12.5px;
-  line-height: 1.65;
   color: var(--ink-soft);
 }
 
@@ -2404,20 +2366,11 @@ select.field-control {
 }
 
 .result-line {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 4px 16px;
   margin-top: 10px;
   padding-inline: 2px;
   font-size: 12.5px;
   color: var(--ink-soft);
   font-variant-numeric: tabular-nums;
-}
-
-.result-line-note {
-  color: var(--ink-muted);
-  font-size: 12px;
 }
 
 /* ---------- 提示条 ---------- */
@@ -3598,11 +3551,6 @@ select.field-control {
     gap: 16px;
   }
 
-  .local-note {
-    flex: 0 1 auto;
-    max-width: 520px;
-  }
-
   .auth-controls {
     align-items: flex-start;
     flex-basis: 100%;
@@ -3622,13 +3570,40 @@ select.field-control {
   }
 
   .list-scroll {
-    max-height: 380px;
+    max-height: 360px;
   }
 }
 
 @media (max-width: 720px) {
   .review-page {
-    padding-top: 24px;
+    padding-top: 20px;
+  }
+
+  .review-head {
+    gap: 10px;
+    padding-bottom: 16px;
+  }
+
+  .lede {
+    margin-top: 4px;
+    font-size: 13.5px;
+    line-height: 1.7;
+  }
+
+  .session-bar,
+  .auth-bar {
+    gap: 10px;
+    padding: 10px 12px;
+  }
+
+  .session-label,
+  .auth-label {
+    flex-basis: 100%;
+    gap: 9px;
+  }
+
+  .auth-controls {
+    gap: 6px;
   }
 
   .auth-input-row {
@@ -3639,14 +3614,41 @@ select.field-control {
     flex: 1 1 100%;
   }
 
-  .status-tabs {
+  .auth-input-row .btn-ghost {
+    flex: 1 1 0;
+    padding-inline: 8px;
+  }
+
+  .session-controls {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .session-gate {
+    min-height: 240px;
+    margin-top: 16px;
+    padding: 28px 18px;
+  }
+
+  .gate-actions {
     width: 100%;
   }
 
-  .status-tab {
+  .gate-actions .btn {
     flex: 1 1 auto;
+  }
+
+  .status-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    overflow: visible;
+  }
+
+  .status-tab {
     justify-content: center;
-    padding-inline: 9px;
+    min-height: 40px;
+    padding-inline: 8px;
   }
 
   .status-actions {
@@ -3659,11 +3661,12 @@ select.field-control {
   }
 
   .filter-bar {
-    padding: 12px;
+    gap: 8px;
+    padding: 10px;
   }
 
   .filter-field {
-    flex: 1 1 calc(50% - 6px);
+    flex: 1 1 calc(50% - 4px);
     min-width: 0;
   }
 
@@ -3671,13 +3674,9 @@ select.field-control {
     flex-basis: 100%;
   }
 
-  .result-line-note {
-    display: none;
-  }
-
   .detail-head {
     flex-direction: column;
-    padding: 17px 16px 15px;
+    padding: 16px 14px 14px;
   }
 
   .field-badge {
@@ -3686,7 +3685,7 @@ select.field-control {
   }
 
   .detail-section {
-    padding: 16px 16px 17px;
+    padding: 15px 14px 16px;
   }
 
   .compare-grid {
@@ -3737,7 +3736,7 @@ select.field-control {
   }
 
   .filter-field {
-    flex-basis: 100%;
+    flex-basis: calc(50% - 4px);
   }
 }
 </style>

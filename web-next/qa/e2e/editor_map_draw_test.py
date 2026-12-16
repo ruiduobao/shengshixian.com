@@ -20,6 +20,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 HERE = Path(__file__).resolve().parent
 PROJECT_ROOT = HERE.parents[1]
@@ -134,7 +135,7 @@ def install_fixture_route(context, base_url, log):
             path = request.url.split(origin, 1)[1].split("?", 1)[0]
             if path == "/api/catalog":
                 body = FIXTURE_CATALOG
-            elif path == "/api/features":
+            elif path in ("/api/features", "/api/topology"):
                 body = {"type": "FeatureCollection", "features": [{"type": "Feature", "properties": FIXTURE_FEATURE["properties"], "geometry": json.loads(json.dumps(FIXTURE_FEATURE["geometry"]))}]}
             elif path == "/api/proposals":
                 body = {"proposals": []}
@@ -160,6 +161,25 @@ def install_fixture_route(context, base_url, log):
     context.route("**/*", handler)
 
 
+def enter_attributes(page):
+    page.wait_for_selector('.topology-editor', timeout=15000)
+    page.wait_for_function(
+        r"""() => {
+          const editor = document.querySelector('.topology-editor');
+          const count = editor?.querySelector('.changes p')?.textContent || '';
+          return !editor?.querySelector('.map-area [role="status"]')
+            && /原始\s*[1-9]\d*\s*个要素/.test(count);
+        }""", timeout=30000,
+    )
+    before = parse_qs(urlsplit(page.url).query)
+    page.get_by_role('button', name='属性编辑', exact=True).click()
+    page.wait_for_url(lambda url: parse_qs(urlsplit(str(url)).query).get('mode') == ['attributes'], timeout=15000)
+    after = parse_qs(urlsplit(page.url).query)
+    for key in ('year', 'level', 'province', 'featureId'):
+        check(after.get(key) == before.get(key), f'切换属性编辑保留 {key}')
+    page.wait_for_selector('.editor-page', timeout=15000)
+
+
 def open_editor(page, base_url):
     response = page.goto(
         base_url + "/edit/?year=2026&level=province",
@@ -167,7 +187,7 @@ def open_editor(page, base_url):
         timeout=30000,
     )
     check(response is not None and response.status == 200, "编辑页返回 200")
-    page.wait_for_selector(".editor-page", timeout=15000)
+    enter_attributes(page)
     page.wait_for_function(
         """() => (document.querySelector('.feature-head__name')?.textContent || '').includes('绘制测试要素')""",
         timeout=20000,
@@ -180,6 +200,7 @@ def open_editor(page, base_url):
 
 def reload_editor(page):
     page.reload(wait_until="domcontentloaded")
+    check(parse_qs(urlsplit(page.url).query).get('mode') == ['attributes'], '刷新后保留属性编辑模式')
     page.wait_for_selector(".editor-page", timeout=15000)
     page.wait_for_function(
         """() => (document.querySelector('.feature-head__name')?.textContent || '').includes('绘制测试要素')""",
@@ -513,6 +534,7 @@ def run_isolated_review(browser, site):
     attach_monitors(page, log)
     try:
         page.goto(site.base_url + "/edit/?year=2018&level=prefecture&province=370000", wait_until="domcontentloaded")
+        enter_attributes(page)
         page.wait_for_function("() => document.querySelectorAll('.feature-item').length > 0", timeout=30000)
         page.locator('#editor-search').fill('莱芜')
         page.locator('.feature-item', has_text='莱芜').first.click(timeout=10000)

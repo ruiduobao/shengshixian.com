@@ -419,11 +419,11 @@ svg {
 
 /* ---------- 主体 / 页脚 ---------- */
 .site-main {
-  min-height: calc(100vh - var(--header-h) - 140px);
+  min-height: calc(100vh - var(--header-h) - 96px);
 }
 
 .site-footer {
-  margin-top: 88px;
+  margin-top: 64px;
   border-top: 1px solid var(--line);
   background: rgba(255, 255, 255, 0.45);
 }
@@ -433,17 +433,10 @@ svg {
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px 32px;
-  padding-block: 28px 32px;
+  gap: 8px 24px;
+  padding-block: 20px 24px;
   font-size: 13px;
   color: var(--ink-muted);
-}
-
-.site-footer__brand {
-  font-family: var(--font-serif);
-  font-size: 14px;
-  color: var(--ink-soft);
-  letter-spacing: 0.04em;
 }
 
 .site-footer__links {
@@ -453,7 +446,7 @@ svg {
 }
 
 .site-footer__links a {
-  color: var(--ink-muted);
+  color: var(--ink-soft);
 }
 
 .site-footer__links a:hover {
@@ -461,13 +454,23 @@ svg {
 }
 
 @media (max-width: 720px) {
+  :root {
+    --header-h: 64px;
+  }
+
+  .site-header .wrap,
+  .site-footer .wrap {
+    padding-inline: 16px;
+  }
+
   .site-footer {
-    margin-top: 56px;
+    margin-top: 36px;
   }
 
   .site-footer__inner {
     flex-direction: column;
-    gap: 10px;
+    gap: 6px;
+    padding-block: 16px 20px;
   }
 }
 

@@ -29,6 +29,24 @@ from urllib.parse import parse_qs, urlsplit
 
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 YEAR_MIN, YEAR_MAX = 1949, 2026
+ISLAND_MARKERS = ("内伶仃", "伶仃", "neilingding", "归属修正", "岛屿修正")
+SELECTED_FORMATS = [
+    ("geojson", "下载 GeoJSON"),
+    ("jpg", "下载 JPG"),
+    ("svg", "下载 SVG"),
+    ("kml", "下载 KML"),
+    ("shp", "下载 SHP（ZIP）"),
+    ("csv", "下载 CSV"),
+]
+
+
+def normalize_ws(text: str) -> str:
+    return " ".join((text or "").split())
+
+
+def island_hits(text: str) -> list[str]:
+    haystack = (text or "").lower()
+    return [marker for marker in ISLAND_MARKERS if marker.lower() in haystack]
 
 
 class CheckFailure(AssertionError):
@@ -230,9 +248,106 @@ def compare_selection(page) -> dict:
           code: (document.querySelector('.selected-name code')?.textContent || '').trim(),
           crumb: (document.querySelector('.selected-name span')?.textContent || '').trim(),
           editHref: document.querySelector('.actions a[href^="/edit/"]')?.getAttribute('href') || '',
-          atlasHref: document.querySelector('.actions a[href^="/atlas/"]')?.getAttribute('href') || ''
+          atlasHref: document.querySelector('.actions a[href^="/atlas/"]')?.getAttribute('href') || '',
+          downloadHrefs: [...document.querySelectorAll('.actions a[href]')]
+            .map((a) => a.getAttribute('href') || '')
+            .filter((href) => href.includes('/download') || href.includes('/api/download')),
+          downloadTriggerCount: document.querySelectorAll('.actions .re-trigger').length,
+          downloadTriggerText: (document.querySelector('.actions .re-trigger')?.textContent || '').trim()
         })"""
     )
+
+
+def detail_download_state(page) -> dict:
+    return page.evaluate(
+        """() => {
+          const detail = document.querySelector('.detail');
+          const actions = detail ? detail.querySelector('.detail__actions') : null;
+          if (!actions) return { hrefs: [], triggerCount: 0, triggerText: '' };
+          return {
+            hrefs: [...actions.querySelectorAll('a[href]')]
+              .map((a) => a.getAttribute('href') || ''),
+            triggerCount: actions.querySelectorAll('.detail__export .re-trigger').length,
+            triggerText: (actions.querySelector('.detail__export .re-trigger')?.textContent || '').trim()
+          };
+        }"""
+    )
+
+
+def assert_no_island_markers(case: Case, text: str, label: str):
+    hits = island_hits(text)
+    case.check(not hits, f"{label} exposes forbidden island/revision markers: {hits}")
+
+
+def assert_no_yearly_download_links(case: Case, hrefs: list, label: str):
+    bad = [href for href in hrefs if "/download" in href or "/api/download" in href]
+    case.check(not bad, f"{label} still jumps to yearly download: {bad}")
+
+
+def selected_download_dialog_state(page) -> dict:
+    return page.evaluate(
+        """() => {
+          const dialog = document.querySelector('.re-dialog');
+          if (!dialog) return null;
+          const buttons = [...dialog.querySelectorAll('.re-downloads .re-format-btn')];
+          return {
+            title: (dialog.querySelector('#re-title')?.textContent || '').trim(),
+            context: (dialog.querySelector('.re-context')?.textContent || '').trim(),
+            labels: buttons.map((button) => (button.textContent || '').trim()),
+            formats: buttons.map((button) => button.dataset.format || ''),
+            anchors: [...dialog.querySelectorAll('a[href]')].map((a) => a.getAttribute('href') || ''),
+            text: dialog.innerText || ''
+          };
+        }"""
+    )
+
+
+def verify_selected_download_dialog(
+    page,
+    case: Case,
+    trigger_selector: str,
+    *,
+    year: int,
+    level_label: str,
+    name: str,
+    code: str,
+    label: str,
+):
+    trigger = page.locator(trigger_selector)
+    case.check(trigger.count() == 1 and trigger.is_visible(), f"{label}: download trigger is visible")
+    case.check(normalize_ws(trigger.inner_text()) == "下载", f"{label}: download trigger text is 下载")
+    trigger.click()
+    page.wait_for_selector(".re-dialog", timeout=8000)
+    if name or code:
+        page.wait_for_function(
+            """([name, code]) => {
+              const text = document.querySelector('.re-dialog .re-context')?.textContent || '';
+              return (!name || text.includes(name)) && (!code || text.includes(code));
+            }""",
+            arg=[name or "", code or ""],
+            timeout=12000,
+        )
+    state = selected_download_dialog_state(page)
+    case.check(isinstance(state, dict), f"{label}: selected download dialog opened")
+    case.check(state["title"] == "下载所选区划", f"{label}: dialog title is 下载所选区划 (got {state['title']!r})")
+    context = normalize_ws(state["context"])
+    case.check(
+        str(year) in context and level_label in context
+        and (not name or name in context) and (not code or code in context),
+        f"{label}: dialog context carries year/level/selection (got {context!r})",
+    )
+    case.check(
+        state["labels"] == [text for _, text in SELECTED_FORMATS],
+        f"{label}: dialog format labels match ({state['labels']!r})",
+    )
+    case.check(
+        state["formats"] == [key for key, _ in SELECTED_FORMATS],
+        f"{label}: dialog format keys match ({state['formats']!r})",
+    )
+    assert_no_yearly_download_links(case, state["anchors"], f"{label} dialog")
+    assert_no_island_markers(case, state["text"], f"{label} dialog")
+    page.locator(".re-dialog .re-close").click()
+    page.wait_for_selector(".re-dialog", state="detached", timeout=8000)
 
 
 def click_visible_path(page, layer_index: int, prefer_text: str = "") -> str:
@@ -278,6 +393,7 @@ def scenario_atlas_rapid_year(context, run: Run) -> Case:
         case.check(state["year"] == "2019", f"final year is 2019 (got {state['year']})")
         case.check(params.get("year") == "2019", f"URL year=2019 (got {state['url']})")
         case.check(params.get("level") == "province", f"URL level=province (got {state['url']})")
+        case.check("province" not in params, f"URL drops province at province level (got {state['url']})")
         case.check(not state["state"], f"no empty/error state after rapid switching (got {state['state']!r})")
         expected = atlas_unit_count_from_text(state["sub"])
         case.check(expected is not None and expected > 0, f"unit count text present ({state['sub']!r})")
@@ -290,6 +406,7 @@ def scenario_atlas_rapid_year(context, run: Run) -> Case:
             url for url in run.requests if "/api/features" in url and "year=2019" in url and "level=province" in url
         ]
         case.check(bool(final_requests), "a features request for the final 2019/province state was issued")
+        assert_no_island_markers(case, page.locator("body").inner_text(), "atlas rapid-year page")
     except CheckFailure as exc:
         case.error = str(exc)
     except Exception as exc:  # noqa: BLE001 - report browser-level failures
@@ -306,6 +423,7 @@ def scenario_atlas_levels(context, run: Run) -> Case:
     try:
         page.goto("/atlas/?year=2019&level=province", wait_until="domcontentloaded")
         wait_atlas_ready(page, 2019, "省级")
+        assert_no_island_markers(case, page.locator("body").inner_text(), "atlas levels page")
 
         # "two layers": the local-revision overlay toggle is present and either
         # toggles cleanly (when accepted revisions exist) or is disabled with an
@@ -427,7 +545,13 @@ def scenario_atlas_search(context, run: Run) -> Case:
         case.check(detail["title"] == "济南市", f"search selected 济南市 (got {detail['title']!r})")
         case.check(detail["code"] == "370100", f"selected code is 370100 (got {detail['code']!r})")
         case.check(detail["selected"] >= 1, f"selected map unit is highlighted ({detail['selected']})")
-        case.check(bool(params.get("featureId")), f"URL carries featureId ({detail['url']})")
+        case.check(
+            bool(params.get("featureId"))
+            and params.get("year") == "2019"
+            and params.get("level") == "prefecture"
+            and params.get("province") == "370000",
+            f"URL carries featureId without losing year/level/province ({detail['url']})",
+        )
         first_fid = params.get("featureId", "")
         edit_params = query_of(detail["editHref"]) if detail["editHref"] else {}
         case.check(
@@ -438,6 +562,24 @@ def scenario_atlas_search(context, run: Run) -> Case:
             and detail["editHref"].startswith("/edit/"),
             f"edit link preserves year/region/featureId ({detail['editHref']})",
         )
+        download_state = detail_download_state(page)
+        assert_no_yearly_download_links(case, download_state["hrefs"], "atlas selected detail")
+        case.check(
+            download_state["triggerCount"] == 1 and download_state["triggerText"] == "下载",
+            f"atlas detail exposes a selected-region download trigger ({download_state})",
+        )
+        verify_selected_download_dialog(
+            page,
+            case,
+            ".detail__export .re-trigger",
+            year=2019,
+            level_label="地级",
+            name="济南市",
+            code="370100",
+            label="atlas selected download",
+        )
+        assert_no_island_markers(case, page.locator(".detail").inner_text(), "atlas selected detail")
+        assert_no_island_markers(case, page.locator("body").inner_text(), "atlas search page")
 
         search = page.locator("#atlas-search")
         search.fill("370200")
@@ -513,9 +655,8 @@ def scenario_compare_to_edit(context, run: Run) -> Case:
         case.check("2018" in tags["left"], f"left layer is 2018 ({tags['left']!r})")
         case.check("2019" in tags["right"], f"right layer is 2019 ({tags['right']!r})")
         case.check(
-            "370000" in tags["caption"] and "地级" in tags["caption"] and "2018" in tags["caption"],
+            normalize_ws(tags["caption"]) == "370000 / 地级 / 2018 — 2019",
             f"compare caption reflects province/level/year ({tags['caption']!r})",
-            fatal=False,
         )
 
         page.locator(".compare-page .map").evaluate("el => el.scrollIntoView({ block: 'center' })")
@@ -538,6 +679,11 @@ def scenario_compare_to_edit(context, run: Run) -> Case:
             and bool(right_params.get("featureId")),
             f"right-layer edit link keeps 2019/370000/level/code/featureId ({right['editHref']})",
         )
+        assert_no_yearly_download_links(case, right["downloadHrefs"], "compare right selected detail")
+        case.check(
+            right["downloadTriggerCount"] == 1 and normalize_ws(right["downloadTriggerText"]) == "下载",
+            f"right-layer detail exposes selected-region download trigger ({right['downloadTriggerCount']}/{right['downloadTriggerText']!r})",
+        )
 
         left_title = click_visible_path(page, 0, "莱芜")
         left_name, left_code = parse_path_title(left_title)
@@ -556,6 +702,23 @@ def scenario_compare_to_edit(context, run: Run) -> Case:
             and bool(left_params.get("featureId")),
             f"left-layer edit link keeps 2018/370000/level/code/featureId ({left['editHref']})",
         )
+        assert_no_yearly_download_links(case, left["downloadHrefs"], "compare left selected detail")
+        case.check(
+            left["downloadTriggerCount"] == 1 and normalize_ws(left["downloadTriggerText"]) == "下载",
+            f"left-layer detail exposes selected-region download trigger ({left['downloadTriggerCount']}/{left['downloadTriggerText']!r})",
+        )
+        verify_selected_download_dialog(
+            page,
+            case,
+            ".detail-content .actions .re-trigger",
+            year=2018,
+            level_label="地级",
+            name=left["name"],
+            code=left["code"],
+            label="compare selected download",
+        )
+        assert_no_island_markers(case, page.locator(".detail-content").inner_text(), "compare selected detail")
+        assert_no_island_markers(case, page.locator("body").inner_text(), "compare page")
 
         expected = {
             "year": "2018",
@@ -566,53 +729,69 @@ def scenario_compare_to_edit(context, run: Run) -> Case:
         }
         page.locator('.actions a[href^="/edit/"]').click()
         page.wait_for_url(re.compile(r".*/edit/"), timeout=15000)
+        page.wait_for_selector(".topology-editor", timeout=15000)
+        page.wait_for_function(
+            """() => {
+              const year = document.querySelector('.topology-editor select[aria-label="年份"]');
+              return year && !year.disabled;
+            }""",
+            timeout=30000,
+        )
+        map_params = query_of(page.url)
+        case.check("mode" not in map_params, f"default editor opens in map mode ({page.url})")
+        case.check(page.locator(".editor-page").count() == 0,
+                   "attribute form is absent before clicking 属性编辑")
+        for key, value in expected.items():
+            case.check(map_params.get(key) == value,
+                       f"map editor keeps {key}={value!r} (got {map_params.get(key)!r})")
+        page.get_by_role("button", name="属性编辑", exact=True).click()
+        page.wait_for_function(
+            "() => new URL(location.href).searchParams.get('mode') === 'attributes'",
+            timeout=15000,
+        )
         wait_editor_ready(page)
+        case.check(query_of(page.url).get("mode") == "attributes",
+                   f"attribute editor mode is present after click ({page.url})")
+        case.check(page.locator(".topology-editor").count() == 0,
+                   "map editor is replaced by attribute editor after click")
         page.wait_for_timeout(500)
         observed = editor_observation(page)
         current_params = query_of(observed["url"])
 
-        # These are soft checks: keep collecting evidence even when the edit page rewrites state.
         for key, value in expected.items():
             case.check(
                 current_params.get(key) == value,
                 f"/edit/ URL keeps {key}={value!r} (got {current_params.get(key)!r}; {observed['url']})",
-                fatal=False,
             )
         case.check(
             observed["year"] == "2018",
             f"/edit/ year control stays 2018 (got {observed['year']!r})",
-            fatal=False,
         )
         case.check(
             observed["province"] == "370000",
             f"/edit/ province control stays 370000 (got {observed['province']!r})",
-            fatal=False,
         )
         case.check(
             "地级" in observed["level"],
             f"/edit/ level control stays 地级 (got {observed['level']!r})",
-            fatal=False,
         )
         case.check(
             observed["name"] == left["name"],
             f"/edit/ shows the clicked feature name ({observed['name']!r} vs {left['name']!r})",
-            fatal=False,
         )
         case.check(
             left["code"] in observed["meta"] and "2018" in observed["tags"],
             f"/edit/ meta shows code and 2018 ({observed['meta']!r} / {observed['tags']!r})",
-            fatal=False,
         )
         case.check(
             observed["featureId"] == left_params.get("featureId", ""),
             f"/edit/ featureId matches the compare selection ({observed['featureId']!r} vs {left_params.get('featureId')!r})",
-            fatal=False,
         )
         case.check(
             "未找到" not in observed["notice"],
             f"/edit/ did not report a missing featureId ({observed['notice']!r})",
-            fatal=False,
         )
+        assert_no_island_markers(case, page.locator(".editor-page").inner_text(), "editor page")
         if any(not check["ok"] for check in case.checks):
             case.error = case.error or "one or more checks failed"
     except CheckFailure as exc:

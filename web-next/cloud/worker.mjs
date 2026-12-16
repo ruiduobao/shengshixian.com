@@ -179,6 +179,12 @@ async function handleCatalog(env, params) {
     throw new DataError(503, '目录暂不可用');
   }
   if (catalog.year !== undefined && catalog.year !== year) throw new DataError(503, '目录暂不可用');
+  // Internal build metadata (for example an island overlay revision) is not
+  // part of the public catalog contract.
+  if (Object.prototype.hasOwnProperty.call(catalog, 'revision')) {
+    delete catalog.revision;
+    return jsonResponse(catalog);
+  }
   return jsonTextResponse(text);
 }
 
@@ -198,16 +204,41 @@ async function handleFeatures(env, params) {
   } else if (!PROVINCE_RE.test(province)) {
     return errorJson(400, 'province 必须是六位省级代码，或省级层的 all');
   }
-  const key = level === 'province' && province === 'all'
-    ? `packages/${year}/features/province/all.json`
-    : `packages/${year}/features/${level}/${province}.json`;
+  if (level === 'province' && province !== 'all') return errorJson(400, '省级层仅支持 province=all');
+  const key = `packages/${year}/features/${level}/${province}.json`;
   const text = await readR2Text(env, key, '目录暂不可用');
   if (text === null) return errorJson(404, '未找到对应要素数据');
   const collection = parseJsonText(text, '目录暂不可用');
   if (!collection || collection.type !== 'FeatureCollection' || !Array.isArray(collection.features)) {
     throw new DataError(503, '目录暂不可用');
   }
-  return jsonTextResponse(text);
+  let base = collection;
+  if (env?.EDIT_LAYERS_ENABLED === 'true') {
+    const editText = await readR2Text(env, `edit-layers/${year}/features/${level}/${province}.json`, '编辑底图暂不可用');
+    if (editText !== null) {
+      const edit = parseJsonText(editText, '编辑底图暂不可用');
+      if (!edit || edit.type !== 'FeatureCollection' || !Array.isArray(edit.features)) throw new DataError(503, '编辑底图无效');
+      const indexed = new Map();
+      for (const f of edit.features) {
+        const p = f?.properties, id = p?.featureId;
+        if (f?.type !== 'Feature' || typeof id !== 'string' || !id || indexed.has(id) || Number(p.year) !== year || p.level !== level || !f.geometry || !['Polygon','MultiPolygon'].includes(f.geometry.type) || !Array.isArray(f.geometry.coordinates)) throw new DataError(503, '编辑底图无效');
+        indexed.set(id, f.geometry);
+      }
+      const seen = new Set();
+      const features = collection.features.map(f => {
+        const id = f?.properties?.featureId;
+        if (typeof id !== 'string' || seen.has(id) || !indexed.has(id) || Number(f.properties.year) !== year || f.properties.level !== level) throw new DataError(503, '编辑底图无效');
+        seen.add(id);
+        return { ...f, geometry: indexed.get(id) };
+      });
+      if (seen.size !== indexed.size) throw new DataError(503, '编辑底图无效');
+      base = { ...collection, features };
+    }
+  }
+  if (!env?.DB && base === collection) return jsonTextResponse(text);
+  if (!env?.DB) return jsonResponse(base);
+  const { overlay } = await import('./topology.mjs');
+  return jsonResponse(await overlay(env.DB, { year, level, province }, base, false));
 }
 
 function compareBinary(a, b) {
@@ -292,11 +323,12 @@ async function readDownloadsIndex(env) {
       }
       item.sha256 = raw.sha256;
     }
+    // Existing R2 indexes may carry an internal revision marker. Validate it
+    // so corrupt indexes still fail closed, but never expose it via the API.
     if (raw.revision !== undefined && raw.revision !== null) {
       if (typeof raw.revision !== 'string' || !SAFE_NAME_RE.test(raw.revision)) {
         throw new DataError(503, '下载索引暂不可用');
       }
-      item.revision = raw.revision;
     }
     seen.add(year);
     files.push(item);
@@ -340,18 +372,16 @@ async function handleDownload(env, params) {
     throw new DataError(503, 'GPKG 文件暂不可读');
   }
 
-  const suffix = entry.revision ? `_${entry.revision}` : '';
   const headers = {
     'Content-Type': 'application/geopackage+sqlite3',
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
-    'Content-Disposition': `attachment; filename="CTAmap_${year}_${entry.version}${suffix}.gpkg"`,
+    'Content-Disposition': `attachment; filename="CTAmap_${year}_${entry.version}.gpkg"`,
     'X-CTAmap-Version': entry.version,
     'X-CTAmap-Year': String(year),
     'X-CTAmap-Layers': 'province,prefecture,county',
   };
   if (Number.isFinite(size) && size >= 0) headers['Content-Length'] = String(size);
-  if (entry.revision) headers['X-CTAmap-Revision'] = entry.revision;
   return new Response(body, { status: 200, headers });
 }
 
@@ -444,6 +474,19 @@ async function handleProposalRoutes(request, env, path) {
 
 async function handleApi(request, env, url, path, method) {
   const route = normalizeRoutePath(path);
+  if (route === '/api/topology' || route === '/api/topology/reviews') {
+    try {
+      const { handleTopology } = await import('./topology.mjs');
+      return await handleTopology(request, env, async (year, level, province) => {
+        const params = new URLSearchParams({ year: String(year), level, province });
+        const response = await handleFeatures({ ...env, DB: undefined }, params);
+        if (!response.ok) throw new DataError(response.status, '未找到对应要素数据');
+        return await response.json();
+      });
+    } catch (error) {
+      return errorJson(error.status || 503, error.status ? error.message : '拓扑服务暂不可用');
+    }
+  }
   const proposalResponse = await handleProposalRoutes(request, env, route);
   if (proposalResponse) return proposalResponse;
   const ownRoutes = new Set(['/api/years', '/api/catalog', '/api/features', '/api/search', '/api/files', '/api/download']);

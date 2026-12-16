@@ -19,6 +19,16 @@ python tools/build_snapshot_diffs.py
 npm run build:release -- --output runtime/pages-candidate
 ```
 
-历史线索按来源和年度对象关联。`runtime/changes/unlocated.json` 保留未定位记录。年度差异仅说明相邻快照存在差别。协作修订通过数据库保存，审核人须与提交人不同。采纳边界建议后仍需拓扑核验。
+历史线索按来源和年度对象关联。`runtime/changes/unlocated.json` 保留未定位记录。年度差异仅说明相邻快照存在差别。
 
-`runtime/pages-candidate` 用于 Pages。核实公开范围后，将 `runtime/cloud-release` 的公开对象按原键名放入 R2 并绑定 `DATA`。D1 使用 `cloud/schema.sql` 初始化并绑定 `DB`。配置 `PUBLIC_ORIGIN`、`PROPOSALS_POSTING_MODE=authenticated`、`ACCESS_ISSUER`、`ACCESS_AUD` 及审核人员白名单 `ACCESS_REVIEWER_EMAILS`。在隔离环境验证登录、提交和独立审核。生产域名保留原有评论路径。组装命令不会上传文件或修改生产数据库。
+## 地图编辑与审核
+
+本机需要 Python 及 Shapely 2、Node.js，并在项目目录执行 `npm ci`；按开头说明配置数据并启动服务。进入 `/edit/`，选择年度、层级、省份和区域；使用移动点、增加点或删除点编辑共享边界，可撤销和重做。共享点的修改会同步影响相邻区域；仅支持当前图层同年同级完整共享的边，外缘、跨省边界或不重合的边不可这样编辑。
+
+分割时选择区域，绘制至少两点的分割线，填写新区域名称和代码后执行分割。分割线不能沿边界重叠，且必须将一个多边形部件恰好分为两份；未分割的岛屿保留在原区域。检查受影响对象，填写依据和理由并提交待复核。版本冲突时保留当前编辑，重新加载最新图层并核对后再提交。
+
+审核人在 `/review/` 查看并处理拓扑提案，须与提交人不同。本机审核使用独立浏览器会话及审核口令；云端使用不同的已授权账户。采纳后更新协作编辑图层，年度发布快照不会自动改变，仍需拓扑核验并按发布流程重新生成。
+
+测试入口：`node qa/test_topology.mjs`、`node qa/test_validate_change.mjs`、`node cloud/test-topology.mjs`；本机隔离接口和分割测试为 `python -B qa/e2e/topology_api.py`、`python -B qa/e2e/topology_split.py`。浏览器验收使用 `python -B qa/e2e/topology_browser.py --dist <构建目录>`，需要 Playwright、浏览器及测试所需真实编辑底图。
+
+`runtime/pages-candidate` 用于 Pages。核实公开范围后，将 `runtime/cloud-release` 的公开对象按原键名放入 R2 并绑定 `DATA`。D1 使用 `cloud/schema.sql` 初始化并绑定 `DB`，已有数据库需确保包含其中的拓扑表和触发器。可选设置 `EDIT_LAYERS_ENABLED=true`，从 R2 的 `edit-layers/` 读取匹配的编辑底图；未提供时使用公开底图。配置 `PUBLIC_ORIGIN`、`PROPOSALS_POSTING_MODE=authenticated`、`ACCESS_ISSUER`、`ACCESS_AUD` 及审核人员白名单 `ACCESS_REVIEWER_EMAILS`。在隔离环境验证登录、提交和独立审核。生产域名保留原有评论路径。组装命令不会上传文件或修改生产数据库。
