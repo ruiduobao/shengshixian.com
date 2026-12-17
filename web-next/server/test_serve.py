@@ -152,7 +152,7 @@ class ServeChangesTests(unittest.TestCase):
             seen.append((path, query.copy()))
             return "catalog" if catalog.handle(handler, path, query) else None
 
-        def identity(year, level, province, features, include_version=True):
+        def identity(year, level, province, features, include_version=True, validate_base=True):
             return features
 
         with patch.object(self.server.modules, "dispatch", side_effect=dispatch), \
@@ -173,7 +173,8 @@ class ServeChangesTests(unittest.TestCase):
             )
             load_features.assert_called_once_with(2026, "county", "all")
             overlay.assert_called_once_with(
-                2026, "county", "110000", [fake_feature], include_version=False
+                2026, "county", "110000", [fake_feature],
+                include_version=False, validate_base=False,
             )
 
             # 非下载路由保留重复参数的首值约定，并与全国范围一起转发。
@@ -189,7 +190,8 @@ class ServeChangesTests(unittest.TestCase):
             self.assertEqual(seen[-1][1]["province"], "all")
             load_features.assert_called_once_with(2025, "prefecture", "all")
             overlay.assert_called_once_with(
-                2025, "prefecture", "110000", [fake_feature], include_version=False
+                2025, "prefecture", "110000", [fake_feature],
+                include_version=False, validate_base=False,
             )
 
             # 非法参数在进入数据加载和拓扑叠加前即被拒绝。
