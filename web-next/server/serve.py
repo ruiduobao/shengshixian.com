@@ -697,7 +697,7 @@ class PreviewHandler(BaseHTTPRequestHandler):
             path = self._decode_path(raw_path)
             if path is None:
                 return
-            query = self._parse_query(split.query)
+            query = self._parse_query(split.query, path)
             self._ctamap_path = path
             self._ctamap_raw_query = split.query
             self._ctamap_query = query
@@ -930,7 +930,7 @@ class PreviewHandler(BaseHTTPRequestHandler):
                 return None
         return decoded
 
-    def _parse_query(self, raw_query: str) -> dict[str, str]:
+    def _parse_query(self, raw_query: str, path: str = "") -> dict[str, str]:
         if not raw_query:
             return {}
         try:
@@ -941,8 +941,12 @@ class PreviewHandler(BaseHTTPRequestHandler):
             return {}
         result: dict[str, str] = {}
         for key, values in pairs.items():
-            # 单值字典约定：重复参数取第一个值。
-            result[key] = values[0] if values else ""
+            # 年度下载的 year/format 必须唯一；空值交给 catalog 统一报错。
+            if path.rstrip("/") == "/api/download" and key in ("year", "format") and len(values) > 1:
+                result[key] = ""
+            else:
+                # 其余路由保留重复参数取第一个值的约定。
+                result[key] = values[0] if values else ""
         return result
 
     # ---- 响应工具 --------------------------------------------------------

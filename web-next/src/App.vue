@@ -8,27 +8,29 @@ import { fetchSession, isReviewRole } from './review/api.js'
  * 视图以 import.meta.glob + defineAsyncComponent 按需懒加载：
  * 仅当前路由对应的 .vue 文件会被请求；尚未提供的页面渲染真实错误信息。
  * /years/YYYY/ 等旧站静态地址与未知 URL 一律不接管，交由服务端返回。
+ * /atlas 与 /changes 双路由同指向 Atlas 工作台（导航上合并为一个入口）：
+ * 变更内容的嵌入与地址栏参数均由 Atlas 内部负责，旧地址与参数原样保留。
  */
 const routes = {
   '/': 'Home',
   '/atlas': 'Atlas',
+  '/changes': 'Atlas',
   '/download': 'Downloads',
   '/edit': 'Editor',
   '/guide': 'Guide',
   '/review': 'Review',
-  '/compare': 'Compare',
-  '/changes': 'Changes'
+  '/compare': 'Compare'
 }
 
 const titles = {
   '/': 'CTAmap · 中国时序行政区划地图集',
-  '/atlas': '年度地图 · CTAmap',
+  '/atlas': '地图与变更 · CTAmap',
   '/download': '数据下载 · CTAmap',
   '/edit': '协作修订 · CTAmap',
   '/guide': '文档 · CTAmap',
   '/review': '修订审核 · CTAmap',
   '/compare': '双年对照 · CTAmap',
-  '/changes': '区划变更 · CTAmap'
+  '/changes': '地图与变更 · CTAmap'
 }
 
 const viewModules = import.meta.glob('./views/*.vue')
@@ -150,16 +152,17 @@ const currentView = computed(() => {
 })
 
 const navItems = [
-  { href: '/', label: '首页' },
-  { href: '/atlas/', label: '年度地图' },
-  { href: '/compare/', label: '双年对照' },
-  { href: '/changes/', label: '区划变更' },
-  { href: '/download/', label: '数据下载' },
-  { href: '/edit/', label: '协作修订' }
+  { href: '/', label: '首页', match: ['/'] },
+  // 年度地图与区划变更合并为一个入口：/atlas 与 /changes 同属该工作台，均可高亮
+  { href: '/atlas/', label: '地图与变更', match: ['/atlas', '/changes'] },
+  { href: '/compare/', label: '双年对照', match: ['/compare'] },
+  { href: '/download/', label: '数据下载', match: ['/download'] },
+  { href: '/edit/', label: '协作修订', match: ['/edit'] }
 ]
 
-function isActive(href) {
-  return normalize(href) === currentPath.value.toLowerCase()
+function isActive(item) {
+  const targets = item.match || [normalize(item.href)]
+  return targets.includes(currentPath.value.toLowerCase())
 }
 
 function onPopState() {
@@ -254,7 +257,7 @@ onUnmounted(() => {
             :key="item.href"
             class="nav-link"
             :href="item.href"
-            :aria-current="isActive(item.href) ? 'page' : undefined"
+            :aria-current="isActive(item) ? 'page' : undefined"
           >{{ item.label }}</a>
           <QuickSearch />
           <a class="nav-account" :href="accountHref" :class="{ 'is-authenticated': session.mode === 'cloud' && session.authenticated }">

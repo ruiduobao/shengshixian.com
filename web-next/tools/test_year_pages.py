@@ -75,6 +75,26 @@ def _resolve_sources():
     return catalog, year_db, r1_dir, graded, r2
 
 
+class AnnualDownloadLinksTest(unittest.TestCase):
+    def test_local_and_public_pages_offer_all_direct_formats(self):
+        for year in (1949, 1995, 2026):
+            base = {
+                "year": year, "display": dict.fromkeys(LEVELS, 0),
+                "provinces": [], "others": [],
+            }
+            local = dict(base, native=dict.fromkeys(LEVELS, 0), snapshot="",
+                         edition="", quality="", evidence_status="", basis="",
+                         notes="", annex_events=0, annex_verified=0, annex_pending=0)
+            for page in (byp.render_year_html(local), byp.render_public_year_html(base)):
+                parser = _LinkCollector()
+                parser.feed(page)
+                expected = [f"/api/download?year={year}&format={fmt}"
+                            for fmt in ("gpkg", "shp", "kml", "geojson")]
+                self.assertEqual([url for url in parser.hrefs if url.startswith('/api/download?')], expected)
+                self.assertIn('class="btn btn-primary" href="' + html.escape(expected[0], quote=True), page)
+                self.assertIn("省、地、县三级 ZIP", page)
+
+
 class YearPagesTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

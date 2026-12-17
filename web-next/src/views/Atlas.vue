@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import RegionExport from '../components/RegionExport.vue'
 import MapCanvas from '../atlas/MapCanvas.vue'
+import Changes from './Changes.vue'
 import {
   FALLBACK_YEARS,
   fetchCatalog,
@@ -24,22 +25,38 @@ const LEVELS = [
   { key: 'county', label: '县级', short: '县' }
 ]
 const LEVEL_LABEL = { province: '省级', prefecture: '地级', county: '县级' }
+// 区划变更旧入口（/changes/ 分享链接格式）的 view 参数取值归一
+const CHANGES_VIEW_KEYS = { history: 'history', diff: 'diff', diffs: 'diff', reviews: 'reviews' }
+// 变更工作台专用参数：收起面板时从地址清除
+const CHANGES_URL_KEYS = ['view', 'tab', 'id', 'q', 'region', 'type', 'mapYear']
 
 function normLevel(value) {
   return LEVELS.some((item) => item.key === value) ? value : 'province'
+}
+
+// App 已将 /changes 与 /atlas 同指向本工作台：/changes 路径即变更面板展开态
+function isChangesPath() {
+  if (typeof window === 'undefined') return false
+  return window.location.pathname.replace(/\/index\.html$/i, '').replace(/\/+$/, '').toLowerCase() === '/changes'
 }
 
 function readQuery() {
   const query = new URLSearchParams(window.location.search)
   const rawYear = Number(query.get('year'))
   const yearValue = Number.isInteger(rawYear) && rawYear >= 1949 && rawYear <= 2026 ? rawYear : null
+  const rawMapYear = Number(query.get('mapYear'))
+  const mapYearValue = Number.isInteger(rawMapYear) && rawMapYear >= 1949 && rawMapYear <= 2026 ? rawMapYear : null
   const rawProvince = query.get('province') || ''
   const feature = (query.get('featureId') || '').trim().slice(0, 160)
+  const rawView = (query.get('view') || '').trim().toLowerCase()
   return {
     year: yearValue,
+    mapYear: mapYearValue,
     level: normLevel(query.get('level') || 'province'),
     province: /^\d{6}$/.test(rawProvince) ? rawProvince : '',
-    featureId: feature
+    featureId: feature,
+    changesView: CHANGES_VIEW_KEYS[rawView] || '',
+    changesId: (query.get('id') || '').trim().slice(0, 120)
   }
 }
 
@@ -60,8 +77,14 @@ const lastProvince = ref(initialQuery.province || '')
 const featureId = ref(initialQuery.featureId)
 const hoverId = ref('')
 
+// 区划变更面板：默认收起；/changes 路径或 ?view=…|?id= 旧入口默认打开
+const changesOpen = ref(Boolean(initialQuery.changesView || initialQuery.changesId || isChangesPath()))
+const changesMounted = ref(changesOpen.value)
+const changesView = ref(initialQuery.changesView || 'history')
+
 let hasBooted = false
 let pendingFeatureId = initialQuery.featureId || ''
+let pendingFocus = false
 
 const catalog = ref(null)
 const catalogLoading = ref(false)
@@ -268,11 +291,14 @@ function repairProvince() {
 function resolvePendingSelection() {
   if (!pendingFeatureId) return
   const wanted = pendingFeatureId
+  const shouldFocus = pendingFocus
   pendingFeatureId = ''
+  pendingFocus = false
   const match = features.value.find((item) => item.featureId === wanted)
   if (match) {
     featureId.value = wanted
     rememberProvinceSelection(match)
+    if (shouldFocus) nextTick(() => mapRef.value?.focusOn(wanted))
   } else if (featureId.value === wanted) {
     featureId.value = ''
   }
@@ -399,8 +425,10 @@ async function boot() {
     yearsWarning.value = '年份列表接口暂不可用，已使用默认范围 1949–2026。'
   }
   years.value = list
-  const wanted = initialQuery.year
-  const chosen = wanted && list.includes(wanted) ? wanted : list[list.length - 1]
+  // 地图年优先取 mapYear（有变更上下文时 year 为事件年），否则回退 year / 最新年份
+  const wantedMap = initialQuery.mapYear && list.includes(initialQuery.mapYear) ? initialQuery.mapYear : null
+  const wantedYear = initialQuery.year && list.includes(initialQuery.year) ? initialQuery.year : null
+  const chosen = wantedMap || wantedYear || list[list.length - 1]
   year.value = chosen
   scrubYear.value = chosen
   booted.value = true
@@ -418,11 +446,25 @@ function retry() {
 
 function syncUrl() {
   if (!hasBooted || !year.value || typeof window === 'undefined') return
-  const params = new URLSearchParams()
-  params.set('year', String(year.value))
+  // 参数归属（不互相覆盖）：
+  // - 本页管理 level/province/featureId；
+  // - 无变更上下文（view/id）时 year=地图年，mapYear 冗余删除；
+  // - 有变更上下文时 year 为事件年（面板维护，本页不触碰），地图年不同则写入 mapYear。
+  const params = new URLSearchParams(window.location.search)
   params.set('level', level.value)
   if (level.value !== 'province' && province.value) params.set('province', province.value)
+  else params.delete('province')
   if (featureId.value) params.set('featureId', featureId.value)
+  else params.delete('featureId')
+  const inChangesContext = params.has('view') || params.has('id')
+  const yearText = String(year.value)
+  if (inChangesContext) {
+    if (params.get('year') !== yearText) params.set('mapYear', yearText)
+    else params.delete('mapYear')
+  } else {
+    params.set('year', yearText)
+    params.delete('mapYear')
+  }
   const next = `${window.location.pathname}?${params.toString()}`
   if (window.location.pathname + window.location.search !== next) {
     window.history.replaceState(window.history.state, '', next)
@@ -502,11 +544,147 @@ function clearSelection() {
   syncUrl()
 }
 
+/* ---------- 区划变更面板 ---------- */
+
+function writeChangesParam() {
+  if (typeof window === 'undefined') return
+  const previous = new URLSearchParams(window.location.search)
+  const params = new URLSearchParams()
+  let path = window.location.pathname
+  if (changesOpen.value) {
+    // 展开：保留地址上的既有参数（含面板写入的 view/id 等），仅补缺省 view
+    for (const [key, value] of previous.entries()) params.set(key, value)
+    if (!params.get('view')) params.set('view', changesView.value || 'history')
+  } else {
+    // 收起：清除变更专用参数并切回 /atlas/，仅保留地图状态与其他未知参数
+    for (const [key, value] of previous.entries()) {
+      if (!CHANGES_URL_KEYS.includes(key)) params.set(key, value)
+    }
+    if (year.value) params.set('year', String(year.value))
+    params.set('level', level.value)
+    if (level.value !== 'province' && province.value) params.set('province', province.value)
+    if (featureId.value) params.set('featureId', featureId.value)
+    if (path.replace(/\/+$/, '').toLowerCase() !== '/atlas') path = '/atlas/'
+  }
+  const next = `${path}?${params.toString()}`
+  if (window.location.pathname + window.location.search !== next) {
+    window.history.replaceState(window.history.state, '', next)
+  }
+}
+
+function openChanges(view = '') {
+  if (view) changesView.value = view
+  changesOpen.value = true
+  changesMounted.value = true
+  writeChangesParam()
+}
+
+function closeChanges() {
+  if (!changesOpen.value) return
+  changesOpen.value = false
+  writeChangesParam()
+}
+
+function toggleChanges() {
+  if (changesOpen.value) closeChanges()
+  else openChanges()
+}
+
+function openChangesFromDetail() {
+  openChanges()
+  // 保留旧 /changes/?q= 入口的按名检索语义：面板首次挂载时嵌入侧会读取 q 参数；
+  // 不覆盖嵌入侧已写入的 view，避免地址与面板视图脱节。
+  if (!displayName.value || typeof window === 'undefined') return
+  try {
+    const params = new URLSearchParams(window.location.search)
+    if (!params.get('view')) params.set('view', 'history')
+    params.set('q', displayName.value.slice(0, 60))
+    const next = `${window.location.pathname}?${params.toString()}`
+    window.history.replaceState(window.history.state, '', next)
+  } catch {
+    /* 地址栏写入失败不影响面板打开 */
+  }
+}
+
+/*
+ * 嵌入面板定位：payload = { year, level, provinceCode, featureId }（事件对象口径）。
+ * 契约：year 采用事件年——定位旧边界时主地图切换到事件年份，实际地图年经
+ * mapYear prop 回传面板；面板内选中事件由 Changes 自身状态保留，
+ * 不因地图年份/层级切换而丢失。
+ */
+function locateFromChanges(payload) {
+  if (!payload || typeof payload !== 'object') return
+  const nextFeature = String(payload.featureId ?? '').trim().slice(0, 160)
+  if (!nextFeature) return
+  const nextYear = Number(payload.year)
+  const nextLevel = normLevel(payload.level)
+  const nextProvinceRaw = String(payload.provinceCode ?? '').trim()
+  const nextProvince = /^\d{6}$/.test(nextProvinceRaw) ? nextProvinceRaw : ''
+  const yearChanged = Number.isInteger(nextYear) && years.value.includes(nextYear) && nextYear !== year.value
+  const levelChanged = nextLevel !== level.value
+  const provinceChanged = nextLevel !== 'province' && nextProvince && nextProvince !== province.value
+  changesOpen.value = true
+  changesMounted.value = true
+  if (!yearChanged && !levelChanged && !provinceChanged) {
+    const match = features.value.find((item) => item.featureId === nextFeature)
+    if (match) {
+      selectFeature(nextFeature, { focus: true })
+    } else {
+      // 数据尚未就绪或该年份暂缺该要素：登记待选，加载完成后不丢失本次定位
+      pendingFeatureId = nextFeature
+      pendingFocus = true
+      featureId.value = ''
+      loadFeatures()
+      if (!featuresLoading.value) {
+        resolvePendingSelection()
+        syncUrl()
+      }
+    }
+    return
+  }
+  pendingFeatureId = nextFeature
+  pendingFocus = true
+  featureId.value = ''
+  hoverId.value = ''
+  searchOpen.value = false
+  searchQuery.value = ''
+  if (yearChanged) {
+    year.value = nextYear
+    scrubYear.value = nextYear
+  }
+  if (levelChanged) level.value = nextLevel
+  if ((levelChanged || yearChanged) && nextLevel !== 'province' && nextProvince) {
+    province.value = nextProvince
+    lastProvince.value = nextProvince
+  }
+  syncUrl()
+  if (yearChanged) loadCatalog(nextYear)
+  else {
+    repairProvince()
+    loadFeatures()
+    if (!featuresLoading.value) {
+      resolvePendingSelection()
+      syncUrl()
+    }
+  }
+}
+
 function onPopState() {
-  if (window.location.pathname.replace(/\/+$/, '') !== '/atlas') return
+  const normalizedPath = window.location.pathname.replace(/\/index\.html$/i, '').replace(/\/+$/, '').toLowerCase()
+  if (normalizedPath !== '/atlas' && normalizedPath !== '/changes') return
   const query = readQuery()
+  // 前进/后退：随 URL（含 /changes 路径）恢复面板开合与视图
+  if (query.changesView || query.changesId || normalizedPath === '/changes') {
+    changesOpen.value = true
+    changesMounted.value = true
+    if (query.changesView) changesView.value = query.changesView
+  } else {
+    changesOpen.value = false
+  }
   const list = years.value
-  const nextYear = query.year && list.includes(query.year) ? query.year : year.value
+  const nextYear = query.mapYear && list.includes(query.mapYear)
+    ? query.mapYear
+    : (query.year && list.includes(query.year) ? query.year : year.value)
   const yearChanged = nextYear !== year.value
   year.value = nextYear
   scrubYear.value = nextYear
@@ -545,6 +723,7 @@ function onGlobalKey(event) {
   } else if (event.key === 'Escape') {
     if (showNotes.value) showNotes.value = false
     else if (searchOpen.value) searchOpen.value = false
+    else if (changesOpen.value) closeChanges()
   }
 }
 
@@ -966,8 +1145,6 @@ const editHref = computed(() => {
   return `/edit/?${params.toString()}`
 })
 
-const changesHref = computed(() => `/changes/?${new URLSearchParams({ q: displayName.value }).toString()}`)
-
 const compareToYear = computed(() => {
   const current = Number(year.value) || 2026
   return current < 2026 ? current + 1 : current - 1
@@ -1171,7 +1348,7 @@ onBeforeUnmount(() => {
     </aside>
 
     <!-- 地图舞台 -->
-    <div class="stage" :class="{ 'has-detail': Boolean(selected) }">
+    <div class="stage" :class="{ 'has-detail': Boolean(selected) && !changesOpen, 'has-changes': changesOpen }">
       <MapCanvas
         ref="mapRef"
         :items="items"
@@ -1231,6 +1408,23 @@ onBeforeUnmount(() => {
           <span class="tool__label">协作修订</span>
           <span v-if="revisionCount" class="tool__count">{{ revisionCount }}</span>
           <span class="switch" aria-hidden="true"><i></i></span>
+        </button>
+        <button
+          type="button"
+          class="tool tool--changes"
+          :class="{ 'is-on': changesOpen }"
+          :aria-expanded="changesOpen"
+          aria-controls="atlas-changes-dock"
+          title="区划变更"
+          aria-label="区划变更面板"
+          @click="toggleChanges"
+        >
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="8" cy="8.4" r="5.2" stroke="currentColor" stroke-width="1.4" />
+            <path d="M8 5.6v2.8l2.2 1.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M13.2 2.6v3h-3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span class="tool__label">区划变更</span>
         </button>
         <button
           type="button"
@@ -1356,9 +1550,9 @@ onBeforeUnmount(() => {
         <span class="timeline__now" aria-hidden="true">{{ scrubYear || year || '—' }}<small>年</small></span>
       </div>
 
-      <!-- 要素详情抽屉 -->
+      <!-- 要素详情抽屉：变更面板展开时不渲染，避免挤压主图与工具 -->
       <Transition name="drawer">
-        <aside v-if="selected" class="detail" aria-label="区划详情">
+        <aside v-if="selected && !changesOpen" class="detail" aria-label="区划详情">
           <header class="detail__head">
             <span class="detail__crumb">{{ levelLabel }} <i>/</i> {{ year }} 年</span>
             <button type="button" class="detail__close" aria-label="关闭详情" @click="clearSelection">×</button>
@@ -1370,13 +1564,19 @@ onBeforeUnmount(() => {
               <span v-if="nameRevision" class="tag tag--amber">协作修订</span>
             </div>
             <p v-if="nameRevision" class="detail__orig-name">原始名称：{{ baseName }}</p>
-            <a v-if="displayName" class="detail__changes" :href="changesHref" :title="`查看 ${displayName} 历年变更`">
+            <button
+              v-if="displayName"
+              type="button"
+              class="detail__changes"
+              :title="`在地图旁查看 ${displayName} 历年变更`"
+              @click="openChangesFromDetail"
+            >
               <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <path d="M2.5 4.5h8M2.5 8h6M2.5 11.5h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
                 <path d="M10.5 7.5v4m0 0-1.7-1.7m1.7 1.7 1.7-1.7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
               </svg>
               <span>查历年变更</span>
-            </a>
+            </button>
             <p class="detail__sub">
               <code>{{ selected.code || selected.featureId }}</code>
               <span v-if="selected.kind" class="detail__kind">{{ selected.kind }}</span>
@@ -1476,6 +1676,39 @@ onBeforeUnmount(() => {
             </div>
             <button type="button" class="btn btn--quiet" title="复制当前页面链接" @click="copyLink">复制链接</button>
           </footer>
+        </aside>
+      </Transition>
+
+      <!-- 区划变更面板：与年度地图同工作区，默认收起，收起后保持挂载以保留选中事件 -->
+      <Transition name="dock">
+        <aside
+          v-show="changesOpen"
+          id="atlas-changes-dock"
+          class="changes-dock"
+          aria-label="区划变更"
+        >
+          <header class="changes-dock__head">
+            <div class="changes-dock__title">
+              <h2>区划变更</h2>
+              <span class="changes-dock__hint">与年度地图联动</span>
+            </div>
+            <button
+              type="button"
+              class="changes-dock__close"
+              aria-label="收起区划变更面板"
+              @click="closeChanges"
+            >×</button>
+          </header>
+          <div class="changes-dock__body">
+            <Changes
+              v-if="changesMounted"
+              embedded
+              :active="changesOpen"
+              :map-year="year"
+              :map-province="level === 'province' ? '' : province"
+              @locate="locateFromChanges"
+            />
+          </div>
         </aside>
       </Transition>
     </div>
@@ -1904,6 +2137,7 @@ onBeforeUnmount(() => {
 /* ---------- 地图舞台 ---------- */
 .stage {
   --detail-offset: 0px;
+  --changes-offset: 0px;
   position: relative;
   min-width: 0;
   min-height: 0;
@@ -1916,18 +2150,31 @@ onBeforeUnmount(() => {
   --detail-offset: var(--detail-w);
 }
 
+/* 区划变更面板打开时，地图与浮层让出右侧面板宽度（面板至多占舞台 45%） */
+.stage.has-changes {
+  --changes-offset: 45%;
+}
+
 .stage.has-detail :deep(.map) {
   right: var(--detail-offset);
+}
+
+.stage.has-changes :deep(.map) {
+  right: var(--changes-offset);
+}
+
+.stage.has-detail.has-changes :deep(.map) {
+  right: calc(var(--detail-offset) + var(--changes-offset));
 }
 
 .stage.has-detail .tools,
 .stage.has-detail .timeline,
 .stage.has-detail .toast {
-  right: calc(var(--detail-offset) + 16px);
+  right: calc(var(--detail-offset) + var(--changes-offset) + 16px);
 }
 
 .stage.has-detail .info {
-  right: calc(var(--detail-offset) + 16px);
+  right: calc(var(--detail-offset) + var(--changes-offset) + 16px);
 }
 
 .stage__progress {
@@ -2036,7 +2283,7 @@ onBeforeUnmount(() => {
 .tools {
   position: absolute;
   top: 16px;
-  right: 16px;
+  right: calc(var(--changes-offset, 0px) + 16px);
   z-index: 12;
   display: flex;
   align-items: center;
@@ -2152,7 +2399,7 @@ onBeforeUnmount(() => {
 .toast {
   position: absolute;
   top: 62px;
-  right: 16px;
+  right: calc(var(--changes-offset, 0px) + 16px);
   z-index: 18;
   padding: 6px 11px;
   border-radius: 5px;
@@ -2255,11 +2502,11 @@ onBeforeUnmount(() => {
 .info {
   position: absolute;
   top: 62px;
-  right: 16px;
+  right: calc(var(--changes-offset, 0px) + 16px);
   z-index: 15;
   display: flex;
   flex-direction: column;
-  width: min(366px, calc(100% - var(--detail-offset, 0px) - 32px));
+  width: min(366px, calc(100% - var(--detail-offset, 0px) - var(--changes-offset, 0px) - 32px));
   max-height: calc(100% - 146px);
   border: 1px solid var(--line-strong, #cfc7b6);
   border-radius: 8px;
@@ -2365,7 +2612,7 @@ onBeforeUnmount(() => {
 .timeline {
   position: absolute;
   left: 16px;
-  right: 16px;
+  right: calc(var(--changes-offset, 0px) + 16px);
   bottom: 14px;
   z-index: 11;
   display: flex;
@@ -2537,7 +2784,7 @@ onBeforeUnmount(() => {
 .detail {
   position: absolute;
   top: 0;
-  right: 0;
+  right: var(--changes-offset, 0px);
   bottom: 0;
   z-index: 16;
   display: flex;
@@ -2652,6 +2899,8 @@ onBeforeUnmount(() => {
   border-radius: 2px;
   background: transparent;
   color: var(--teal-deep, #05635e);
+  font: inherit;
+  cursor: pointer;
   text-decoration: none;
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
@@ -3029,6 +3278,138 @@ onBeforeUnmount(() => {
 }
 
 /* ---------- 响应式 ---------- */
+/* ---------- 区划变更面板 ---------- */
+.changes-dock {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 19;
+  display: flex;
+  flex-direction: column;
+  width: 45%;
+  container: changes-dock / inline-size;
+  border-left: 1px solid var(--line-strong, #cfc7b6);
+  background: rgba(250, 249, 245, 0.985);
+  backdrop-filter: blur(10px) saturate(120%);
+  box-shadow: -16px 0 40px rgba(20, 47, 64, 0.12);
+}
+
+.changes-dock__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px 10px 18px;
+  border-bottom: 1px solid var(--line, #e3ded2);
+  flex-shrink: 0;
+}
+
+.changes-dock__title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.changes-dock__title h2 {
+  margin: 0;
+  font-family: var(--font-serif, Georgia, serif);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--ink, #142f40);
+}
+
+.changes-dock__hint {
+  font-size: 11px;
+  color: var(--ink-muted, #6b7f8a);
+  white-space: nowrap;
+}
+
+.changes-dock__close {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-muted, #6b7f8a);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.changes-dock__close:hover {
+  background: rgba(20, 47, 64, 0.07);
+  color: var(--ink, #142f40);
+}
+
+.changes-dock__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+}
+
+/* 嵌入的区划变更页去掉独立页头，保留页签/筛选/列表/ChangeMap 对照 */
+.changes-dock__body :deep(.changes-page) {
+  max-width: none;
+  margin: 0;
+  padding: 0 16px 56px;
+}
+
+.changes-dock__body :deep(.page-header) {
+  display: none;
+}
+
+.changes-dock__body :deep(.mode-tabs) {
+  padding-top: 4px;
+  margin-bottom: 14px;
+}
+
+/* 面板宽度随舞台收缩（至多 45%），窄面板内将列表与详情纵向堆叠 */
+@container changes-dock (max-width: 720px) {
+  .changes-dock__body :deep(.workspace) {
+    grid-template-columns: 1fr;
+  }
+
+  .changes-dock__body :deep(.filters) {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .changes-dock__body :deep(.field--keyword) {
+    grid-column: 1 / -1;
+  }
+}
+
+@container changes-dock (max-width: 460px) {
+  .changes-dock__body :deep(.filters) {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* 面板展开时压缩工具栏文字，保证工具按钮不被挤出地图区域 */
+@media (max-width: 1320px) {
+  .stage.has-changes .tool__label {
+    display: none;
+  }
+}
+
+.dock-enter-active,
+.dock-leave-active {
+  transition: transform 0.22s ease, opacity 0.18s ease;
+}
+
+.dock-enter-from,
+.dock-leave-to {
+  transform: translateX(26px);
+  opacity: 0;
+}
+
 @media (max-width: 1080px) {
   .atlas {
     --rail-w: 240px;
@@ -3121,6 +3502,10 @@ onBeforeUnmount(() => {
 
   .stage.has-detail {
     --detail-offset: 0px;
+  }
+
+  .stage.has-changes {
+    --changes-offset: 0px;
   }
 
   .stage.has-detail :deep(.map) {
@@ -3238,6 +3623,27 @@ onBeforeUnmount(() => {
   .drawer-leave-to {
     transform: translateY(24px);
   }
+
+  /* 窄屏：区划变更面板改为底部抽屉，与详情抽屉一致，保留足够地图可见区域 */
+  .changes-dock {
+    top: auto;
+    left: 0;
+    width: 100%;
+    max-height: 60%;
+    border-left: 0;
+    border-top: 1px solid var(--line-strong, #cfc7b6);
+    border-radius: 12px 12px 0 0;
+    box-shadow: 0 -14px 36px rgba(20, 47, 64, 0.16);
+  }
+
+  .changes-dock__head {
+    padding: 9px 12px 8px 14px;
+  }
+
+  .dock-enter-from,
+  .dock-leave-to {
+    transform: translateY(24px);
+  }
 }
 
 @media (max-width: 560px) {
@@ -3270,7 +3676,9 @@ onBeforeUnmount(() => {
   .fade-enter-active,
   .fade-leave-active,
   .drawer-enter-active,
-  .drawer-leave-active {
+  .drawer-leave-active,
+  .dock-enter-active,
+  .dock-leave-active {
     transition: none;
   }
 }

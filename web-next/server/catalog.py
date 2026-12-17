@@ -26,9 +26,12 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 import threading
-from contextlib import closing
+import uuid
+import zipfile
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -113,10 +116,11 @@ def _send_json(handler, status, payload):
     handler.send_header("Content-Length", str(len(data)))
     handler.send_header("Cache-Control", "no-store")
     handler.end_headers()
-    try:
-        handler.wfile.write(data)
-    except (BrokenPipeError, ConnectionResetError):
-        pass
+    if getattr(handler, "command", "GET") != "HEAD":
+        try:
+            handler.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
 
 def _connect_ro():
@@ -475,10 +479,103 @@ def _validate_edit_islands(features, level):
     return features
 
 
+_ARCHIVE_ROOT = _PROJECT_ROOT / "runtime" / "annual-downloads"
+_CONVERTER_PATH = _PROJECT_ROOT / "tools" / "annual_formats.py"
+_ARCHIVE_LOCK = threading.Lock()
+_DOWNLOAD_FORMATS = frozenset(("gpkg", "shp", "kml", "geojson"))
+
+
+@contextmanager
+def _archive_process_lock():
+    """Serialize archive creation across server processes as well as threads."""
+    _ARCHIVE_ROOT.mkdir(parents=True, exist_ok=True)
+    with _ARCHIVE_LOCK, (_ARCHIVE_ROOT / ".lock").open("a+b") as lock_file:
+        if os.name == "nt":
+            import msvcrt
+            lock_file.seek(0, os.SEEK_END)
+            if lock_file.tell() == 0:
+                lock_file.write(b"0")
+                lock_file.flush()
+            lock_file.seek(0)
+            # LK_LOCK has a short fixed retry limit; wait until the builder finishes.
+            import time
+            while True:
+                try:
+                    msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    time.sleep(0.1)
+            try:
+                yield
+            finally:
+                lock_file.seek(0)
+                msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock_file, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_file, fcntl.LOCK_UN)
+
+
+def _build_annual_archive(source, year, fmt, target):
+    # Isolate the builder's temporary-file environment from other server threads.
+    env = os.environ.copy()
+    for name in ("TMP", "TEMP", "TMPDIR"):
+        env[name] = str(_ARCHIVE_ROOT.resolve())
+    code = (
+        "import sys; from pathlib import Path; "
+        "sys.pycache_prefix = sys.argv[5] + '.pycache'; "
+        "sys.path.insert(0, sys.argv[1]); "
+        "from tools.annual_formats import build_archive; "
+        "build_archive(Path(sys.argv[2]), int(sys.argv[3]), sys.argv[4], Path(sys.argv[5]))"
+    )
+    subprocess.run(
+        [sys.executable, "-B", "-c", code, str(_PROJECT_ROOT), str(source.resolve()),
+         str(year), fmt, str(target.resolve())],
+        cwd=str(_ARCHIVE_ROOT.resolve()), env=env, check=True,
+        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+    )
+
+
+def _converter_fingerprint():
+    """Hash converter contents so replacements invalidate all derived archives."""
+    return hashlib.sha256(_CONVERTER_PATH.read_bytes()).hexdigest()
+
+
+def _annual_archive(source, year, fmt):
+    source = Path(source)
+    with _archive_process_lock():
+        fingerprint = _file_token(source)
+        if fingerprint is None:
+            raise OSError("年度源文件不可读")
+        converter = _converter_fingerprint()
+        key = hashlib.sha256(repr((fingerprint, converter, year, fmt)).encode("utf-8")).hexdigest()
+        archive = _ARCHIVE_ROOT / f"{key}.zip"
+        if archive.is_file() and zipfile.is_zipfile(archive):
+            return archive
+        # The builder receives a unique target on the same volume as the cache.
+        target = _ARCHIVE_ROOT / f"{key}.{uuid.uuid4().hex}.tmp.zip"
+        _build_annual_archive(source, year, fmt, target)
+        if _file_token(source) != fingerprint:
+            raise OSError("年度源文件在构建期间发生变化")
+        if _converter_fingerprint() != converter:
+            raise OSError("年度转换器在构建期间发生变化")
+        if not zipfile.is_zipfile(target):
+            raise ValueError("年度下载构建结果不是 ZIP 文件")
+        os.replace(target, archive)
+        return archive
+
+
 def _handle_download(handler, query):
     year = _parse_year(query)
     if year is None:
         _send_json(handler, 400, {"error": "year 必须是 1949 至 2026 的四位年份"})
+        return
+    fmt = "gpkg" if "format" not in query else _q(query, "format")
+    if fmt not in _DOWNLOAD_FORMATS:
+        _send_json(handler, 400, {"error": "format 必须是 gpkg、shp、kml 或 geojson"})
         return
     try:
         path, version, _overlay = _delivery(year)
@@ -488,29 +585,43 @@ def _handle_download(handler, query):
     if path is None:
         _send_json(handler, 404, {"error": f"未找到 {year} 年的 GPKG 文件"})
         return
-    try:
-        size = path.stat().st_size
-        handle = path.open("rb")
-    except OSError:
-        _send_json(handler, 503, {"error": "GPKG 文件暂不可读"})
-        return
+    if fmt == "gpkg":
+        try:
+            handle = path.open("rb")
+            size = os.fstat(handle.fileno()).st_size
+        except OSError:
+            _send_json(handler, 503, {"error": "GPKG 文件暂不可读"})
+            return
+        content_type = "application/geopackage+sqlite3"
+        filename = f"CTAmap_{year}_{version}.gpkg"
+    else:
+        try:
+            archive = _annual_archive(path, year, fmt)
+            handle = archive.open("rb")
+            size = os.fstat(handle.fileno()).st_size
+        except Exception:
+            _send_json(handler, 503, {"error": "年度下载文件暂不可用"})
+            return
+        content_type = "application/zip"
+        filename = f"CTAmap_{year}_{fmt.upper()}.zip"
     with handle:
         handler.send_response(200)
-        handler.send_header("Content-Type", "application/geopackage+sqlite3")
+        handler.send_header("Content-Type", content_type)
         handler.send_header("Content-Length", str(size))
         handler.send_header(
             "Content-Disposition",
-            f'attachment; filename="CTAmap_{year}_{version}.gpkg"',
+            f'attachment; filename="{filename}"',
         )
         handler.send_header("X-CTAmap-Version", version)
         handler.send_header("X-CTAmap-Year", str(year))
         handler.send_header("X-CTAmap-Layers", "province,prefecture,county")
         handler.send_header("Cache-Control", "no-store")
         handler.end_headers()
-        try:
-            shutil.copyfileobj(handle, handler.wfile, 256 * 1024)
-        except (BrokenPipeError, ConnectionResetError):
-            pass
+        if getattr(handler, "command", "GET") != "HEAD":
+            try:
+                shutil.copyfileobj(handle, handler.wfile, 256 * 1024)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
 
 def _handle_files(handler):
@@ -554,7 +665,8 @@ def handle(handler, path, query):
     if not _is_local(handler):
         _send_json(handler, 403, {"error": "仅允许本机回环访问"})
         return True
-    if getattr(handler, "command", "GET") != "GET":
+    method = getattr(handler, "command", "GET")
+    if method != "GET" and not (route == "/api/download" and method == "HEAD"):
         _send_json(handler, 405, {"error": "仅支持 GET 请求"})
         return True
     if route in ("/api/catalog", "/api/features", "/api/download"):

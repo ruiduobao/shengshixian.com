@@ -780,6 +780,9 @@ main{padding-top:26px;padding-bottom:20px}
 .btn:hover{border-color:var(--teal);color:var(--teal-deep);text-decoration:none}
 .btn-primary{background:var(--teal);border-color:var(--teal);color:#fff}
 .btn-primary:hover{background:var(--teal-deep);border-color:var(--teal-deep);color:#fff}
+.annual-downloads{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:14px 0 0}
+.annual-downloads .label{font-weight:600;color:var(--ink-soft);font-size:14px}
+.annual-downloads .btn{min-height:38px;padding:0 12px;font-size:13px}
 .card{margin-top:26px;background:var(--paper-raised);border:1px solid var(--line);border-radius:var(--radius);padding:24px 26px;box-shadow:var(--shadow-soft)}
 .card h2{margin-bottom:12px}
 .card p+p{margin-top:10px}
@@ -906,6 +909,19 @@ def _atlas_link(year: int, province_code: str | None = None) -> str:
         # 省级目录直接落到该省的县级视图，避免打开后仍停在省级总览。
         return f"/atlas/?year={year}&province={province_code}&level=county"
     return f"/atlas/?year={year}"
+
+
+def _render_annual_downloads(year: int) -> str:
+    """无需脚本即可直接下载年度四种格式。"""
+    links = []
+    for fmt, label in (("gpkg", "GPKG"), ("shp", "SHP ZIP"),
+                       ("kml", "KML ZIP"), ("geojson", "GeoJSON ZIP")):
+        url = esc(f"/api/download?year={year}&format={fmt}")
+        primary = " btn-primary" if fmt == "gpkg" else ""
+        links.append(f'<a class="btn{primary}" href="{url}">{label}</a>')
+    return (f'<div class="annual-downloads" aria-label="{year} 年数据下载">'
+            f'<span class="label">直接下载</span>{"".join(links)}</div>'
+            '<p class="note">GPKG 为单文件；SHP、KML 和 GeoJSON 为省、地、县三级 ZIP。</p>')
 
 
 def _render_version_section(data: dict) -> str:
@@ -1334,6 +1350,7 @@ def render_year_html(data: dict, all_data: list[dict] | None = None) -> str:
     <a class="btn" href="/edit/?year={year}">参与修订 {year} 年</a>
     <a class="btn" href="/guide/">使用指南</a>
   </div>
+  {_render_annual_downloads(year)}
   {main_sections}
   {_render_pager(year)}
   {_render_all_years(year)}
@@ -1504,6 +1521,7 @@ def render_public_year_html(data: dict, all_data: list[dict] | None = None) -> s
     <a class="btn" href="/edit/?year={year}">参与修订 {year} 年</a>
     <a class="btn" href="/guide/">使用指南</a>
   </div>
+  {_render_annual_downloads(year)}
   {sections}
   {_render_pager(year, years)}
   {_render_all_years(year, years)}

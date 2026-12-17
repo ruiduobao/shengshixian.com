@@ -198,9 +198,25 @@ const annualDocs = [
 
       <div class="notes">
         <article class="note">
-          <h3>选择下载格式</h3>
-          <p>插图可选 JPG 或 SVG；GIS 分析可选 GeoJSON 或 SHP；地球浏览器可选 KML。</p>
-          <p>年度 GeoPackage 包含省、地、县三层。同一年度请配套使用同一版本图层。</p>
+          <h3>年度四格式与区域导出</h3>
+          <p>年度整包提供 GeoPackage、Shapefile、KML、GeoJSON，均含省、市、县三级；GeoPackage 为单文件，其余格式为 ZIP 包。同一年请使用同一版本的图层。</p>
+          <p>单区域可导出 JPG、SVG、GeoJSON、SHP（ZIP）或 KML。</p>
+        </article>
+
+        <article class="note">
+          <h3>对照与变更查询</h3>
+          <p><a href="/compare/">双年对照</a>可选择年份和地区，比较边界并导出选中要素；<a href="/changes/">区划变更</a>可按地名查询变更及依据。年度差异与已采纳的协作修订分开记录。</p>
+        </article>
+
+        <article class="note">
+          <h3>共边与分割（协作修订）</h3>
+          <p>在<a href="/edit/">协作修订</a>中选择区域并编辑边界点。已确认的共享节点调整会同步相邻区域，并进行拓扑校验；外缘或未确认的共边不可自由拖动，需先核实边界及邻区。</p>
+          <p>分割时选中区域，绘制至少两点的分割线，填写新区域名称（代码选填）后执行。修改以提案提交，等待审核。</p>
+        </article>
+
+        <article class="note">
+          <h3>独立审核（修订审核）</h3>
+          <p>提案由其他具备权限的成员在<a href="/review/">修订审核</a>页复核，不能自审。审核时查看新旧几何和变更依据，可通过、驳回或回退；驳回须填写理由。</p>
         </article>
 
         <article class="note">

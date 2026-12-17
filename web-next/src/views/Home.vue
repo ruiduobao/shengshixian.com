@@ -1,7 +1,9 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
+import AnnualFormat from '../components/AnnualFormat.vue'
 
 const year = ref(2026)
+const format = ref('gpkg')
 const features = ref([])
 const loading = ref(true)
 const error = ref('')
@@ -150,12 +152,14 @@ watch(year, (value, _, onCleanup) => {
         </div>
 
         <div class="actions">
-          <a class="primary" :href="`/atlas/?year=${year}`">进入地图 <span aria-hidden="true">→</span></a>
-          <a class="secondary" :href="`/api/download?year=${year}`">下载数据 <span aria-hidden="true">↓</span></a>
-          <a class="change-link" :href="`/changes/?year=${year}`" :aria-label="`查看 ${year} 年区划变更`">
-            <span><b>查变更</b><small>区划调整记录</small></span>
-            <span class="arrow" aria-hidden="true">→</span>
-          </a>
+          <div class="explore-links" aria-label="地图与变更">
+            <a :href="`/atlas/?year=${year}`">查看地图 <span aria-hidden="true">→</span></a>
+            <a :href="`/changes/?year=${year}`">区划变更 <span aria-hidden="true">→</span></a>
+          </div>
+          <div class="download-controls">
+            <AnnualFormat v-model="format" />
+            <a class="primary" :href="`/api/download?year=${year}&format=${format}`">下载 {{ year }} 年数据 <span aria-hidden="true">↓</span></a>
+          </div>
         </div>
 
         <div class="hero-note" aria-live="polite" :aria-busy="statsLoading">
@@ -203,9 +207,6 @@ watch(year, (value, _, onCleanup) => {
           <input v-model.number="year" type="range" min="1949" max="2026" step="1" aria-label="选择地图年份" :style="{ '--progress': progress }">
           <div class="ticks"><button v-for="tick in ticks" :key="tick" type="button" :class="{ selected: year === tick }" @click="year = tick">{{ tick }}</button></div>
         </div>
-        <div class="timeline-bottom">
-          <a class="atlas-link" :href="`/atlas/?year=${year}`">查看完整地图 <span aria-hidden="true">→</span></a>
-        </div>
       </section>
     </div>
 
@@ -227,19 +228,14 @@ watch(year, (value, _, onCleanup) => {
 .years{font-family:var(--font-sans);font-size:16px;font-weight:600;letter-spacing:.08em;color:#087f78;margin-top:10px;font-variant-numeric:tabular-nums}
 .years span{color:#9ab0ac;margin:0 2px}
 
-.actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.actions a{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:0 12px;border-radius:10px;font-size:14px;font-weight:600;white-space:nowrap;transition:background .16s ease,color .16s ease,border-color .16s ease,transform .16s ease}
+.actions{display:grid;gap:14px}
+.actions a{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:0 12px;border-radius:10px;font-size:14px;font-weight:600;white-space:nowrap;transition:background .16s ease,color .16s ease}
+.explore-links{display:grid;grid-template-columns:1fr 1fr;gap:1px;overflow:hidden;border:1px solid #b9ded4;border-radius:10px;background:#b9ded4}
+.explore-links a{border-radius:0;background:#eef8f5;color:#05635e}
+.explore-links a:hover{background:#e3f4ef}
+.download-controls{display:grid;gap:8px;min-width:0}
 .actions .primary{background:#087f78;color:#fff;box-shadow:0 6px 16px rgba(8,127,120,.18)}
 .actions .primary:hover{background:#05635e;color:#fff}
-.actions .secondary{background:#fff;border:1px solid #cddbd4;color:#142f40}
-.actions .secondary:hover{border-color:#87c4b6;background:#f6fbf9;color:#05635e}
-.actions .change-link{grid-column:1/-1;justify-content:space-between;min-height:54px;padding:9px 14px;border:1px solid #b9ded4;background:#eef8f5;color:#05635e;text-align:left}
-.actions .change-link:hover{border-color:#84c7b9;background:#e3f4ef;color:#04544f}
-.actions .change-link>span:first-child{display:flex;flex-direction:column;line-height:1.35}
-.actions .change-link b{font-size:14px;font-weight:700}
-.actions .change-link small{margin-top:2px;color:#5d827c;font-size:11.5px;font-weight:500}
-.actions .change-link .arrow{font-size:18px;line-height:1;transition:transform .16s ease}
-.actions .change-link:hover .arrow{transform:translateX(2px)}
 
 .hero-note{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-top:0;padding-top:18px;border-top:1px solid #dfe6e0;color:#6d838a;font-size:12px;line-height:1.5}
 .hero-note .stats-label{font-weight:600;color:#087f78;white-space:nowrap}
@@ -325,11 +321,8 @@ watch(year, (value, _, onCleanup) => {
   .map-caption{padding:8px 12px 10px;font-size:10.5px}
   .map-tooltip{right:10px;bottom:10px}
 
-  .actions{grid-area:actions;grid-template-columns:1fr 1fr;gap:10px;margin-top:0}
+  .actions{grid-area:actions;gap:10px;margin-top:0}
   .actions a{min-height:48px;padding:0 12px;font-size:14px}
-  .actions .change-link{grid-column:1/-1;min-height:50px;padding:10px 14px}
-  .actions .change-link b{font-size:15px}
-  .actions .change-link small{font-size:12px}
 
   .timeline{grid-area:timeline;margin-top:6px;padding:18px 0 20px}
   .timeline-head{align-items:baseline;gap:10px}

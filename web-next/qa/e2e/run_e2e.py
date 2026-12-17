@@ -434,7 +434,7 @@ def scenario_home_desktop(page, r: ScenarioResult, log: PageLog, ctx):
         t.strip() for t in page.locator(".site-nav a.nav-link").all_inner_texts()
     ]
     r.check(
-        nav_labels == ["首页", "年度地图", "双年对照", "区划变更", "数据下载", "协作修订"],
+        nav_labels == ["首页", "地图与变更", "双年对照", "数据下载", "协作修订"],
         f"main nav labels unexpected: {nav_labels}",
     )
     footer_labels = [
@@ -447,17 +447,21 @@ def scenario_home_desktop(page, r: ScenarioResult, log: PageLog, ctx):
             f"footer links unexpected: labels={footer_labels!r} hrefs={footer_hrefs!r}")
     r.check(page.locator(".site-nav .quick-search-trigger").is_visible(), "quick search trigger hidden")
     r.check(page.locator(".site-nav .nav-github").is_visible(), "github link hidden")
-    primary = page.locator(".actions a.primary").first
-    secondary = page.locator(".actions a.secondary").first
-    change_link = page.locator(".actions a.change-link").first
-    r.check(normalize_ws(primary.inner_text()) == "进入地图 →", f"primary action text unexpected: {primary.inner_text()!r}")
-    r.check(primary.get_attribute("href") == "/atlas/?year=2026", f"primary action href unexpected: {primary.get_attribute('href')!r}")
-    r.check(normalize_ws(secondary.inner_text()) == "下载数据 ↓", f"download action text unexpected: {secondary.inner_text()!r}")
-    r.check(secondary.get_attribute("href") == "/api/download?year=2026",
+    primary = page.locator('.actions .explore-links a[href^="/atlas/"]').first
+    secondary = page.locator(".actions .download-controls a.primary").first
+    change_link = page.locator('.actions .explore-links a[href^="/changes/"]').first
+    r.check(normalize_ws(primary.inner_text()) == "查看地图 →", f"map action text unexpected: {primary.inner_text()!r}")
+    r.check(primary.get_attribute("href") == "/atlas/?year=2026", f"map action href unexpected: {primary.get_attribute('href')!r}")
+    r.check(normalize_ws(secondary.inner_text()) == "下载 2026 年数据 ↓", f"download action text unexpected: {secondary.inner_text()!r}")
+    r.check(secondary.get_attribute("href") == "/api/download?year=2026&format=gpkg",
             f"home download must target the direct download endpoint: {secondary.get_attribute('href')!r}")
+    r.check(page.locator('.actions .annual-format input[value="gpkg"]').is_checked(), "home default format is not GeoPackage")
+    page.locator('.actions .annual-format input[value="shp"]').check()
+    r.check(secondary.get_attribute("href") == "/api/download?year=2026&format=shp", "home format selection did not update download link")
+    page.locator('.actions .annual-format input[value="gpkg"]').check()
+    r.check(secondary.get_attribute("href") == "/api/download?year=2026&format=gpkg", "home download link did not restore GeoPackage")
     r.check(
-        "查变更" in change_link.inner_text()
-        and "区划调整记录" in change_link.inner_text()
+        normalize_ws(change_link.inner_text()) == "区划变更 →"
         and change_link.get_attribute("href") == "/changes/?year=2026",
         f"changes action unexpected: {change_link.inner_text()!r} / {change_link.get_attribute('href')!r}",
     )
@@ -481,15 +485,12 @@ def scenario_home_desktop(page, r: ScenarioResult, log: PageLog, ctx):
                  && document.querySelectorAll('.provinces path').length > 5""",
         timeout=25000,
     )
-    atlas_link = page.locator(".timeline-bottom a").first
-    href = atlas_link.get_attribute("href") or ""
-    r.check(href == "/atlas/?year=1949", f"timeline atlas link after 1949 click: {href!r}")
-    arrow_label = normalize_ws(atlas_link.inner_text())
-    r.check(arrow_label == "查看完整地图 →", f"timeline link text not updated: {arrow_label!r}")
+    r.check(page.locator('.ticks button.selected').inner_text().strip() == '1949', "timeline selection did not update to 1949")
+    r.check(normalize_ws(primary.inner_text()) == "查看地图 →", f"map link text unexpected after selecting 1949: {primary.inner_text()!r}")
     r.check(normalize_ws(page.locator(".map-heading").inner_text()) == "1949 年 · 省级区划",
             f"map heading not updated after 1949: {page.locator('.map-heading').inner_text()!r}")
     r.check(primary.get_attribute("href") == "/atlas/?year=1949", f"primary href not synced after 1949: {primary.get_attribute('href')!r}")
-    r.check(secondary.get_attribute("href") == "/api/download?year=1949",
+    r.check(secondary.get_attribute("href") == "/api/download?year=1949&format=gpkg",
             f"home download href not synced after 1949: {secondary.get_attribute('href')!r}")
     r.check(change_link.get_attribute("href") == "/changes/?year=1949", f"changes href not synced after 1949: {change_link.get_attribute('href')!r}")
 
@@ -611,7 +612,7 @@ def scenario_download_1995(page, r: ScenarioResult, log: PageLog, ctx):
     page.wait_for_selector(".selection__number", timeout=20000)
     r.check(normalize_ws(page.locator(".downloads h1").inner_text()) == "下载年度行政区划数据",
             f"download h1 unexpected: {page.locator('.downloads h1').inner_text()!r}")
-    r.check(normalize_ws(page.locator(".downloads .lede").inner_text()) == "选择年份，一键下载当年 GeoPackage 数据。",
+    r.check(normalize_ws(page.locator(".downloads .lede").inner_text()) == "选择年份和格式，下载当年行政区划数据。",
             f"download lede unexpected: {page.locator('.downloads .lede').inner_text()!r}")
     sel = page.locator(".selection__number").inner_text()
     r.check(sel.strip().startswith("1995"), f"initial selected year not 1995: {sel!r}")
@@ -620,7 +621,13 @@ def scenario_download_1995(page, r: ScenarioResult, log: PageLog, ctx):
     r.check(page.locator(".selection__batch .sr-only").count() == 0,
             "download page still renders hidden batch/version copy in .selection__batch")
     major = page.locator(".selection__actions a.button--primary").get_attribute("href") or ""
-    r.check(major == "/api/download?year=1995", f"primary download link unexpected: {major!r}")
+    r.check(major == "/api/download?year=1995&format=gpkg", f"primary download link unexpected: {major!r}")
+    r.check(page.locator('.selection .annual-format input[value="gpkg"]').is_checked(), "download default format is not GeoPackage")
+    page.locator('.selection .annual-format input[value="shp"]').check()
+    r.check(page.locator(".selection__actions a.button--primary").get_attribute("href") == "/api/download?year=1995&format=shp", "format selection did not update download link")
+    r.check(parse_qs(urlsplit(page.url).query).get("format") == ["shp"], f"format selection not reflected in URL: {page.url}")
+    page.locator('.selection .annual-format input[value="gpkg"]').check()
+    r.check(page.locator(".selection__actions a.button--primary").get_attribute("href") == "/api/download?year=1995&format=gpkg", "download link did not restore GeoPackage")
     r.check(normalize_ws(page.locator(".selection__actions .download-cta__title").inner_text()) == "一键下载 1995 年数据",
             f"primary download CTA title unexpected: {page.locator('.selection__actions .download-cta__title').inner_text()!r}")
     r.check("GeoPackage" in page.locator(".selection__actions .download-cta__meta").inner_text(),
@@ -714,7 +721,7 @@ def scenario_download_1995(page, r: ScenarioResult, log: PageLog, ctx):
     r.check("1995" in row_text and "R2" in row_text, f"batch 1995 row unexpected: {row_text!r}")
     r.check("内伶仃" not in row_text and "伶仃" not in row_text, f"batch 1995 row leaked island label: {row_text!r}")
     link_href = rows.first.locator("a").get_attribute("href") or ""
-    r.check(link_href == "/api/download?year=1995", f"batch download link unexpected: {link_href!r}")
+    r.check(link_href == "/api/download?year=1995&format=gpkg", f"batch download link unexpected: {link_href!r}")
 
     r.step("勾选 1996 年，确认已选 2 年与两条文件信息")
     page.locator('.batch-year input[type=checkbox][value="1996"]').click()
@@ -1708,10 +1715,10 @@ def scenario_mobile_home_atlas_edit(page, r: ScenarioResult, log: PageLog, ctx):
         "() => document.querySelector('.year-display strong')?.textContent.trim() === '1949'",
         timeout=10000,
     )
-    r.step("移动端点击“菜单”展开导航，再点击“年度地图”确认真实跳转")
+    r.step("移动端点击“菜单”展开导航，再点击“地图与变更”确认真实跳转")
     page.locator(".menu-toggle").click()
     page.wait_for_selector(".site-nav.is-open", timeout=8000)
-    page.locator(".site-nav.is-open a.nav-link", has_text="年度地图").click()
+    page.locator(".site-nav.is-open a.nav-link", has_text="地图与变更").click()
     page.wait_for_url("**/atlas/**", timeout=15000)
     r.check(urlsplit(page.url).path == "/atlas/", f"mobile nav to atlas failed: {page.url}")
 

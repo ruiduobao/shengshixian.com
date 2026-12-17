@@ -1,8 +1,10 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, getCurrentInstance, onBeforeUnmount, ref, watch } from 'vue'
 import { project } from '../atlas/geo.js'
 
 const props = defineProps({ event: { type: Object, default: null } })
+const emit = defineEmits(['locate'])
+const instance = getCurrentInstance()
 const sides = ['before', 'after']
 const labels = { before: '旧', after: '新' }
 const results = ref({ before: { status: 'idle' }, after: { status: 'idle' } })
@@ -23,6 +25,15 @@ function validItem(item) {
 function atlasLink(item) {
   if (!validItem(item)) return null
   return `/atlas/?${new URLSearchParams({ year: String(item.year), province: String(item.provinceCode), level: item.level, featureId: String(item.featureId) })}`
+}
+
+function locate(event, item) {
+  const listeners = instance?.vnode.props
+  if (!validItem(item) || (!listeners?.onLocate && !listeners?.onLocateOnce) || event.defaultPrevented ||
+      event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
+      (event.currentTarget.target && event.currentTarget.target !== '_self') || event.currentTarget.hasAttribute('download')) return
+  event.preventDefault()
+  emit('locate', { year: item.year, level: item.level, provinceCode: item.provinceCode, featureId: item.featureId })
 }
 
 // Keep every ring and polygon, without simplification or coordinate rounding.
@@ -151,7 +162,7 @@ function endDrag(event) { if (drag?.id === event.pointerId) drag = null }
     <header class="heading">
       <div>
         <h3>区划边界对照</h3>
-        <p>旧边界与新边界同视野叠加</p>
+        <p>前后边界叠加</p>
       </div>
     </header>
     <div class="layers" aria-label="地图图层">
@@ -160,7 +171,7 @@ function endDrag(event) { if (drag?.id === event.pointerId) drag = null }
           <span class="swatch" aria-hidden="true"></span><span>{{ labels[side] }}边界</span>
         </button>
         <div class="layer-details"><strong>{{ itemFor(side)?.name || props.event?.[side + 'Name'] || '暂无对应区划' }}</strong><span v-if="itemFor(side)?.year">{{ itemFor(side).year }} 年<template v-if="itemFor(side)?.code"> · {{ itemFor(side).code }}</template></span></div>
-        <a v-if="atlasLink(itemFor(side))" :href="atlasLink(itemFor(side))" class="atlas-link" :aria-label="`在地图集查看${labels[side]}边界`">年度地图 ↗</a>
+        <a v-if="atlasLink(itemFor(side))" :href="atlasLink(itemFor(side))" class="atlas-link" :aria-label="`定位${labels[side]}边界`" @click="locate($event, itemFor(side))">定位 ↗</a>
         <p v-if="results[side].status === 'loading'" class="layer-status" role="status">正在读取要素…</p>
         <p v-else-if="results[side].status !== 'ready'" class="layer-status" role="status">{{ results[side].message }}</p>
       </div>
@@ -178,7 +189,6 @@ function endDrag(event) { if (drag?.id === event.pointerId) drag = null }
       </div>
       <span v-if="bounds" class="map-hint">拖动平移 · 滚轮缩放</span>
     </div>
-    <p class="note">边界取自对应年份原始要素；颜色仅作对照。</p>
   </section>
 </template>
 
@@ -187,6 +197,8 @@ function endDrag(event) { if (drag?.id === event.pointerId) drag = null }
   --ink: #173740;
   --muted: #6c8181;
   --line: #dce6df;
+  container-type: inline-size;
+  min-width: 0;
   color: var(--ink);
   background: #fbfcf8;
   border: 1px solid #dbe7df;
@@ -214,7 +226,7 @@ function endDrag(event) { if (drag?.id === event.pointerId) drag = null }
 
 .layers {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
   gap: 10px;
   padding: 0 24px 18px;
 }
@@ -302,7 +314,7 @@ function endDrag(event) { if (drag?.id === event.pointerId) drag = null }
 
 .map-frame {
   position: relative;
-  margin: 0 24px;
+  margin: 0 16px 16px;
   overflow: hidden;
   border: 1px solid #dbe9e2;
   border-radius: 14px;
@@ -396,20 +408,13 @@ function endDrag(event) { if (drag?.id === event.pointerId) drag = null }
   pointer-events: none;
 }
 
-.note {
-  margin: 12px 24px 20px;
-  color: #788c85;
-  font-size: 11px;
-  line-height: 1.6;
-}
-
 button:focus-visible,
 a:focus-visible {
   outline: 2px solid #087e74;
   outline-offset: 3px;
 }
 
-@media (max-width: 520px) {
+@container (max-width: 400px) {
   .heading {
     padding: 18px 16px 14px;
   }
@@ -427,16 +432,14 @@ a:focus-visible {
     font-size: 14px;
   }
 
-  .map-frame {
-    margin: 0 16px;
-  }
-
-  .note {
-    margin: 12px 16px 18px;
+  .map-controls {
+    top: 8px;
+    right: 8px;
+    flex-direction: row;
   }
 
   .map-hint {
-    font-size: 10px;
+    display: none;
   }
 }
 </style>

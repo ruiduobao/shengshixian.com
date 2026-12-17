@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import http.client
+import json
 import os
 import sys
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SERVER_DIR = os.path.dirname(os.path.abspath(__file__))
 if SERVER_DIR not in sys.path:
@@ -87,6 +89,44 @@ class ServeChangesTests(unittest.TestCase):
             return response.status, response.headers, body
         finally:
             connection.close()
+
+    def test_download_rejects_duplicate_year_and_format(self):
+        import catalog
+
+        source = self.root / "source.gpkg"
+        source.write_bytes(b"gpkg fixture")
+        seen = []
+
+        def dispatch(handler, path, query):
+            seen.append((path, query.copy()))
+            return "catalog" if catalog.handle(handler, path, query) else None
+
+        cases = (
+            ("year=2000&year=2000", "year"),
+            ("year=2000&year=2001", "year"),
+            ("%79ear=2000&year=", "year"),
+            ("year=2000&format=gpkg&format=gpkg", "format"),
+            ("year=2000&format=shp&format=gpkg", "format"),
+            ("year=2000&%66ormat=&format=gpkg", "format"),
+            ("year=2000&year=2001&format=shp&format=kml", "year"),
+        )
+        with patch.object(self.server.modules, "dispatch", side_effect=dispatch), \
+             patch.object(catalog, "_delivery", return_value=(source, "R1", None)) as delivery:
+            for query, field in cases:
+                for method in ("GET", "HEAD"):
+                    with self.subTest(query=query, method=method):
+                        status, headers, body = self.request("/api/download/?" + query, method)
+                        self.assertEqual(status, 400)
+                        if method == "GET":
+                            self.assertTrue(json.loads(body)["error"].startswith(field))
+                        else:
+                            self.assertEqual(body, b"")
+            delivery.assert_not_called()
+            status, _, body = self.request("/api/download?year=2000&format=gpkg&x=1&x=2")
+            self.assertEqual((status, body), (200, b"gpkg fixture"))
+            self.assertEqual(seen[-1][1]["x"], "1")
+            self.request("/api/catalog?year=2000&year=2001")
+            self.assertEqual(seen[-1][1]["year"], "2000")
 
     def test_changes_is_a_new_vue_route(self):
         for path in (

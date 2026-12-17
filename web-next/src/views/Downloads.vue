@@ -1,12 +1,13 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import AnnualFormat from '../components/AnnualFormat.vue'
 import BatchDownload from '../components/BatchDownload.vue'
 
 /*
  * 数据下载页。
  * 文件清单只读取 GET /api/files：
  *   { files: [{ year, bytes, version, url }] }
- * 下载使用同源 /api/download?year=YYYY，确保链接与选中年份一致。
+ * 下载使用同源 /api/download?year=YYYY&format=...。
  */
 
 const SEGMENT_DEFS = [
@@ -22,6 +23,13 @@ const files = ref([])
 const loading = ref(true)
 const error = ref('')
 const selectedYear = ref(null)
+const formatLabels = { gpkg: 'GeoPackage', shp: 'Shapefile', kml: 'KML', geojson: 'GeoJSON' }
+function readFormatParam() {
+  const value = new URLSearchParams(window.location.search).get('format')
+  return Object.hasOwn(formatLabels, value) ? value : 'gpkg'
+}
+const selectedFormat = ref(readFormatParam())
+const formatLabel = computed(() => formatLabels[selectedFormat.value])
 const activeSegment = ref('')
 const statusMessage = ref('')
 let requestId = 0
@@ -33,8 +41,7 @@ function normalizeFile(raw) {
   const bytes = rawBytes === null || rawBytes === undefined || rawBytes === '' ? null : Number(rawBytes)
   return {
     year,
-    bytes: Number.isFinite(bytes) && bytes >= 0 ? bytes : null,
-    url: `/api/download?year=${year}`
+    bytes: Number.isFinite(bytes) && bytes >= 0 ? bytes : null
   }
 }
 
@@ -66,7 +73,9 @@ const visibleYears = computed(() => [...currentSegment.value.years].reverse())
 
 const selectedFile = computed(() => sortedFiles.value.find((file) => file.year === selectedYear.value) || null)
 
-const totalBytes = computed(() => sortedFiles.value.reduce((sum, file) => sum + (file.bytes === null ? 0 : file.bytes), 0))
+const totalBytes = computed(() => sortedFiles.value.some((file) => file.bytes === null)
+  ? null
+  : sortedFiles.value.reduce((sum, file) => sum + file.bytes, 0))
 
 function formatSize(bytes) {
   if (bytes === null || bytes === undefined || !Number.isFinite(Number(bytes))) return '体积未知'
@@ -83,18 +92,23 @@ function formatSize(bytes) {
 }
 
 function downloadUrl(file) {
-  return file && file.url ? file.url : `/api/download?year=${file ? file.year : ''}`
+  return `/api/download?${new URLSearchParams({ year: String(file.year), format: selectedFormat.value })}`
 }
 
 function fileName(file) {
-  return file ? `CTAmap_${file.year}.gpkg` : 'CTAmap.gpkg'
+  return selectedFormat.value === 'gpkg'
+    ? `CTAmap_${file.year}.gpkg`
+    : `CTAmap_${file.year}_${selectedFormat.value}.zip`
 }
 
 function updateUrl(year) {
   const url = new URL(window.location.href)
-  url.searchParams.set('year', String(year))
+  if (year !== null) url.searchParams.set('year', String(year))
+  url.searchParams.set('format', selectedFormat.value)
   window.history.replaceState(null, '', url)
 }
+
+watch(selectedFormat, () => updateUrl(selectedYear.value), { flush: 'sync' })
 
 function readYearParam() {
   const raw = new URLSearchParams(window.location.search).get('year')
@@ -110,7 +124,7 @@ function selectYear(year, options = {}) {
   const segment = segments.value.find((item) => item.years.some((entry) => entry.year === file.year))
   if (segment) activeSegment.value = segment.key
   if (options.updateUrl !== false) updateUrl(file.year)
-  statusMessage.value = `已选择 ${file.year} 年，文件大小 ${formatSize(file.bytes)}。`
+  statusMessage.value = `已选择 ${file.year} 年${selectedFormat.value === 'gpkg' ? `，文件大小 ${formatSize(file.bytes)}` : ''}。`
 }
 
 function selectSegment(segment) {
@@ -162,6 +176,7 @@ async function loadFiles() {
 }
 
 function syncFromUrl() {
+  selectedFormat.value = readFormatParam()
   const requested = readYearParam()
   if (requested !== null && files.value.some((file) => file.year === requested)) {
     selectYear(requested, { updateUrl: false })
@@ -183,7 +198,7 @@ onUnmounted(() => {
   <div class="downloads">
     <header class="page-head">
       <h1>下载年度行政区划数据</h1>
-      <p class="lede">选择年份，一键下载当年 GeoPackage 数据。</p>
+      <p class="lede">选择年份和格式，下载当年行政区划数据。</p>
     </header>
 
     <p v-if="loading" class="state" role="status">正在读取文件清单…</p>
@@ -208,15 +223,16 @@ onUnmounted(() => {
           <p class="selection__batch">省 / 市 / 县三层</p>
         </div>
         <div class="selection__facts">
+          <AnnualFormat v-model="selectedFormat" />
           <p class="panel-label">文件信息</p>
           <dl class="facts" aria-label="当前年度的文件信息">
             <div class="fact">
               <dt>大小</dt>
-              <dd>{{ formatSize(selectedFile.bytes) }}</dd>
+              <dd>{{ selectedFormat === 'gpkg' ? formatSize(selectedFile.bytes) : '体积未知' }}</dd>
             </div>
             <div class="fact">
               <dt>格式</dt>
-              <dd>GeoPackage</dd>
+              <dd>{{ formatLabel }}{{ selectedFormat === 'gpkg' ? '' : ' · ZIP' }}</dd>
             </div>
           </dl>
         </div>
@@ -228,9 +244,9 @@ onUnmounted(() => {
             :download="fileName(selectedFile)"
           >
             <span class="download-cta__title">一键下载 {{ selectedFile.year }} 年数据</span>
-            <span class="download-cta__meta">GeoPackage · {{ formatSize(selectedFile.bytes) }}</span>
+            <span class="download-cta__meta">{{ formatLabel }} · {{ selectedFormat === 'gpkg' ? formatSize(selectedFile.bytes) : '三级 ZIP' }}</span>
           </a>
-          <BatchDownload :year="selectedYear" />
+          <BatchDownload :year="selectedYear" :format="selectedFormat" />
           <a class="text-link" :href="`/years/${selectedFile.year}/`">查看 {{ selectedFile.year }} 年资料 →</a>
         </div>
       </section>
@@ -238,7 +254,7 @@ onUnmounted(() => {
       <section class="browse" aria-labelledby="browse-title">
         <div class="section-head">
           <h2 id="browse-title">按年份选择</h2>
-          <p class="section-meta">共 {{ sortedFiles.length }} 个年度 · 合计 {{ formatSize(totalBytes) }}</p>
+          <p class="section-meta">共 {{ sortedFiles.length }} 个年度<span v-if="selectedFormat === 'gpkg' && totalBytes !== null"> · 合计 {{ formatSize(totalBytes) }}</span></p>
         </div>
 
         <div class="segments" role="group" aria-label="选择年份区间">
@@ -267,14 +283,14 @@ onUnmounted(() => {
               type="button"
               class="year-card__select"
               :aria-pressed="selectedYear === file.year ? 'true' : 'false'"
-              :title="`${file.year} 年 · ${formatSize(file.bytes)} · GeoPackage`"
+              :title="`${file.year} 年 · ${formatLabel}${selectedFormat === 'gpkg' ? ` · ${formatSize(file.bytes)}` : ' · 三级 ZIP'}`"
               @click="selectYear(file.year)"
             >
               <span class="year-card__year">{{ file.year }}</span>
               <span class="year-card__meta">
-                <span>{{ formatSize(file.bytes) }}</span>
+                <span>{{ selectedFormat === 'gpkg' ? formatSize(file.bytes) : '三级 ZIP' }}</span>
                 <span class="dot" aria-hidden="true"></span>
-                <span>GeoPackage</span>
+                <span>{{ formatLabel }}</span>
                 <span v-if="selectedYear === file.year" class="year-card__current">当前</span>
               </span>
             </button>
@@ -282,7 +298,7 @@ onUnmounted(() => {
               class="year-card__download"
               :href="downloadUrl(file)"
               :download="fileName(file)"
-              :aria-label="`下载 ${file.year} 年 GeoPackage`"
+              :aria-label="`下载 ${file.year} 年 ${formatLabel}`"
             >下载</a>
           </li>
         </ul>

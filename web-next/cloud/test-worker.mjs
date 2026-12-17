@@ -480,6 +480,52 @@ test('files/download are gated by downloads/index.json and never expose research
   assert.equal((await json(res)).error, '下载索引暂不可用');
 });
 
+test('download serves only the requested annual format and rejects invalid requests', async () => {
+  const { env, data } = makeEnv();
+  for (const format of ['shp', 'kml', 'geojson']) {
+    const bytes = encoder.encode(`zip content ${format}`);
+    data.put(`annual-formats/2025/${format}.zip`, bytes);
+    data.reset();
+    const res = await call(env, `/api/download?year=2025&format=${format}`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-type'), 'application/zip');
+    assert.equal(res.headers.get('content-length'), String(bytes.length));
+    assert.equal(res.headers.get('content-disposition'), `attachment; filename="CTAmap_2025_${format.toUpperCase()}.zip"`);
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    assert.deepEqual(new Uint8Array(await res.arrayBuffer()), bytes);
+    assert.deepEqual(data.calls, [`annual-formats/2025/${format}.zip`]);
+  }
+  data.reset();
+  let res = await call(env, '/api/download?year=2026&format=gpkg');
+  assert.equal(res.status, 200);
+  assert.deepEqual(new Uint8Array(await res.arrayBuffer()), GPKG_2026);
+  assert.deepEqual(data.calls, ['downloads/index.json', 'downloads/T2026.gpkg']);
+
+  for (const query of ['format=', 'format=GPKG', 'format=pdf', 'format=../gpkg',
+    'format=shp&format=gpkg', 'format=gpkg&format=gpkg']) {
+    data.reset();
+    res = await call(env, `/api/download?year=2026&${query}`);
+    assert.equal(res.status, 400, query);
+    assert.deepEqual(data.calls, []);
+  }
+  for (const query of ['format=shp', 'format=kml', 'format=geojson']) {
+    data.reset();
+    res = await call(env, `/api/download?year=2026&${query}`);
+    assert.equal(res.status, 404, query);
+    assert.match(res.headers.get('content-type'), /^application\/json/);
+    assert.deepEqual(data.calls, [`annual-formats/2026/${query.slice(7)}.zip`]);
+  }
+  data.reset();
+  res = await call(env, '/api/download?year=2026&year=2025&format=shp');
+  assert.equal(res.status, 400);
+  assert.deepEqual(data.calls, []);
+  res = await call({}, '/api/download?year=2026&format=shp');
+  assert.equal(res.status, 503);
+  res = await call({ DATA: { async get() { throw new Error('secret'); } } }, '/api/download?year=2026&format=kml');
+  assert.equal(res.status, 503);
+  assert.doesNotMatch(JSON.stringify(await json(res)), /secret/);
+});
+
 test('island revision metadata is accepted internally but never exposed by API', async () => {
   const { env } = makeEnv();
 

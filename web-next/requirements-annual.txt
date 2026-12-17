@@ -1,0 +1,7 @@
+# Annual format conversion (tools/annual_formats.py) and readback (qa/check_annual_formats.py).
+geopandas
+numpy
+pandas
+pyogrio
+pyproj
+shapely

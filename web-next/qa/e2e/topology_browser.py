@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
+import tempfile
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -107,22 +109,82 @@ def path_d(page, feature_id):
         '(nodes,id) => nodes.find(n => n.dataset.featureId === id)?.getAttribute("d") || null', feature_id)
 
 
+def shortcut_and_selection_flow(page):
+    canvas = page.get_by_test_id('topology-canvas')
+    # Find a genuinely clickable polygon interior, then select it with the mouse.
+    hit = page.evaluate('''() => {
+      const svg = document.querySelector('[data-testid="topology-canvas"]');
+      const r = svg.getBoundingClientRect();
+      for (let y = Math.max(r.top + 5, 5); y < Math.min(r.bottom - 5, innerHeight); y += 8)
+        for (let x = Math.max(r.left + 5, 5); x < Math.min(r.right - 5, innerWidth); x += 8) {
+          const el = document.elementFromPoint(x, y);
+          if (el?.matches('[data-feature-id]')) return {x, y, id: el.dataset.featureId};
+        }
+      return null;
+    }''')
+    require(bool(hit), '地图上找到可点击的地区')
+    page.mouse.click(hit['x'], hit['y'])
+    page.wait_for_function('(id) => new URL(location.href).searchParams.get("featureId") === id', arg=hit['id'])
+    selected = canvas.locator('[data-feature-id]').evaluate_all(
+        '(nodes,id) => nodes.find(n => n.dataset.featureId === id)?.classList.contains("is-selected")', hit['id'])
+    require(selected, '鼠标点击地图选中地区并更新 URL')
+
+    tools = [('1', '选择'), ('2', '移动点'), ('3', '增加点'), ('4', '删除点'), ('5', '分割')]
+    for key, label in tools:
+        page.keyboard.press(key)
+        require(page.get_by_role('button', name=f'{label}（{key}）', exact=True).get_attribute('aria-pressed') == 'true',
+                f'快捷键 {key} 切换到{label}')
+    page.keyboard.press('Escape')
+    require(page.get_by_role('button', name='选择（1）', exact=True).get_attribute('aria-pressed') == 'true',
+            'Escape 返回选择工具')
+    search = page.get_by_placeholder(re.compile('名称、代码或标识'))
+    search.fill('')
+    search.press('2')
+    require(search.input_value() == '2' and
+            page.get_by_role('button', name='选择（1）', exact=True).get_attribute('aria-pressed') == 'true',
+            '输入框内的数字不会触发地图快捷键')
+    search.fill('')
+    page.get_by_role('button', name='选择（1）', exact=True).click()
+    transform = lambda: canvas.locator('g').first.get_attribute('transform')
+    initial = transform()
+    nav_button = page.get_by_role('button', name='画布放大')
+    nav_before = nav_button.bounding_box()
+    require(bool(nav_before) and nav_before['width'] >= 40 and nav_before['height'] >= 40,
+            f'画布导航按钮具有可点击尺寸 {nav_before}')
+    page.keyboard.press('+')
+    require(transform() != initial, '+ 快捷键放大地图')
+    nav_after = nav_button.bounding_box()
+    require(bool(nav_after) and all(abs(nav_after[k] - nav_before[k]) < 1 for k in ('x', 'y', 'width', 'height')),
+            '缩放地图时画布导航按钮位置和屏幕尺寸保持稳定')
+    enlarged = transform()
+    page.keyboard.press('-')
+    require(transform() != enlarged, '- 快捷键缩小地图')
+    page.keyboard.press('+')
+    before_fit = transform()
+    page.keyboard.press('f')
+    fitted = transform()
+    require(fitted != before_fit, 'F 快捷键定位选中地区')
+    page.keyboard.press('0')
+    require(transform() != fitted, '0 快捷键恢复全图范围')
+
+
 def editor_flow(browser, site, before):
     context, page, log = context_page(browser, site)
     try:
         open_editor(page, site)
+        shortcut_and_selection_flow(page)
         pair = shared_candidate(page, before)
         a, b = pair['first'], pair['second']
         require(a in before and b in before and a != b, '识别真实广东相邻面共边')
         # Select via real search so large irregular SVG path bounding boxes do not
         # produce an accidental click on a different polygon.
-        page.get_by_placeholder('名称、代码或标识').fill(a)
+        page.get_by_placeholder(re.compile('名称、代码或标识')).fill(a)
         page.locator('.results button').first.click()
-        page.get_by_role('button', name='增加点', exact=True).click()
+        page.get_by_role('button', name='增加点（3）', exact=True).click()
         require(page.get_by_test_id('topology-edge').count() > 0, '选中面显示线段')
-        page.get_by_role('button', name='移动点', exact=True).click()
+        page.get_by_role('button', name='移动点（2）', exact=True).click()
         for _ in range(4):
-            page.get_by_role('button', name='缩小地图').click()
+            page.get_by_role('button', name='画布缩小').click()
         vertices = page.get_by_test_id('topology-vertex')
         vertices.first.wait_for(timeout=10000)
         page.get_by_test_id('topology-canvas').scroll_into_view_if_needed()
@@ -158,7 +220,7 @@ def editor_flow(browser, site, before):
           return null;
         }''', pair['points'])
         require(bool(hit and hit['hit']), f'放大后鼠标命中目标共边中间顶点 {hit}')
-        undo = page.get_by_role('button', name='撤销', exact=True)
+        undo = page.get_by_role('button', name='撤销（Ctrl+Z）', exact=True)
         page.mouse.move(hit['x'], hit['y'])
         page.mouse.down()
         page.mouse.move(hit['x'] + 5, hit['y'] + 4, steps=6)
@@ -169,10 +231,14 @@ def editor_flow(browser, site, before):
               '两侧变化=', [changed[k] != original[k] for k in (a, b)],
               '提示=', page.locator('[role="alert"]').all_text_contents(), flush=True)
         require(all(changed[k] != original[k] for k in (a, b)), '拖动共边顶点后两侧边界均变化')
-        page.get_by_role('button', name='撤销', exact=True).click()
-        require({a: path_d(page, a), b: path_d(page, b)} == original, '撤销恢复两侧边界')
-        page.get_by_role('button', name='重做', exact=True).click()
-        require({a: path_d(page, a), b: path_d(page, b)} == changed, '重做恢复两侧修改')
+        page.keyboard.press('Control+z')
+        require({a: path_d(page, a), b: path_d(page, b)} == original, 'Ctrl+Z 撤销并恢复两侧边界')
+        page.keyboard.press('Control+Shift+z')
+        require({a: path_d(page, a), b: path_d(page, b)} == changed, 'Ctrl+Shift+Z 重做并恢复两侧修改')
+        page.keyboard.press('Control+z')
+        require({a: path_d(page, a), b: path_d(page, b)} == original, '再次撤销恢复两侧边界')
+        page.keyboard.press('Control+y')
+        require({a: path_d(page, a), b: path_d(page, b)} == changed, 'Ctrl+Y 重做并恢复两侧修改')
         page.get_by_placeholder('填写资料来源或依据').fill('隔离自动化测试依据')
         page.get_by_placeholder('说明修改原因').fill('隔离自动化测试共边拖动')
         with page.expect_response(lambda r: '/api/topology' in r.url and r.request.method == 'POST', timeout=60000) as sent:
@@ -183,6 +249,19 @@ def editor_flow(browser, site, before):
         require(response.ok, f'送审成功 HTTP {response.status}')
         proposal = response.json()
         require(proposal.get('status') == 'pending' and proposal.get('id') is not None, '提案待复核')
+        current = collection(site)
+        require(all(current[fid]['geometry'] == before[fid]['geometry'] for fid in (a, b)),
+                '待审核期间两侧正式几何未改变')
+        self_review = page.evaluate('''async ({id, token}) => {
+          const res = await fetch('/api/topology/reviews', {method:'POST', credentials:'same-origin',
+            headers:{'Content-Type':'application/json', 'X-Review-Token':token},
+            body:JSON.stringify({id, decision:'accept', reason:'检查作者不能审核'})});
+          return res.status;
+        }''', {'id': proposal['id'], 'token': site.review_token})
+        require(self_review in (403, 409), f'提交者即使持审核令牌也不能审核自己的提案 HTTP {self_review}')
+        current = collection(site)
+        require(all(current[fid]['geometry'] == before[fid]['geometry'] for fid in (a, b)),
+                '自审被拒后两侧正式几何未改变')
         require(not log.page_errors, f'编辑页面无脚本异常 {log.page_errors[:2]}')
         return proposal['id'], a, b, original, changed
     finally:
@@ -194,23 +273,25 @@ def review_flow(browser, site, proposal_id, a, b, before):
     context, page, log = context_page(browser, site, reviewer=True)
     try:
         page.goto(site.base_url + '/review/', wait_until='domcontentloaded')
+        page.get_by_label('审阅口令', exact=True).fill(site.review_token)
+        section = page.locator('.tp-section')
+        item_button = section.locator('.tp-item').filter(has_text=f'拓扑变更批次 #{proposal_id}')
+        item_button.wait_for(state='visible', timeout=60000)
+        item_button.click()
+        require(section.locator('.tp-change').count() >= 2, '独立审核页面显示多面变更')
+        require(section.locator('.tp-geo-svg').count() > 0, '审核页面显示修订前后图形对照')
         result = page.evaluate('''async id => {
-          const list=await fetch('/api/topology/reviews?status=pending', {credentials:'same-origin'});
-          let data; try { data=await list.json(); } catch { data=null; }
-          if (!list.ok) return {status:list.status, data};
-          const item=(data?.items || []).find(p=>String(p.id)===String(id));
-          if (!item) return {status:list.status, missing:true};
-          const res=await fetch('/api/topology/reviews', {method:'POST', credentials:'same-origin',
-            headers:{'Content-Type':'application/json'},
-            body:JSON.stringify({id,decision:'accept',reason:'隔离独立会话审核'})});
-          let body; try { body=await res.json(); } catch { body=null; }
-          return {status:res.status, body, item};
+          const res=await fetch('/api/topology/reviews?status=pending', {credentials:'same-origin'});
+          const data=await res.json();
+          return {status:res.status, item:(data?.items || []).find(p=>String(p.id)===String(id))};
         }''', proposal_id)
-        if result['status'] in (401, 403, 404, 405, 503):
-            raise Blocked(f"独立审阅会话或拓扑审核接口不可用 HTTP {result['status']}")
-        require(not result.get('missing'), '独立审阅会话可见待审提案')
-        require(result['status'] == 200 and result.get('body', {}).get('status') == 'accepted', '独立会话采纳提案')
+        require(result['status'] == 200 and bool(result.get('item')), '独立审阅会话可见待审提案')
         changes = {str(c['id']): c for c in result['item'].get('changes', [])}
+        section.locator('#tp-review-reason').fill('隔离独立会话审核')
+        with page.expect_response(lambda r: '/api/topology/reviews' in r.url and r.request.method == 'POST', timeout=60000) as accepted:
+            section.get_by_role('button', name='采纳批次', exact=True).click()
+        response = accepted.value
+        require(response.status == 200 and response.json().get('status') == 'accepted', '独立审核页面采纳提案')
         require(a in changes and b in changes, '审核提案包含两个相邻面')
         current = collection(site)
         for fid in (a, b):
@@ -232,6 +313,15 @@ def mobile_flow(browser, site):
     context, page, log = context_page(browser, site, mobile=True)
     try:
         open_editor(page, site)
+        layout = page.evaluate('''() => {
+          const map = document.querySelector('[data-testid="topology-canvas"]').getBoundingClientRect();
+          const sidebar = document.querySelector('.sidebar').getBoundingClientRect();
+          return {viewport: document.documentElement.clientWidth,
+                  width: document.documentElement.scrollWidth,
+                  mapBottom: map.bottom, sidebarTop: sidebar.top};
+        }''')
+        require(layout['width'] <= layout['viewport'] + 1, f'手机页面无横向溢出 {layout}')
+        require(layout['sidebarTop'] >= layout['mapBottom'], '手机布局中提交面板位于地图下方')
         page.get_by_role('combobox', name='省份').select_option('330000')
         page.wait_for_function("() => new URL(location.href).searchParams.get('province') === '330000'", timeout=60000)
         page.locator('[data-testid="topology-canvas"] [data-feature-id]').first.wait_for(timeout=60000)
@@ -251,6 +341,17 @@ def main():
     parser.add_argument('--headed', action='store_true')
     args = parser.parse_args()
     try:
+        # Keep Python, Playwright and Chromium temporary files on D: as well as
+        # the harness database. Retain the run directory for later inspection.
+        if HERE.drive.upper() != 'D:':
+            raise Blocked('测试脚本必须位于 D 盘，以保证临时文件和隔离数据库位于 D 盘')
+        run_root = HERE / '.run'
+        run_root.mkdir(parents=True, exist_ok=True)
+        temp_root = Path(tempfile.mkdtemp(prefix='topology-browser-', dir=str(run_root)))
+        for name in ('TEMP', 'TMP', 'TMPDIR'):
+            os.environ[name] = str(temp_root)
+        tempfile.tempdir = str(temp_root)
+        print(f'浏览器临时目录: {temp_root}', flush=True)
         with IsolatedSite(dist=args.dist, keep_temp=True) as site:
             before = collection(site)
             with sync_playwright() as pw:

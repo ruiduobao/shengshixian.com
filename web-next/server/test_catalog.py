@@ -847,5 +847,127 @@ class ConfiguredIslandIntegrationTest(unittest.TestCase):
         self.assertIsNotNone(original_path)
 
 
+class AnnualArchiveTests(unittest.TestCase):
+    def test_formats_cache_head_and_concurrency(self):
+        import concurrent.futures
+        import zipfile
+
+        runtime = Path(PROJECT_ROOT) / "runtime"
+        runtime.mkdir(exist_ok=True)
+        root = Path(tempfile.mkdtemp(prefix="archive-test-", dir=runtime))
+        source = root / "source.gpkg"
+        source.write_bytes(b"reviewed source")
+        converter = root / "annual_formats.py"
+        converter.write_bytes(b"version 1")
+        calls = []
+
+        def build(path, year, fmt, target):
+            calls.append((path, year, fmt, target))
+            with zipfile.ZipFile(target, "w") as archive:
+                archive.writestr(f"{year}.{fmt}", path.read_bytes())
+
+        with patch.object(catalog, "_ARCHIVE_ROOT", root / "cache"), \
+             patch.object(catalog, "_CONVERTER_PATH", converter), \
+             patch.object(catalog, "_delivery", return_value=(source, "R2", object())), \
+             patch.object(catalog, "_build_annual_archive", side_effect=build):
+            def request(fmt=None, method="GET"):
+                handler = _FakeHandler(method)
+                query = {"year": "1995"}
+                if fmt is not None:
+                    query["format"] = fmt
+                catalog.handle(handler, "/api/download", query)
+                return handler
+
+            for fmt in (None, "gpkg"):
+                first = request(fmt)
+                self.assertEqual(first.status, 200)
+                self.assertEqual(first.header("Content-Type"), "application/geopackage+sqlite3")
+                self.assertEqual(first.header("X-CTAmap-Version"), "R2")
+                self.assertIn("CTAmap_1995_R2.gpkg", first.header("Content-Disposition"))
+                self.assertEqual(first.wfile.getvalue(), source.read_bytes())
+                head = request(fmt, "HEAD")
+                self.assertEqual(head.header("Content-Length"), str(len(first.wfile.getvalue())))
+                self.assertEqual(head.wfile.getvalue(), b"")
+            self.assertEqual(len(calls), 0)
+            for fmt in ("shp", "kml", "geojson"):
+                response = request(fmt)
+                self.assertEqual(response.status, 200)
+                self.assertIn(f"CTAmap_1995_{fmt.upper()}.zip", response.header("Content-Disposition"))
+                head = request(fmt, "HEAD")
+                self.assertEqual(head.header("Content-Length"), str(len(response.wfile.getvalue())))
+                self.assertEqual(head.wfile.getvalue(), b"")
+                with zipfile.ZipFile(io.BytesIO(response.wfile.getvalue())) as archive:
+                    self.assertEqual(archive.read(f"1995.{fmt}"), b"reviewed source")
+            self.assertTrue(all(call[0] == source and call[1] == 1995 for call in calls))
+            self.assertEqual(request("bad").status, 400)
+            error = request("bad", "HEAD")
+            self.assertEqual(error.status, 400)
+            self.assertEqual(error.wfile.getvalue(), b"")
+            source.write_bytes(b"new reviewed source")
+            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
+                responses = list(executor.map(lambda _: request("shp"), range(8)))
+            self.assertTrue(all(response.status == 200 for response in responses))
+            self.assertEqual(sum(call[2] == "shp" for call in calls), 2)
+            old_stat = converter.stat()
+            converter.write_bytes(b"version 2")
+            os.utime(converter, ns=(old_stat.st_atime_ns, old_stat.st_mtime_ns))
+            self.assertEqual(request("shp").status, 200)
+            self.assertEqual(request("shp").status, 200)
+            self.assertEqual(sum(call[2] == "shp" for call in calls), 3)
+
+    def test_converter_change_during_build_is_not_cached(self):
+        import zipfile
+
+        root = Path(tempfile.mkdtemp(prefix="converter-test-", dir=Path(PROJECT_ROOT) / "runtime"))
+        source, converter = root / "source.gpkg", root / "annual_formats.py"
+        source.write_bytes(b"source")
+        converter.write_bytes(b"version 1")
+
+        def build(path, year, fmt, target):
+            with zipfile.ZipFile(target, "w") as archive:
+                archive.writestr("data.shp", b"data")
+            converter.write_bytes(b"version 2")
+
+        with patch.object(catalog, "_ARCHIVE_ROOT", root / "cache"), \
+             patch.object(catalog, "_CONVERTER_PATH", converter), \
+             patch.object(catalog, "_build_annual_archive", side_effect=build):
+            with self.assertRaises(OSError):
+                catalog._annual_archive(source, 1995, "shp")
+            self.assertFalse(list((root / "cache").glob("[0-9a-f]" * 64 + ".zip")))
+
+    def test_subprocess_ignores_stale_converter_bytecode(self):
+        import py_compile
+        import zipfile
+
+        root = Path(tempfile.mkdtemp(prefix="converter-process-test-", dir=Path(PROJECT_ROOT) / "runtime"))
+        tools = root / "tools"
+        tools.mkdir()
+        converter = tools / "annual_formats.py"
+        source = root / "source.gpkg"
+        source.write_bytes(b"source")
+        code = ("import zipfile\n"
+                "def build_archive(source, year, fmt, target):\n"
+                "    with zipfile.ZipFile(target, 'w') as archive:\n"
+                "        archive.writestr('data.shp', b'VERSION')\n")
+        converter.write_text(code.replace("VERSION", "oldcode"), encoding="utf-8")
+        old_stat = converter.stat()
+        py_compile.compile(str(converter), doraise=True)
+        converter.write_text(code.replace("VERSION", "newcode"), encoding="utf-8")
+        os.utime(converter, ns=(old_stat.st_atime_ns, old_stat.st_mtime_ns))
+        with patch.object(catalog, "_PROJECT_ROOT", root), \
+             patch.object(catalog, "_CONVERTER_PATH", converter), \
+             patch.object(catalog, "_ARCHIVE_ROOT", root / "cache"):
+            result = catalog._annual_archive(source, 1995, "shp")
+            with zipfile.ZipFile(result) as archive:
+                self.assertEqual(archive.read("data.shp"), b"newcode")
+
+    def test_missing_builder_returns_503(self):
+        handler = _FakeHandler()
+        with patch.object(catalog, "_delivery", return_value=(Path("source.gpkg"), "R1", None)), \
+             patch.object(catalog, "_annual_archive", side_effect=ImportError("missing builder")):
+            catalog.handle(handler, "/api/download", {"year": "2000", "format": "shp"})
+        self.assertEqual(handler.status, 503)
+
+
 if __name__ == "__main__":
     unittest.main()

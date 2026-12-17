@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 const props = defineProps({
   features: { type: Array, default: () => [] },
@@ -9,11 +9,33 @@ const props = defineProps({
 })
 const emit = defineEmits(['select', 'operation', 'line'])
 const svg = ref(null)
+const controlScale = ref(1)
+let resizeObserver
+function updateControlScale() {
+  const matrix = svg.value?.getScreenCTM()
+  const scale = matrix && Math.hypot(matrix.a, matrix.b)
+  if (scale > 0) controlScale.value = 1 / scale
+}
+onMounted(() => {
+  updateControlScale()
+  if (typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(updateControlScale)
+    resizeObserver.observe(svg.value)
+  }
+  window.addEventListener('resize', updateControlScale)
+})
+onBeforeUnmount(() => { resizeObserver?.disconnect(); window.removeEventListener('resize', updateControlScale) })
 const zoom = ref(1)
 const pan = ref({ x: 0, y: 0 })
 const preview = ref(null)
+const hoverFeature = ref('')
+const hoverVertex = ref('')
+const splitCursor = ref(null)
 const pointers = new Map()
 let gesture = null
+let insertTimer = null
+let pendingInsert = null
+let lastTap = null
 const W = 1000
 const H = 600
 const valid = p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])
@@ -127,13 +149,14 @@ const shared = computed(() => {
 })
 const vertices = computed(() => {
   const points = [...(props.mode === 'delete' ? shared.value.del : shared.value.move).values()]
-  const grid = new Map(), gap = 14 / zoom.value
-  const result = points.map((point, i) => ({ point, xy: project(shown(point, selected.value)), key: i, radius: 7 / zoom.value }))
+  const grid = new Map(), gap = 28 / zoom.value
+  const result = points.map((point, i) => ({ point, xy: project(shown(point, selected.value)), key: pointKey(point), radius: 7 / zoom.value, hitRadius: 14 / zoom.value }))
   for (const v of result) {
     const x = Math.floor(v.xy[0] / gap), y = Math.floor(v.xy[1] / gap)
     for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const other of grid.get((x + dx) + ',' + (y + dy)) || []) {
       const distance = Math.hypot(v.xy[0] - other.xy[0], v.xy[1] - other.xy[1])
       v.radius = Math.min(v.radius, distance * 0.45); other.radius = Math.min(other.radius, distance * 0.45)
+      v.hitRadius = Math.min(v.hitRadius, distance * 0.49); other.hitRadius = Math.min(other.hitRadius, distance * 0.49)
     }
     const key = x + ',' + y
     if (!grid.has(key)) grid.set(key, [])
@@ -160,13 +183,52 @@ function zoomAt(factor, center) {
   pan.value = { x: center[0] - (center[0] - pan.value.x) * next / old, y: center[1] - (center[1] - pan.value.y) * next / old }
   zoom.value = next
 }
-function wheel(event) { zoomAt(Math.exp(-Math.max(-1000, Math.min(1000, event.deltaY)) * 0.0015), screenPoint(event)) }
+function wheel(event) {
+  const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? H : 1)
+  zoomAt(Math.exp(-Math.max(-1000, Math.min(1000, delta)) * 0.0015), screenPoint(event))
+}
+function fit(features) {
+  const points = features.flatMap(ringsOf).flat().filter(valid).map(project)
+  if (!points.length) return
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+  for (const [x, y] of points) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y) }
+  const next = Math.max(0.5, Math.min(2000, Math.min((W - 80) / (maxX - minX || 1), (H - 80) / (maxY - minY || 1))))
+  zoom.value = next
+  pan.value = { x: W / 2 - (minX + maxX) / 2 * next, y: H / 2 - (minY + maxY) / 2 * next }
+}
+function fitSelection() { if (selected.value) fit([selected.value]) }
+function fitAll() { fit(props.features) }
+function zoomIn() { zoomAt(2, [W / 2, H / 2]) }
+function zoomOut() { zoomAt(0.5, [W / 2, H / 2]) }
+defineExpose({ fitSelection, fitAll, zoomIn, zoomOut })
+function cancelInsert() { clearTimeout(insertTimer); insertTimer = null; pendingInsert = null }
+function insertAt(edge, p) {
+  const { a, b, start, end, pa, pb } = edge
+  const dx = pb[0] - pa[0], dy = pb[1] - pa[1], length = dx * dx + dy * dy
+  if (!length) return
+  const t = Math.max(0, Math.min(1, ((p[0] - pa[0]) * dx + (p[1] - pa[1]) * dy) / length))
+  const candidate = [start[0] + t * (end[0] - start[0]), start[1] + t * (end[1] - start[1])]
+  const point = onSegment(candidate, a, b) && !equal(candidate, a) && !equal(candidate, b) ? candidate : null
+  if (point) emit('operation', { type: 'insert', edge: [a.slice(0, 2), b.slice(0, 2)], point })
+}
+function doubleClick(event) {
+  event.preventDefault()
+  if (props.mode === 'insert') {
+    if (pendingInsert && event.target?.getAttribute('data-testid') === 'topology-edge') {
+      const p = screenPoint(event)
+      if (Math.hypot(p[0] - pendingInsert.screen[0], p[1] - pendingInsert.screen[1]) <= 8) {
+        const { edge, point } = pendingInsert; cancelInsert(); insertAt(edge, point)
+      }
+    }
+  } else if (props.mode === 'select') zoomAt(event.shiftKey ? 0.5 : 2, screenPoint(event))
+}
 function start(event, kind = 'background', data = null) {
   if (event.button !== undefined && event.button !== 0) return
   event.preventDefault()
   svg.value.setPointerCapture(event.pointerId)
   pointers.set(event.pointerId, screenPoint(event))
   if (pointers.size === 2) {
+    cancelInsert()
     preview.value = null
     const [a, b] = [...pointers.values()]
     gesture = { kind: 'pinch', distance: Math.hypot(a[0] - b[0], a[1] - b[1]), center: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] }
@@ -178,6 +240,7 @@ function start(event, kind = 'background', data = null) {
   if (kind === 'vertex' && props.mode === 'move') preview.value = { from: data.slice(0, 2), to: data.slice(0, 2) }
 }
 function move(event) {
+  if (props.mode === 'split' && !pointers.size) splitCursor.value = unproject(localPoint(event))
   if (!pointers.has(event.pointerId)) return
   const p = screenPoint(event)
   pointers.set(event.pointerId, p)
@@ -208,26 +271,38 @@ function finish(event, cancelled = false) {
   if (!cancelled) {
     if (gesture.kind === 'vertex' && props.mode === 'move' && gesture.moved && preview.value && !equal(preview.value.from, preview.value.to)) emit('operation', { type: 'move', from: preview.value.from, to: preview.value.to })
     else if (!gesture.moved) {
-      if (props.mode === 'split') emit('line', [...props.line, unproject(localPoint(event))])
-      else if (gesture.kind === 'vertex' && props.mode === 'delete') emit('operation', { type: 'delete', from: gesture.data.slice(0, 2) })
+      if (props.mode === 'split') {
+        const now = Date.now(), p = screenPoint(event)
+        if (!lastTap || now - lastTap.time > 400 || Math.hypot(p[0] - lastTap.point[0], p[1] - lastTap.point[1]) > 8) emit('line', [...props.line, unproject(localPoint(event))])
+        lastTap = { time: now, point: p }
+      } else if (gesture.kind === 'vertex' && props.mode === 'delete') {
+        const now = Date.now(), p = screenPoint(event)
+        if (!lastTap || now - lastTap.time > 400 || Math.hypot(p[0] - lastTap.point[0], p[1] - lastTap.point[1]) > 8) emit('operation', { type: 'delete', from: gesture.data.slice(0, 2) })
+        lastTap = { time: now, point: p }
+      }
       else if (gesture.kind === 'edge' && props.mode === 'insert') {
-        const { a, b, start, end, pa, pb } = gesture.data
-        const p = localPoint(event), dx = pb[0] - pa[0], dy = pb[1] - pa[1]
-        const t = Math.max(0, Math.min(1, ((p[0] - pa[0]) * dx + (p[1] - pa[1]) * dy) / (dx * dx + dy * dy)))
-        const point = [t, 0.5].map(value => [start[0] + value * (end[0] - start[0]), start[1] + value * (end[1] - start[1])]).find(candidate => onSegment(candidate, a, b) && !equal(candidate, a) && !equal(candidate, b))
-        if (point) emit('operation', { type: 'insert', edge: [a.slice(0, 2), b.slice(0, 2)], point })
+        const p = screenPoint(event)
+        if (!pendingInsert || Math.hypot(p[0] - pendingInsert.screen[0], p[1] - pendingInsert.screen[1]) > 8) {
+          if (pendingInsert) { const previous = pendingInsert; cancelInsert(); insertAt(previous.edge, previous.point) }
+          pendingInsert = { edge: gesture.data, point: localPoint(event), screen: p }
+          insertTimer = setTimeout(() => { const pending = pendingInsert; cancelInsert(); if (pending) insertAt(pending.edge, pending.point) }, 400)
+        }
       } else if (gesture.kind === 'feature') emit('select', gesture.data)
     }
   }
   preview.value = null; gesture = null
 }
-watch(() => props.mode, () => { preview.value = null; gesture = null; pointers.clear() })
+watch([() => props.mode, () => props.selectedId], () => {
+  cancelInsert(); preview.value = null; splitCursor.value = null; hoverVertex.value = ''; lastTap = null; gesture = null; pointers.clear()
+})
+watch(() => props.features, cancelInsert)
+onBeforeUnmount(cancelInsert)
 </script>
 
 <template>
-  <svg ref="svg" class="topology-canvas" viewBox="0 0 1000 600" role="application" aria-label="地图拓扑编辑画布" data-testid="topology-canvas" @wheel.prevent="wheel" @pointerdown="start($event)" @pointermove="move" @pointerup="finish($event)" @pointercancel="finish($event, true)" @lostpointercapture="finish($event, true)">
+  <svg ref="svg" class="topology-canvas" viewBox="0 0 1000 600" role="application" aria-label="地图拓扑编辑画布" data-testid="topology-canvas" @wheel.prevent="wheel" @dblclick="doubleClick" @pointerdown="start($event)" @pointermove="move" @pointerup="finish($event)" @pointercancel="finish($event, true)" @lostpointercapture="finish($event, true)" @pointerleave="splitCursor = null; hoverFeature = ''; hoverVertex = ''">
     <g :transform="`translate(${pan.x} ${pan.y}) scale(${zoom})`">
-      <path v-for="item in rendered" :key="item.key" :d="item.d" fill-rule="evenodd" class="topology-canvas__feature" :class="{ 'is-selected': item.id === selectedId }" :data-feature-id="item.id" @pointerdown.stop="start($event, 'feature', item.id)" />
+      <path v-for="item in rendered" :key="item.key" :d="item.d" fill-rule="evenodd" class="topology-canvas__feature" :class="{ 'is-selected': item.id === selectedId, 'is-hovered': item.id === hoverFeature }" :data-feature-id="item.id" @pointerenter="hoverFeature = item.id" @pointerleave="hoverFeature = ''" @pointerdown.stop="start($event, 'feature', item.id)" />
       <text v-for="item in rendered.filter(f => f.label && f.name)" :key="`label-${item.key}`" :x="item.label[0]" :y="item.label[1]" :font-size="14 / zoom" class="topology-canvas__label">{{ item.name }}</text>
       <template v-if="mode === 'insert'">
         <g v-for="(edge, i) in segments" :key="`edge-${i}`">
@@ -236,11 +311,23 @@ watch(() => props.mode, () => { preview.value = null; gesture = null; pointers.c
         </g>
       </template>
       <template v-if="mode === 'move' || mode === 'delete'">
-        <circle v-for="vertex in vertices" :key="vertex.key" :cx="vertex.xy[0]" :cy="vertex.xy[1]" :r="vertex.radius" :stroke-width="Math.min(2 / zoom, vertex.radius / 2)" class="topology-canvas__vertex" data-testid="topology-vertex" @pointerdown.stop="start($event, 'vertex', vertex.point)" />
+        <g v-for="vertex in vertices" :key="vertex.key">
+          <circle :cx="vertex.xy[0]" :cy="vertex.xy[1]" :r="vertex.radius" :stroke-width="Math.min(2 / zoom, vertex.radius / 2)" class="topology-canvas__vertex" :class="{ 'is-hovered': hoverVertex === vertex.key }" />
+          <circle :cx="vertex.xy[0]" :cy="vertex.xy[1]" :r="vertex.hitRadius" class="topology-canvas__vertex-hit" data-testid="topology-vertex" @pointerenter="hoverVertex = vertex.key" @pointerleave="hoverVertex = ''" @pointerdown.stop="start($event, 'vertex', vertex.point)" />
+        </g>
       </template>
       <polyline v-if="linePoints" :points="linePoints" :stroke-width="3 / zoom" class="topology-canvas__split" />
+      <line v-if="mode === 'split' && line.length && valid(line[line.length - 1]) && splitCursor" :x1="project(line[line.length - 1])[0]" :y1="project(line[line.length - 1])[1]" :x2="project(splitCursor)[0]" :y2="project(splitCursor)[1]" :stroke-width="2 / zoom" class="topology-canvas__split topology-canvas__split-preview" />
       <circle v-for="(point, i) in line.filter(valid)" :key="`line-${i}`" :cx="project(point)[0]" :cy="project(point)[1]" :r="4 / zoom" class="topology-canvas__split-point" />
     </g>
+    <foreignObject x="0" y="0" width="156" height="92" :transform="`translate(${1000 - 164 * controlScale} ${8 * controlScale}) scale(${controlScale})`" @pointerdown.stop @pointerup.stop @dblclick.stop @wheel.stop>
+      <div xmlns="http://www.w3.org/1999/xhtml" class="topology-canvas__controls" role="group" aria-label="画布导航">
+        <button type="button" aria-label="画布放大" title="放大" @click="zoomIn">＋</button>
+        <button type="button" aria-label="画布缩小" title="缩小" @click="zoomOut">－</button>
+        <button type="button" :disabled="!selected" @click="fitSelection">回到选区</button>
+        <button type="button" :disabled="!features.length" @click="fitAll">显示全图</button>
+      </div>
+    </foreignObject>
   </svg>
 </template>
 
@@ -248,11 +335,20 @@ watch(() => props.mode, () => { preview.value = null; gesture = null; pointers.c
 .topology-canvas { display: block; width: 100%; height: 100%; min-height: 300px; background: #eef4f7; touch-action: none; user-select: none; cursor: grab; }
 .topology-canvas:active { cursor: grabbing; }
 .topology-canvas__feature { fill: #dce8dc; stroke: #789289; stroke-width: 1.2; vector-effect: non-scaling-stroke; cursor: pointer; }
+.topology-canvas__feature.is-hovered { fill: #c6ded0; stroke: #326c61; stroke-width: 2; }
 .topology-canvas__feature.is-selected { fill: #b6d6ed; stroke: #1769aa; stroke-width: 2.5; }
+.topology-canvas__feature.is-selected.is-hovered { fill: #a7cde8; }
 .topology-canvas__label { fill: #364b46; text-anchor: middle; dominant-baseline: middle; pointer-events: none; paint-order: stroke; stroke: #fff; stroke-width: 3px; stroke-linejoin: round; }
 .topology-canvas__shared { stroke: #e77716; pointer-events: none; }
 .topology-canvas__edge { stroke: transparent; cursor: crosshair; }
-.topology-canvas__vertex { fill: #ffb340; stroke: #8a3a00; cursor: pointer; pointer-events: fill; }
+.topology-canvas__vertex { fill: #ffb340; stroke: #8a3a00; pointer-events: none; }
+.topology-canvas__vertex.is-hovered { fill: #fff1b5; stroke: #c44700; }
+.topology-canvas__vertex-hit { fill: transparent; cursor: pointer; pointer-events: all; }
+.topology-canvas__edge:hover { stroke: #e7771655; }
 .topology-canvas__split { fill: none; stroke: #df572d; stroke-dasharray: 8 5; pointer-events: none; }
 .topology-canvas__split-point { fill: #df572d; pointer-events: none; }
+.topology-canvas__split-preview { opacity: .6; }
+.topology-canvas__controls { display: grid; grid-template-columns: repeat(2, 76px); grid-template-rows: repeat(2, 44px); gap: 4px; font: 14px sans-serif; }
+.topology-canvas__controls button { box-sizing: border-box; width: 76px; height: 44px; min-width: 0; min-height: 0; border: 1px solid #a9bcb7; border-radius: 4px; background: white; color: #173b40; padding: 0; font: inherit; cursor: pointer; touch-action: manipulation; }
+.topology-canvas__controls button:disabled { opacity: .5; cursor: default; }
 </style>

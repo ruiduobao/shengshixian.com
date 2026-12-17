@@ -345,6 +345,41 @@ async function handleFiles(env) {
 async function handleDownload(env, params) {
   const year = parseYearParam(params);
   if (year === null) return errorJson(400, 'year 必须是 1949 至 2026 的四位年份');
+  const formats = params.getAll('format');
+  if (formats.length > 1 || (formats.length === 1 && !['gpkg', 'shp', 'kml', 'geojson'].includes(formats[0]))) {
+    return errorJson(400, 'format 必须是 gpkg、shp、kml 或 geojson');
+  }
+  const format = formats[0] ?? 'gpkg';
+  if (format !== 'gpkg') {
+    const label = format.toUpperCase();
+    const bucket = env?.DATA;
+    if (!bucket || typeof bucket.get !== 'function') throw new DataError(503, `${label} 文件暂不可读`);
+    let object;
+    try {
+      object = await bucket.get(`annual-formats/${year}/${format}.zip`);
+    } catch {
+      throw new DataError(503, `${label} 文件暂不可读`);
+    }
+    if (object === null || object === undefined) return errorJson(404, `未找到 ${year} 年的 ${label} 文件`);
+    let body;
+    try {
+      if (object.body !== undefined && object.body !== null) body = object.body;
+      else if (typeof object.arrayBuffer === 'function') body = await object.arrayBuffer();
+      else if (typeof object.text === 'function') body = await object.text();
+      else throw new Error('unreadable');
+    } catch {
+      throw new DataError(503, `${label} 文件暂不可读`);
+    }
+    const headers = {
+      'Content-Type': 'application/zip',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Disposition': `attachment; filename="CTAmap_${year}_${label}.zip"`,
+      'X-CTAmap-Year': String(year),
+    };
+    if (Number.isInteger(object.size) && object.size >= 0) headers['Content-Length'] = String(object.size);
+    return new Response(body, { status: 200, headers });
+  }
   const { byYear } = await readDownloadsIndex(env);
   const entry = byYear.get(year);
   if (!entry) return errorJson(404, `未找到 ${year} 年的 GPKG 文件`);

@@ -3,6 +3,14 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import ChangeMap from '../components/ChangeMap.vue'
 import RevisionTimeline from '../components/RevisionTimeline.vue'
 
+const props = defineProps({
+  embedded: { type: Boolean, default: false },
+  active: { type: Boolean, default: true },
+  mapYear: { type: Number, default: null },
+  mapProvince: { type: String, default: '' }
+})
+const emit = defineEmits(['locate'])
+
 const PAGE_SIZE = 8
 const LEVELS = ['province', 'prefecture', 'county']
 const LEVEL_LABEL = { province: '省级', prefecture: '地级', county: '县级' }
@@ -37,11 +45,11 @@ function validHistoryYear(value) {
 function readQuery() {
   const params = new URLSearchParams(window.location.search)
   const rawView = textOf(params.get('view') || params.get('tab')).toLowerCase()
-  const view = rawView === 'diffs' || rawView === 'diff' ? 'diffs' : 'history'
+  const view = rawView === 'diffs' || rawView === 'diff' ? 'diffs' : rawView === 'reviews' ? 'reviews' : 'history'
   const rawYear = textOf(params.get('year'))
   return {
     view,
-    year: view === 'history' && validHistoryYear(rawYear) ? rawYear : '',
+    year: view !== 'diffs' && validHistoryYear(rawYear) ? rawYear : '',
     diffYear: view === 'diffs' && validDiffYear(rawYear) ? rawYear : '2026',
     q: textOf(params.get('q')),
     region: textOf(params.get('region')),
@@ -180,6 +188,18 @@ function keywordTermsFor(state) {
   return state.q.trim().toLowerCase().split(/\s+/).filter(Boolean)
 }
 
+function matchesProvince(item, region) {
+  if (!region) return true
+  if (!props.embedded || !/^\d{6}$/.test(region)) return regionKey(item) === region
+  const codes = [item.province, item.before?.provinceCode, item.after?.provinceCode].filter(code => /^\d{6}$/.test(code || ''))
+  if (codes.length) return codes.includes(region)
+  // 仅在省名与省码的对应关系唯一时匹配无定位对象的记录。
+  const name = item.province
+  if (!name) return false
+  const matchingCodes = provinceCodesByName.value.get(name)
+  return matchingCodes?.size === 1 && matchingCodes.has(region)
+}
+
 function filterItems(state) {
   const year = state.kind === 'history' ? state.year : ''
   const region = state.region
@@ -187,7 +207,7 @@ function filterItems(state) {
   const terms = keywordTermsFor(state)
   return state.items.filter(item => {
     if (year && item.year !== year) return false
-    if (region && regionKey(item) !== region) return false
+    if (region && !matchesProvince(item, region)) return false
     if (type && item.type !== type) return false
     if (terms.length) {
       const haystack = searchable(item)
@@ -207,7 +227,10 @@ function regionOptionsFor(state) {
     if (!current || (current === key && label !== key)) options.set(key, label)
   }
   // 更换年份后原地区筛选可能不再出现在文件中，保留选项避免下拉框显示为空。
-  if (state.region && !options.has(state.region)) options.set(state.region, state.region)
+  if (state.region && !options.has(state.region)) {
+    const name = [...provinceCodesByName.value].find(([, codes]) => codes.size === 1 && codes.has(state.region))?.[0]
+    options.set(state.region, name ? `${name}（${state.region}）` : state.region)
+  }
   return [...options.entries()]
     .map(([value, label]) => ({ value, label }))
     .sort((a, b) => a.label.localeCompare(b.label, 'zh-CN'))
@@ -257,9 +280,30 @@ function createState(kind) {
   }
 }
 
-const initialQuery = readQuery()
+function isChangesRoute() {
+  return typeof window !== 'undefined' && window.location.pathname.replace(/\/index\.html$/i, '').replace(/\/+$/, '').toLowerCase() === '/changes'
+}
+
+const initialParams = new URLSearchParams(window.location.search)
+const urlEnabled = ref(!props.embedded || isChangesRoute() || initialParams.has('view') || initialParams.has('id'))
+const initialQuery = urlEnabled.value
+  ? readQuery()
+  : { view: 'history', year: '', diffYear: '2026', q: '', region: '', type: '', id: '' }
+const sharedEventYear = ref(initialQuery.view === 'diffs' ? initialQuery.diffYear : initialQuery.year)
+let restoringUrl = false
 const historyState = reactive(createState('history'))
 const diffState = reactive(createState('diff'))
+const provinceCodesByName = computed(() => {
+  const result = new Map()
+  for (const item of historyState.items.concat(diffState.items)) {
+    for (const side of [item.before, item.after]) {
+      if (!side?.provinceName || !/^\d{6}$/.test(side.provinceCode)) continue
+      if (!result.has(side.provinceName)) result.set(side.provinceName, new Set())
+      result.get(side.provinceName).add(side.provinceCode)
+    }
+  }
+  return result
+})
 
 if (initialQuery.view === 'diffs') {
   diffState.q = initialQuery.q
@@ -281,12 +325,14 @@ const diffYearOptions = Array.from(
   { length: DIFF_YEAR_MAX - DIFF_YEAR_MIN + 1 },
   (_, index) => String(DIFF_YEAR_MAX - index)
 )
-const mode = ref(initialQuery.view === 'diffs' ? 'diffs' : 'changes')
-const timelineMounted = ref(false)
-const selectedYear = ref('')
+const mode = ref(initialQuery.view === 'diffs' ? 'diffs' : initialQuery.view === 'reviews' ? 'revisions' : 'changes')
+const timelineMounted = ref(initialQuery.view === 'reviews')
+const selectedYear = ref(initialQuery.view === 'reviews' ? initialQuery.year : '')
+const revisionKind = ref('history')
 const copyState = ref('idle')
 const listRef = ref(null)
 const detailRef = ref(null)
+const embeddedSelection = ref({ history: null, diff: null })
 
 let historyController = null
 let diffController = null
@@ -294,7 +340,7 @@ let historySequence = 0
 let diffSequence = 0
 let copyTimer = null
 
-const active = computed(() => (mode.value === 'diffs' ? diffState : historyState))
+const active = computed(() => (mode.value === 'diffs' || (mode.value === 'revisions' && revisionKind.value === 'diff') ? diffState : historyState))
 const isDiffMode = computed(() => active.value.kind === 'diff')
 
 const items = computed(() => active.value.items)
@@ -332,8 +378,8 @@ const selectedId = computed({
 const hasFilters = computed(() => {
   const state = active.value
   return Boolean(
-    (state.kind === 'history' && state.year) ||
-    state.region ||
+    (!props.embedded && state.kind === 'history' && state.year) ||
+    (state.region && (!props.embedded || state.region !== textOf(props.mapProvince))) ||
     state.type ||
     state.q.trim()
   )
@@ -413,9 +459,10 @@ const rangeText = computed(() => {
   return `${start}–${end}`
 })
 
-const selected = computed(() => (
-  active.value.items.find(item => item.id === selectedId.value) || null
-))
+const selected = computed(() => props.embedded
+  ? embeddedSelection.value[active.value.kind]
+  : active.value.items.find(item => item.id === selectedId.value) || null
+)
 
 const sideCards = computed(() => {
   const event = selected.value
@@ -525,31 +572,42 @@ const shareNotice = computed(() => {
 
 const copyMessage = computed(() => {
   if (copyState.value === 'copied') return '链接已复制，包含当前数据源、筛选条件与选中记录。'
-  if (copyState.value === 'failed') return '浏览器未允许自动复制，请手动复制地址栏链接。'
+  if (copyState.value === 'failed') return props.embedded ? '浏览器未允许自动复制，请重试。' : '浏览器未允许自动复制，请手动复制地址栏链接。'
   return ''
 })
 
-function buildUrl(id = active.value.selectedId) {
+function buildUrl(id = active.value.selectedId, share = false) {
   const state = active.value
-  const url = new URL(window.location.href)
-  const params = new URLSearchParams()
-  if (state.kind === 'diff') {
+  const url = new URL(props.embedded && share ? '/changes/' : window.location.href, window.location.origin)
+  const params = new URLSearchParams(props.embedded && share ? window.location.search : url.search)
+  for (const key of ['view', 'tab', 'year', 'region', 'type', 'q', 'id']) params.delete(key)
+  const event = props.embedded ? selected.value : null
+  const eventYear = event?.year || (state.sharedPendingId ? sharedEventYear.value : '')
+  if (mode.value === 'revisions') {
+    params.set('view', 'reviews')
+    if (eventYear || selectedYear.value) params.set('year', eventYear || selectedYear.value)
+  } else if (state.kind === 'diff') {
     params.set('view', 'diffs')
-    params.set('year', diffYear.value)
-  } else if (state.year) {
-    params.set('year', state.year)
+    params.set('year', eventYear || diffYear.value)
+  } else {
+    if (props.embedded) params.set('view', 'history')
+    if (eventYear || state.year) params.set('year', eventYear || state.year)
   }
-  if (state.region) params.set('region', state.region)
-  if (state.type) params.set('type', state.type)
-  if (state.q.trim()) params.set('q', state.q.trim())
+  if (props.embedded && validHistoryYear(textOf(props.mapYear))) {
+    if (textOf(props.mapYear) !== params.get('year')) params.set('mapYear', textOf(props.mapYear))
+    else params.delete('mapYear')
+  }
+  if (state.region && (!event || matchesProvince(event, state.region))) params.set('region', event ? regionKey(event) : state.region)
+  if (state.type && (!event || event.type === state.type)) params.set('type', state.type)
+  if (state.q.trim() && (!event || keywordTermsFor(state).every(term => searchable(event).includes(term)))) params.set('q', state.q.trim())
   if (id) params.set('id', id)
   url.search = params.toString()
-  url.hash = ''
+  if (share) url.hash = ''
   return url.href
 }
 
 function syncUrl() {
-  if (mode.value === 'revisions') return
+  if ((props.embedded && (!props.active || !urlEnabled.value)) || restoringUrl) return
   try {
     const next = buildUrl()
     if (next !== window.location.href) {
@@ -567,8 +625,12 @@ function resetCopyState() {
 
 function resetFilters() {
   const state = active.value
-  state.year = ''
-  state.region = ''
+  if (!props.embedded) {
+    state.year = ''
+    state.region = ''
+  } else {
+    state.region = /^\d{6}$/.test(textOf(props.mapProvince)) ? textOf(props.mapProvince) : ''
+  }
   state.type = ''
   state.q = ''
   state.page = 1
@@ -605,7 +667,7 @@ async function copyText(value) {
 
 async function copySelectedLink() {
   if (!selected.value) return
-  const copied = await copyText(buildUrl(selected.value.id))
+  const copied = await copyText(buildUrl(selected.value.id, true))
   copyState.value = copied ? 'copied' : 'failed'
   clearTimeout(copyTimer)
   copyTimer = setTimeout(() => {
@@ -613,9 +675,27 @@ async function copySelectedLink() {
   }, 2800)
 }
 
+function forwardLocate(item) {
+  if (!validLocator(item)) return
+  emit('locate', {
+    year: Number(item.year),
+    level: textOf(item.level),
+    provinceCode: textOf(item.provinceCode),
+    featureId: textOf(item.featureId)
+  })
+}
+
 function selectItem(item) {
   if (active.value.sharedPendingId) active.value.sharedPendingId = ''
   if (selectedId.value !== item.id) selectedId.value = item.id
+  if (props.embedded) {
+    urlEnabled.value = true
+    embeddedSelection.value = { ...embeddedSelection.value, [active.value.kind]: item }
+    const candidates = [item.after, item.before].filter(validLocator)
+    const current = candidates.find(side => Number(side.year) === props.mapYear)
+    forwardLocate(current || candidates[0])
+    return
+  }
   if (!isNarrowScreen()) return
   nextTick(() => {
     detailRef.value?.scrollIntoView({
@@ -629,6 +709,7 @@ function goPage(next) {
   const target = Math.max(1, Math.min(totalPages.value, next))
   if (target === currentPage.value) return
   page.value = target
+  if (props.embedded) return
   nextTick(() => {
     listRef.value?.scrollIntoView({
       behavior: prefersReducedMotion() ? 'auto' : 'smooth',
@@ -640,7 +721,8 @@ function goPage(next) {
 function activateMode(next) {
   if (!TAB_ORDER.includes(next)) return
   if (next === 'revisions') {
-    selectedYear.value = selected.value?.year || ''
+    revisionKind.value = active.value.kind
+    selectedYear.value = selected.value?.year || (props.embedded ? textOf(props.mapYear) : '')
     mode.value = 'revisions'
     timelineMounted.value = true
     return
@@ -683,14 +765,17 @@ function focusSelection(state, list) {
 
 function resolveSharedSelection(state, list) {
   if (!state.sharedPendingId) return
-  const index = list.findIndex(item => item.id === state.sharedPendingId)
-  if (index < 0) return
+  const record = (props.embedded ? state.items : list).find(item => item.id === state.sharedPendingId)
+  if (!record) return
   state.selectedId = state.sharedPendingId
   state.sharedPendingId = ''
-  state.page = Math.floor(index / PAGE_SIZE) + 1
+  if (props.embedded) embeddedSelection.value = { ...embeddedSelection.value, [state.kind]: record }
+  const index = list.findIndex(item => item.id === record.id)
+  state.page = index < 0 ? 1 : Math.floor(index / PAGE_SIZE) + 1
 }
 
 function reconcileSelection(state, list) {
+  if (props.embedded) return
   if (state.sharedPendingId) return
   if (!list.length) {
     if (state.selectedId) state.selectedId = ''
@@ -747,7 +832,7 @@ async function loadHistory() {
     if (sequence !== historySequence) return
     historyState.items = data.map(normalizeItem).filter(Boolean)
     historyState.loaded = true
-    if (!historyState.selectedId && !historyState.year && !historyState.region && !historyState.type && !historyState.q.trim()) {
+    if (!props.embedded && !historyState.selectedId && !historyState.year && !historyState.region && !historyState.type && !historyState.q.trim()) {
       const latest = historyState.items.filter(item => locatorState(item) !== 'none')
         .sort((a, b) => Number(b.year || 0) - Number(a.year || 0))[0]
       if (latest) historyState.selectedId = latest.id
@@ -776,6 +861,11 @@ async function loadDiff() {
   diffState.loaded = false
   diffState.items = []
   diffState.page = 1
+  if (!validDiffYear(year)) {
+    diffState.loaded = true
+    diffState.loading = false
+    return
+  }
   try {
     const response = await fetch(`/changes/diffs/${year}.json`, {
       signal: controller.signal,
@@ -799,6 +889,11 @@ async function loadDiff() {
     if (!diffState.sharedPendingId) focusSelection(diffState, filteredList)
     diffState.loading = false
     maybeScrollToLinkedRecord(diffState)
+    const mapYear = textOf(props.mapYear)
+    if (props.embedded && !diffState.sharedPendingId && validHistoryYear(mapYear) && mapYear !== diffYear.value) {
+      diffYear.value = mapYear
+      loadDiff()
+    }
   } catch (error) {
     if (error?.name === 'AbortError' || sequence !== diffSequence) return
     diffState.items = []
@@ -811,6 +906,23 @@ function retryActive() {
   if (isDiffMode.value) loadDiff()
   else loadHistory()
 }
+
+watch(() => [props.embedded, props.mapYear, props.mapProvince], ([embedded, year, province], previous) => {
+  if (!embedded || !props.active) return
+  const yearText = textOf(year)
+  const region = /^\d{6}$/.test(textOf(province)) ? textOf(province) : ''
+  historyState.year = validHistoryYear(yearText) ? yearText : ''
+  if (region || previous?.[2] || !urlEnabled.value) {
+    historyState.region = region
+    diffState.region = region
+  }
+  if (!diffState.sharedPendingId && validHistoryYear(yearText) && diffYear.value !== yearText) {
+    diffYear.value = yearText
+    diffState.loaded = false
+    if (mode.value === 'diffs') loadDiff()
+  }
+  if (mode.value === 'revisions') selectedYear.value = historyState.year
+}, { immediate: true })
 
 watch(() => [historyState.year, historyState.region, historyState.type, historyState.q], () => {
   historyState.page = 1
@@ -871,6 +983,9 @@ watch(mode, () => {
 watch(
   [
     mode,
+    urlEnabled,
+    embeddedSelection,
+    () => props.mapYear,
     diffYear,
     () => historyState.year,
     () => historyState.region,
@@ -886,12 +1001,59 @@ watch(
   { immediate: true }
 )
 
+function onPopState() {
+  if (!props.embedded || !props.active) return
+  const params = new URLSearchParams(window.location.search)
+  const enabled = isChangesRoute() || params.has('view') || params.has('id')
+  const query = enabled ? readQuery() : { view: 'history', year: '', diffYear: '2026', q: '', region: '', type: '', id: '' }
+  restoringUrl = true
+  urlEnabled.value = enabled
+  sharedEventYear.value = query.view === 'diffs' ? query.diffYear : query.year
+  embeddedSelection.value = { history: null, diff: null }
+  for (const state of [historyState, diffState]) {
+    state.selectedId = ''
+    state.sharedPendingId = ''
+    state.q = ''
+    state.region = ''
+    state.type = ''
+    state.page = 1
+  }
+  const state = query.view === 'diffs' ? diffState : historyState
+  state.q = query.q
+  state.region = query.region
+  state.type = query.type
+  state.selectedId = query.id
+  state.sharedPendingId = query.id
+  historyState.year = validHistoryYear(textOf(props.mapYear)) ? textOf(props.mapYear) : query.year
+  revisionKind.value = 'history'
+  mode.value = query.view === 'diffs' ? 'diffs' : query.view === 'reviews' ? 'revisions' : 'changes'
+  if (query.view === 'reviews') {
+    timelineMounted.value = true
+    selectedYear.value = query.year || textOf(props.mapYear)
+  }
+  if (query.view === 'diffs') {
+    diffYear.value = query.diffYear
+    loadDiff()
+  } else if (historyState.loaded && !historyState.loading) {
+    resolveSharedSelection(historyState, historyFiltered.value)
+  } else {
+    ensureHistory()
+  }
+  nextTick(() => { restoringUrl = false })
+}
+
+watch(() => props.active, (isActive, wasActive) => {
+  if (props.embedded && isActive && !wasActive) onPopState()
+})
+
 onMounted(() => {
+  if (props.embedded) window.addEventListener('popstate', onPopState)
   if (mode.value === 'diffs') loadDiff()
   else loadHistory()
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('popstate', onPopState)
   historySequence += 1
   diffSequence += 1
   historyController?.abort()
@@ -901,8 +1063,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="changes-page">
-    <header class="page-header">
+  <div class="changes-page" :class="{ 'changes-page--embedded': embedded }">
+    <header v-if="!embedded" class="page-header">
       <h1>区划变更</h1>
     </header>
 
@@ -968,20 +1130,21 @@ onBeforeUnmount(() => {
         <p>{{ isDiffMode ? `正在读取 ${diffYear} 年差异…` : '正在读取历史变更…' }}</p>
       </div>
 
-      <div v-else-if="loadError" class="state-card" role="alert">
+      <div v-if="loadError" class="state-card" role="alert">
         <div class="state-icon" aria-hidden="true">!</div>
         <h2>{{ isDiffMode ? '年度差异加载失败' : '历史变更加载失败' }}</h2>
         <p>{{ loadError }}</p>
         <button class="state-action" type="button" @click="retryActive">重新加载</button>
       </div>
 
-      <template v-else>
-        <div v-if="!items.length" class="state-card">
+      <template v-if="(!loading && !loadError) || (embedded && selected)">
+        <div v-if="!items.length && !(embedded && selected)" class="state-card">
           <div class="state-icon" aria-hidden="true">∅</div>
           <h2>{{ isDiffMode ? `${diffYear} 年暂无年度差异` : '暂无历史区划变更记录' }}</h2>
           <p v-if="isDiffMode">该年份可能尚未生成或暂不可用，可切换年份重试；相邻年份差异也可能来自制图精度变化。</p>
           <label v-if="isDiffMode" class="empty-year">选择年份
-            <select :value="diffYear" @change="changeDiffYear">
+            <select :value="diffYear" :disabled="embedded" @change="changeDiffYear">
+              <option v-if="embedded && diffYear === '1949'" value="1949">1949 年（基准年）</option>
               <option v-for="year in diffYearOptions" :key="year" :value="year">{{ year }} 年</option>
             </select>
           </label>
@@ -996,14 +1159,16 @@ onBeforeUnmount(() => {
               <select
                 v-if="isDiffMode"
                 :value="diffYear"
+                :disabled="embedded"
                 aria-label="选择年度差异年份"
                 @change="changeDiffYear"
               >
+                <option v-if="embedded && diffYear === '1949'" value="1949">1949 年（基准年）</option>
                 <option v-for="year in diffYearOptions" :key="year" :value="year">
                   {{ year }} 年
                 </option>
               </select>
-              <select v-else v-model="yearFilter">
+              <select v-else v-model="yearFilter" :disabled="embedded">
                 <option value="">全部年份</option>
                 <option v-for="year in historyYearOptions" :key="year" :value="year">
                   {{ year }} 年{{ year === '1949' ? '（基准年）' : '' }}
@@ -1012,7 +1177,7 @@ onBeforeUnmount(() => {
             </label>
             <label class="field">
               <span>地区</span>
-              <select v-model="regionFilter">
+              <select v-model="regionFilter" :disabled="embedded">
                 <option value="">全部地区</option>
                 <option v-for="region in regionOptions" :key="region.value" :value="region.value">
                   {{ region.label }}
@@ -1064,7 +1229,7 @@ onBeforeUnmount(() => {
             {{ shareNotice }}
           </div>
 
-          <div v-if="!filtered.length" class="state-card">
+          <div v-if="!filtered.length && !loading && !loadError" class="state-card">
             <div class="state-icon" aria-hidden="true">∅</div>
             <h2>没有符合条件的记录</h2>
             <p>
@@ -1077,15 +1242,15 @@ onBeforeUnmount(() => {
             <button class="state-action" type="button" @click="resetFilters">清除全部筛选</button>
           </div>
 
-          <div v-else class="workspace">
-            <section ref="listRef" class="list-panel" aria-label="记录列表">
+          <div v-if="filtered.length || (embedded && selected)" class="workspace">
+            <section v-if="filtered.length" ref="listRef" class="list-panel" aria-label="记录列表">
               <ul class="event-list">
                 <li v-for="item in pageItems" :key="item.id">
                   <button
                     class="event-card"
-                    :class="{ selected: item.id === selectedId }"
+                    :class="{ selected: embedded ? item === selected : item.id === selectedId }"
                     type="button"
-                    :aria-pressed="item.id === selectedId"
+                    :aria-pressed="embedded ? item === selected : item.id === selectedId"
                     @click="selectItem(item)"
                   >
                     <span class="event-card-top">
@@ -1192,7 +1357,7 @@ onBeforeUnmount(() => {
                 </section>
 
                 <div class="map-wrap">
-                  <ChangeMap :event="selected" />
+                  <ChangeMap :event="selected" v-on="embedded ? { locate: forwardLocate } : {}" />
                 </div>
 
                 <section class="comparison-section" aria-label="前后对象对照">
@@ -1243,7 +1408,8 @@ onBeforeUnmount(() => {
                       </p>
 
                       <div v-if="card.located" class="object-actions">
-                        <a :href="card.atlasHref">查看年度地图 ↗</a>
+                        <button v-if="embedded" type="button" @click="forwardLocate(card.object)">在主图定位</button>
+                        <a v-else :href="card.atlasHref">查看年度地图 ↗</a>
                         <a :href="card.editHref">修订此对象 ↗</a>
                       </div>
                     </div>
@@ -2409,5 +2575,56 @@ onBeforeUnmount(() => {
     flex: 1 1 auto;
     justify-content: center;
   }
+}
+/* 嵌入地图工作台时按容器宽度排列，独立页面保留原布局。 */
+.changes-page--embedded {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  padding: 12px;
+  container-type: inline-size;
+}
+
+.changes-page--embedded .mode-tabs { margin-bottom: 12px; }
+.changes-page--embedded .mode-tab { padding: 9px 10px; font-size: 12px; }
+.changes-page--embedded .filters {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 11px;
+  box-shadow: none;
+}
+.changes-page--embedded .field--keyword { grid-column: 1 / -1; }
+.changes-page--embedded .clear-filters { grid-column: 1 / -1; justify-self: start; }
+.changes-page--embedded .workspace { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.changes-page--embedded .list-panel,
+.changes-page--embedded .detail-panel { padding: 12px; box-shadow: none; }
+.changes-page--embedded .event-list { max-height: 360px; overflow-y: auto; }
+.changes-page--embedded .event-card { padding: 10px; }
+.changes-page--embedded .detail-head h2 { font-size: 20px; }
+.changes-page--embedded .compare-grid { grid-template-columns: minmax(0, 1fr); }
+.changes-page--embedded .state-card { padding: 24px 12px; }
+.changes-page--embedded .page-numbers { display: none; }
+.changes-page--embedded .page-compact { display: inline; }
+.changes-page--embedded .object-actions button {
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid #d6e5df;
+  border-radius: 5px;
+  background: #fff;
+  color: var(--teal-deep);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.changes-page--embedded .object-actions button:hover { background: #eff7f4; }
+.changes-page--embedded :deep(.layers) { grid-template-columns: minmax(0, 1fr); padding: 0 12px 12px; }
+.changes-page--embedded :deep(.heading) { padding: 14px 12px 10px; }
+.changes-page--embedded :deep(.map-frame) { margin: 0 12px; }
+.changes-page--embedded :deep(.note) { margin: 10px 12px 14px; }
+@container (max-width: 300px) {
+  .changes-page--embedded .filters { grid-template-columns: minmax(0, 1fr); }
+  .changes-page--embedded .field--keyword,
+  .changes-page--embedded .clear-filters { grid-column: auto; }
 }
 </style>
