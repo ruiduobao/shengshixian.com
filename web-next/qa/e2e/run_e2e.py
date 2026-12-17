@@ -612,7 +612,7 @@ def scenario_download_1995(page, r: ScenarioResult, log: PageLog, ctx):
     page.wait_for_selector(".selection__number", timeout=20000)
     r.check(normalize_ws(page.locator(".downloads h1").inner_text()) == "下载年度行政区划数据",
             f"download h1 unexpected: {page.locator('.downloads h1').inner_text()!r}")
-    r.check(normalize_ws(page.locator(".downloads .lede").inner_text()) == "选择年份和格式，下载当年行政区划数据。",
+    r.check(normalize_ws(page.locator(".downloads .lede").inner_text()) == "选择年份和格式，下载当年行政区划数据。年度包为发布快照，不含后续协作修订。",
             f"download lede unexpected: {page.locator('.downloads .lede').inner_text()!r}")
     sel = page.locator(".selection__number").inner_text()
     r.check(sel.strip().startswith("1995"), f"initial selected year not 1995: {sel!r}")

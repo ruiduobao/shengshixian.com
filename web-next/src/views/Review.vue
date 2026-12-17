@@ -1192,6 +1192,7 @@ onBeforeUnmount(() => {
               <input
                 id="review-password"
                 ref="tokenInput"
+                aria-label="审阅口令"
                 v-model="tokenDraft"
                 class="field-control token-input"
                 type="password"
