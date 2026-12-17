@@ -362,7 +362,7 @@ onBeforeUnmount(cancelInsert)
       <line v-if="mode === 'split' && line.length && valid(line[line.length - 1]) && splitCursor" :x1="project(line[line.length - 1])[0]" :y1="project(line[line.length - 1])[1]" :x2="project(splitCursor)[0]" :y2="project(splitCursor)[1]" :stroke-width="2 / zoom" class="topology-canvas__split topology-canvas__split-preview" />
       <circle v-for="(point, i) in line.filter(valid)" :key="`line-${i}`" :cx="project(point)[0]" :cy="project(point)[1]" :r="4 / zoom" class="topology-canvas__split-point" />
     </g>
-    <foreignObject x="0" y="0" width="240" height="300" :transform="`translate(${8 * controlScale} ${8 * controlScale}) scale(${controlScale})`" @pointerdown.stop @pointermove.stop @pointerup.stop @pointercancel.stop @dblclick.stop @wheel.stop>
+    <foreignObject x="0" y="0" width="240" height="300" :transform="`translate(${1000 - 248 * controlScale} ${108 * controlScale}) scale(${controlScale})`" @pointerdown.stop @pointermove.stop @pointerup.stop @pointercancel.stop @dblclick.stop @wheel.stop>
       <div xmlns="http://www.w3.org/1999/xhtml" class="topology-canvas__satellite-controls" role="group" aria-label="卫星影像">
         <label><input v-model="satelliteEnabled" type="checkbox" :disabled="!satelliteSources.length || !SatelliteTiles" /> 卫星影像</label>
         <template v-if="satelliteEnabled">
