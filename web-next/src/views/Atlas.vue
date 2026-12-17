@@ -65,6 +65,9 @@ const initialQuery = readQuery()
 const mapRef = ref(null)
 const searchInput = ref(null)
 const searchWrap = ref(null)
+const notesDialog = ref(null)
+const notesClose = ref(null)
+let notesReturnFocus = null
 
 const years = ref([])
 const yearsWarning = ref('')
@@ -84,7 +87,7 @@ const changesView = ref(initialQuery.changesView || 'history')
 
 let hasBooted = false
 let pendingFeatureId = initialQuery.featureId || ''
-let pendingFocus = false
+let pendingFocus = Boolean(initialQuery.featureId)
 
 const catalog = ref(null)
 const catalogLoading = ref(false)
@@ -106,6 +109,7 @@ const reviewsLoading = ref(false)
 const reviewsError = ref('')
 const shareMessage = ref('')
 const playing = ref(false)
+const playSpeed = ref(2)
 
 let catalogSeq = 0
 let featureSeq = 0
@@ -116,6 +120,11 @@ let reviewCtrl = null
 let yearsCtrl = null
 let inflightKey = ''
 let playTimer = null
+let playTimerResolve = null
+let playFrameStarted = 0
+let playGeneration = 0
+let prefetchCtrl = null
+let currentCatalogLoad = Promise.resolve()
 let scrubTimer = null
 let shareTimer = null
 
@@ -288,6 +297,14 @@ function repairProvince() {
   if (chosen && chosen !== province.value) province.value = chosen
 }
 
+async function focusSelection(id) {
+  const key = featuresKey.value
+  // MapCanvas 在更新边界后也会安排一次 nextTick 全图适配。
+  await nextTick()
+  await nextTick()
+  if (featureId.value === id && featuresKey.value === key) mapRef.value?.focusOn(id)
+}
+
 function resolvePendingSelection() {
   if (!pendingFeatureId) return
   const wanted = pendingFeatureId
@@ -298,7 +315,7 @@ function resolvePendingSelection() {
   if (match) {
     featureId.value = wanted
     rememberProvinceSelection(match)
-    if (shouldFocus) nextTick(() => mapRef.value?.focusOn(wanted))
+    if (shouldFocus) focusSelection(wanted)
   } else if (featureId.value === wanted) {
     featureId.value = ''
   }
@@ -386,7 +403,12 @@ async function loadFeatures({ force = false } = {}) {
   }
 }
 
-async function loadCatalog(y) {
+function loadCatalog(y) {
+  currentCatalogLoad = runLoadCatalog(y)
+  return currentCatalogLoad
+}
+
+async function runLoadCatalog(y) {
   if (!y) return
   const seq = ++catalogSeq
   catalogCtrl?.abort()
@@ -402,7 +424,7 @@ async function loadCatalog(y) {
     catalog.value = data
     repairProvince()
     syncUrl()
-    await loadFeatures({ force: true })
+    await loadFeatures()
   } catch (error) {
     if (isAbortError(error) || seq !== catalogSeq) return
     catalog.value = null
@@ -471,7 +493,8 @@ function syncUrl() {
   }
 }
 
-function setYear(value, { fromUrl = false } = {}) {
+function setYear(value, { fromUrl = false, fromPlay = false } = {}) {
+  if (!fromPlay) stopPlay()
   const next = Number(value)
   if (!years.value.includes(next)) return
   if (next === year.value) {
@@ -485,10 +508,11 @@ function setYear(value, { fromUrl = false } = {}) {
   hoverId.value = ''
   searchOpen.value = false
   if (!fromUrl) syncUrl()
-  loadCatalog(next)
+  return loadCatalog(next)
 }
 
 function setLevel(value) {
+  stopPlay()
   const next = normLevel(value)
   if (next === level.value) return
   level.value = next
@@ -505,10 +529,11 @@ function setLevel(value) {
     }
   }
   syncUrl()
-  loadFeatures()
+  if (catalog.value) loadFeatures()
 }
 
 function setProvince(code) {
+  stopPlay()
   const next = String(code || '')
   if (!/^\d{6}$/.test(next) || next === province.value) return
   province.value = next
@@ -519,10 +544,11 @@ function setProvince(code) {
   searchQuery.value = ''
   searchOpen.value = false
   syncUrl()
-  loadFeatures()
+  if (catalog.value) loadFeatures()
 }
 
 function selectFeature(id, { focus = false } = {}) {
+  stopPlay()
   const next = id == null ? '' : String(id)
   if (!next) {
     clearSelection()
@@ -534,7 +560,7 @@ function selectFeature(id, { focus = false } = {}) {
   pendingFeatureId = ''
   rememberProvinceSelection(feature)
   syncUrl()
-  if (focus) nextTick(() => mapRef.value?.focusOn(next))
+  if (focus) focusSelection(next)
 }
 
 function clearSelection() {
@@ -616,6 +642,7 @@ function locateFromChanges(payload) {
   if (!payload || typeof payload !== 'object') return
   const nextFeature = String(payload.featureId ?? '').trim().slice(0, 160)
   if (!nextFeature) return
+  stopPlay()
   const nextYear = Number(payload.year)
   const nextLevel = normLevel(payload.level)
   const nextProvinceRaw = String(payload.provinceCode ?? '').trim()
@@ -653,7 +680,7 @@ function locateFromChanges(payload) {
     scrubYear.value = nextYear
   }
   if (levelChanged) level.value = nextLevel
-  if ((levelChanged || yearChanged) && nextLevel !== 'province' && nextProvince) {
+  if ((levelChanged || yearChanged || provinceChanged) && nextLevel !== 'province' && nextProvince) {
     province.value = nextProvince
     lastProvince.value = nextProvince
   }
@@ -672,6 +699,7 @@ function locateFromChanges(payload) {
 function onPopState() {
   const normalizedPath = window.location.pathname.replace(/\/index\.html$/i, '').replace(/\/+$/, '').toLowerCase()
   if (normalizedPath !== '/atlas' && normalizedPath !== '/changes') return
+  stopPlay()
   const query = readQuery()
   // 前进/后退：随 URL（含 /changes 路径）恢复面板开合与视图
   if (query.changesView || query.changesId || normalizedPath === '/changes') {
@@ -695,6 +723,7 @@ function onPopState() {
   }
   featureId.value = query.featureId
   pendingFeatureId = query.featureId
+  pendingFocus = Boolean(query.featureId)
   hoverId.value = ''
   if (yearChanged || !catalog.value) {
     loadCatalog(nextYear)
@@ -704,12 +733,46 @@ function onPopState() {
   const key = `${nextYear}|${level.value}|${level.value === 'province' ? 'all' : province.value}`
   if (key !== featuresKey.value) {
     loadFeatures({ force: true })
-  } else if (featureId.value && !features.value.some((item) => item.featureId === featureId.value)) {
-    featureId.value = ''
+  } else {
+    resolvePendingSelection()
   }
 }
 
 /* ---------- 交互 ---------- */
+
+watch(showNotes, (open) => {
+  if (open) {
+    notesReturnFocus = document.activeElement
+    nextTick(() => {
+      if (showNotes.value) notesClose.value?.focus()
+    })
+  } else {
+    const target = notesReturnFocus
+    notesReturnFocus = null
+    nextTick(() => {
+      if (!showNotes.value && target?.isConnected) target.focus?.()
+    })
+  }
+}, { flush: 'sync' })
+
+function onNotesKeydown(event) {
+  if (event.key !== 'Tab') return
+  const focusable = [...(notesDialog.value?.querySelectorAll('button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])') || [])]
+  if (!focusable.length) {
+    event.preventDefault()
+    notesDialog.value?.focus()
+    return
+  }
+  const first = focusable[0]
+  const last = focusable[focusable.length - 1]
+  if (event.shiftKey && (document.activeElement === first || !notesDialog.value?.contains(document.activeElement))) {
+    event.preventDefault()
+    last.focus()
+  } else if (!event.shiftKey && (document.activeElement === last || !notesDialog.value?.contains(document.activeElement))) {
+    event.preventDefault()
+    first.focus()
+  }
+}
 
 function onGlobalKey(event) {
   if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
@@ -802,14 +865,15 @@ function onSearchKeydown(event) {
 
 function selectSearchResult(item) {
   if (!item) return
+  stopPlay()
   featureId.value = item.featureId
-  pendingFeatureId = item.featureId
+  pendingFeatureId = ''
   rememberProvinceSelection(item)
   searchQuery.value = ''
   searchOpen.value = false
   searchActive.value = 0
   syncUrl()
-  nextTick(() => mapRef.value?.focusOn(item.featureId))
+  focusSelection(item.featureId)
 }
 
 function onProvinceSelect(event) {
@@ -828,6 +892,7 @@ function commitScrub() {
 }
 
 function onSliderInput(event) {
+  stopPlay()
   const target = years.value[Number(event.target.value)]
   if (!target) return
   scrubYear.value = target
@@ -842,31 +907,100 @@ function onSliderChange() {
   commitScrub()
 }
 
+function waitForMap() {
+  if (!playing.value || (!catalogLoading.value && !featuresLoading.value)) return Promise.resolve()
+  return new Promise((resolve) => {
+    const unwatch = watch([playing, catalogLoading, featuresLoading], ([active, catalogBusy, featuresBusy]) => {
+      if (!active || (!catalogBusy && !featuresBusy)) {
+        unwatch()
+        resolve()
+      }
+    }, { flush: 'sync' })
+  })
+}
+
+function scheduleFrame() {
+  if (!playTimerResolve) return
+  if (playTimer) clearTimeout(playTimer)
+  const remaining = Math.max(0, 900 / playSpeed.value - (performance.now() - playFrameStarted))
+  playTimer = setTimeout(() => {
+    playTimer = null
+    const resolve = playTimerResolve
+    playTimerResolve = null
+    resolve?.()
+  }, remaining)
+}
+
+function waitForFrame() {
+  return new Promise((resolve) => {
+    playTimerResolve = resolve
+    playFrameStarted = performance.now()
+    scheduleFrame()
+  })
+}
+
+function cyclePlaySpeed() {
+  playSpeed.value = playSpeed.value === 1 ? 2 : playSpeed.value === 2 ? 4 : 1
+  scheduleFrame()
+}
+
+async function playYears(generation) {
+  while (playing.value && generation === playGeneration) {
+    await currentCatalogLoad
+    await waitForMap()
+    if (!playing.value || generation !== playGeneration) return
+    if (catalogError.value || featuresError.value) {
+      stopPlay()
+      return
+    }
+    const index = years.value.indexOf(Number(year.value))
+    if (index < 0 || index >= years.value.length - 1) {
+      stopPlay()
+      return
+    }
+    const next = years.value[index + 1]
+    const controller = new AbortController()
+    prefetchCtrl = controller
+    // 只预取下一年；省级要素规模受限，其他层级只预取目录。
+    const requests = [fetchCatalog(next, controller.signal)]
+    if (level.value === 'province') {
+      requests.push(fetchFeatures({ year: next, level: 'province', province: 'all' }, controller.signal))
+    }
+    await Promise.all([Promise.allSettled(requests), waitForFrame()])
+    if (prefetchCtrl === controller) prefetchCtrl = null
+    if (!playing.value || generation !== playGeneration) return
+    await setYear(next, { fromPlay: true })
+  }
+}
+
 function togglePlay() {
   if (playing.value) {
     stopPlay()
     return
   }
-  if (years.value.length < 2) return
-  const index = years.value.indexOf(Number(year.value))
-  if (index >= years.value.length - 1) setYear(years.value[0])
+  if (years.value.length < 2 || catalogError.value || featuresError.value) return
+  if (scrubTimer) clearTimeout(scrubTimer)
+  scrubTimer = null
+  scrubYear.value = year.value
   playing.value = true
-  playTimer = setInterval(() => {
-    const current = years.value.indexOf(Number(year.value))
-    if (current < 0 || current >= years.value.length - 1) {
-      stopPlay()
-      return
-    }
-    setYear(years.value[current + 1])
-  }, 900)
+  const generation = ++playGeneration
+  const index = years.value.indexOf(Number(year.value))
+  if (index >= years.value.length - 1) setYear(years.value[0], { fromPlay: true })
+  playYears(generation)
 }
 
 function stopPlay() {
   playing.value = false
-  if (playTimer) {
-    clearInterval(playTimer)
-    playTimer = null
-  }
+  playGeneration++
+  prefetchCtrl?.abort()
+  prefetchCtrl = null
+  if (playTimer) clearTimeout(playTimer)
+  playTimer = null
+  if (playTimerResolve) playTimerResolve()
+  playTimerResolve = null
+  if (scrubTimer) clearTimeout(scrubTimer)
+  scrubTimer = null
+  scrubYear.value = year.value
 }
 
 /* ---------- 协作修订叠加 ---------- */
@@ -1275,6 +1409,7 @@ onBeforeUnmount(() => {
             aria-autocomplete="list"
             aria-controls="atlas-search-results"
             :aria-expanded="searchOpen && Boolean(searchQuery.trim())"
+            :aria-activedescendant="searchOpen && searchResults[searchActive] ? `atlas-search-option-${searchActive}` : undefined"
             @input="onSearchInput"
             @focus="onSearchFocus"
             @blur="onSearchBlur"
@@ -1299,6 +1434,7 @@ onBeforeUnmount(() => {
             <button
               v-for="(item, index) in searchResults"
               :key="item.featureId"
+              :id="`atlas-search-option-${index}`"
               type="button"
               class="search__item"
               :class="{ 'is-active': index === searchActive }"
@@ -1479,10 +1615,10 @@ onBeforeUnmount(() => {
       <!-- 数据说明面板 -->
       <div v-if="showNotes" class="info-backdrop" @click="showNotes = false"></div>
       <Transition name="fade">
-        <section v-if="showNotes" class="info" role="dialog" aria-label="数据与使用说明">
+        <section v-if="showNotes" ref="notesDialog" class="info" role="dialog" aria-modal="true" aria-label="数据与使用说明" tabindex="-1" @keydown="onNotesKeydown">
           <header class="info__head">
             <h3>数据与使用说明</h3>
-            <button type="button" class="info__close" aria-label="关闭说明" @click="showNotes = false">×</button>
+            <button ref="notesClose" type="button" class="info__close" aria-label="关闭说明" @click="showNotes = false">×</button>
           </header>
           <div class="info__body">
             <p v-if="yearsWarning" class="info__note info__note--warn">{{ yearsWarning }}</p>
@@ -1515,12 +1651,19 @@ onBeforeUnmount(() => {
           class="timeline__play"
           :aria-label="playing ? '暂停年份播放' : '播放年份变化'"
           :title="playing ? '暂停' : '逐年播放'"
-          :disabled="years.length < 2"
+          :disabled="years.length < 2 || Boolean(catalogError || featuresError)"
           @click="togglePlay"
         >
           <svg v-if="!playing" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.8 2.9v10.2L13 8z" fill="currentColor" /></svg>
           <svg v-else viewBox="0 0 16 16" aria-hidden="true"><rect x="3.6" y="2.9" width="3.1" height="10.2" rx="0.6" fill="currentColor" /><rect x="9.3" y="2.9" width="3.1" height="10.2" rx="0.6" fill="currentColor" /></svg>
         </button>
+        <button
+          type="button"
+          class="timeline__speed"
+          :aria-label="`播放速度 ${playSpeed} 倍，点击切换`"
+          title="切换播放速度（1×、2×、4×）"
+          @click="cyclePlaySpeed"
+        >{{ playSpeed }}×</button>
         <div class="timeline__main">
           <div class="timeline__slider-wrap">
             <input
@@ -2659,6 +2802,24 @@ onBeforeUnmount(() => {
   height: 14px;
 }
 
+.timeline__speed {
+  flex: 0 0 36px;
+  height: 29px;
+  padding: 0;
+  border: 1px solid var(--line-strong, #cfc7b6);
+  border-radius: 5px;
+  background: #fffdf8;
+  color: var(--teal-deep, #05635e);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.timeline__speed:focus-visible {
+  outline: 2px solid var(--teal, #087f78);
+  outline-offset: 2px;
+}
+
 .timeline__main {
   flex: 1;
   min-width: 0;
@@ -3574,6 +3735,8 @@ onBeforeUnmount(() => {
     left: 8px;
     right: 8px;
     bottom: 8px;
+    box-sizing: border-box;
+    height: 52px;
     min-height: 52px;
     padding: 6px 10px;
     gap: 9px;
@@ -3591,6 +3754,10 @@ onBeforeUnmount(() => {
 
   .timeline__ticks span {
     font-size: 8.5px;
+  }
+
+  .timeline__ticks span:not(:first-child):not(:last-child) {
+    display: none;
   }
 
   .detail {
@@ -3628,8 +3795,9 @@ onBeforeUnmount(() => {
   .changes-dock {
     top: auto;
     left: 0;
+    bottom: 68px;
     width: 100%;
-    max-height: 60%;
+    max-height: min(60%, calc(100% - 68px));
     border-left: 0;
     border-top: 1px solid var(--line-strong, #cfc7b6);
     border-radius: 12px 12px 0 0;

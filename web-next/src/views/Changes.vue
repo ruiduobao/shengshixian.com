@@ -1019,8 +1019,12 @@ function onPopState() {
     state.page = 1
   }
   const state = query.view === 'diffs' ? diffState : historyState
+  const mapRegion = textOf(props.mapProvince)
+  const region = /^\d{6}$/.test(mapRegion) ? mapRegion : ''
+  historyState.region = region
+  diffState.region = region
   state.q = query.q
-  state.region = query.region
+  state.region = query.region || region
   state.type = query.type
   state.selectedId = query.id
   state.sharedPendingId = query.id

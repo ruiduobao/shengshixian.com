@@ -365,8 +365,16 @@ async function checkFilesEndpoint(env, diskFacts) {
     const context = `/api/files ${year}`;
     try {
       expect(Number.isInteger(year) && year >= FIRST_YEAR && year <= LAST_YEAR, `${context}: invalid year`);
-      expect(isDeepStrictEqual(Object.keys(item).sort(), ['bytes', 'sha256', 'url', 'version', 'year']),
+      expect(isDeepStrictEqual(Object.keys(item).sort(), ['bytes', 'formats', 'sha256', 'url', 'version', 'year']),
         `${context}: unexpected public fields ${JSON.stringify(Object.keys(item))}`);
+      expect(item.formats && isDeepStrictEqual(Object.keys(item.formats).sort(), ['geojson', 'kml', 'shp']),
+        `${context}: invalid formats`);
+      for (const format of ['kml', 'shp', 'geojson']) {
+        const entry = item.formats[format];
+        const size = statSync(releasePath('annual-formats', String(year), `${format}.zip`)).size;
+        expect(entry && isDeepStrictEqual(Object.keys(entry), ['size']) && entry.size === size,
+          `${context}: ${format} size differs from release ZIP`);
+      }
       expect(item.url === `/api/download?year=${year}`, `${context}: url mismatch`);
       expect(typeof item.version === 'string' && SAFE_NAME_RE.test(item.version), `${context}: invalid version`);
       expect(Number.isInteger(item.bytes) && item.bytes > 0, `${context}: invalid bytes`);

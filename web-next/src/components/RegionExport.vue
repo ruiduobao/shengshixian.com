@@ -127,8 +127,13 @@ function cleanFeature(feature) {
     properties[field] = value ?? null
   }
   if (properties.featureId == null || String(properties.featureId) === '') throw new Error('返回的区划缺少标识，无法导出。')
-  if (!feature.geometry || typeof feature.geometry !== 'object' || !['Polygon', 'MultiPolygon'].includes(feature.geometry.type) || !Array.isArray(feature.geometry.coordinates)) throw new Error('返回的区划几何格式不正确，请稍后重试。')
-  return { type: 'Feature', properties, geometry: { type: feature.geometry.type, coordinates: feature.geometry.coordinates } }
+  const geometry = feature.geometry
+  if (geometry == null) return { type: 'Feature', properties, geometry: null }
+  if (typeof geometry !== 'object' || !['Polygon', 'MultiPolygon'].includes(geometry.type) || !Array.isArray(geometry.coordinates)) throw new Error('返回的区划几何格式不正确，请稍后重试。')
+  // Empty coordinate trees have no boundary; retain the attributes as a null geometry.
+  const isEmpty = node => Array.isArray(node) && node.every(isEmpty)
+  if (isEmpty(geometry.coordinates)) return { type: 'Feature', properties, geometry: null }
+  return { type: 'Feature', properties, geometry: { type: geometry.type, coordinates: geometry.coordinates } }
 }
 
 function safeFilenamePart(value, fallback) {
@@ -219,6 +224,7 @@ async function exportSelected(key) {
   activeFormat.value = key
   try {
     let blob
+    if (!feature.geometry && !['geojson', 'csv'].includes(key)) throw new Error('该区划没有边界几何，无法导出此格式。')
     if (key === 'geojson') {
       blob = new Blob([JSON.stringify({ type: 'FeatureCollection', features: [feature] })], { type: 'application/geo+json;charset=utf-8' })
     } else if (key === 'csv') {
@@ -266,12 +272,13 @@ async function exportRegion() {
     if (!response.ok) throw new Error(`获取区划失败（HTTP ${response.status}），请稍后重试。`)
     const data = await response.json()
     if (!data || data.type !== 'FeatureCollection' || !Array.isArray(data.features)) throw new Error('返回的数据不是有效的区划集合，请稍后重试。')
-    let features = data.features.map(cleanFeature)
+    let rawFeatures = data.features
     if (chosenScope === 'selected') {
-      features = features.filter(feature => String(feature.properties.featureId) === selected)
-      if (features.length > 1) throw new Error('选中区划的标识不唯一，无法安全导出。')
+      rawFeatures = rawFeatures.filter(feature => feature && feature.properties && typeof feature.properties === 'object' && !Array.isArray(feature.properties) && String(feature.properties.featureId) === selected)
+      if (rawFeatures.length > 1) throw new Error('选中区划的标识不唯一，无法安全导出。')
     }
-    if (!features.length) throw new Error(chosenScope === 'selected' ? '当前范围中没有找到选中的区划，请重新选择。' : '当前范围没有可导出的区划数据。')
+    if (!rawFeatures.length) throw new Error(chosenScope === 'selected' ? '当前范围中没有找到选中的区划，请重新选择。' : '当前范围没有可导出的区划数据。')
+    const features = rawFeatures.map(cleanFeature)
     if (id !== requestId) return
     const content = chosenFormat === 'csv'
       ? '\ufeff' + [fields.map(csvCell).join(','), ...features.map(feature => fields.map(field => csvCell(feature.properties[field])).join(','))].join('\r\n') + '\r\n'

@@ -2,13 +2,16 @@ import io
 import json
 import os
 import re
+import secrets
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-TEST_TOKEN = "local-test-review-token"
+TEST_TOKEN = secrets.token_urlsafe(32)
 # review 导入时会准备口令；测试进程先设置临时口令，避免触碰项目 runtime。
 os.environ["CTAMAP_REVIEW_TOKEN"] = TEST_TOKEN
 
@@ -43,6 +46,8 @@ class Handler:
 
 class ReviewTests(unittest.TestCase):
     def setUp(self):
+        review._FAILURES = 0
+        review._BLOCKED_UNTIL = 0.0
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
@@ -950,47 +955,95 @@ class ReviewTests(unittest.TestCase):
             "pending",
         )
 
-    def test_secret_file_generated_without_leaking(self):
-        secret_file = self.root / "runtime" / "review_secret.txt"
-        env = {
-            key: value
-            for key, value in os.environ.items()
-            if key not in ("CTAMAP_REVIEW_TOKEN", "CTAMAP_REVIEW_PASSWORD")
-        }
-        env["CTAMAP_PROPOSALS_DB"] = str(self.db_path)
+    def test_legacy_secret_migrates_and_authenticates(self):
+        secret_file = self.root / "review_secret.txt"
+        token = secrets.token_urlsafe(32)
+        secret_file.write_text(token + "\n", encoding="utf-8")
+        env = {key: value for key, value in os.environ.items()
+               if key not in review.TOKEN_ENV_VARS}
         env["CTAMAP_REVIEW_SECRET_FILE"] = str(secret_file)
         with patch.dict(os.environ, env, clear=True):
-            pid = self.add_proposal()
-            # 全新环境首次合法本机 GET 即准备口令文件，不要求先输入不存在的口令
-            _, handler = self.get_reviews("pending", token=None)
-            self.assertEqual(handler.status, 401)
-            self.assertTrue(secret_file.exists())
-
-            # 错误口令不得回显
-            _, handler = self.get_reviews("pending", token="bootstrap-wrong")
-            self.assertEqual(handler.status, 401)
-            self.assertNotIn("bootstrap-wrong", handler.wfile.getvalue().decode("utf-8"))
-
-            token = secret_file.read_text(encoding="utf-8").strip()
-            self.assertGreaterEqual(len(token), 32)
-            self.assertNotIn(token, handler.wfile.getvalue().decode("utf-8"))
-
             _, handler = self.get_reviews("pending", token=token)
             self.assertEqual(handler.status, 200)
-            self.assertEqual([p["id"] for p in handler.body()["proposals"]], [pid])
-
-            _, handler = self.post_review(pid, "accept", "口令正确", token=token)
-            self.assertEqual(handler.status, 200)
+            record = secret_file.read_text(encoding="utf-8")
+            self.assertTrue(record.startswith(review.HASH_PREFIX + "$"))
+            self.assertNotIn(token, record)
             self.assertNotIn(token, handler.wfile.getvalue().decode("utf-8"))
-            self.assertNotIn(token, json.dumps(handler.body(), ensure_ascii=False))
+            self.assertEqual(review._verify_token({"X-Review-Token": secrets.token_urlsafe(32)})[0], 401)
 
-            _, handler = self.request(
-                "GET", query={"status": "accepted", "history": "1"}, token=token
-            )
-            self.assertEqual(handler.status, 200)
-            self.assertEqual([item["id"] for item in handler.body()["history"]], [pid])
-            self.assertNotIn(token, handler.wfile.getvalue().decode("utf-8"))
-            self.assertNotIn(token, json.dumps(handler.body(), ensure_ascii=False))
+    def test_hash_mode_history_restores_fields_and_filters_credential_patterns(self):
+        token = str(secrets.randbelow(800000) + 200000)
+        path = self.root / "history-verifier.txt"
+        review._write_password_hash(path, token)
+        record = path.read_text(encoding="utf-8").strip()
+        normal = self.add_proposal(field="name", old_value="旧城区", new_value="新城区",
+                                   source="https://www.gov.cn/example", dedupe_key="normal")
+        sensitive = self.add_proposal(name="前缀" + token + "后缀", field="name",
+                                      old_value="前缀" + token, new_value="普通名称",
+                                      source="https://www.gov.cn/" + token,
+                                      province=record, dedupe_key="sensitive")
+        code = self.add_proposal(field="code", old_value="110101", new_value="110102",
+                                 dedupe_key="code")
+        env = {key: value for key, value in os.environ.items() if key not in review.TOKEN_ENV_VARS}
+        env["CTAMAP_REVIEW_SECRET_FILE"] = str(path)
+        with patch.dict(os.environ, env, clear=True):
+            for proposal_id in (normal, sensitive, code):
+                _, handler = self.post_review(proposal_id, "accept", "", token=token)
+                self.assertEqual(handler.status, 200)
+            _, handler = self.get_history()
+            body = handler.body()
+            self.assertNotIn(token, json.dumps(body, ensure_ascii=False))
+            self.assertNotIn(record, json.dumps(body, ensure_ascii=False))
+            items = {item["id"]: item for item in body["history"]}
+            self.assertEqual(items[normal]["name"], "海淀区")
+            self.assertEqual(items[normal]["oldValue"], "旧城区")
+            self.assertEqual(items[normal]["newValue"], "新城区")
+            self.assertEqual(items[normal]["source"], "https://www.gov.cn/example")
+            self.assertIsNone(items[sensitive]["name"])
+            self.assertIsNone(items[sensitive]["oldValue"])
+            self.assertIsNone(items[sensitive]["source"])
+            self.assertIsNone(items[sensitive]["province"])
+            self.assertEqual(items[code]["oldValue"], "110101")
+            self.assertEqual(items[code]["newValue"], "110102")
+            self.assertEqual(items[code]["featureId"], "110108")
+
+    def test_setting_tool_reads_stdin_without_echo(self):
+        token = secrets.token_urlsafe(32)
+        path = self.root / "configured.txt"
+        env = {key: value for key, value in os.environ.items() if key not in review.TOKEN_ENV_VARS}
+        env["CTAMAP_REVIEW_SECRET_FILE"] = str(path)
+        script = Path(__file__).resolve().parent.parent / "tools" / "set_review_password.py"
+        result = subprocess.run([sys.executable, "-B", str(script)], input=token + "\n" + token + "\n",
+                                text=True, capture_output=True, env=env, timeout=30)
+        self.assertEqual(result.returncode, 0)
+        self.assertNotIn(token, result.stdout + result.stderr)
+        self.assertTrue(review._matches_hash(token, path.read_text(encoding="utf-8").strip()))
+
+    def test_topology_session_survives_recreation_and_blocks_author(self):
+        import topology
+        secret_file = self.root / "review_secret.txt"
+        with patch.dict(os.environ, {"CTAMAP_REVIEW_SECRET_FILE": str(secret_file)}):
+            author, cookie = topology._session(Handler())
+            same, replacement = topology._session(Handler({"Cookie": cookie.split(";", 1)[0]}))
+            other, _ = topology._session(Handler())
+            self.assertEqual(author, same)
+            self.assertIsNone(replacement)
+            self.assertNotEqual(author, other)
+            with patch.object(topology, "_connect") as connect:
+                db = connect.return_value
+                db.execute.return_value.fetchone.return_value = {"author": author}
+                with self.assertRaises(PermissionError):
+                    topology._review({"id": 1, "decision": "reject", "reason": "x"}, same)
+
+    def test_throttle_and_salted_hash(self):
+        token = secrets.token_urlsafe(32)
+        first = review.make_password_hash(token)
+        second = review.make_password_hash(token)
+        self.assertNotEqual(first, second)
+        self.assertTrue(review._matches_hash(token, first))
+        for _ in range(5):
+            self.assertEqual(review._verify_token({"X-Review-Token": secrets.token_urlsafe(32)})[0], 401)
+        self.assertEqual(review._verify_token({"X-Review-Token": TEST_TOKEN})[0], 429)
 
 
 if __name__ == "__main__":

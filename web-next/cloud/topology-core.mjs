@@ -6,6 +6,7 @@ const MAX_OPS = 100
 const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key)
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const fail = message => { throw new Error(message) }
+export class VersionConflictError extends Error {}
 const size = value => {
   let text
   try { text = JSON.stringify(value) } catch { fail('数据格式无效') }
@@ -68,7 +69,8 @@ export function replay({ features, selectedId, ops, versions }) {
   const initial = index(original)
   if (!initial.has(selectedId)) fail('选中要素不存在')
   for (const [id, version] of Object.entries(versions)) {
-    if (!initial.has(id) || !Number.isSafeInteger(version) || version < 0 || version !== versionOf(initial.get(id))) fail('要素版本冲突')
+    if (!initial.has(id) || !Number.isSafeInteger(version) || version < 0) fail('要素版本无效')
+    if (version !== versionOf(initial.get(id))) throw new VersionConflictError('要素版本冲突')
   }
   let current = copy(original)
   for (const op of ops) {
@@ -105,7 +107,7 @@ export function replay({ features, selectedId, ops, versions }) {
   for (const id of affected) {
     const before = initial.get(id) ?? null
     const oldVersion = before ? versionOf(before) : 0
-    if (before && (!own(versions, id) || versions[id] !== oldVersion)) fail('缺少受影响要素版本或版本冲突')
+    if (before && (!own(versions, id) || versions[id] !== oldVersion)) throw new VersionConflictError('缺少受影响要素版本或版本冲突')
     const after = copy(final.get(id))
     after.properties.version = oldVersion + 1
     changes.push({ id, before, after, version: oldVersion })

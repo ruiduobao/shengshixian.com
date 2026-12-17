@@ -169,7 +169,7 @@ function splitKey(event) {
 let suppressClick = false
 function endPan() { if (drag?.moved) { suppressClick = true; setTimeout(() => { suppressClick = false }, 0) } drag = null }
 function selectFeature(feature, side) {
-  if (suppressClick || drag?.moved) return
+  if (loading.value || suppressClick || drag?.moved) return
   selected.value = { feature, side }
 }
 const counterpart = computed(() => {
@@ -182,7 +182,7 @@ const counterpart = computed(() => {
 const selectedProps = computed(() => selected.value?.feature?.properties || {})
 const selectedYear = computed(() => selected.value?.side === 1 ? to.value : year.value)
 const selectedFeatureId = computed(() => String(selectedProps.value.featureId ?? ''))
-const fullYearDownloadUrl = computed(() => `/api/download?${new URLSearchParams({ year: String(year.value) })}`)
+const fullYearDownloadUrl = computed(() => `/api/download?${new URLSearchParams({ year: String(selected.value ? selectedYear.value : year.value) })}`)
 const changesUrl = computed(() => {
   const name = String(selectedProps.value.name || '').trim()
   return name ? `/changes/?${new URLSearchParams({ q: name })}` : null

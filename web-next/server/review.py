@@ -10,9 +10,9 @@ POST /api/reviews   (application/json: {"id": ..., "decision": "accept"|"reject"
 ----------
 - 仅允许本机回环地址访问；校验 Host / Origin / Referer / Sec-Fetch-Site，拒绝跨站。
 - 读取/审阅非公开状态与所有写操作必须携带 ``X-Review-Token`` 请求头。
-  口令优先取环境变量 ``CTAMAP_REVIEW_TOKEN``（兼容 ``CTAMAP_REVIEW_PASSWORD``），
-  否则读取/首次生成 ``runtime/review_secret.txt``（高熵随机值，权限 0600）。
-  口令绝不出现在响应、错误信息或日志中。
+  兼容环境变量 ``CTAMAP_REVIEW_TOKEN`` / ``CTAMAP_REVIEW_PASSWORD``；否则验证
+  ``runtime/review_secret.txt`` 中的随机盐 PBKDF2 记录，旧明文文件在验证时迁移。
+  新安装须通过本机设置工具初始化。口令不出现在响应、错误信息或日志中。
 - GET status=accepted 允许本机地图免口令读取，但只返回已采纳的脱敏字段。
 - GET status=accepted&history=1 返回当前已采纳变更历史，支持 year、featureId、
   cursor（上一批末条 id）与 nextCursor 分页；几何条目仅保留关联元数据并标记未核验，
@@ -41,6 +41,8 @@ import re
 import secrets
 import sqlite3
 import time
+import threading
+import tempfile
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -75,6 +77,11 @@ REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 FEATURE_ID_RE = re.compile(r"^[^\s\x00-\x1f\x7f]{1,64}$")
 CURSOR_RE = re.compile(r"^[1-9][0-9]{0,15}$")
 HISTORY_CODE_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+HISTORY_SIX_DIGITS_RE = re.compile(r"(?<!\d)\d{6}(?!\d)")
+HISTORY_CREDENTIAL_RE = re.compile(
+    r"(?i)(?:ctamap-pbkdf2-sha256-v1\$|pbkdf2(?:[_-]sha256)?\$|scrypt\$|"
+    r"(?:password|passwd|token|secret|口令|密码)\s*[:=])"
+)
 HISTORY_DOC_RE = re.compile(
     r"^[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]{1,12}"
     r"(?:发|函|令|公告)〔\d{4}〕\d{1,6}号$"
@@ -137,79 +144,87 @@ def secret_path() -> Path:
     return DEFAULT_SECRET_PATH
 
 
-def _read_secret_file(path: Path):
-    for _ in range(5):
-        try:
-            value = path.read_text(encoding="utf-8").strip()
-        except (OSError, UnicodeError):
-            value = ""
-        if value:
-            return value
-        time.sleep(0.02)
-    return None
+HASH_PREFIX = "ctamap-pbkdf2-sha256-v1"
+HASH_ITERATIONS = 600_000
+_AUTH_LOCK = threading.RLock()
+_FAILURES = 0
+_BLOCKED_UNTIL = 0.0
 
 
-def _expected_token():
-    """返回当前应使用的本机维护口令；绝不在任何地方打印或回显。"""
-    for name in TOKEN_ENV_VARS:
-        value = os.environ.get(name)
-        if value:
-            return value
-    path = secret_path()
+def make_password_hash(password):
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, HASH_ITERATIONS)
+    return f"{HASH_PREFIX}${HASH_ITERATIONS}${salt.hex()}${digest.hex()}"
+
+
+def _matches_hash(password, record):
     try:
-        if path.exists():
-            return _read_secret_file(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        token = secrets.token_urlsafe(32)
-        try:
-            fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError:
-            return _read_secret_file(path)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
-                stream.write(token + "\n")
-                stream.flush()
-                try:
-                    os.fsync(stream.fileno())
-                except OSError:
-                    pass
-        except BaseException:
-            try:
-                path.unlink()
-            except OSError:
-                pass
-            raise
-        return token
-    except (OSError, UnicodeError):
-        return None
+        algorithm, iterations, salt, digest = record.split("$")
+        iterations = int(iterations)
+        salt, digest = bytes.fromhex(salt), bytes.fromhex(digest)
+        if algorithm != HASH_PREFIX or not 600_000 <= iterations <= 2_000_000 or len(salt) != 16 or len(digest) != 32:
+            return False
+        actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
+        return hmac.compare_digest(actual, digest)
+    except (ValueError, UnicodeError, OverflowError):
+        return False
+
+
+def _write_password_hash(path, password):
+    record = make_password_hash(password)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=".review-auth-", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(record + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
 
 
 def _ensure_secret_ready():
-    """启动或首次合法本机请求时准备口令文件，确保全新环境可取得口令。
-
-    仅当未配置环境变量口令时生成；只写文件，绝不打印或回显口令内容。
-    """
-    for name in TOKEN_ENV_VARS:
-        if os.environ.get(name):
-            return
-    try:
-        _expected_token()
-    except Exception:
-        pass
+    # Legacy plaintext is migrated only as part of a verification attempt.
+    pass
 
 
 def _verify_token(headers):
-    """返回 (状态码, 中文错误) 或 (None, None)。"""
+    """Verify both review endpoints against a shared process-wide throttle."""
+    global _FAILURES, _BLOCKED_UNTIL
     provided = _header(headers, TOKEN_HEADER)
     if provided is None or not provided.strip():
         return 401, "缺少审核口令"
     provided = provided.strip()
-    expected = _expected_token()
-    if not expected:
-        return 503, "审阅口令暂不可用"
-    if len(provided) != len(expected) or not hmac.compare_digest(provided, expected):
+    if len(provided.encode("utf-8")) > 1024:
         return 401, "审核口令错误"
-    return None, None
+    with _AUTH_LOCK:
+        if time.monotonic() < _BLOCKED_UNTIL:
+            return 429, "尝试次数过多，请稍后再试"
+        try:
+            env_secret = next((os.environ[name] for name in TOKEN_ENV_VARS if os.environ.get(name)), None)
+            if env_secret:
+                record = make_password_hash(env_secret)
+            else:
+                path = secret_path()
+                record = path.read_text(encoding="utf-8").strip()
+                if not record:
+                    return 503, "审阅口令暂不可用"
+                if not record.startswith(HASH_PREFIX + "$"):
+                    _write_password_hash(path, record)
+                    record = path.read_text(encoding="utf-8").strip()
+            valid = _matches_hash(provided, record)
+        except (OSError, UnicodeError, ValueError):
+            return 503, "审阅口令暂不可用"
+        if valid:
+            _FAILURES = 0
+            _BLOCKED_UNTIL = 0.0
+            return None, None
+        _FAILURES += 1
+        if _FAILURES >= 5:
+            _BLOCKED_UNTIL = time.monotonic() + min(300, 30 * (2 ** min(_FAILURES - 5, 4)))
+        return 401, "审核口令错误"
 
 
 # ---------------------------------------------------------------------------
@@ -673,7 +688,22 @@ def _history_value(field, value):
     return None
 
 
-def _history_item(row, reviewed_at, secret=None):
+def _history_secret():
+    """Return legacy environment secret or the stored verifier for redaction."""
+    env_secret = next((os.environ[name] for name in TOKEN_ENV_VARS if os.environ.get(name)), None)
+    if env_secret:
+        return env_secret, None
+    try:
+        record = secret_path().read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError):
+        record = None
+    if record and not record.startswith(HASH_PREFIX + "$"):
+        # Legacy plaintext is used only until verification migrates the file.
+        return record, None
+    return None, record
+
+
+def _history_item(row, reviewed_at, secret=None, verifier=None):
     field = row["field"]
     item = {
         "id": row["id"],
@@ -693,11 +723,14 @@ def _history_item(row, reviewed_at, secret=None):
         # 未完成拓扑核验的几何：只列关联记录，不返回任何坐标值。
         item["status"] = "accepted"
         item["geometryVerified"] = False
-    if secret:
-        # 无论数据库内容如何，本机维护口令都不得出现在公开历史响应中。
-        for key, value in list(item.items()):
-            if isinstance(value, str) and secret in value:
-                item[key] = None
+    for key, value in list(item.items()):
+        if not isinstance(value, str):
+            continue
+        if ((secret and secret in value) or (verifier and verifier in value)
+                or HISTORY_CREDENTIAL_RE.search(value)):
+            item[key] = None
+        elif (key in ("name", "source") or (key in ("oldValue", "newValue") and field != "code")) and HISTORY_SIX_DIGITS_RE.search(value):
+            item[key] = None
     return item
 
 
@@ -709,10 +742,7 @@ def _list_history(year, feature_id, cursor):
         with closing(conn):
             if not _table_exists(conn, "proposals"):
                 return [], None
-            try:
-                secret = _expected_token()
-            except Exception:
-                secret = None
+            secret, verifier = _history_secret()
             clauses = ["status = ?"]
             params = ["accepted"]
             if year is not None:
@@ -742,7 +772,7 @@ def _list_history(year, feature_id, cursor):
                     has_more = True
                     break
                 page.append(
-                    _history_item(row, proposal.get("reviewedAt"), secret=secret)
+                    _history_item(row, proposal.get("reviewedAt"), secret=secret, verifier=verifier)
                 )
             next_cursor = page[-1]["id"] if has_more and page else None
             return page, next_cursor

@@ -68,7 +68,9 @@ const filters = reactive({
 
 // 审阅口令只存在当前组件内存里：不写 localStorage / sessionStorage / cookie，也不进 URL。
 const token = ref('')
-const showToken = ref(false)
+const tokenDraft = ref('')
+const loginError = ref('')
+const loggingIn = ref(false)
 const tokenInput = ref(null)
 
 const reasonDraft = ref('')
@@ -103,6 +105,41 @@ let sessionController = null
 let listController = null
 let countsController = null
 let actionController = null
+const topologyKey = ref(0)
+
+function invalidateReviewRequests() {
+  listController?.abort()
+  countsController?.abort()
+  actionController?.abort()
+  listSeq++
+  countsSeq++
+  actionController = null
+  submitting.value = false
+  refreshing.value = false
+}
+
+function handleAuthFailure() {
+  if (!mounted || sessionMode.value === 'checking') return
+  const cloud = sessionMode.value === 'cloud'
+  if (!cloud && !token.value) return
+  sessionController?.abort()
+  sessionSeq++
+  invalidateReviewRequests()
+  resetDataState()
+  token.value = ''
+  tokenDraft.value = ''
+  loginError.value = ''
+  topologyKey.value++
+  if (cloud) {
+    sessionAuthenticated.value = false
+    sessionRole.value = null
+    sessionMessage.value = '会话未授权或已过期，请重新登录后检测会话。'
+  } else {
+    listState.value = 'error'
+    listErrorKind.value = 'auth'
+    listError.value = '审阅口令已失效，请重新登录。'
+  }
+}
 
 /* ---------- 通用小工具 ---------- */
 
@@ -171,6 +208,11 @@ const cloudGateText = computed(() => {
 })
 
 function resetDataState() {
+  clearFeatureCaches()
+  filters.q = ''
+  filters.year = ''
+  filters.level = ''
+  filters.field = ''
   proposals.value = []
   allCache.value = null
   selected.value = null
@@ -196,10 +238,8 @@ function reloadForLogin() {
 }
 
 /**
- * 先探测 /api/session：
- *   - 404：本机服务没有该接口，保持原口令流程；
- *   - 200：云端 Access 同源会话，按角色决定加载审阅列表或给出未授权说明；
- *   - 其他：显示会话检查失败说明与重试，不暴露本机口令输入框。
+ * 回环地址使用本机口令；其他地址检测 /api/session，
+ * 按云端角色决定是否加载审阅列表，接口异常时不启用本机口令。
  */
 async function checkSession() {
   sessionController?.abort()
@@ -207,10 +247,8 @@ async function checkSession() {
   sessionController = controller
   const seq = ++sessionSeq
 
-  listController?.abort()
-  countsController?.abort()
-  listSeq++
-  countsSeq++
+  invalidateReviewRequests()
+  topologyKey.value++
 
   sessionMode.value = 'checking'
   sessionMessage.value = ''
@@ -228,7 +266,7 @@ async function checkSession() {
       sessionForbidden.value = false
       listState.value = 'loading'
       const ok = await loadList(status.value, { selectMode: 'first' })
-      if (ok && mounted) loadAllCounts()
+      if (ok && mounted && seq === sessionSeq) loadAllCounts()
       return
     }
 
@@ -240,11 +278,12 @@ async function checkSession() {
       sessionMessage.value = result.message || ''
       // 云端模式隐藏并清空本机口令
       token.value = ''
-      showToken.value = false
+      tokenDraft.value = ''
+      loginError.value = ''
       if (sessionAuthenticated.value && isReviewRole(sessionRole.value)) {
         listState.value = 'loading'
         const ok = await loadList(status.value, { selectMode: 'first' })
-        if (ok && mounted) loadAllCounts()
+        if (ok && mounted && seq === sessionSeq) loadAllCounts()
       } else {
         listState.value = 'ready'
       }
@@ -311,6 +350,10 @@ async function loadList(targetStatus, { selectMode = 'first', silent = false, re
     if (error?.name === 'AbortError' || seq !== listSeq || !mounted) return false
     const message = errorMessage(error, '加载修订建议失败，请稍后重试。')
     const kind = errorKind(error)
+    if (kind === 'auth' && (cloudMode.value || token.value)) {
+      handleAuthFailure()
+      return false
+    }
     if (reportError) {
       listError.value = message
       listErrorKind.value = kind
@@ -344,8 +387,10 @@ async function loadAllCounts() {
       if (fresh) selected.value = fresh
     }
     return true
-  } catch {
-    // 计数是辅助信息，失败时保持静默（常见于未填口令时）
+  } catch (error) {
+    if (mounted && seq === countsSeq && errorKind(error) === 'auth' && (cloudMode.value || token.value)) {
+      handleAuthFailure()
+    }
     return false
   }
 }
@@ -368,8 +413,9 @@ function setStatus(next) {
   if (next === status.value || !STATUS_TABS.some(tab => tab.value === next)) return
   status.value = next
   clearActionFeedback()
+  const currentSession = sessionSeq
   loadList(next, { selectMode: 'first' }).then(ok => {
-    if (ok && mounted && !allCache.value) loadAllCounts()
+    if (ok && mounted && currentSession === sessionSeq && !allCache.value) loadAllCounts()
   })
 }
 
@@ -379,9 +425,40 @@ function refreshQuietly() {
   loadAllCounts()
 }
 
+async function login() {
+  if (loggingIn.value) return
+  const candidate = tokenDraft.value.trim()
+  if (!candidate) {
+    loginError.value = '请输入密码。'
+    return
+  }
+  loggingIn.value = true
+  loginError.value = ''
+  const currentSession = sessionSeq
+  try {
+    await listReviews({ status: 'pending', token: candidate, mode: 'local' })
+    if (!mounted || currentSession !== sessionSeq || sessionMode.value !== 'local') return
+    sessionSeq++
+    invalidateReviewRequests()
+    resetDataState()
+    topologyKey.value++
+    token.value = candidate
+    tokenDraft.value = ''
+    await refresh()
+  } catch (error) {
+    if (!mounted || currentSession !== sessionSeq || sessionMode.value !== 'local') return
+    loginError.value = errorKind(error) === 'auth'
+      ? '密码错误，请重试。'
+      : errorMessage(error, '登录失败，请稍后重试。')
+  } finally {
+    loggingIn.value = false
+  }
+}
+
 async function refresh() {
   if (refreshing.value) return
   refreshing.value = true
+  const currentSession = sessionSeq
   clearActionFeedback()
   // 顶层的“刷新数据 / 应用并刷新”同时驱动下方拓扑变更区块静默刷新
   topologyRefreshTick.value++
@@ -391,14 +468,14 @@ async function refresh() {
       silent: true,
       reportError: true
     })
-    if (!mounted) return
+    if (!mounted || currentSession !== sessionSeq) return
     if (ok) {
       await loadAllCounts()
-      if (!mounted) return
+      if (!mounted || currentSession !== sessionSeq) return
       reconcileSelection()
     }
   } finally {
-    if (mounted) refreshing.value = false
+    if (mounted && currentSession === sessionSeq) refreshing.value = false
   }
 }
 
@@ -812,7 +889,7 @@ const placeholderText = computed(() => {
       if (cloudMode.value) {
         return '云端会话无权访问或已过期，请重新通过 Access 登录 /review/，确认角色为 reviewer 或 admin 后重新检测会话。'
       }
-      return '请在页面顶部填写审阅口令后点击“应用并刷新”，或切换到「已采纳」查看公开记录。'
+      return '请在页面顶部输入密码登录，或切换到「已采纳」查看公开记录。'
     }
     return listError.value || '请稍后重试加载列表。'
   }
@@ -860,11 +937,12 @@ function successText(decision, resultingStatus) {
 
 async function handleConflict(targetIdText, message) {
   if (!mounted) return
+  const currentSession = sessionSeq
   await Promise.all([
     loadList(status.value, { selectMode: 'keep', silent: true, reportError: false }),
     loadAllCounts()
   ])
-  if (!mounted) return
+  if (!mounted || currentSession !== sessionSeq) return
   const stillSelected = selected.value && selected.value.idText === targetIdText
   const pool = [...(allCache.value || []), ...proposals.value]
   const fresh = pool.find(item => item.idText === targetIdText)
@@ -880,11 +958,12 @@ async function handleConflict(targetIdText, message) {
 }
 
 async function syncAfterMissingResponse(targetIdText) {
+  const currentSession = sessionSeq
   await Promise.all([
     loadList(status.value, { selectMode: 'keep', silent: true, reportError: false }),
     loadAllCounts()
   ])
-  if (!mounted) return
+  if (!mounted || currentSession !== sessionSeq) return
   const pool = [...(allCache.value || []), ...proposals.value]
   const fresh = pool.find(item => item.idText === targetIdText)
   if (fresh && selected.value && selected.value.idText === targetIdText) {
@@ -968,7 +1047,7 @@ async function submit(decision) {
       refreshQuietly()
     } else {
       await syncAfterMissingResponse(targetIdText)
-      if (mounted && selected.value && selected.value.idText === targetIdText) {
+      if (mounted && controller === actionController && selected.value && selected.value.idText === targetIdText) {
         reasonDraft.value = ''
         actionNotice.value = successText(decision, selected.value.status)
       }
@@ -983,17 +1062,11 @@ async function submit(decision) {
       if (stillSelected) conflictMessage.value = message
       await handleConflict(targetIdText, message)
     } else if (kind === 'auth') {
-      if (stillSelected) {
-        actionError.value =
-          message ||
-          (cloudMode.value
-            ? '云端会话已失效或权限不足，请重新通过 Access 登录后重试。'
-            : '需要有效的审阅口令，请在页面顶部填写后重试。')
+      if (cloudMode.value || token.value) {
+        handleAuthFailure()
+      } else if (stillSelected) {
+        actionError.value = message
         actionErrorKind.value = 'auth'
-      }
-      if (cloudMode.value) {
-        // 云端模式不提供本机口令输入框；提示用户重新检测会话
-      } else {
         focusToken()
       }
     } else {
@@ -1028,7 +1101,8 @@ onBeforeUnmount(() => {
   clearFeatureCaches()
   // 离开页面时清空内存中的口令
   token.value = ''
-  showToken.value = false
+  tokenDraft.value = ''
+  loginError.value = ''
 })
 </script>
 
@@ -1108,57 +1182,37 @@ onBeforeUnmount(() => {
             重新登录 / 刷新
           </button>
         </div>
-        <p class="gate-hint">云端模式使用 Access 同源会话，已隐藏本机审阅口令输入框。</p>
       </div>
 
       <template v-else>
-        <section v-if="sessionMode === 'local'" class="auth-bar" :class="{ 'needs-token': needsToken }" aria-label="本机审阅口令">
-        <div class="auth-label">
-          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" class="auth-icon">
-            <rect x="4.5" y="10.5" width="15" height="9.5" rx="2" />
-            <path d="M8 10.5V7.8a4 4 0 0 1 8 0v2.7" />
-            <circle cx="12" cy="15.2" r="1.2" fill="currentColor" stroke="none" />
-          </svg>
-          <div>
-            <strong>本机审阅口令</strong>
-            <span>
-              维护者口令见 <code>runtime/review_secret.txt</code>。口令仅保留在当前页面内存，不写入本地存储或浏览器密码库，刷新即清除。
-            </span>
+        <form v-if="sessionMode === 'local'" class="auth-bar" :class="{ 'needs-token': needsToken || loginError }" aria-label="审阅登录" @submit.prevent="login">
+          <label class="auth-label" for="review-password"><strong>审阅登录</strong></label>
+          <div class="auth-controls">
+            <div class="auth-input-row">
+              <input
+                id="review-password"
+                ref="tokenInput"
+                v-model="tokenDraft"
+                class="field-control token-input"
+                type="password"
+                placeholder="输入密码"
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck="false"
+                maxlength="512"
+                :disabled="loggingIn"
+                :aria-invalid="Boolean(loginError)"
+                :aria-describedby="loginError ? 'review-login-error' : undefined"
+                @input="loginError = ''"
+              />
+              <button type="submit" class="btn-ghost small auth-apply" :disabled="loggingIn || refreshing">
+                {{ loggingIn ? '登录中…' : '登录' }}
+              </button>
+            </div>
+            <span v-if="loginError" id="review-login-error" role="alert">{{ loginError }}</span>
+            <span v-else-if="token">已登录 <button type="button" class="link-button" @click="reloadForLogin">退出登录</button></span>
           </div>
-        </div>
-        <div class="auth-controls">
-          <span class="auth-state" :class="{ 'is-set': token.trim() }">
-            {{ token.trim() ? '口令已填入（仅当前页面）' : '未填写口令' }}
-          </span>
-          <div class="auth-input-row">
-            <input
-              ref="tokenInput"
-              v-model="token"
-              class="field-control token-input"
-              :type="showToken ? 'text' : 'password'"
-              name="review-token"
-              placeholder="输入审阅口令"
-              autocomplete="off"
-              autocapitalize="off"
-              spellcheck="false"
-              maxlength="512"
-              aria-label="审阅口令"
-              @keydown.enter.prevent="refresh"
-            />
-            <button
-              type="button"
-              class="btn-ghost small"
-              :aria-pressed="showToken ? 'true' : 'false'"
-              @click="showToken = !showToken"
-            >
-              {{ showToken ? '隐藏' : '显示' }}
-            </button>
-            <button type="button" class="btn-ghost small auth-apply" :disabled="refreshing" @click="refresh">
-              {{ refreshing ? '刷新中…' : '应用并刷新' }}
-            </button>
-          </div>
-        </div>
-      </section>
+        </form>
 
       <section v-else class="session-bar" aria-label="云端审阅会话">
         <div class="session-label">
@@ -1169,7 +1223,7 @@ onBeforeUnmount(() => {
           <div>
             <strong>云端审阅会话</strong>
             <span>
-              已通过 Access 登录，当前角色：{{ roleLabel(sessionRole) }}（{{ sessionRole }}）。本机口令已隐藏。
+              已通过 Access 登录，当前角色：{{ roleLabel(sessionRole) }}（{{ sessionRole }}）。
             </span>
           </div>
         </div>
@@ -1316,7 +1370,7 @@ onBeforeUnmount(() => {
                   <p class="state-title">此列表需要审阅口令</p>
                   <p class="state-text">{{ listError }}</p>
                   <p class="state-text">
-                    请在页面顶部填写口令并点击“应用并刷新”；也可切换到「已采纳」查看公开记录。
+                    请在页面顶部输入密码登录，或查看「已采纳」的公开记录。
                   </p>
                   <button type="button" class="btn-ghost small" @click="focusToken">填写口令</button>
                 </template>
@@ -1609,7 +1663,7 @@ onBeforeUnmount(() => {
                 </div>
               </dl>
               <p v-if="showPublicFieldsNote" class="field-note">
-                当前未填写审阅口令，已采纳列表只返回公开字段，可能不包含修订依据与来源；填入口令并刷新后可查看完整记录。
+                登录后可查看完整记录。
               </p>
             </section>
 
@@ -1640,14 +1694,6 @@ onBeforeUnmount(() => {
 
             <section class="detail-section action-section">
               <h3 class="section-title">审阅操作</h3>
-              <p class="action-lead">
-                <template v-if="cloudMode">
-                  通过 Access 同源会话提交，不发送本机口令。
-                </template>
-                <template v-else>
-                  提交时携带页面顶部的审阅口令（<code>X-Review-Token</code>）。
-                </template>
-              </p>
 
               <div v-if="conflictMessage" class="alert alert-conflict" role="alert">
                 <div class="alert-row">
@@ -1778,13 +1824,15 @@ onBeforeUnmount(() => {
       </div>
 
       <TopologyReview
+        :key="topologyKey"
         :mode="apiMode"
         :token="token"
         :refresh-tick="topologyRefreshTick"
         @auth-needed="topologyNeedsToken = true"
         @auth-restored="topologyNeedsToken = false"
         @focus-token="focusToken"
-        @session-expired="checkSession"
+        @session-expired="handleAuthFailure"
+        @auth-invalid="handleAuthFailure"
       />
       </template>
     </div>

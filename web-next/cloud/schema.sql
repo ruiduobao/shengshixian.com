@@ -1,4 +1,10 @@
--- Apply to the same D1 database as the editor's account migration (0006).
+-- Standalone collaboration schema. Cloudflare Access identities do not require
+-- account tables. Legacy editor sessions are optional and require the existing
+-- editor-managed users(id, role, disabled) and sessions(hash, user_id,
+-- expires_at) columns in this same database; this file does not create or
+-- migrate those tables. No editor account migration is bundled here.
+-- Existing same-named collaboration objects must already have compatible
+-- definitions: IF NOT EXISTS preserves them and is not a schema upgrade.
 -- These names deliberately do not collide with the editor's proposal tables.
 CREATE TABLE IF NOT EXISTS web_proposals (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

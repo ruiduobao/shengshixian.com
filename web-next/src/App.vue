@@ -106,6 +106,7 @@ function normalize(pathname) {
 const currentPath = ref(normalize(window.location.pathname))
 const menuOpen = ref(false)
 const headerEl = ref(null)
+const menuToggle = ref(null)
 const session = ref({ mode: 'checking', authenticated: false, role: null })
 const sessionController = new AbortController()
 const accountLabel = computed(() => {
@@ -227,6 +228,7 @@ onUnmounted(() => {
         </a>
 
         <button
+          ref="menuToggle"
           class="menu-toggle"
           type="button"
           :aria-expanded="menuOpen"
@@ -259,7 +261,7 @@ onUnmounted(() => {
             :href="item.href"
             :aria-current="isActive(item) ? 'page' : undefined"
           >{{ item.label }}</a>
-          <QuickSearch />
+          <QuickSearch :fallback-focus="menuToggle" />
           <a class="nav-account" :href="accountHref" :class="{ 'is-authenticated': session.mode === 'cloud' && session.authenticated }">
             <span class="nav-account__dot" aria-hidden="true"></span>
             <span>{{ accountLabel }}</span>

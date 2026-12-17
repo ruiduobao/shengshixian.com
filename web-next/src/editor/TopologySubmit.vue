@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { fetchSession } from '../review/api.js'
 
 const props = defineProps({
@@ -11,7 +11,7 @@ const props = defineProps({
   features: { type: Array, default: () => [] },
   original: { type: Array, default: () => [] }
 })
-const emit = defineEmits(['submitted'])
+const emit = defineEmits(['submitted', 'draft-change', 'busy-change'])
 const source = ref('')
 const reason = ref('')
 const busy = ref(false)
@@ -19,6 +19,11 @@ const error = ref('')
 const success = ref('')
 const conflict = ref(false)
 const conflictDetail = ref('')
+watch([source, reason], () => emit('draft-change', Boolean(source.value || reason.value)), { flush: 'sync' })
+watch(busy, value => emit('busy-change', value), { flush: 'sync' })
+function resetDraft(keepSuccess = false) {
+  source.value = ''; reason.value = ''; error.value = ''; if (!keepSuccess) success.value = ''; conflict.value = false; conflictDetail.value = ''
+}
 
 function featureId(feature) {
   return feature?.properties?.featureId ?? feature?.id ?? feature?.properties?.id
@@ -56,7 +61,8 @@ const changeCounts = computed(() => {
 const root = ref(null)
 defineExpose({
   focus: options => root.value?.focus(options),
-  scrollIntoView: arg => root.value?.scrollIntoView(arg)
+  scrollIntoView: arg => root.value?.scrollIntoView(arg),
+  resetDraft
 })
 
 async function submit() {
@@ -73,7 +79,7 @@ async function submit() {
     if (id !== undefined && id !== null && id !== '') versions[String(id)] = feature?.properties?.version ?? 0
   }
   const payload = {
-    year: props.year, level: props.level, province: props.province,
+    year: props.year, level: props.level, province: props.level === 'province' ? 'all' : props.province,
     selectedId: props.selectedId, ops: props.ops, versions,
     reason: reason.value.trim(), source: source.value.trim()
   }

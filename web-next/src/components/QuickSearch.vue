@@ -1,6 +1,8 @@
 <script setup>
 import { ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 
+const props = defineProps({ fallbackFocus: { type: Object, default: null } })
+const levelLabels = { province: '省级', prefecture: '地级', county: '县级' }
 const open = ref(false)
 const year = ref(2026)
 const query = ref('')
@@ -14,9 +16,15 @@ const years = Array.from({ length: 78 }, (_, index) => 2026 - index)
 let previousFocus = null
 let requestId = 0
 
-function show() {
+function canFocus(element) {
+  return element instanceof HTMLElement && element.isConnected && !element.matches(':disabled') &&
+    !element.closest('[inert], [aria-hidden="true"]') && element.getClientRects().length > 0 &&
+    getComputedStyle(element).visibility === 'visible'
+}
+
+function show(event) {
   if (open.value) return
-  previousFocus = document.activeElement
+  previousFocus = event?.currentTarget || document.activeElement
   open.value = true
   nextTick(() => input.value?.focus())
 }
@@ -26,8 +34,8 @@ function close() {
   open.value = false
   requestId++
   nextTick(() => {
-    if (previousFocus?.isConnected && typeof previousFocus.focus === 'function') previousFocus.focus()
-    else trigger.value?.focus()
+    const target = [previousFocus, trigger.value, props.fallbackFocus].find(canFocus)
+    target?.focus()
   })
 }
 
@@ -39,7 +47,9 @@ function onGlobalKey(event) {
   if (event.key === 'Escape' && open.value) {
     event.preventDefault()
     close()
-  } else if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k' && !event.isComposing && !isEditable(event.target)) {
+  } else if (!event.defaultPrevented && !open.value && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k' && !event.isComposing && !isEditable(event.target) &&
+    ![...document.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open]')].some(element =>
+      element.getClientRects().length > 0 && getComputedStyle(element).visibility === 'visible')) {
     event.preventDefault()
     show()
   }
@@ -138,7 +148,7 @@ onBeforeUnmount(() => {
     <div v-if="open" class="quick-search-overlay" @click.self="close">
       <section ref="dialog" class="quick-search-dialog" role="dialog" aria-modal="true" aria-labelledby="quick-search-title" @keydown="trapFocus">
         <div class="dialog-heading">
-          <div><span class="eyebrow">CTA MAP · SEARCH</span><h2 id="quick-search-title">快速查找</h2></div>
+          <div><span class="eyebrow">CTA MAP · SEARCH</span><h2 id="quick-search-title">快速查找</h2><small>按年度发布快照查询</small></div>
           <button class="close-button" type="button" aria-label="关闭快速查找" @click="close">×</button>
         </div>
         <div class="search-controls">
@@ -152,7 +162,7 @@ onBeforeUnmount(() => {
           <p v-else-if="state === 'error'" class="status">查找暂时不可用，请稍后重试。</p>
           <ul v-else id="quick-search-results" class="results-list" role="listbox" aria-label="查找结果">
             <li v-for="(item, index) in results" :id="`quick-search-option-${index}`" :key="`${item.featureId}-${index}`" role="option" :aria-selected="active === index" :class="{ selected: active === index }" @mouseenter="active = index">
-              <a :href="hrefFor(item)" @focus="active = index"><span class="result-main"><strong>{{ item.name }}</strong><small>{{ item.provinceName || '行政区划' }}<template v-if="item.code"> · {{ item.code }}</template></small></span><span class="result-meta">{{ item.year ?? year }} <span aria-hidden="true">↗</span></span></a>
+              <a :href="hrefFor(item)" @focus="active = index"><span class="result-main"><strong>{{ item.name }}</strong><small>{{ levelLabels[item.level] || '层级未注明' }} · {{ item.provinceName || '行政区划' }}<template v-if="item.code"> · {{ item.code }}</template></small></span><span class="result-meta">{{ item.year ?? year }} <span aria-hidden="true">↗</span></span></a>
             </li>
           </ul>
         </div>

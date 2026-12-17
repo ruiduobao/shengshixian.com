@@ -53,6 +53,22 @@ test('账户隔离、审阅授权、公开字段和幂等',async () => {
   assert.equal((await call('/api/reviews?status=accepted')).data.proposals.length,0);
 });
 
+test('提案整行按 UTF-8 字节限制，超限时不写入提案',async () => {
+  const {call,sql}=setup();
+  const point=[1.123456789,2.123456789];
+  const count=Math.floor(1894500/(JSON.stringify(point).length+1));
+  const geometry=JSON.stringify({type:'Polygon',coordinates:[[...Array(count).fill(point),point]]});
+  const base={...proposal,field:'geometry',newValue:geometry,reason:'x'};
+  assert.equal((await call('/api/proposals',{method:'POST',who:'a',body:base})).status,201);
+  // The geometry is unchanged; multibyte metadata alone pushes the row past the limit.
+  const rejected=await call('/api/proposals',{method:'POST',who:'a',body:{...base,reason:'理'.repeat(1000)}});
+  assert.equal(rejected.status,413);
+  assert.match(rejected.data.error,/提案数据过大/);
+  assert.equal(sql.prepare('SELECT count(*) n FROM web_proposals').get().n,1);
+  const oversized=JSON.stringify({type:'Polygon',coordinates:[[...Array(80000).fill(point),point]]});
+  assert.equal((await call('/api/proposals',{method:'POST',who:'a',body:{...base,newValue:oversized}})).status,413);
+});
+
 test('来源、字段和配置默认拒绝，且不回显敏感输入',async () => {
   const {call,env}=setup();
   assert.equal((await call('/api/proposals',{method:'POST',who:'a',body:proposal,headers:{Origin:'https://evil.test'}})).status,403);

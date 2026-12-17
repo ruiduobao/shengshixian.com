@@ -28,6 +28,9 @@ const notice = ref('')
 const canvas = ref(null)
 const toolHint = ref('')
 const submitArea = ref(null)
+const submitForm = ref(null)
+const submitDraftDirty = ref(false)
+const submitting = ref(false)
 const tools = [
   { id: 'select', label: '选择', icon: '↖', key: '1', hint: '点击地图选择地区，拖动地图平移。' },
   { id: 'move', label: '移动点', icon: '✥', key: '2', hint: '拖动共享边界上的点以移动。' },
@@ -41,6 +44,7 @@ function showSubmit() {
   submitArea.value?.focus({ preventScroll: true })
 }
 function handleKeydown(event) {
+  if (submitting.value || loading.value) return
   const target = event.target
   if (event.defaultPrevented || event.isComposing || target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]')) return
   const key = event.key.toLowerCase()
@@ -95,8 +99,8 @@ const neighbors = computed(() => changed.value.filter(id => id !== selectedId.va
   const f = features.value.find(item => idOf(item) === id) || original.value.find(item => idOf(item) === id)
   return f?.properties?.name || id
 }))
-const dirty = computed(() => ops.value.length > 0 || line.value.length > 0)
-function confirmDiscard() { return !dirty.value || window.confirm('存在未提交的边界修改或分割线，切换将丢失这些内容。确定继续吗？') }
+const dirty = computed(() => ops.value.length > 0 || line.value.length > 0 || Boolean(splitName.value || splitCode.value) || submitDraftDirty.value)
+function confirmDiscard() { return !submitting.value && (!dirty.value || window.confirm('存在未提交的修改或填写内容，切换将丢失这些内容。确定继续吗？')) }
 function syncUrl() {
   const url = new URL(window.location.href)
   url.searchParams.set('year', String(year.value))
@@ -107,7 +111,7 @@ function syncUrl() {
   window.history.replaceState(window.history.state, '', url)
   currentUrl = url.href
 }
-function resetEdits() { ops.value = []; redoStack.value = []; line.value = []; splitName.value = ''; splitCode.value = '' }
+function resetEdits(keepSuccess = false) { ops.value = []; redoStack.value = []; line.value = []; splitName.value = ''; splitCode.value = ''; submitForm.value?.resetDraft(keepSuccess) }
 async function load() {
   controller?.abort()
   controller = new AbortController()
@@ -147,6 +151,7 @@ function changeScope(key, value, event) {
   selectedId.value = ''; search.value = ''; resetEdits(); load()
 }
 function selectFeature(id) {
+  if (submitting.value || loading.value) return
   id = String(id ?? '')
   if (id === selectedId.value) return
   if (!confirmDiscard()) return
@@ -162,7 +167,7 @@ function selectFeature(id) {
   nextTick(() => { if (selectedId.value === id && id) canvas.value?.fitSelection?.() })
 }
 function operate(op) {
-  if (!selectedId.value || loading.value) return
+  if (!selectedId.value || loading.value || submitting.value) return
   try {
     const before = clone(features.value)
     const next = applyOperation(clone(features.value), selectedId.value, clone(op))
@@ -183,13 +188,22 @@ function redo() {
 }
 function split() {
   if (!selectedId.value || line.value.length < 2 || !splitName.value.trim()) { error.value = '请选择要素、绘制至少两点的分割线，并填写新区域名称。'; return }
+  const name = splitName.value.trim()
   const code = splitCode.value.trim()
+  const normalize = value => String(value ?? '').trim().normalize('NFKC').toLocaleLowerCase('en-US')
+  if (name.length > 256 || !normalize(name)) { error.value = '新区域名称不能为空且不能超过 256 字符。'; return }
+  const current = selected.value?.properties
+  if (current && features.value.some(feature => {
+    const p = feature.properties || {}
+    return String(p.year) === String(current.year) && String(p.level) === String(current.level) &&
+      (normalize(p.name) === normalize(name) || (code !== '' && normalize(p.code) === normalize(code)))
+  })) { error.value = '同年同级地区的名称或代码重复。'; return }
   if (code && !/^[0-9A-Za-z_-]{1,64}$/.test(code)) { error.value = '代码格式无效：仅允许字母、数字、下划线和连字符，最长 64 位。'; return }
   if (!globalThis.crypto?.randomUUID) { error.value = '当前环境无法生成新要素标识，请使用安全连接。'; return }
   operate({ type: 'split', line: clone(line.value), name: splitName.value.trim(), code, newId: `new:${crypto.randomUUID()}` })
 }
 function submitted() {
-  features.value = clone(original.value); resetEdits(); notice.value = '提案已提交，地图已恢复为原始数据，等待审核。'
+  features.value = clone(original.value); resetEdits(true); notice.value = '提案已提交，地图已恢复为原始数据，等待审核。'
 }
 function attributes() {
   if (!confirmDiscard()) return
@@ -207,9 +221,9 @@ onBeforeUnmount(() => { controller?.abort(); window.removeEventListener('beforeu
 
 <template>
   <main class="topology-editor">
-    <header class="topbar">
+    <header class="topbar" :inert="submitting ? '' : null" :aria-busy="submitting">
       <h1>地图编辑</h1>
-      <div class="scope-controls">
+      <div class="scope-controls" :inert="submitting ? '' : null">
         <label>年份<select aria-label="年份" :value="year" :disabled="loading" @change="changeScope('year', $event.target.value, $event)"><option v-for="y in 78" :key="y" :value="2027-y">{{ 2027-y }}</option></select></label>
         <label>层级<select aria-label="层级" :value="level" :disabled="loading" @change="changeScope('level', $event.target.value, $event)"><option value="county">县级</option><option value="prefecture">地级</option><option value="province">省级</option></select></label>
         <label>省份<select aria-label="省份" :value="province" :disabled="loading || !options.length" @change="changeScope('province', $event.target.value, $event)"><option v-if="level === 'province'" value="">全部</option><option v-for="item in options" :key="item.code" :value="item.code">{{ item.name || item.code }}</option></select></label>
@@ -220,9 +234,9 @@ onBeforeUnmount(() => { controller?.abort(); window.removeEventListener('beforeu
       <button type="button" class="attribute-button" @click="attributes">属性编辑</button>
       <button type="button" class="save-button" @click="showSubmit">保存<span v-if="ops.length"> · {{ ops.length }}</span></button>
     </header>
-    <div class="workspace">
+    <div class="workspace" :inert="submitting || loading ? '' : null" :aria-busy="submitting || loading">
       <section class="map-area" aria-label="边界地图">
-        <div class="map-frame"><TopologyCanvas ref="canvas" :features="features" :selected-id="selectedId" :mode="mode" :line="line" @select="selectFeature" @operation="operate" @line="line = $event" />
+        <div class="map-frame"><TopologyCanvas ref="canvas" :features="features" :selected-id="selectedId" :mode="mode" :line="line" @select="selectFeature" @operation="operate" @line="!submitting && !loading && (line = $event)" />
           <div class="toolbar" role="group" aria-label="地图工具">
             <button v-for="tool in tools" :key="tool.id" type="button" :class="{active: mode === tool.id}" :aria-pressed="mode === tool.id" :aria-label="`${tool.label}（${tool.key}）`" :title="`${tool.label}（${tool.key}）`" @click="chooseMode(tool.id)"><span aria-hidden="true">{{ tool.icon }}</span><small>{{ tool.key }}</small></button>
             <span class="toolbar-divider" aria-hidden="true"></span>
@@ -242,7 +256,7 @@ onBeforeUnmount(() => { controller?.abort(); window.removeEventListener('beforeu
         <div class="selection"><span class="eyebrow">当前选择</span><h2>{{ selected?.properties?.name || selectedId || '尚未选择地区' }}</h2><p v-if="selected">代码：{{ selected.properties?.code || '未提供' }}</p><p v-if="selectedId">标识：{{ selectedId }}</p><p v-else>在地图上点击地区，或通过搜索选择。</p></div>
         <div v-if="mode === 'split'" class="split-fields"><strong>分割区域</strong><p>在地图上绘制分割线（{{ line.length }} 点）。</p><label>新区域名称<input v-model="splitName" /></label><label>新区域代码（选填）<input v-model="splitCode" maxlength="64" placeholder="未知可留空" /></label><div class="split-actions"><button type="button" :disabled="!selectedId" @click="split">执行分割</button><button type="button" :disabled="!line.length" @click="line = []">清除分割线</button></div></div>
         <div class="changes"><strong>变更前后</strong><p>原始 {{ original.length }} 个要素 → 当前 {{ features.length }} 个要素；{{ ops.length }} 次操作，{{ changed.length }} 个要素发生变化。</p><p v-if="originalSelected && selected">所选区域坐标点：{{ pointCount(originalSelected.geometry?.coordinates) }} → {{ pointCount(selected.geometry?.coordinates) }}</p><p>受影响邻区：{{ neighbors.length ? neighbors.join('、') : '无' }}</p></div>
-        <div ref="submitArea" class="submit-area" tabindex="-1"><TopologySubmit :year="year" :level="level" :province="province" :selected-id="selectedId" :ops="ops.map(entry => entry.op)" :features="features" :original="original" @submitted="submitted" /></div>
+        <div ref="submitArea" class="submit-area" tabindex="-1"><TopologySubmit ref="submitForm" :year="year" :level="level" :province="province" :selected-id="selectedId" :ops="ops.map(entry => entry.op)" :features="features" :original="original" @submitted="submitted" @draft-change="submitDraftDirty = $event" @busy-change="submitting = $event" /></div>
       </aside>
     </div>
   </main>

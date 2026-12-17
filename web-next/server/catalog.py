@@ -19,7 +19,10 @@
 
 from __future__ import annotations
 
+import datetime
+import functools
 import hashlib
+import importlib.metadata
 import ipaddress
 import json
 import os
@@ -31,6 +34,7 @@ import sys
 import threading
 import uuid
 import zipfile
+import zlib
 from contextlib import closing, contextmanager
 from pathlib import Path
 
@@ -482,6 +486,7 @@ def _validate_edit_islands(features, level):
 _ARCHIVE_ROOT = _PROJECT_ROOT / "runtime" / "annual-downloads"
 _CONVERTER_PATH = _PROJECT_ROOT / "tools" / "annual_formats.py"
 _ARCHIVE_LOCK = threading.Lock()
+_VALID_ARCHIVES = {}
 _DOWNLOAD_FORMATS = frozenset(("gpkg", "shp", "kml", "geojson"))
 
 
@@ -544,6 +549,170 @@ def _converter_fingerprint():
     return hashlib.sha256(_CONVERTER_PATH.read_bytes()).hexdigest()
 
 
+def _archive_key(source, year, fmt, converter=None):
+    fingerprint = _file_token(source)
+    if fingerprint is None:
+        raise OSError("年度源文件不可读")
+    converter = converter or _converter_fingerprint()
+    return hashlib.sha256(repr((fingerprint, converter, year, fmt)).encode("utf-8")).hexdigest()
+
+
+@functools.lru_cache(maxsize=1)
+def _converter_environment():
+    versions = []
+    for package in ("geopandas", "pyogrio", "shapely", "pyproj", "numpy", "pandas"):
+        try:
+            versions.append(importlib.metadata.version(package))
+        except importlib.metadata.PackageNotFoundError:
+            versions.append(None)
+    return (sys.version, sys.platform, _file_token(sys.executable),
+            zlib.ZLIB_RUNTIME_VERSION, tuple(versions))
+
+
+def _size_index_key(source, year, fmt):
+    # DBF 写入日期和地理库、压缩库版本可能影响生成的字节。
+    context = (_converter_environment(), datetime.date.today().isoformat() if fmt == "shp" else None)
+    return hashlib.sha256(repr((_archive_key(source, year, fmt), context)).encode("utf-8")).hexdigest()
+
+
+def _valid_cached_archive(archive):
+    token = _file_token(archive)
+    if token is None:
+        return False
+    if _VALID_ARCHIVES.get(str(archive)) == token:
+        return True
+    try:
+        with zipfile.ZipFile(archive) as zipped:
+            valid = zipped.testzip() is None
+        if valid and _file_token(archive) == token:
+            _VALID_ARCHIVES[str(archive)] = token
+            return True
+    except (OSError, zipfile.BadZipFile, RuntimeError, EOFError):
+        pass
+    return False
+
+
+def _known_archive_size(source, year, fmt):
+    """只返回当前输入的缓存或逐项实测值；不会启动转换。"""
+    key = _archive_key(source, year, fmt)
+    archive = _ARCHIVE_ROOT / (key + ".zip")
+    if _valid_cached_archive(archive):
+        return archive.stat().st_size
+    if archive.exists():
+        return None
+    index = _ARCHIVE_ROOT / "size-index" / (_size_index_key(source, year, fmt) + ".json")
+    try:
+        record = json.loads(index.read_text(encoding="utf-8"))
+        size = record["size"]
+        if type(size) is int and size > 0:
+            return size
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
+def _files_archive_size(source, year, fmt):
+    """文件列表使用实测索引，或仅检查 ZIP 目录；不记录完整校验结果。"""
+    index = _ARCHIVE_ROOT / "size-index" / (_size_index_key(source, year, fmt) + ".json")
+    size = None
+    try:
+        record = json.loads(index.read_text(encoding="utf-8"))
+        if type(record["size"]) is int and record["size"] > 0:
+            size = record["size"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    archive = _ARCHIVE_ROOT / (_archive_key(source, year, fmt) + ".zip")
+    token = _file_token(archive)
+    if token is None:
+        return size
+    if size is not None and size == token[2]:
+        return size
+    try:
+        with zipfile.ZipFile(archive) as zipped:
+            zipped.infolist()
+        if _file_token(archive) == token:
+            return token[2]
+    except (OSError, zipfile.BadZipFile, RuntimeError, EOFError):
+        pass
+    return None
+
+
+def _index_one(source, year, fmt):
+    """离线生成一个真实 ZIP 的大小，仅移除本次专属工作目录。"""
+    import tempfile
+    root = _ARCHIVE_ROOT / "size-work"
+    root.mkdir(parents=True, exist_ok=True)
+    key = _size_index_key(source, year, fmt)
+    source_token = _file_token(source)
+    converter = _converter_fingerprint()
+    with tempfile.TemporaryDirectory(prefix="index-", dir=root) as work:
+        target = Path(work) / "archive.zip"
+        _build_annual_archive(Path(source), year, fmt, target)
+        if _file_token(source) != source_token or _converter_fingerprint() != converter:
+            raise OSError("年度源文件或转换器在构建期间发生变化")
+        if _size_index_key(source, year, fmt) != key or not zipfile.is_zipfile(target):
+            raise OSError("转换环境发生变化或 ZIP 无效")
+        size = target.stat().st_size
+        index_dir = _ARCHIVE_ROOT / "size-index"
+        index_dir.mkdir(parents=True, exist_ok=True)
+        # 独占临时文件确保并发进程不会互相覆盖半成品。
+        temporary = Path(work) / "record.json"
+        temporary.write_text(json.dumps({"size": size}), encoding="utf-8")
+        os.replace(temporary, index_dir / (key + ".json"))
+    return size
+
+
+@contextmanager
+def _index_process_lock():
+    """离线工具同时只运行一个；下载请求不等待这个锁。"""
+    directory = _ARCHIVE_ROOT / "size-work"
+    directory.mkdir(parents=True, exist_ok=True)
+    with (directory / ".lock").open("a+b") as lock_file:
+        if os.name == "nt":
+            import msvcrt
+            lock_file.seek(0, os.SEEK_END)
+            if lock_file.tell() == 0:
+                lock_file.write(b"0")
+                lock_file.flush()
+            lock_file.seek(0)
+            try:
+                msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError as exc:
+                raise RuntimeError("另一个大小索引任务正在运行") from exc
+            try:
+                yield
+            finally:
+                lock_file.seek(0)
+                msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            try:
+                fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise RuntimeError("另一个大小索引任务正在运行") from exc
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_file, fcntl.LOCK_UN)
+
+
+def _index_next():
+    """每次处理一项，KML 优先且年份从新到旧。"""
+    with _index_process_lock():
+        return _index_next_locked()
+
+
+def _index_next_locked():
+    for fmt in ("kml", "shp", "geojson"):
+        for year in reversed(YEARS):
+            source, _version, _overlay = _delivery(year)
+            if source is None or _known_archive_size(source, year, fmt) is not None:
+                continue
+            size = _index_one(source, year, fmt)
+            return year, fmt, size
+    return None
+
+
 def _annual_archive(source, year, fmt):
     source = Path(source)
     with _archive_process_lock():
@@ -553,8 +722,11 @@ def _annual_archive(source, year, fmt):
         converter = _converter_fingerprint()
         key = hashlib.sha256(repr((fingerprint, converter, year, fmt)).encode("utf-8")).hexdigest()
         archive = _ARCHIVE_ROOT / f"{key}.zip"
-        if archive.is_file() and zipfile.is_zipfile(archive):
+        if _valid_cached_archive(archive):
             return archive
+        if archive.exists():
+            raise OSError("年度下载缓存校验失败")
+        expected_size = _known_archive_size(source, year, fmt)
         # The builder receives a unique target on the same volume as the cache.
         target = _ARCHIVE_ROOT / f"{key}.{uuid.uuid4().hex}.tmp.zip"
         _build_annual_archive(source, year, fmt, target)
@@ -565,6 +737,9 @@ def _annual_archive(source, year, fmt):
         if not zipfile.is_zipfile(target):
             raise ValueError("年度下载构建结果不是 ZIP 文件")
         os.replace(target, archive)
+        if expected_size is not None and archive.stat().st_size != expected_size:
+            # 缓存优先于旧索引；本次拒绝响应，重试即可取得实际大小。
+            raise OSError("重新生成的下载大小与索引不一致，请重试")
         return archive
 
 
@@ -632,6 +807,11 @@ def _handle_files(handler):
             if path is None:
                 continue
             size = path.stat().st_size
+            formats = {}
+            for fmt in ("kml", "shp", "geojson"):
+                known = _files_archive_size(path, year, fmt)
+                if known is not None:
+                    formats[fmt] = {"size": known}
         except (OSError, ValueError, sqlite3.Error, RuntimeError):
             _send_json(handler, 503, {"error": "下载文件或岛屿修正数据暂不可用"})
             return
@@ -640,6 +820,7 @@ def _handle_files(handler):
             "bytes": size,
             "version": version,
             "url": f"/api/download?year={year}",
+            "formats": formats,
         }
         files.append(item)
     _send_json(handler, 200, {"files": files})
@@ -703,3 +884,16 @@ def lookup_feature(year, level, province, feature_id):
                      and f.get('properties', {}).get('provinceCode') == province), None)
     except (OSError, ValueError, TypeError, sqlite3.Error, RuntimeError):
         return None
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] != ["--index-next"]:
+        print("用法: python -B server/catalog.py --index-next", file=sys.stderr)
+        raise SystemExit(2)
+    try:
+        result = _index_next()
+        print(json.dumps({"year": result[0], "format": result[1], "size": result[2]}
+                         if result else {"complete": True}, ensure_ascii=False))
+    except Exception as exc:
+        print(f"大小索引生成失败：{exc}", file=sys.stderr)
+        raise SystemExit(1)

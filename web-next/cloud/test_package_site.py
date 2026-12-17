@@ -12,6 +12,7 @@ import contextlib
 import io
 import json
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -211,6 +212,80 @@ class PackageSiteTest(unittest.TestCase):
         self.assertEqual(summary["publicYears"], len(ps.YEARS))
         self.assertEqual(summary["redirects"], len(ALIASES))
         self.assertEqual(summary["routes"], ("/", "/atlas/", "/download/", "/edit/", "/guide/", "/review/", "/compare/", "/changes/"))
+
+    def test_robots_preserves_rules_and_avoids_duplicate_sitemap(self):
+        fx = self.fixture()
+        rules = 'User-agent: *\nDisallow: /old-private/\nSitemap: https://example.org/old.xml\n'
+        fx._write(fx.legacy / 'robots.txt', rules)
+        fx.build()
+        robots = (fx.output / 'robots.txt').read_text(encoding='utf-8')
+        self.assertTrue(robots.startswith(rules))
+        self.assertEqual(robots.count('Sitemap: ' + ps.SITE_ORIGIN + '/sitemap-years.xml'), 1)
+        ps._ensure_robots(fx.output)
+        self.assertEqual((fx.output / 'robots.txt').read_text(encoding='utf-8'), robots)
+
+    def test_real_worker_metadata_and_share_queries(self):
+        bundle = self.base / 'worker.mjs'
+        ps._bundle_worker(ps.WORKER, bundle, ps.ROOT)
+        ps._add_seo_wrapper(bundle)
+        script = r'''
+import assert from 'node:assert/strict';
+const calls = [];
+globalThis.HTMLRewriter = class {
+  constructor() { this.handlers = []; }
+  on(selector, handler) { this.handlers.push([selector, handler]); return this; }
+  transform(response) {
+    const handlers = this.handlers;
+    return new Response(new ReadableStream({async start(controller) {
+      let html = await response.text();
+      for (const [selector, handler] of handlers) {
+        if (selector === 'title') html = html.replace(/<title>.*?<\/title>/i, () => {
+          let title = ''; handler.element({setInnerContent(value) { title = value; }}); return `<title>${title}</title>`;
+        });
+        if (selector === 'link[rel="canonical"]') html = html.replace(/<link rel="canonical"[^>]*>/gi, '');
+        if (selector === 'meta[name="robots"]') {
+          let remove = false; handler.element({remove() { remove = true; }});
+          if (remove) html = html.replace(/<meta name="robots"[^>]*>/gi, '');
+        }
+        if (selector === 'head') {
+          let extra = ''; handler.element({append(value) { extra += value; }});
+          html = html.replace('</head>', extra + '</head>');
+        }
+      }
+      controller.enqueue(new TextEncoder().encode(html)); controller.close();
+    }}), {status: response.status, headers: response.headers});
+  }
+};
+const {default: worker} = await import(process.argv[1]);
+const env = {ASSETS: {async fetch(req) {
+  const url = new URL(req.url); calls.push(url.pathname + url.search);
+  return new Response('<html><head><title>old</title><link rel="canonical" href="https://old/"></head><body>app</body></html>', {headers: {'Content-Type': 'text/html'}});
+}}};
+const call = (path, method='GET') => worker.fetch(new Request('https://preview.example' + path, {method}), env, {});
+let res = await call('/atlas/?year=2026&level=county');
+let html = await res.text();
+assert.match(html, /<title>地图与变更 · CTAmap<\/title>/);
+assert.match(html, /href="https:\/\/www.shengshixian.com\/atlas\/"/);
+assert.doesNotMatch(html, /https:\/\/old\//);
+assert.ok(calls.includes('/?year=2026&level=county'));
+res = await call('/atlas/index.html?year=2026');
+assert.equal(res.status, 308); assert.equal(res.headers.get('location'), '/atlas/?year=2026');
+res = await call('/review/'); html = await res.text();
+assert.match(html, /noindex,nofollow/); assert.doesNotMatch(html, /rel="canonical"/);
+assert.match(res.headers.get('x-robots-tag'), /noindex/);
+res = await call('/review/', 'HEAD'); assert.match(res.headers.get('x-robots-tag'), /noindex/);
+res = await call('/review/index.htm?share=1'); html = await res.text();
+assert.match(html, /noindex,nofollow/); assert.match(res.headers.get('x-robots-tag'), /noindex/);
+res = await call('/%72eview/'); assert.match(res.headers.get('x-robots-tag'), /noindex/);
+for (const page of ['', 'download', 'edit', 'guide', 'compare', 'changes']) {
+  res = await call('/' + (page ? page + '/' : '')); html = await res.text();
+  assert.match(html, /rel="canonical"/); assert.doesNotMatch(html, /<title>old<\/title>/);
+}
+res = await call('/pages/example/'); html = await res.text(); assert.match(html, /https:\/\/old\//);
+'''
+        result = subprocess.run([shutil.which('node'), '--input-type=module', '-e', script, bundle.as_uri()],
+                                capture_output=True, text=True, encoding='utf-8', timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_public_sitemap_is_used_when_provided(self):
         fx = self.fixture()

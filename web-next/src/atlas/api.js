@@ -144,9 +144,9 @@ export async function fetchYears(signal) {
 /** GET /api/catalog?year=YYYY */
 export async function fetchCatalog(year, signal) {
   const key = String(year)
+  if (signal && signal.aborted) throw abortError()
   const cached = lruGet(catalogCache, key)
   if (cached) return cached
-  if (signal && signal.aborted) throw abortError()
 
   const data = await requestJson(
     `${API_BASE}/catalog?${new URLSearchParams({ year: key })}`,
@@ -188,9 +188,9 @@ export async function fetchFeatures({ year, level, province }, signal) {
     return { year: Number(year), level: safeLevel, province: safeProvince, features: [] }
   }
   const key = `${safeYear}|${safeLevel}|${safeProvince}`
+  if (signal && signal.aborted) throw abortError()
   const cached = lruGet(featureCache, key)
   if (cached) return cached
-  if (signal && signal.aborted) throw abortError()
 
   const data = await requestJson(
     `${API_BASE}/features?${new URLSearchParams({ year: safeYear, level: safeLevel, province: safeProvince })}`,

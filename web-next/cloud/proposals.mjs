@@ -4,6 +4,13 @@
 import { authenticate } from './session.mjs';
 
 const enc = new TextEncoder();
+// Reserve space for SQLite record headers, integer fields, and later review metadata.
+const MAX_PROPOSAL_ROW_BYTES = 1900000;
+const PROPOSAL_ROW_RESERVE_BYTES = 4096;
+function checkProposalRow(values) {
+  const bytes = values.reduce((total, value) => total + (typeof value === 'string' ? enc.encode(value).length : 8), PROPOSAL_ROW_RESERVE_BYTES);
+  if (bytes > MAX_PROPOSAL_ROW_BYTES) fail(413, '提案数据过大，超过存储限制');
+}
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
 const fail = (status, message) => { throw new HttpError(status, message); };
 const json = (data, status = 200, headers = {}) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers } });
@@ -47,7 +54,7 @@ function keys(data, expected) { if (Object.keys(data).length !== expected.length
 const featureId = x => { if (typeof x === 'number' && Number.isSafeInteger(x)) x = String(x); if (typeof x !== 'string' || !/^[A-Za-z0-9_.:-]{1,64}$/.test(x.trim())) fail(400, 'featureId 无效'); return x.trim(); };
 const yearValue = x => { if (!/^[0-9]{4}$/.test(String(x)) || Number(x) < 1949 || Number(x) > 2026) fail(400, 'year 无效'); return Number(x); };
 function geometry(s) {
-  if (enc.encode(s).length > 2000000) fail(400, '几何数据过大');
+  if (enc.encode(s).length > 2000000) fail(413, '几何数据过大，超过存储限制');
   let obj; try { obj = JSON.parse(s); } catch { fail(400, '几何 JSON 无效'); }
   if (!obj || !['Polygon','MultiPolygon'].includes(obj.type) || Object.keys(obj).some(k => !['type','coordinates'].includes(k))) fail(400, '几何格式无效');
   const polygons = obj.type === 'Polygon' ? [obj.coordinates] : obj.coordinates;
@@ -152,7 +159,9 @@ async function create(request, env, db, account, lookupFeature) {
   const name=(pick(names) || '').slice(0,120);
   const old = d.field === 'geometry' ? null : pick({name:names,code:['code','CODE','Code','adcode','ADCODE','adcode2020'],note:['note','NOTE','Note','备注','remark','REMARK','remarks']}[d.field]);
   const dedupe=await hash(JSON.stringify([d.year,d.level,d.province,d.featureId,d.field,d.newValue]));
-  let row; try { row=await db.prepare(`INSERT INTO web_proposals(owner,year,level,province,feature_id,name,field,old_value,new_value,reason,source,dedupe_key,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`).bind(account.id,d.year,d.level,d.province,d.featureId,name,d.field,old,d.newValue,d.reason,d.source,dedupe,new Date().toISOString()).first(); } catch (e) { if (String(e).includes('UNIQUE constraint failed')) fail(409, '已存在相同内容的待审议提案'); throw e; }
+  const values=[account.id,d.year,d.level,d.province,d.featureId,name,d.field,old,d.newValue,d.reason,d.source,dedupe,new Date().toISOString()];
+  checkProposalRow(values);
+  let row; try { row=await db.prepare(`INSERT INTO web_proposals(owner,year,level,province,feature_id,name,field,old_value,new_value,reason,source,dedupe_key,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`).bind(...values).first(); } catch (e) { if (String(e).includes('UNIQUE constraint failed')) fail(409, '已存在相同内容的待审议提案'); throw e; }
   return json({proposal:result(row,true)},201);
 }
 async function review(request, env, db, account) {

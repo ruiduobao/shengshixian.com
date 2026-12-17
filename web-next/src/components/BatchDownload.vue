@@ -1,47 +1,60 @@
 <script setup>
 import { ref, computed, nextTick, onBeforeUnmount, watch } from 'vue'
 
-const props = defineProps({ year: { type: [Number, String], default: null }, format: { type: String, default: 'gpkg' } })
+const props = defineProps({ year: { type: [Number, String], default: null }, format: { type: String, default: 'gpkg' }, files: { type: Array, default: () => [] }, calculateSize: { type: Function, required: true } })
+const emit = defineEmits(['select-year', 'retry-size', 'refresh-files'])
 const supportedFormats = ['gpkg', 'shp', 'kml', 'geojson']
 const activeFormat = ref('gpkg')
 const requestedFormat = computed(() => props.format.toLowerCase())
 const visible = ref(false)
 const dialog = ref(null)
 const trigger = ref(null)
-const indexedFiles = ref([])
-const files = computed(() => indexedFiles.value.map(file => ({
+const cancelButton = ref(null)
+const downloadButton = ref(null)
+const files = computed(() => props.files.map(file => ({
   ...file,
+  year: String(file.year),
   format: activeFormat.value,
-  bytes: activeFormat.value === 'gpkg' ? file.bytes : null,
-  version: activeFormat.value === 'gpkg' ? file.version : null,
+  bytes: activeFormat.value === 'gpkg' ? file.bytes : file.formats[activeFormat.value]?.size ?? null,
+  version: file.version === '未标明' ? null : file.version,
   url: `/api/download?year=${file.year}&format=${activeFormat.value}`
 })))
 const formatError = computed(() => supportedFormats.includes(activeFormat.value) ? '' : `不支持的下载格式：${activeFormat.value}`)
 const selected = ref([])
-const loading = ref(false)
-const error = ref('')
 const notice = ref('')
 const rangeStart = ref('')
 const rangeEnd = ref('')
 const working = ref(false)
+const calculating = ref(false)
+const calculatingYear = ref(null)
+let calculationId = 0
 const currentYear = ref(null)
 const transferred = ref(0)
 const progressTotal = ref(0)
 const results = ref([])
-const supportsDirectory = typeof window !== 'undefined' && typeof window.showDirectoryPicker === 'function' && window.isSecureContext
+const supportsDirectory = typeof window !== 'undefined' && typeof window.showDirectoryPicker === 'function' && window.isSecureContext && typeof globalThis.crypto?.randomUUID === 'function'
+const batchDirectory = ref('')
+const retryQueue = ref([])
 let controller = null
 let previousFocus = null
-let requestId = 0
 let unmounted = false
 
 const chosen = computed(() => files.value.filter(file => selected.value.includes(file.year)))
 const totalBytes = computed(() => chosen.value.some(file => file.bytes === null) ? null : chosen.value.reduce((sum, file) => sum + file.bytes, 0))
 watch([requestedFormat, working], ([format, busy]) => {
   if (!busy) {
-    if (activeFormat.value !== format) { notice.value = ''; results.value = [] }
+    if (activeFormat.value !== format) { notice.value = ''; results.value = []; retryQueue.value = []; batchDirectory.value = '' }
     activeFormat.value = format
   }
 }, { immediate: true, flush: 'sync' })
+watch(working, async (busy) => {
+  await nextTick()
+  if (!visible.value) return
+  if (busy) cancelButton.value?.focus()
+  else if (document.activeElement === document.body || !document.activeElement?.isConnected) {
+    ;(downloadButton.value || dialog.value)?.focus()
+  }
+})
 const percent = computed(() => progressTotal.value ? Math.min(100, Math.round(transferred.value / progressTotal.value * 100)) : 0)
 const allPublicSimplified = computed(() => files.value.length > 0 && files.value.every(file => file.version === 'public-simplified'))
 
@@ -49,7 +62,7 @@ function versionLabel(version) {
   return version === 'public-simplified' ? '公开简化版' : (version ?? '未知')
 }
 const listText = computed(() => chosen.value.map(file => {
-  return `${file.year}\t${file.format.toUpperCase()}\t${file.bytes === null ? '未知' : `${file.bytes} bytes`}\t${versionLabel(file.version)}\t${location.origin}${file.url}`
+  return `${file.year}\t${file.format.toUpperCase()}\t${file.bytes} bytes\t${versionLabel(file.version)}\t${location.origin}${file.url}`
 }).join('\n'))
 
 function size(bytes) {
@@ -60,37 +73,45 @@ function size(bytes) {
   return `${(bytes / 1024 ** index).toFixed(index ? 2 : 0)} ${units[index]}`
 }
 
-function normalize(raw) {
-  const year = String(raw?.year ?? '')
-  if (!/^\d{4}$/.test(year) || !Number.isSafeInteger(raw?.bytes) || raw.bytes < 0 || typeof raw.version !== 'string' || !raw.version.trim() || typeof raw.url !== 'string') return null
-  try {
-    const url = new URL(raw.url, location.origin)
-    if (url.origin !== location.origin || url.username || url.password || url.pathname !== '/api/download' || url.hash || url.searchParams.size !== 1 || url.searchParams.get('year') !== year) return null
-    return { year, bytes: raw.bytes, version: raw.version, url: `/api/download?year=${year}` }
-  } catch { return null }
+function missingSizeText(file) {
+  const state = file.sizeStates[activeFormat.value]
+  return state === 'loading' ? '正在计算…' : state === 'error' ? '计算失败' : '选择该年计算'
 }
 
-async function loadFiles() {
-  const id = ++requestId
-  loading.value = true
-  error.value = ''
-  try {
-    const response = await fetch('/api/files', { cache: 'no-store', redirect: 'error' })
-    if (!response.ok) throw new Error(`HTTP ${response.status}`)
-    const data = await response.json()
-    if (!Array.isArray(data.files)) throw new Error('清单格式不正确')
-    const mapped = data.files.map(normalize)
-    if (mapped.some(file => !file) || new Set(mapped.map(file => file.year)).size !== mapped.length) throw new Error('清单包含无效或重复的文件信息')
-    if (id !== requestId) return
-    indexedFiles.value = mapped.sort((a, b) => Number(a.year) - Number(b.year))
-    selected.value = files.value.some(file => file.year === String(props.year)) ? [String(props.year)] : []
-    rangeStart.value = files.value[0]?.year ?? ''
-    rangeEnd.value = files.value.at(-1)?.year ?? ''
-  } catch (err) {
-    if (id === requestId) error.value = `无法读取文件清单：${err.message}`
-  } finally {
-    if (id === requestId) loading.value = false
+function resolveSize(file) {
+  if (file.year === String(props.year)) emit('retry-size')
+  else emit('select-year', Number(file.year))
+}
+
+async function calculateChosenSizes() {
+  if (calculating.value || working.value || activeFormat.value === 'gpkg') return
+  const format = activeFormat.value
+  const years = chosen.value.filter(file => file.bytes === null).map(file => file.year)
+  if (!years.length) return
+  const id = ++calculationId
+  calculating.value = true
+  notice.value = ''
+  for (const year of years) {
+    if (id !== calculationId || unmounted || activeFormat.value !== format) break
+    const file = files.value.find(item => item.year === year)
+    if (!file || file.bytes !== null) continue
+    calculatingYear.value = year
+    emit('select-year', Number(year))
+    await nextTick()
+    if (id !== calculationId || unmounted || activeFormat.value !== format) break
+    await props.calculateSize()
   }
+  if (id === calculationId) {
+    calculating.value = false
+    calculatingYear.value = null
+    notice.value = totalBytes.value === null ? '部分大小计算失败，请重试。' : '所选年份的大小已计算完成。'
+  }
+}
+function cancelCalculation() {
+  calculationId++
+  calculating.value = false
+  calculatingYear.value = null
+  notice.value = '已停止后续计算；当前请求完成后会保留结果。'
 }
 
 function show() {
@@ -98,13 +119,17 @@ function show() {
   visible.value = true
   notice.value = ''
   results.value = []
-  loadFiles()
+  retryQueue.value = []
+  batchDirectory.value = ''
+  selected.value = files.value.some(file => file.year === String(props.year)) ? [String(props.year)] : []
+  rangeStart.value = files.value[0]?.year ?? ''
+  rangeEnd.value = files.value.at(-1)?.year ?? ''
   nextTick(() => dialog.value?.focus())
 }
 function close() {
   if (working.value) return
+  if (calculating.value) cancelCalculation()
   visible.value = false
-  requestId++
   nextTick(() => (previousFocus?.isConnected ? previousFocus : trigger.value)?.focus())
 }
 function keydown(event) {
@@ -138,27 +163,60 @@ function exportList() {
 }
 function filename(file) {
   if (file.format !== 'gpkg') return `CTAmap_${file.year}_${file.format.toUpperCase()}.zip`
-  const version = file.version.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 100)
-  return `CTAmap_${file.year}_${version}.gpkg`
+  const version = file.version?.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 100)
+  return version ? `CTAmap_${file.year}_${version}.gpkg` : `CTAmap_${file.year}.gpkg`
 }
-async function startDownload() {
-  if (!chosen.value.length || working.value || !supportsDirectory || formatError.value) return
-  const queue = chosen.value.map(file => ({ ...file }))
+async function startDownload(retry = false) {
+  const source = retry === true ? retryQueue.value : chosen.value
+  if (!source.length || working.value || !supportsDirectory || formatError.value) return
+  const queue = source.map(file => ({ ...file }))
   working.value = true
+  controller = new AbortController()
+  const signal = controller.signal
   // The directory picker must be invoked directly in the user's click gesture.
   let directory
   try { directory = await window.showDirectoryPicker({ mode: 'readwrite' }) }
   catch (err) {
     if (err.name !== 'AbortError') notice.value = `无法选择目录：${err.message}`
     working.value = false
+    controller = null
     return
   }
-  if (unmounted) { working.value = false; return }
+  if (unmounted || signal.aborted) {
+    if (!unmounted) notice.value = '已取消下载。'
+    working.value = false
+    controller = null
+    return
+  }
   results.value = []
+  retryQueue.value = [...queue]
+  batchDirectory.value = ''
   notice.value = ''
-  controller = new AbortController()
-  const signal = controller.signal
   try {
+    const parent = directory
+    let name
+    for (let attempt = 0; attempt < 10; attempt++) {
+      name = `CTAmap_${crypto.randomUUID()}`
+      try {
+        await parent.getDirectoryHandle(name)
+        continue
+      } catch (err) {
+        if (err.name === 'TypeMismatchError') continue
+        if (err.name !== 'NotFoundError') throw err
+      }
+      // A file with the same name also blocks directory creation.
+      try {
+        await parent.getFileHandle(name)
+        continue
+      } catch (err) {
+        if (err.name !== 'NotFoundError') throw err
+      }
+      if (signal.aborted) throw new DOMException('已取消', 'AbortError')
+      directory = await parent.getDirectoryHandle(name, { create: true })
+      batchDirectory.value = name
+      break
+    }
+    if (!batchDirectory.value) throw new Error('无法创建新目录，请重试')
     for (const file of queue) {
       if (signal.aborted) break
       currentYear.value = file.year
@@ -203,13 +261,16 @@ async function startDownload() {
         await writable.close()
         writable = null
         results.value.push({ year: file.year, message: '已完成', ok: true })
+        retryQueue.value = retryQueue.value.filter(item => item.year !== file.year)
       } catch (err) {
         if (writable) { try { await writable.abort() } catch {} }
         results.value.push({ year: file.year, message: signal.aborted || err.name === 'AbortError' ? '已取消' : (err.message || '下载失败'), ok: false })
         if (signal.aborted || err.name === 'AbortError') break
       }
     }
-    notice.value = signal.aborted ? '已取消后续下载。' : '下载任务结束，请查看各年份结果。'
+    notice.value = signal.aborted ? '已取消后续下载，可重试未完成的年份。' : '下载任务结束，请查看各年份结果。'
+  } catch (err) {
+    notice.value = signal.aborted || err.name === 'AbortError' ? '已取消下载，可重试未完成的年份。' : `无法创建下载目录：${err.message || '未知错误'}`
   } finally {
     working.value = false
     currentYear.value = null
@@ -217,7 +278,7 @@ async function startDownload() {
   }
 }
 function cancelDownload() { controller?.abort(); notice.value = '正在取消…' }
-onBeforeUnmount(() => { unmounted = true; requestId++; controller?.abort() })
+onBeforeUnmount(() => { unmounted = true; calculationId++; controller?.abort() })
 </script>
 
 <template>
@@ -232,22 +293,23 @@ onBeforeUnmount(() => { unmounted = true; requestId++; controller?.abort() })
         <div class="batch-body">
           <p v-if="allPublicSimplified" class="batch-version-note" role="note">当前为公开简化版，适合浏览与一般制图，不是原始高精度包。</p>
           <p v-if="formatError" class="batch-state" role="alert">{{ formatError }}</p>
-          <p v-else-if="loading" class="batch-state" role="status">正在读取文件清单…</p>
-          <div v-else-if="error" class="batch-state" role="alert">{{ error }} <button class="batch-text-button" type="button" @click="loadFiles">重试</button></div>
           <p v-else-if="!files.length" class="batch-state">当前没有可下载的年度文件。</p>
           <template v-else>
-            <p v-if="activeFormat !== 'gpkg'" class="batch-hint">年份来自 GPKG 清单；所选格式的可用性和大小以下载响应为准。</p>
+            <p v-if="totalBytes === null" class="batch-hint">部分大小尚未提供，可按需串行计算所选年份。</p>
+            <p v-if="calculating" class="batch-hint" role="status">正在计算 {{ calculatingYear }} 年大小…</p>
             <div class="batch-controls">
               <div class="batch-range"><label>从 <select v-model="rangeStart" :disabled="working"><option v-for="file in files" :key="file.year" :value="file.year">{{ file.year }}</option></select></label><label>至 <select v-model="rangeEnd" :disabled="working"><option v-for="file in files" :key="file.year" :value="file.year">{{ file.year }}</option></select></label><button type="button" :disabled="working" @click="addRange">添加区间</button></div>
               <button class="batch-text-button" type="button" :disabled="working || !selected.length" @click="selected = []">清空选择</button>
             </div>
             <div class="batch-years" aria-label="选择下载年份"><label v-for="file in files" :key="file.year" class="batch-year" :class="{ active: selected.includes(file.year) }" :title="versionLabel(file.version)"><input v-model="selected" type="checkbox" :value="file.year" :disabled="working" :aria-label="`${file.year} 年`"><span>{{ file.year }}</span></label></div>
-            <div class="batch-summary"><strong>已选 {{ chosen.length }} 年 · {{ activeFormat.toUpperCase() }}</strong><span>合计 {{ size(totalBytes) }}</span></div>
+            <div class="batch-summary"><strong>已选 {{ chosen.length }} 年 · {{ activeFormat.toUpperCase() }}</strong><span>合计 {{ totalBytes === null ? '待补齐所选年份大小' : size(totalBytes) }}</span></div>
             <div v-if="chosen.length" class="batch-list" aria-label="已选文件信息">
-              <div v-for="file in chosen" :key="file.year" class="batch-file"><div><strong>{{ file.year }}</strong><span>{{ file.format.toUpperCase() }} · {{ size(file.bytes) }}<template v-if="file.bytes !== null"> · {{ file.bytes.toLocaleString() }} 字节</template> · {{ versionLabel(file.version) }}</span></div><a v-if="!working" :href="file.url" :download="filename(file)">下载链接 ↗</a><small>{{ file.url }}</small></div>
+              <div v-for="file in chosen" :key="file.year" class="batch-file"><div><strong>{{ file.year }}</strong><span>{{ file.format.toUpperCase() }} · {{ file.bytes === null ? missingSizeText(file) : size(file.bytes) }}<template v-if="file.bytes !== null"> · {{ file.bytes.toLocaleString() }} 字节</template> · {{ versionLabel(file.version) }}</span> <button v-if="file.bytes === null && file.sizeStates[activeFormat] !== 'loading' && activeFormat !== 'gpkg'" type="button" :disabled="working || calculating" @click="resolveSize(file)">{{ file.sizeStates[activeFormat] === 'error' && file.year === String(props.year) ? '重试' : '计算大小' }}</button></div><a v-if="!working" :href="file.url" :download="filename(file)">下载链接 ↗</a><small>{{ file.url }}</small></div>
             </div>
-            <div class="batch-actions"><button type="button" :disabled="!chosen.length || working" @click="copyList">复制列表</button><button type="button" :disabled="!chosen.length || working" @click="exportList">导出列表</button><button v-if="supportsDirectory" class="batch-primary" type="button" :disabled="!chosen.length || working" @click="startDownload">选择目录并逐年下载</button><button v-if="working" class="batch-cancel" type="button" @click="cancelDownload">取消下载</button></div>
-            <p class="batch-hint">{{ supportsDirectory ? '选择目录后开始下载；同名文件跳过，请保持页面打开。' : '当前浏览器不支持选择目录写入，请使用上方直接下载链接。' }}</p>
+            <div class="batch-actions"><button v-if="activeFormat !== 'gpkg' && totalBytes === null && !calculating" type="button" :disabled="!chosen.length || working" @click="calculateChosenSizes">计算所选大小</button><button v-if="calculating" type="button" @click="cancelCalculation">取消计算</button><button type="button" :disabled="!chosen.length || working || totalBytes === null" @click="copyList">复制列表</button><button type="button" :disabled="!chosen.length || working || totalBytes === null" @click="exportList">导出列表</button><button v-if="supportsDirectory" ref="downloadButton" class="batch-primary" type="button" :disabled="!chosen.length || working || calculating" @click="startDownload">选择目录并逐年下载</button><button v-if="supportsDirectory && retryQueue.length && !working" type="button" :disabled="calculating" @click="startDownload(true)">重试未完成的年份</button><button v-if="working" ref="cancelButton" class="batch-cancel" type="button" @click="cancelDownload">取消下载</button></div>
+            <p class="batch-hint">{{ supportsDirectory ? '每次下载或重试会在所选目录下创建随机子目录；已有同名文件会跳过。' : '当前浏览器不支持目录下载，请使用逐年下载链接或导出下载列表。' }}</p>
+            <p v-if="batchDirectory" class="batch-hint">本次子目录：{{ batchDirectory }}</p>
+            <button type="button" :disabled="working || calculating" @click="emit('refresh-files')">重新读取文件清单</button>
             <div v-if="working" class="batch-progress" role="status"><div><strong>正在下载 {{ currentYear }} 年</strong><span>{{ size(transferred) }} / {{ progressTotal ? size(progressTotal) : '未知' }}</span></div><progress :value="progressTotal ? transferred : null" :max="progressTotal || 1" :aria-label="`${currentYear} 年下载进度`"></progress><small v-if="progressTotal">{{ percent }}%</small></div>
             <p v-if="notice" class="batch-notice" role="status">{{ notice }}</p>
             <ul v-if="results.length" class="batch-results"><li v-for="result in results" :key="result.year" :class="{ failed: !result.ok }">{{ result.year }} 年：{{ result.message }}</li></ul>

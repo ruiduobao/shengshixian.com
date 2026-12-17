@@ -5,6 +5,8 @@
  * - 计算要素投影包围盒、面积与标签锚点
  */
 
+import { toRaw } from 'vue'
+
 const DEG = Math.PI / 180
 const EARTH_RADIUS = 6371.0088
 const LON0 = 105 * DEG
@@ -30,6 +32,8 @@ export function project(lon, lat) {
 
 function polygonList(geometry) {
   if (!geometry || typeof geometry !== 'object') return []
+  // 场景按几何引用更新；避免逐坐标触发 Vue 深层代理，保留原始几何精度。
+  geometry = toRaw(geometry)
   if (geometry.type === 'Polygon') return Array.isArray(geometry.coordinates) ? [geometry.coordinates] : []
   if (geometry.type === 'MultiPolygon') {
     return Array.isArray(geometry.coordinates) ? geometry.coordinates : []

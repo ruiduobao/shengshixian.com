@@ -174,13 +174,13 @@ function makeLayout(bounds) {
   let height = spanY + pad * 2
   let aspect = width / height
   if (aspect > MAX_ASPECT) {
-    const nextWidth = height * MAX_ASPECT
-    minX -= (nextWidth - width) / 2
-    width = nextWidth
-  } else if (aspect < MIN_ASPECT) {
-    const nextHeight = width / MIN_ASPECT
+    const nextHeight = width / MAX_ASPECT
     minY -= (nextHeight - height) / 2
     height = nextHeight
+  } else if (aspect < MIN_ASPECT) {
+    const nextWidth = height * MIN_ASPECT
+    minX -= (nextWidth - width) / 2
+    width = nextWidth
   }
   aspect = width / height
   let pxW

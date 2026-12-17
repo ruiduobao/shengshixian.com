@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import worker from './worker.mjs';
 import routeMap from '../compat/legacy-route-map.json' with { type: 'json' };
@@ -189,6 +189,7 @@ function buildData() {
         revision: 'neilingding-island',
       }],
     },
+    'annual-formats/sizes.json': { 2026: { kml: 111, shp: 222, geojson: 333 } },
     'downloads/T2026.gpkg': GPKG_2026,
     // Decoys: not in downloads/index.json; must never be served.
     'downloads/T2025.gpkg': encoder.encode('private research gpkg 2025'),
@@ -391,6 +392,7 @@ test('files/download are gated by downloads/index.json and never expose research
       version: 'public-simplified',
       url: '/api/download?year=2026',
       sha256: GPKG_SHA,
+      formats: { kml: { size: 111 }, shp: { size: 222 }, geojson: { size: 333 } },
     }],
   });
   assert.equal(JSON.stringify(await call(env, '/api/files').then((r) => r.json())).includes('neilingding-island'), false);
@@ -480,6 +482,113 @@ test('files/download are gated by downloads/index.json and never expose research
   assert.equal((await json(res)).error, '下载索引暂不可用');
 });
 
+test('files reject invalid annual size indexes', async () => {
+  for (const sizes of ['{broken', {}, { 2026: { kml: 1, shp: 2 } },
+    { 2026: { kml: 1, shp: -1, geojson: 3 } },
+    { 2026: { kml: 1, shp: 2, geojson: '3' } }]) {
+    const entries = buildData();
+    entries['annual-formats/sizes.json'] = sizes;
+    const res = await call({ DATA: new FakeR2(entries) }, '/api/files');
+    assert.equal(res.status, 503);
+  }
+});
+
+test('legacy R2 without sizes preserves files, downloads, and other APIs', async () => {
+  const entries = buildData();
+  delete entries['annual-formats/sizes.json'];
+  entries['annual-formats/2026/kml.zip'] = encoder.encode('zip data');
+  const data = new FakeR2(entries);
+  const env = { DATA: data };
+  let res = await call(env, '/api/files');
+  assert.equal(res.status, 200);
+  assert.deepEqual((await res.json()).files, [{
+    year: 2026, bytes: GPKG_2026.length, version: 'public-simplified',
+    url: '/api/download?year=2026', sha256: GPKG_SHA, formats: {},
+  }]);
+  for (const path of ['/api/years', '/api/catalog?year=2026',
+    '/api/features?year=2026&level=province&province=all', '/api/search?year=2026&q=北京']) {
+    data.reset();
+    res = await call(env, path);
+    assert.equal(res.status, 200, path);
+    assert.equal(data.calls.includes('annual-formats/sizes.json'), false, path);
+  }
+  for (const format of ['gpkg', 'kml']) {
+    const path = `/api/download?year=2026&format=${format}`;
+    data.reset();
+    res = await call(env, path);
+    assert.equal(res.status, 200, path);
+    const expected = format === 'gpkg' ? GPKG_2026 : encoder.encode('zip data');
+    assert.deepEqual(new Uint8Array(await res.arrayBuffer()), expected);
+    assert.equal(data.calls.includes('annual-formats/sizes.json'), false);
+    res = await call(env, path, { method: 'HEAD' });
+    assert.equal(res.status, 200, path);
+    assert.equal(res.headers.get('content-length'), String(expected.length));
+    assert.equal((await res.arrayBuffer()).byteLength, 0);
+  }
+  res = await call(env, '/api/download?year=2025&format=kml', { method: 'HEAD' });
+  assert.equal(res.status, 404);
+  assert.equal((await res.arrayBuffer()).byteLength, 0);
+});
+
+test('download HEAD errors have no body and Allow advertises both methods', async () => {
+  const cases = [
+    [{}, '/api/download?year=2026'],
+    [{ DATA: new FakeR2({ 'downloads/index.json': '{broken' }) }, '/api/download?year=2026'],
+    [{ DATA: { async get() { throw new Error('unavailable'); } } }, '/api/download?year=2026&format=shp'],
+    [{ DATA: { async get() {}, async head() { throw new Error('unavailable'); } } }, '/api/download?year=2026&format=shp'],
+  ];
+  for (const [env, path] of cases) {
+    const res = await call(env, path, { method: 'HEAD' });
+    assert.equal(res.status, 503, path);
+    assert.match(res.headers.get('content-type'), /^application\/json/);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.equal(res.body, null);
+  }
+  const res = await call(makeEnv().env, '/api/download?year=2026', { method: 'POST' });
+  assert.equal(res.status, 405);
+  assert.equal(res.headers.get('allow'), 'GET, HEAD');
+});
+
+test('download HEAD uses R2 metadata without reading the ZIP body', async () => {
+  const calls = [];
+  const data = {
+    async head(key) { calls.push(['head', key]); return { size: 1234 }; },
+    async get(key) { calls.push(['get', key]); throw new Error('unexpected body read'); },
+  };
+  const res = await call({ DATA: data }, '/api/download?year=2026&format=shp', { method: 'HEAD' });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-length'), '1234');
+  assert.equal((await res.arrayBuffer()).byteLength, 0);
+  assert.deepEqual(calls, [['head', 'annual-formats/2026/shp.zip']]);
+});
+
+test('files report the actual ZIP sizes for all 78 release years', async (t) => {
+  const release = new URL('../runtime/cloud-release/', import.meta.url);
+  if (!existsSync(new URL('downloads/index.json', release)) || !existsSync(new URL('annual-formats/sizes.json', release))) {
+    t.skip('local release data is not available');
+    return;
+  }
+  const index = JSON.parse(readFileSync(new URL('downloads/index.json', release), 'utf8'));
+  const sizes = JSON.parse(readFileSync(new URL('annual-formats/sizes.json', release), 'utf8'));
+  const data = new FakeR2({ 'downloads/index.json': index, 'annual-formats/sizes.json': sizes });
+  const res = await call({ DATA: data }, '/api/files');
+  assert.equal(res.status, 200);
+  const { files } = await res.json();
+  assert.equal(files.length, 78);
+  assert.deepEqual(data.calls, ['downloads/index.json', 'annual-formats/sizes.json']);
+  for (let year = 1949; year <= 2026; year++) {
+    const file = files[year - 1949];
+    assert.equal(file.year, year);
+    for (const format of ['kml', 'shp', 'geojson']) {
+      assert.equal(file.formats[format].size, statSync(new URL(`annual-formats/${year}/${format}.zip`, release)).size);
+    }
+    const original = index.files.find((item) => item.year === year);
+    assert.equal(file.bytes, original.bytes);
+    assert.equal(file.version, original.version);
+    assert.equal(file.sha256, original.sha256);
+  }
+});
+
 test('download serves only the requested annual format and rejects invalid requests', async () => {
   const { env, data } = makeEnv();
   for (const format of ['shp', 'kml', 'geojson']) {
@@ -534,7 +643,7 @@ test('island revision metadata is accepted internally but never exposed by API',
   const filesPayload = await json(res);
   assert.equal(JSON.stringify(filesPayload).includes('neilingding-island'), false);
   assert.deepEqual(Object.keys(filesPayload.files[0]), [
-    'year', 'bytes', 'version', 'url', 'sha256',
+    'year', 'bytes', 'version', 'url', 'sha256', 'formats',
   ]);
 
   res = await call(env, '/api/catalog?year=2026');

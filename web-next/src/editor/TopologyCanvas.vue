@@ -1,5 +1,18 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import SatelliteTiles from './SatelliteTiles.vue'
+import { satelliteSources } from './satelliteSources.js'
+
+const satelliteEnabled = ref(false)
+const satelliteSourceId = ref(satelliteSources[0]?.id ?? '')
+const satelliteOpacity = ref(0.75)
+const satelliteError = ref('')
+const satelliteSource = computed(() => satelliteSources.find(source => source.id === satelliteSourceId.value))
+watch([satelliteSourceId, satelliteEnabled], () => { satelliteError.value = '' })
+function onSatelliteError(error) {
+  if (error?.sourceId !== satelliteSourceId.value) return
+  satelliteError.value = '部分卫星影像加载失败，请检查网络或切换图源。'
+}
 
 const props = defineProps({
   features: { type: Array, default: () => [] },
@@ -10,11 +23,24 @@ const props = defineProps({
 const emit = defineEmits(['select', 'operation', 'line'])
 const svg = ref(null)
 const controlScale = ref(1)
+const visibleViewport = ref(null)
 let resizeObserver
 function updateControlScale() {
   const matrix = svg.value?.getScreenCTM()
   const scale = matrix && Math.hypot(matrix.a, matrix.b)
   if (scale > 0) controlScale.value = 1 / scale
+  if (!matrix || !svg.value) { visibleViewport.value = null; return }
+  try {
+    const rect = svg.value.getBoundingClientRect()
+    if (!rect.width || !rect.height) { visibleViewport.value = null; return }
+    const inverse = matrix.inverse()
+    const point = svg.value.createSVGPoint()
+    const corners = [[rect.left, rect.top], [rect.right, rect.top], [rect.right, rect.bottom], [rect.left, rect.bottom]].map(([x, y]) => {
+      point.x = x; point.y = y
+      return point.matrixTransform(inverse)
+    })
+    visibleViewport.value = { left: Math.min(...corners.map(p => p.x)), right: Math.max(...corners.map(p => p.x)), top: Math.min(...corners.map(p => p.y)), bottom: Math.max(...corners.map(p => p.y)) }
+  } catch { visibleViewport.value = null }
 }
 onMounted(() => {
   updateControlScale()
@@ -53,6 +79,21 @@ const base = computed(() => {
 })
 function project(p) { return [W / 2 + (p[0] - base.value.cx) * base.value.scale, H / 2 - (p[1] - base.value.cy) * base.value.scale] }
 function unproject(p) { return [(p[0] - W / 2) / base.value.scale + base.value.cx, (H / 2 - p[1]) / base.value.scale + base.value.cy] }
+const layerDownloadHref = computed(() => {
+  const home = 'https://layerdownload.ruiduobao.com/'
+  const { cx, cy, scale } = base.value
+  const { x, y } = pan.value
+  const z = zoom.value
+  const viewport = visibleViewport.value
+  if (!props.features.some(feature => ringsOf(feature).some(ring => ring.some(valid))) || !viewport || ![cx, cy, scale, x, y, z, viewport.left, viewport.right, viewport.top, viewport.bottom].every(Number.isFinite) || scale <= 0 || z <= 0) return home
+  const [west, north] = unproject([(viewport.left - x) / z, (viewport.top - y) / z])
+  const [east, south] = unproject([(viewport.right - x) / z, (viewport.bottom - y) / z])
+  if (![west, south, east, north].every(Number.isFinite) || west >= east || south >= north || east <= -180 || west >= 180 || north <= -90 || south >= 90) return home
+  const clamp = (value, min, max) => Math.max(min, Math.min(max, value))
+  const bounds = [clamp(west, -180, 180), clamp(south, -90, 90), clamp(east, -180, 180), clamp(north, -90, 90)].map(value => Number(value.toFixed(5)))
+  if (bounds[0] >= bounds[2] || bounds[1] >= bounds[3]) return home
+  return `${home}?bbox=${bounds.map(value => value.toFixed(5)).join(',')}`
+})
 // Match topology.js: permit floating-point roundoff, never geographic snapping.
 function collinear(a, b, c) {
   const x = (b[0] - a[0]) * (c[1] - a[1]), y = (b[1] - a[1]) * (c[0] - a[0])
@@ -300,8 +341,9 @@ onBeforeUnmount(cancelInsert)
 </script>
 
 <template>
-  <svg ref="svg" class="topology-canvas" viewBox="0 0 1000 600" role="application" aria-label="地图拓扑编辑画布" data-testid="topology-canvas" @wheel.prevent="wheel" @dblclick="doubleClick" @pointerdown="start($event)" @pointermove="move" @pointerup="finish($event)" @pointercancel="finish($event, true)" @lostpointercapture="finish($event, true)" @pointerleave="splitCursor = null; hoverFeature = ''; hoverVertex = ''">
+  <svg ref="svg" class="topology-canvas" :class="{ 'has-satellite': satelliteEnabled && satelliteSource && SatelliteTiles }" viewBox="0 0 1000 600" role="application" aria-label="地图拓扑编辑画布" data-testid="topology-canvas" @wheel.prevent="wheel" @dblclick="doubleClick" @pointerdown="start($event)" @pointermove="move" @pointerup="finish($event)" @pointercancel="finish($event, true)" @lostpointercapture="finish($event, true)" @pointerleave="splitCursor = null; hoverFeature = ''; hoverVertex = ''">
     <g :transform="`translate(${pan.x} ${pan.y}) scale(${zoom})`">
+      <component :is="SatelliteTiles" v-if="satelliteEnabled && satelliteSource && SatelliteTiles" :source="satelliteSource" :base="base" :zoom="zoom" :pan="pan" :opacity="satelliteOpacity" :viewport-width="W" :viewport-height="H" :screen-scale="1 / controlScale" style="pointer-events: none" @tile-error="onSatelliteError" />
       <path v-for="item in rendered" :key="item.key" :d="item.d" fill-rule="evenodd" class="topology-canvas__feature" :class="{ 'is-selected': item.id === selectedId, 'is-hovered': item.id === hoverFeature }" :data-feature-id="item.id" @pointerenter="hoverFeature = item.id" @pointerleave="hoverFeature = ''" @pointerdown.stop="start($event, 'feature', item.id)" />
       <text v-for="item in rendered.filter(f => f.label && f.name)" :key="`label-${item.key}`" :x="item.label[0]" :y="item.label[1]" :font-size="14 / zoom" class="topology-canvas__label">{{ item.name }}</text>
       <template v-if="mode === 'insert'">
@@ -320,6 +362,25 @@ onBeforeUnmount(cancelInsert)
       <line v-if="mode === 'split' && line.length && valid(line[line.length - 1]) && splitCursor" :x1="project(line[line.length - 1])[0]" :y1="project(line[line.length - 1])[1]" :x2="project(splitCursor)[0]" :y2="project(splitCursor)[1]" :stroke-width="2 / zoom" class="topology-canvas__split topology-canvas__split-preview" />
       <circle v-for="(point, i) in line.filter(valid)" :key="`line-${i}`" :cx="project(point)[0]" :cy="project(point)[1]" :r="4 / zoom" class="topology-canvas__split-point" />
     </g>
+    <foreignObject x="0" y="0" width="240" height="300" :transform="`translate(${8 * controlScale} ${8 * controlScale}) scale(${controlScale})`" @pointerdown.stop @pointermove.stop @pointerup.stop @pointercancel.stop @dblclick.stop @wheel.stop>
+      <div xmlns="http://www.w3.org/1999/xhtml" class="topology-canvas__satellite-controls" role="group" aria-label="卫星影像">
+        <label><input v-model="satelliteEnabled" type="checkbox" :disabled="!satelliteSources.length || !SatelliteTiles" /> 卫星影像</label>
+        <template v-if="satelliteEnabled">
+          <label>图源
+            <select v-model="satelliteSourceId" aria-label="卫星图源">
+              <option v-for="source in satelliteSources" :key="source.id" :value="source.id">{{ source.label }}</option>
+            </select>
+          </label>
+          <label>不透明度 {{ Math.round(satelliteOpacity * 100) }}%
+            <input v-model.number="satelliteOpacity" type="range" min="0" max="1" step="0.05" aria-label="卫星影像不透明度" />
+          </label>
+          <small v-if="satelliteSource?.attribution">{{ satelliteSource.attribution }}</small>
+          <small>现代影像不代表历史界线。</small>
+          <small v-if="satelliteError" role="status">{{ satelliteError }}</small>
+        </template>
+        <a :href="layerDownloadHref" target="_blank" rel="noopener noreferrer">在图层下载查看当前范围 ↗</a>
+      </div>
+    </foreignObject>
     <foreignObject x="0" y="0" width="156" height="92" :transform="`translate(${1000 - 164 * controlScale} ${8 * controlScale}) scale(${controlScale})`" @pointerdown.stop @pointerup.stop @dblclick.stop @wheel.stop>
       <div xmlns="http://www.w3.org/1999/xhtml" class="topology-canvas__controls" role="group" aria-label="画布导航">
         <button type="button" aria-label="画布放大" title="放大" @click="zoomIn">＋</button>
@@ -338,6 +399,8 @@ onBeforeUnmount(cancelInsert)
 .topology-canvas__feature.is-hovered { fill: #c6ded0; stroke: #326c61; stroke-width: 2; }
 .topology-canvas__feature.is-selected { fill: #b6d6ed; stroke: #1769aa; stroke-width: 2.5; }
 .topology-canvas__feature.is-selected.is-hovered { fill: #a7cde8; }
+.topology-canvas.has-satellite .topology-canvas__feature { fill-opacity: .24; }
+.topology-canvas.has-satellite .topology-canvas__feature.is-selected { fill-opacity: .35; }
 .topology-canvas__label { fill: #364b46; text-anchor: middle; dominant-baseline: middle; pointer-events: none; paint-order: stroke; stroke: #fff; stroke-width: 3px; stroke-linejoin: round; }
 .topology-canvas__shared { stroke: #e77716; pointer-events: none; }
 .topology-canvas__edge { stroke: transparent; cursor: crosshair; }
@@ -348,6 +411,11 @@ onBeforeUnmount(cancelInsert)
 .topology-canvas__split { fill: none; stroke: #df572d; stroke-dasharray: 8 5; pointer-events: none; }
 .topology-canvas__split-point { fill: #df572d; pointer-events: none; }
 .topology-canvas__split-preview { opacity: .6; }
+.topology-canvas__satellite-controls { box-sizing: border-box; width: 232px; display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid #a9bcb7; border-radius: 4px; background: rgba(255, 255, 255, .96); color: #173b40; font: 13px sans-serif; cursor: default; }
+.topology-canvas__satellite-controls label { display: flex; align-items: center; gap: 6px; }
+.topology-canvas__satellite-controls select, .topology-canvas__satellite-controls input[type="range"] { min-width: 0; flex: 1; }
+.topology-canvas__satellite-controls small { overflow-wrap: anywhere; line-height: 1.3; }
+.topology-canvas__satellite-controls a { color: #1769aa; }
 .topology-canvas__controls { display: grid; grid-template-columns: repeat(2, 76px); grid-template-rows: repeat(2, 44px); gap: 4px; font: 14px sans-serif; }
 .topology-canvas__controls button { box-sizing: border-box; width: 76px; height: 44px; min-width: 0; min-height: 0; border: 1px solid #a9bcb7; border-radius: 4px; background: white; color: #173b40; padding: 0; font: inherit; cursor: pointer; touch-action: manipulation; }
 .topology-canvas__controls button:disabled { opacity: .5; cursor: default; }

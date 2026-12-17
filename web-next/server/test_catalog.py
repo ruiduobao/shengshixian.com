@@ -432,7 +432,7 @@ class CatalogTestCase(unittest.TestCase):
         self.assertEqual(len(files), 78)
         self.assertEqual([item["year"] for item in files], list(range(1949, 2027)))
         for item in files:
-            self.assertEqual(set(item), {"year", "bytes", "version", "url"})
+            self.assertEqual(set(item), {"year", "bytes", "version", "url", "formats"})
             year = item["year"]
             if 1995 <= year <= 1999:
                 self.assertEqual(item["version"], "R2")
@@ -542,7 +542,7 @@ class CatalogTestCase(unittest.TestCase):
                     (file_item["version"], file_item["bytes"]),
                     ("R2", corrected.stat().st_size),
                 )
-                self.assertEqual(set(file_item), {"year", "bytes", "version", "url"})
+                self.assertEqual(set(file_item), {"year", "bytes", "version", "url", "formats"})
                 h = _FakeHandler()
                 catalog.handle(h, "/api/download", {"year": str(year)})
                 self.assertEqual(h.wfile.getvalue(), corrected.read_bytes())
@@ -810,7 +810,7 @@ class ConfiguredIslandIntegrationTest(unittest.TestCase):
         files = {item["year"]: item for item in files_payload["files"]}
         item = files[year]
         self.assertEqual(item["version"], version)
-        self.assertEqual(set(item), {"year", "bytes", "version", "url"})
+        self.assertEqual(set(item), {"year", "bytes", "version", "url", "formats"})
         self.assertEqual(item["bytes"], corrected.stat().st_size)
         self.assertEqual(item["url"], f"/api/download?year={year}")
         other = next((y for y in files if y not in years), None)
@@ -848,6 +848,111 @@ class ConfiguredIslandIntegrationTest(unittest.TestCase):
 
 
 class AnnualArchiveTests(unittest.TestCase):
+    def test_files_metadata_does_not_bypass_download_crc(self):
+        import zipfile
+
+        root = Path(tempfile.mkdtemp(prefix="metadata-crc-test-", dir=Path(PROJECT_ROOT) / "runtime"))
+        source, converter = root / "source.gpkg", root / "converter.py"
+        source.write_bytes(b"source")
+        converter.write_bytes(b"converter")
+        with patch.object(catalog, "_ARCHIVE_ROOT", root / "cache"), \
+             patch.object(catalog, "_CONVERTER_PATH", converter), \
+             patch.object(catalog, "YEARS", (2026,)), \
+             patch.object(catalog, "_delivery", return_value=(source, "R1", None)):
+            cache = root / "cache"
+            cache.mkdir()
+            archive = cache / (catalog._archive_key(source, 2026, "kml") + ".zip")
+            with zipfile.ZipFile(archive, "w", zipfile.ZIP_STORED) as zipped:
+                zipped.writestr("data", b"payload")
+            content = archive.read_bytes().replace(b"payload", b"corrupt", 1)
+            archive.write_bytes(content)
+            index = cache / "size-index" / (catalog._size_index_key(source, 2026, "kml") + ".json")
+            index.parent.mkdir()
+            index.write_text(json.dumps({"size": len(content)}), encoding="utf-8")
+            with patch.object(zipfile.ZipFile, "testzip", side_effect=AssertionError("metadata ran CRC")):
+                with patch.object(zipfile, "ZipFile", side_effect=AssertionError("index not preferred")):
+                    self.assertEqual(catalog._files_archive_size(source, 2026, "kml"), len(content))
+                index.unlink()
+                handler = _FakeHandler()
+                catalog.handle(handler, "/api/files", {})
+                self.assertEqual(json.loads(handler.wfile.getvalue())["files"][0]["formats"]["kml"]["size"], len(content))
+            self.assertNotIn(str(archive), catalog._VALID_ARCHIVES)
+            for method in ("HEAD", "GET"):
+                handler = _FakeHandler(method)
+                catalog.handle(handler, "/api/download", {"year": "2026", "format": "kml"})
+                self.assertEqual(handler.status, 503)
+            self.assertNotIn(str(archive), catalog._VALID_ARCHIVES)
+
+    def test_known_sizes_index_and_uncached_head(self):
+        import zipfile
+
+        root = Path(tempfile.mkdtemp(prefix="size-test-", dir=Path(PROJECT_ROOT) / "runtime"))
+        source = root / "source.gpkg"
+        source.write_bytes(b"source")
+        converter = root / "converter.py"
+        converter.write_bytes(b"converter")
+        calls = []
+
+        def build(path, year, fmt, target):
+            calls.append(fmt)
+            with zipfile.ZipFile(target, "w") as archive:
+                archive.writestr("data", path.read_bytes() + fmt.encode())
+
+        with patch.object(catalog, "_ARCHIVE_ROOT", root / "cache"), \
+             patch.object(catalog, "_CONVERTER_PATH", converter), \
+             patch.object(catalog, "YEARS", (1954, 2026)), \
+             patch.object(catalog, "_delivery", return_value=(source, "R1", None)), \
+             patch.object(catalog, "_build_annual_archive", side_effect=build):
+            first = _FakeHandler()
+            catalog.handle(first, "/api/files", {})
+            self.assertEqual([item["formats"] for item in json.loads(first.wfile.getvalue())["files"]], [{}, {}])
+            self.assertEqual(calls, [])
+            year, fmt, size = catalog._index_next()
+            self.assertEqual((year, fmt), (2026, "kml"))
+            self.assertEqual(calls, ["kml"])
+            self.assertFalse(list((root / "cache").glob("*.zip")))
+            first = _FakeHandler()
+            catalog.handle(first, "/api/files", {})
+            self.assertEqual(json.loads(first.wfile.getvalue())["files"][1]["formats"], {"kml": {"size": size}})
+            head = _FakeHandler("HEAD")
+            catalog.handle(head, "/api/download", {"year": "2026", "format": "kml"})
+            self.assertEqual(head.status, 200)
+            self.assertEqual(int(head.header("Content-Length")), size)
+            self.assertEqual(head.wfile.getvalue(), b"")
+            response = _FakeHandler()
+            catalog.handle(response, "/api/download", {"year": "2026", "format": "kml"})
+            self.assertEqual(len(response.wfile.getvalue()), size)
+            self.assertEqual(catalog._index_next()[:2], (1954, "kml"))
+            source.write_bytes(b"changed source")
+            self.assertIsNone(catalog._known_archive_size(source, 2026, "kml"))
+
+    def test_index_mismatch_rejects_first_head_and_uses_actual_cache(self):
+        import zipfile
+
+        root = Path(tempfile.mkdtemp(prefix="size-mismatch-", dir=Path(PROJECT_ROOT) / "runtime"))
+        source, converter = root / "source.gpkg", root / "converter.py"
+        source.write_bytes(b"source")
+        converter.write_bytes(b"converter")
+        def build(path, year, fmt, target):
+            with zipfile.ZipFile(target, "w") as archive:
+                archive.writestr("data", b"actual")
+        with patch.object(catalog, "_ARCHIVE_ROOT", root / "cache"), \
+             patch.object(catalog, "_CONVERTER_PATH", converter), \
+             patch.object(catalog, "_delivery", return_value=(source, "R1", None)), \
+             patch.object(catalog, "_build_annual_archive", side_effect=build):
+            key = catalog._size_index_key(source, 2026, "kml")
+            index = root / "cache" / "size-index" / (key + ".json")
+            index.parent.mkdir(parents=True)
+            index.write_text('{"size": 1}', encoding="utf-8")
+            head = _FakeHandler("HEAD")
+            catalog.handle(head, "/api/download", {"year": "2026", "format": "kml"})
+            self.assertEqual(head.status, 503)
+            self.assertNotEqual(catalog._known_archive_size(source, 2026, "kml"), 1)
+            head = _FakeHandler("HEAD")
+            catalog.handle(head, "/api/download", {"year": "2026", "format": "kml"})
+            self.assertEqual(head.status, 200)
+            self.assertEqual(int(head.header("Content-Length")), catalog._known_archive_size(source, 2026, "kml"))
+
     def test_formats_cache_head_and_concurrency(self):
         import concurrent.futures
         import zipfile

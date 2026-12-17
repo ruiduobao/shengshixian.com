@@ -339,10 +339,28 @@ async function readDownloadsIndex(env) {
 
 async function handleFiles(env) {
   const { files } = await readDownloadsIndex(env);
+  if (!files.length) return jsonResponse({ files });
+  const text = await readR2Text(env, 'annual-formats/sizes.json', '下载索引暂不可用');
+  if (text === null) {
+    for (const file of files) file.formats = {};
+    return jsonResponse({ files });
+  }
+  const sizes = parseJsonText(text, '下载索引暂不可用');
+  if (!sizes || typeof sizes !== 'object' || Array.isArray(sizes)) throw new DataError(503, '下载索引暂不可用');
+  for (const file of files) {
+    const yearSizes = sizes[file.year];
+    if (!yearSizes || typeof yearSizes !== 'object' || Array.isArray(yearSizes)) throw new DataError(503, '下载索引暂不可用');
+    file.formats = {};
+    for (const format of ['kml', 'shp', 'geojson']) {
+      const size = yearSizes[format];
+      if (!Number.isSafeInteger(size) || size <= 0) throw new DataError(503, '下载索引暂不可用');
+      file.formats[format] = { size };
+    }
+  }
   return jsonResponse({ files });
 }
 
-async function handleDownload(env, params) {
+async function handleDownload(env, params, method = 'GET') {
   const year = parseYearParam(params);
   if (year === null) return errorJson(400, 'year 必须是 1949 至 2026 的四位年份');
   const formats = params.getAll('format');
@@ -356,14 +374,18 @@ async function handleDownload(env, params) {
     if (!bucket || typeof bucket.get !== 'function') throw new DataError(503, `${label} 文件暂不可读`);
     let object;
     try {
-      object = await bucket.get(`annual-formats/${year}/${format}.zip`);
+      const key = `annual-formats/${year}/${format}.zip`;
+      object = method === 'HEAD' && typeof bucket.head === 'function' ? await bucket.head(key) : await bucket.get(key);
     } catch {
       throw new DataError(503, `${label} 文件暂不可读`);
     }
     if (object === null || object === undefined) return errorJson(404, `未找到 ${year} 年的 ${label} 文件`);
     let body;
     try {
-      if (object.body !== undefined && object.body !== null) body = object.body;
+      if (method === 'HEAD') {
+        if (object.body && typeof object.body.cancel === 'function') await object.body.cancel();
+        body = null;
+      } else if (object.body !== undefined && object.body !== null) body = object.body;
       else if (typeof object.arrayBuffer === 'function') body = await object.arrayBuffer();
       else if (typeof object.text === 'function') body = await object.text();
       else throw new Error('unreadable');
@@ -389,7 +411,8 @@ async function handleDownload(env, params) {
   let object;
   try {
     // Only the explicit, indexed public download key is ever read here.
-    object = await bucket.get(`downloads/T${year}.gpkg`);
+    const key = `downloads/T${year}.gpkg`;
+    object = method === 'HEAD' && typeof bucket.head === 'function' ? await bucket.head(key) : await bucket.get(key);
   } catch {
     throw new DataError(503, 'GPKG 文件暂不可读');
   }
@@ -398,7 +421,10 @@ async function handleDownload(env, params) {
   let body;
   let size;
   try {
-    if (object.body !== undefined && object.body !== null) body = object.body;
+    if (method === 'HEAD') {
+      if (object.body && typeof object.body.cancel === 'function') await object.body.cancel();
+      body = null;
+    } else if (object.body !== undefined && object.body !== null) body = object.body;
     else if (typeof object.arrayBuffer === 'function') body = await object.arrayBuffer();
     else if (typeof object.text === 'function') body = await object.text();
     else throw new Error('unreadable');
@@ -526,7 +552,18 @@ async function handleApi(request, env, url, path, method) {
   if (proposalResponse) return proposalResponse;
   const ownRoutes = new Set(['/api/years', '/api/catalog', '/api/features', '/api/search', '/api/files', '/api/download']);
   if (!ownRoutes.has(route)) return errorJson(404, '接口不存在');
-  if (method !== 'GET') return errorJson(405, '仅支持 GET 请求', { Allow: 'GET' });
+  if (route === '/api/download' && method === 'HEAD') {
+    let response;
+    try {
+      response = await handleDownload(env, url.searchParams, method);
+    } catch (error) {
+      response = error instanceof DataError
+        ? errorJson(error.status, error.message)
+        : errorJson(500, '服务暂不可用');
+    }
+    return new Response(null, { status: response.status, statusText: response.statusText, headers: response.headers });
+  }
+  if (method !== 'GET') return errorJson(405, '仅支持 GET 请求', { Allow: route === '/api/download' ? 'GET, HEAD' : 'GET' });
   switch (route) {
     case '/api/years': return await handleYears(env);
     case '/api/catalog': return await handleCatalog(env, url.searchParams);

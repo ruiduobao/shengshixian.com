@@ -53,7 +53,8 @@ const emit = defineEmits([
   'auth-needed', // 本机模式需要口令：父页面高亮口令栏
   'auth-restored', // 本机模式口令校验通过：父页面取消高亮
   'focus-token', // 用户请求父页面聚焦口令输入框
-  'session-expired' // 云端会话失效：父页面重新检测 /api/session
+  'session-expired', // 云端会话失效，由用户主动重新检测
+  'auth-invalid' // 本机已有口令失效
 ])
 
 /* ---------- 接口访问 ---------- */
@@ -419,6 +420,30 @@ function notifyAuthState(ok) {
   }
 }
 
+function handleAuthFailure() {
+  if (isLocal.value && !props.token.trim()) {
+    notifyAuthState(false)
+    return
+  }
+  listSeq++
+  countsSeq++
+  actionSeq++
+  listController?.abort()
+  countsController?.abort()
+  actionController?.abort()
+  items.value = []
+  selectedIdText.value = ''
+  counts.pending = null
+  counts.accepted = null
+  reasonDraft.value = ''
+  clearActionFeedback()
+  resetRawOpen()
+  expandedKey.value = ''
+  submitting.value = false
+  refreshing.value = false
+  emit(isLocal.value ? 'auth-invalid' : 'session-expired')
+}
+
 async function loadList(targetTab, { silent = false } = {}) {
   listController?.abort()
   const controller = new AbortController()
@@ -455,6 +480,10 @@ async function loadList(targetTab, { silent = false } = {}) {
   } catch (error) {
     if (error?.name === 'AbortError' || seq !== listSeq || !mounted) return false
     const kind = error instanceof ReviewApiError ? error.kind : 'unknown'
+    if (kind === 'auth' && (!isLocal.value || props.token.trim())) {
+      handleAuthFailure()
+      return false
+    }
     listError.value =
       error instanceof ReviewApiError && error.message
         ? error.message
@@ -489,28 +518,16 @@ async function loadOtherCount(activeTab) {
     })
     if (!mounted || seq !== countsSeq) return
     counts[other] = otherItems.length
-  } catch {
-    // 对侧计数是辅助信息，失败保持静默
+  } catch (error) {
+    if (mounted && seq === countsSeq && error instanceof ReviewApiError && error.kind === 'auth' &&
+        (!isLocal.value || props.token.trim())) handleAuthFailure()
   }
 }
 
 async function loadCounts() {
   await Promise.all([
     loadList(tab.value, { silent: listState.value === 'ready' }),
-    (async () => {
-      const other = pendingOrOther(tab.value)
-      try {
-        const otherItems = await listTopologyReviews({
-          status: other,
-          token: props.token,
-          mode: props.mode,
-          signal: undefined
-        })
-        if (mounted) counts[other] = otherItems.length
-      } catch {
-        /* 静默 */
-      }
-    })()
+    loadOtherCount(tab.value)
   ])
 }
 
@@ -656,13 +673,13 @@ async function submit(decision) {
       actionError.value = `${message}，请由其他审阅员处理。`
       actionErrorKind.value = kind
     } else if (kind === 'auth') {
-      actionError.value = message
-      actionErrorKind.value = 'auth'
-      if (isLocal.value) {
+      if (!isLocal.value || props.token.trim()) {
+        handleAuthFailure()
+      } else {
+        actionError.value = message
+        actionErrorKind.value = 'auth'
         emit('auth-needed')
         emit('focus-token')
-      } else {
-        emit('session-expired')
       }
     } else {
       actionError.value = message
@@ -1069,8 +1086,6 @@ const emptyListText = computed(() =>
           <section class="tp-sec tp-action-sec">
             <h4 class="tp-sec-title">审阅操作</h4>
             <p class="tp-action-lead">
-              <template v-if="!isLocal">通过 Access 同源会话提交，不发送本机口令。</template>
-              <template v-else>提交时携带页面顶部的审阅口令（<code>X-Review-Token</code>）。</template>
               整批采纳或驳回，覆盖批次内全部 {{ changeViews.length }} 处受影响区划。
             </p>
 

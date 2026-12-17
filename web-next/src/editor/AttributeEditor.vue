@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import EditorMap from '../editor/EditorMap.vue'
 import ProposalHistory from '../editor/ProposalHistory.vue'
 import {
@@ -106,6 +106,24 @@ let featuresReq = 0
 let historyReq = 0
 let initialFeatureId = ''
 let editorInitialized = false
+let savedFormSignature = ''
+
+function formSignature() {
+  return JSON.stringify({ field: activeField.value, values: { ...values }, source: source.value, reason: reason.value, geometry: editableGeometry.value })
+}
+function hasUnsavedChanges() {
+  return Boolean(selectedFeature.value && savedFormSignature && formSignature() !== savedFormSignature)
+}
+function confirmDiscard() {
+  return !submitting.value && (!hasUnsavedChanges() || window.confirm('存在未保存的修改，切换将丢失这些内容。确定继续吗？'))
+}
+function beforeUnload(event) {
+  if (!hasUnsavedChanges()) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+window.addEventListener('beforeunload', beforeUnload)
+onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 
 const selectedId = computed(() => (selectedFeature.value ? featureIdOf(selectedFeature.value) : ''))
 
@@ -476,6 +494,7 @@ function clearSelectionState() {
   historyError.value = ''
   historyLoading.value = false
   historyReq += 1
+  savedFormSignature = ''
 }
 
 function resetFormForFeature(feature) {
@@ -557,6 +576,7 @@ function selectFeature(feature, options = {}) {
     String(previous.properties && previous.properties.year) === String(properties.year) &&
     String(previous.properties && previous.properties.level) === String(properties.level)
 
+  if (!same && previous && !options.skipConfirm && !confirmDiscard()) return
   selectedFeatureId.value = id
   selectedFeature.value = feature
 
@@ -568,6 +588,7 @@ function selectFeature(feature, options = {}) {
   if (!same) {
     setupGeometry(feature)
     resetFormForFeature(feature)
+    savedFormSignature = formSignature()
     checkDraft()
     loadHistory()
   }
@@ -694,10 +715,10 @@ function retryFeatures() {
   loadFeatures({ autoSelect: true })
 }
 
-async function handleYearChange() {
-  const parsed = Number(year.value)
-  if (!Number.isInteger(parsed) || parsed < YEAR_MIN || parsed > YEAR_MAX) {
-    year.value = YEAR_MAX
+async function handleYearChange(event) {
+  const parsed = Number(event.target.value)
+  if (!Number.isInteger(parsed) || parsed < YEAR_MIN || parsed > YEAR_MAX || !confirmDiscard()) {
+    event.target.value = String(year.value)
     return
   }
   year.value = parsed
@@ -715,7 +736,7 @@ async function handleYearChange() {
 }
 
 async function handleLevelChange(nextLevel) {
-  if (nextLevel === level.value) return
+  if (nextLevel === level.value || !confirmDiscard()) return
   level.value = nextLevel
   clearSelectionState()
   features.value = []
@@ -730,7 +751,11 @@ async function handleLevelChange(nextLevel) {
   await loadFeatures({ autoSelect: true })
 }
 
-async function handleProvinceChange() {
+async function handleProvinceChange(event) {
+  const nextProvince = event.target.value
+  if (nextProvince === province.value) return
+  if (!confirmDiscard()) { event.target.value = province.value; return }
+  province.value = nextProvince
   if (featureListLoaded.value === false && featuresLoading.value) return
   if (level.value === 'province') {
     if (!province.value) {
@@ -742,7 +767,7 @@ async function handleProvinceChange() {
       return String(properties.code || '') === province.value || String(properties.provinceCode || '') === province.value
     })
     if (match) {
-      selectFeature(match)
+      selectFeature(match, { skipConfirm: true })
       return
     }
     clearSelectionState()
@@ -819,6 +844,7 @@ function restoreDraft() {
   }
 
   draftSavedAt.value = draft.savedAt
+  savedFormSignature = formSignature()
   availableDraft.value = null
   formError.value = ''
   successProposal.value = null
@@ -866,6 +892,7 @@ function saveDraft() {
   }
   try {
     window.localStorage.setItem(key, JSON.stringify(data))
+    savedFormSignature = formSignature()
     draftSavedAt.value = savedAt
     availableDraft.value = null
     formError.value = ''
@@ -890,6 +917,7 @@ function removeCurrentDraft() {
 
 function clearDraftManually() {
   removeCurrentDraft()
+  savedFormSignature = '{}'
   notice.value = '已清除草稿。'
   formError.value = ''
   successProposal.value = null
@@ -917,7 +945,7 @@ function pushUndo() {
 }
 
 function handleGeometryDragStart() {
-  if (!editableGeometry.value) return
+  if (submitting.value || !editableGeometry.value) return
   pushUndo()
   geometryDirty.value = true
   geometryPreview.value = false
@@ -926,7 +954,7 @@ function handleGeometryDragStart() {
 }
 
 function handleGeometryUpdate(nextGeometry) {
-  if (!nextGeometry) return
+  if (submitting.value || !nextGeometry) return
   editableGeometry.value = nextGeometry
   geometryDirty.value = isGeometryChanged(nextGeometry)
   formError.value = ''
@@ -1128,6 +1156,7 @@ async function submitProposal() {
     successProposal.value = proposal
     formError.value = ''
     removeCurrentDraft()
+    savedFormSignature = '{}'
     proposals.value = [proposal, ...proposals.value.filter((item) => item.id !== proposal.id)]
     await loadHistory({ silent: true })
     notice.value = `已提交修订提案 #${proposal.id}（${featureStatusLabel(proposal.status)}）。`
@@ -1331,7 +1360,7 @@ onMounted(async () => {
       </div>
     </section>
 
-    <div v-else class="editor-workspace">
+    <div v-else class="editor-workspace" :inert="submitting ? '' : null" :aria-busy="submitting">
       <aside class="selector-panel panel" aria-label="要素选择">
         <div class="panel-head">
           <p class="panel__kicker">01 · 选择地区</p>
@@ -1343,7 +1372,7 @@ onMounted(async () => {
           <div class="select-wrap">
             <select
               id="editor-year"
-              v-model.number="year"
+              :value="year"
               class="input-select"
               :disabled="catalogLoading || featuresLoading"
               @change="handleYearChange"
@@ -1386,7 +1415,7 @@ onMounted(async () => {
           <div class="select-wrap">
             <select
               id="editor-province"
-              v-model="province"
+              :value="province"
               class="input-select"
               :disabled="catalogLoading || featuresLoading || !provinceOptions.length"
               @change="handleProvinceChange"

@@ -2,6 +2,8 @@
 import hashlib
 import hmac
 import json
+import os
+import threading
 import re
 import secrets
 import sqlite3
@@ -17,6 +19,26 @@ import review
 
 CLI = Path(__file__).resolve().parent.parent / 'cloud' / 'topology-cli.mjs'
 COOKIE = 'ctamap_topology_session'
+_SESSION_LOCK = threading.Lock()
+
+
+def _session_key():
+    path = review.secret_path().with_name(review.secret_path().name + '.session-key')
+    with _SESSION_LOCK:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            pass
+        else:
+            with os.fdopen(fd, 'wb') as stream:
+                stream.write(secrets.token_bytes(32))
+                stream.flush()
+                os.fsync(stream.fileno())
+        key = path.read_bytes()
+        if len(key) != 32:
+            raise RuntimeError('会话密钥不可用')
+        return key
 
 
 def _json(value):
@@ -110,21 +132,19 @@ def overlay_features(year, level, province, features, include_version=True):
 
 
 def _session(handler):
-    token = review._expected_token()
-    if not token:
-        raise RuntimeError('审核口令不可用')
+    session_key = _session_key()
     cookie = SimpleCookie()
     try:
         cookie.load(proposals._header(handler.headers, 'Cookie') or '')
         value = cookie[COOKIE].value
         sid, signature = value.split('.', 1)
-        expected = hmac.new(token.encode(), sid.encode(), hashlib.sha256).hexdigest()
+        expected = hmac.new(session_key, sid.encode(), hashlib.sha256).hexdigest()
         if re.fullmatch(r'[0-9a-f]{64}', sid) and hmac.compare_digest(signature, expected):
             return sid, None
     except (KeyError, ValueError):
         pass
     sid = secrets.token_hex(32)
-    signature = hmac.new(token.encode(), sid.encode(), hashlib.sha256).hexdigest()
+    signature = hmac.new(session_key, sid.encode(), hashlib.sha256).hexdigest()
     return sid, f'{COOKIE}={sid}.{signature}; Path=/; HttpOnly; SameSite=Strict'
 
 

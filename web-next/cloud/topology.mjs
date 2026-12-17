@@ -1,5 +1,5 @@
 import { authenticate } from './session.mjs';
-import { replay } from './topology-core.mjs';
+import { replay, VersionConflictError } from './topology-core.mjs';
 
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
 const fail = (status, message) => { throw new HttpError(status, message); };
@@ -112,7 +112,8 @@ export async function handleTopology(request, env, loadBase) {
     const base = await loadBase(s.year,s.level,s.province);
     const collection = await overlay(env.DB,s,base);
     let result;
-    try { result = replay({features:collection.features,selectedId:d.selectedId,ops:d.ops,versions:d.versions}); } catch { fail(400, '拓扑操作或版本无效'); }
+    try { result = replay({features:collection.features,selectedId:d.selectedId,ops:d.ops,versions:d.versions}); }
+    catch (e) { if (e instanceof VersionConflictError) fail(409, e.message); fail(400, '拓扑操作或版本无效'); }
     if (!result || !Array.isArray(result.changes) || !result.changes.length || !result.neighbors || typeof result.neighbors !== 'object' || Array.isArray(result.neighbors)) fail(400, '拓扑结果无效');
     const originals = new Map(collection.features.map(f => [featureId(f),f])), seen = new Set();
     for (const c of result.changes) {
@@ -126,8 +127,12 @@ export async function handleTopology(request, env, loadBase) {
       const rows = await env.DB.prepare('SELECT neighbor_id FROM topology_neighbors WHERE year=? AND level=? AND province=? AND feature_id=? ORDER BY neighbor_id').bind(s.year,s.level,s.province,id).all();
       old[id] = rows.results.map(r => r.neighbor_id);
     }
+    const values = [account.id,s.year,s.level,s.province,reason,source,JSON.stringify(result.changes),JSON.stringify(result.neighbors),JSON.stringify(old),new Date().toISOString()];
+    // Leave space for the generated id, default columns, and SQLite record overhead.
+    const rowBytes = values.reduce((sum, value) => sum + new TextEncoder().encode(String(value)).length, 1024);
+    if (rowBytes > 1900000) fail(413, '拓扑提案数据过大，无法保存');
     await checkBase(env.DB,s,base,true);
-    const row = await env.DB.prepare('INSERT INTO topology_proposals(owner,year,level,province,reason,source,changes,neighbors,old_neighbors,created_at) VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id').bind(account.id,s.year,s.level,s.province,reason,source,JSON.stringify(result.changes),JSON.stringify(result.neighbors),JSON.stringify(old),new Date().toISOString()).first();
+    const row = await env.DB.prepare('INSERT INTO topology_proposals(owner,year,level,province,reason,source,changes,neighbors,old_neighbors,created_at) VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id').bind(...values).first();
     return json({id:row.id,status:'pending'},201);
   } catch (e) { return json({error:e instanceof HttpError || e?.status ? e.message : '拓扑服务暂不可用'},e instanceof HttpError || e?.status ? e.status : 503); }
 }

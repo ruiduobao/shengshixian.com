@@ -33,6 +33,66 @@ const formatLabel = computed(() => formatLabels[selectedFormat.value])
 const activeSegment = ref('')
 const statusMessage = ref('')
 let requestId = 0
+let sizeController = null
+let sizeRequestId = 0
+let sizePromise = null
+let sizeRequestKey = ''
+
+function validSize(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : null
+}
+
+function fileSize(file, format = selectedFormat.value) {
+  return format === 'gpkg' ? file.bytes : file.formats[format]?.size ?? null
+}
+
+function sizeText(file, format = selectedFormat.value) {
+  const bytes = fileSize(file, format)
+  if (bytes !== null) return formatSize(bytes)
+  const state = file.sizeStates[format]
+  return state === 'loading' ? '正在计算…' : state === 'error' ? '计算失败，可重试' : format === 'gpkg' ? '清单未提供大小' : file.year === selectedYear.value && format === selectedFormat.value ? '等待计算…' : '选择该年计算'
+}
+
+function calculateSelectedSize() {
+  const file = selectedFile.value
+  const format = selectedFormat.value
+  if (!file || format === 'gpkg' || fileSize(file, format) !== null) return Promise.resolve()
+  const key = `${file.year}:${format}`
+  if (sizePromise) {
+    if (sizeRequestKey === key) return sizePromise
+    return sizePromise.then(() => {
+      if (selectedFile.value === file && selectedFormat.value === format) return calculateSelectedSize()
+    })
+  }
+  const controller = new AbortController()
+  sizeController = controller
+  sizeRequestKey = key
+  const id = ++sizeRequestId
+  file.sizeStates[format] = 'loading'
+  sizePromise = (async () => {
+    try {
+      const response = await fetch(`/api/download?${new URLSearchParams({ year: String(file.year), format })}`, { method: 'HEAD', cache: 'no-store', redirect: 'error', signal: controller.signal })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const length = response.headers.get('Content-Length')
+      const bytes = length !== null && /^\d+$/.test(length) ? validSize(Number(length)) : null
+      if (bytes === null) throw new Error('响应缺少有效大小')
+      if (id !== sizeRequestId) return
+      file.formats[format] = { size: bytes }
+      delete file.sizeStates[format]
+    } catch (err) {
+      if (id === sizeRequestId && err.name !== 'AbortError') file.sizeStates[format] = 'error'
+    } finally {
+      if (id === sizeRequestId) {
+        sizeController = null
+        sizePromise = null
+        sizeRequestKey = ''
+      }
+    }
+  })()
+  return sizePromise
+}
+
+watch([selectedYear, selectedFormat, files], calculateSelectedSize)
 
 function normalizeFile(raw) {
   const year = Number(raw && raw.year)
@@ -41,7 +101,10 @@ function normalizeFile(raw) {
   const bytes = rawBytes === null || rawBytes === undefined || rawBytes === '' ? null : Number(rawBytes)
   return {
     year,
-    bytes: Number.isFinite(bytes) && bytes >= 0 ? bytes : null
+    bytes: validSize(bytes),
+    version: typeof raw.version === 'string' && raw.version.trim() ? raw.version : '未标明',
+    formats: Object.fromEntries(['kml', 'shp', 'geojson'].map(format => [format, { size: validSize(raw.formats?.[format]?.size) }])),
+    sizeStates: {}
   }
 }
 
@@ -73,9 +136,9 @@ const visibleYears = computed(() => [...currentSegment.value.years].reverse())
 
 const selectedFile = computed(() => sortedFiles.value.find((file) => file.year === selectedYear.value) || null)
 
-const totalBytes = computed(() => sortedFiles.value.some((file) => file.bytes === null)
+const totalBytes = computed(() => sortedFiles.value.some((file) => fileSize(file) === null)
   ? null
-  : sortedFiles.value.reduce((sum, file) => sum + file.bytes, 0))
+  : sortedFiles.value.reduce((sum, file) => sum + fileSize(file), 0))
 
 function formatSize(bytes) {
   if (bytes === null || bytes === undefined || !Number.isFinite(Number(bytes))) return '体积未知'
@@ -108,7 +171,10 @@ function updateUrl(year) {
   window.history.replaceState(null, '', url)
 }
 
-watch(selectedFormat, () => updateUrl(selectedYear.value), { flush: 'sync' })
+let syncingUrl = false
+watch(selectedFormat, () => {
+  if (!syncingUrl) updateUrl(selectedYear.value)
+}, { flush: 'sync' })
 
 function readYearParam() {
   const raw = new URLSearchParams(window.location.search).get('year')
@@ -124,7 +190,7 @@ function selectYear(year, options = {}) {
   const segment = segments.value.find((item) => item.years.some((entry) => entry.year === file.year))
   if (segment) activeSegment.value = segment.key
   if (options.updateUrl !== false) updateUrl(file.year)
-  statusMessage.value = `已选择 ${file.year} 年${selectedFormat.value === 'gpkg' ? `，文件大小 ${formatSize(file.bytes)}` : ''}。`
+  statusMessage.value = `已选择 ${file.year} 年。`
 }
 
 function selectSegment(segment) {
@@ -176,10 +242,15 @@ async function loadFiles() {
 }
 
 function syncFromUrl() {
-  selectedFormat.value = readFormatParam()
   const requested = readYearParam()
-  if (requested !== null && files.value.some((file) => file.year === requested)) {
-    selectYear(requested, { updateUrl: false })
+  syncingUrl = true
+  try {
+    selectedFormat.value = readFormatParam()
+    if (requested !== null && files.value.some((file) => file.year === requested)) {
+      selectYear(requested, { updateUrl: false })
+    }
+  } finally {
+    syncingUrl = false
   }
 }
 
@@ -190,6 +261,8 @@ onMounted(() => {
 
 onUnmounted(() => {
   requestId += 1
+  sizeRequestId += 1
+  sizeController?.abort()
   window.removeEventListener('popstate', syncFromUrl)
 })
 </script>
@@ -198,7 +271,7 @@ onUnmounted(() => {
   <div class="downloads">
     <header class="page-head">
       <h1>下载年度行政区划数据</h1>
-      <p class="lede">选择年份和格式，下载当年行政区划数据。</p>
+      <p class="lede">选择年份和格式，下载当年行政区划数据。年度包为发布快照，不含后续协作修订。</p>
     </header>
 
     <p v-if="loading" class="state" role="status">正在读取文件清单…</p>
@@ -228,7 +301,7 @@ onUnmounted(() => {
           <dl class="facts" aria-label="当前年度的文件信息">
             <div class="fact">
               <dt>大小</dt>
-              <dd>{{ selectedFormat === 'gpkg' ? formatSize(selectedFile.bytes) : '体积未知' }}</dd>
+              <dd>{{ sizeText(selectedFile) }} <button v-if="selectedFile.sizeStates[selectedFormat] === 'error'" type="button" @click="calculateSelectedSize">重试</button></dd>
             </div>
             <div class="fact">
               <dt>格式</dt>
@@ -244,9 +317,9 @@ onUnmounted(() => {
             :download="fileName(selectedFile)"
           >
             <span class="download-cta__title">一键下载 {{ selectedFile.year }} 年数据</span>
-            <span class="download-cta__meta">{{ formatLabel }} · {{ selectedFormat === 'gpkg' ? formatSize(selectedFile.bytes) : '三级 ZIP' }}</span>
+            <span class="download-cta__meta">{{ formatLabel }} · {{ sizeText(selectedFile) }}</span>
           </a>
-          <BatchDownload :year="selectedYear" :format="selectedFormat" />
+          <BatchDownload :year="selectedYear" :format="selectedFormat" :files="sortedFiles" :calculate-size="calculateSelectedSize" @select-year="selectYear" @retry-size="calculateSelectedSize" @refresh-files="loadFiles" />
           <a class="text-link" :href="`/years/${selectedFile.year}/`">查看 {{ selectedFile.year }} 年资料 →</a>
         </div>
       </section>
@@ -254,7 +327,7 @@ onUnmounted(() => {
       <section class="browse" aria-labelledby="browse-title">
         <div class="section-head">
           <h2 id="browse-title">按年份选择</h2>
-          <p class="section-meta">共 {{ sortedFiles.length }} 个年度<span v-if="selectedFormat === 'gpkg' && totalBytes !== null"> · 合计 {{ formatSize(totalBytes) }}</span></p>
+          <p class="section-meta">共 {{ sortedFiles.length }} 个年度 · 合计 {{ totalBytes === null ? '待补齐所有年度大小' : formatSize(totalBytes) }}</p>
         </div>
 
         <div class="segments" role="group" aria-label="选择年份区间">
@@ -283,12 +356,12 @@ onUnmounted(() => {
               type="button"
               class="year-card__select"
               :aria-pressed="selectedYear === file.year ? 'true' : 'false'"
-              :title="`${file.year} 年 · ${formatLabel}${selectedFormat === 'gpkg' ? ` · ${formatSize(file.bytes)}` : ' · 三级 ZIP'}`"
+              :title="`${file.year} 年 · ${formatLabel} · ${sizeText(file)}`"
               @click="selectYear(file.year)"
             >
               <span class="year-card__year">{{ file.year }}</span>
               <span class="year-card__meta">
-                <span>{{ selectedFormat === 'gpkg' ? formatSize(file.bytes) : '三级 ZIP' }}</span>
+                <span>{{ sizeText(file) }}</span>
                 <span class="dot" aria-hidden="true"></span>
                 <span>{{ formatLabel }}</span>
                 <span v-if="selectedYear === file.year" class="year-card__current">当前</span>

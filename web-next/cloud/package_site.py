@@ -343,6 +343,63 @@ def _render_sitemap_years() -> bytes:
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
+def _ensure_robots(staging: Path):
+    """Preserve existing crawler rules and advertise the annual sitemap."""
+    path = staging / "robots.txt"
+    data = path.read_text(encoding="utf-8-sig") if path.exists() else ""
+    sitemap = f"{SITE_ORIGIN}/sitemap-years.xml"
+    if not any(re.match(r"^\s*sitemap\s*:\s*" + re.escape(sitemap) + r"\s*(?:#.*)?$", line, re.I)
+               for line in data.splitlines()):
+        data = data.rstrip("\r\n") + ("\n" if data else "") + f"Sitemap: {sitemap}\n"
+        path.write_text(data, encoding="utf-8")
+
+
+def _add_seo_wrapper(target: Path):
+    """Wrap the bundled worker without changing its routing or redirects."""
+    text = target.read_text(encoding="utf-8")
+    pattern = re.compile(r"export\s*\{\s*([A-Za-z_$][\w$]*)\s+as\s+default\s*\};?\s*$")
+    match = pattern.search(text)
+    if not match:
+        raise PackageError("cannot wrap worker default export for page metadata")
+    original = match.group(1)
+    wrapper = '''
+const ctamapSeoTitles = {
+  "": "CTAmap · 中国时序行政区划地图集",
+  atlas: "地图与变更 · CTAmap", download: "数据下载 · CTAmap",
+  edit: "协作修订 · CTAmap", guide: "文档 · CTAmap",
+  compare: "双年对照 · CTAmap", changes: "地图与变更 · CTAmap",
+  review: "修订审核 · CTAmap"
+};
+const ctamapSeoWorker = {
+  async fetch(request, env, ctx) {
+    const response = await ORIGINAL.fetch(request, env, ctx);
+    const url = new URL(request.url);
+    let path;
+    try { path = decodeURIComponent(url.pathname); } catch { return response; }
+    const match = /^\\/(?:(atlas|download|edit|guide|compare|changes|review)(?:\\/+index\\.htm)?\\/*|index\\.htm)?$/.exec(path);
+    if (!match || !response.ok || !['GET', 'HEAD'].includes(request.method)) return response;
+    const page = match[1] || '';
+    const headers = new Headers(response.headers);
+    if (page === 'review') headers.set('X-Robots-Tag', 'noindex, nofollow');
+    const result = new Response(response.body, {status: response.status, statusText: response.statusText, headers});
+    if (request.method === 'HEAD' || !/\\btext\\/html\\b/i.test(headers.get('content-type') || '')) return result;
+    const canonical = page ? `https://www.shengshixian.com/${page}/` : 'https://www.shengshixian.com/';
+    const metadata = page === 'review'
+      ? '<meta name="robots" content="noindex,nofollow">'
+      : `<link rel="canonical" href="${canonical}">`;
+    return new HTMLRewriter()
+      .on('title', {element(el) { el.setInnerContent(ctamapSeoTitles[page]); }})
+      .on('link[rel="canonical"]', {element(el) { el.remove(); }})
+      .on('meta[name="robots"]', {element(el) { if (page === 'review') el.remove(); }})
+      .on('head', {element(el) { el.append(metadata, {html: true}); }})
+      .transform(result);
+  }
+};
+export { ctamapSeoWorker as default };
+'''.replace('ORIGINAL.fetch', f'{original}.fetch')
+    target.write_text(text[:match.start()] + wrapper, encoding="utf-8")
+
+
 def _ensure_twikoo(staging: Path, legacy: Path, twikoo_source: Path, legacy_html_rels):
     """Make sure legacy pages keep/load Twikoo; never touch the new dist HTML."""
     asset = staging / TWIKOO_REL
@@ -665,11 +722,18 @@ def build(public_pages, *, output=None, legacy=None, dist=None, compat=None,
         if not (staging / TWIKOO_REL).is_file():
             raise PackageError("Twikoo loader asset is missing in assembled site")
 
-        # 6. Legacy URL compatibility rules.
+        # 6. Preserve existing crawler rules and advertise the annual sitemap.
+        _ensure_robots(staging)
+
+        # Legacy URL compatibility rules.
         (staging / "_redirects").write_bytes(_render_redirects(redirect_rules))
 
-        # 7. Bundle the Pages advanced-mode worker with local esbuild.
-        worker_bytes = _bundle_worker(worker_path, staging / "_worker.js", root_path)
+        # 7. Bundle the worker and add route-specific metadata to its responses.
+        _bundle_worker(worker_path, staging / "_worker.js", root_path)
+        _add_seo_wrapper(staging / "_worker.js")
+        worker_bytes = (staging / "_worker.js").stat().st_size
+        if worker_bytes > MAX_WORKER_BYTES:
+            raise PackageError("_worker.js exceeds worker size limit after metadata wrapper")
 
         # 8. Verify the new homepage/routes/public years are exactly the sources.
         if (staging / "index.html").read_bytes() != dist_index_bytes:
@@ -682,6 +746,8 @@ def build(public_pages, *, output=None, legacy=None, dist=None, compat=None,
         # Every other dist file (including changes/index.json and
         # changes/diffs/YYYY.json) must be present byte-for-byte.
         for rel in sorted(dist_rels):
+            if rel == "robots.txt":  # Existing rules are preserved with one sitemap directive added.
+                continue
             if not (staging / rel).is_file():
                 raise PackageError(f"assembled site is missing a dist file: {rel}")
             if (staging / rel).read_bytes() != (dist_path / rel).read_bytes():
