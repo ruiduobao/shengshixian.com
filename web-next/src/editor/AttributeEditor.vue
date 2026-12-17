@@ -38,10 +38,10 @@ const LEVEL_LABELS = { province: '省级', prefecture: '地级', county: '县级
 const FIELD_ITEMS = [
   { key: 'name', label: '名称', hint: '填写正确的地区名称。' },
   { key: 'code', label: '代码', hint: '填写正确的地区代码。' },
-  { key: 'note', label: '备注', hint: '补充沿革或边界说明。' },
-  { key: 'geometry', label: '边界几何', hint: '在地图上调整边界。' }
+  { key: 'note', label: '备注', hint: '补充说明，可留空。' },
+  { key: 'geometry', label: '边界', hint: '在地图上拖动边界点，调整地区形状。' }
 ]
-const FIELD_LABELS = { name: '名称', code: '代码', note: '备注', geometry: '边界几何' }
+const FIELD_LABELS = { name: '名称', code: '代码', note: '备注', geometry: '边界' }
 
 const MAX_NAME = 120
 const MAX_CODE_LENGTH = 64
@@ -360,10 +360,10 @@ const atlasHref = computed(() => {
 })
 
 const geometryEditorHint = computed(() => {
-  if (!originalGeometry.value) return '该要素没有几何数据，无法修订边界。'
+  if (!originalGeometry.value) return '这个地区没有边界数据，无法修改边界。'
   if (geometryLimitIssue.value) return geometryLimitIssue.value
   const stats = originalStats.value
-  return `完整保留 ${stats.polygonCount} 个多边形与 ${stats.holeCount} 个孔洞；仅修改所选部件/环。提交仅为修订建议，需复核。`
+  return `已保留原来的 ${stats.polygonCount} 个地块、${stats.holeCount} 个孔洞，只修改你选中的部分。提交后需审核通过才会生效。`
 })
 
 function featureIdOf(feature) {
@@ -1294,27 +1294,27 @@ onMounted(async () => {
   <article class="editor-page">
     <header class="editor-hero">
       <div class="editor-hero__copy">
-        <p class="kicker">协作修订</p>
-        <h1>协作修订台</h1>
+        <p class="kicker">修改地区信息</p>
+        <h1>修改地区信息</h1>
         <p class="lede">
-          选择地区 → 修改内容 → 填写依据并提交审核。
-          <template v-if="isLocal || isCloud">审核前不影响正式数据。</template>
-          <template v-else>会话服务不可用，已暂停修订与提交。</template>
+          按 3 步完成：选择地区 → 修改内容 → 填写依据并提交审核。
+          <template v-if="isLocal || isCloud">审核通过前不会影响正式数据。</template>
+          <template v-else>服务暂时不可用，已暂停修改与提交。</template>
         </p>
       </div>
-      <aside class="scope-card" aria-label="修订范围与入口">
+      <aside class="scope-card" aria-label="当前状态与入口">
         <span class="scope-card__tag">{{ scopeTag }}</span>
         <p v-if="sessionUnavailable">
-          会话服务不可用，已暂停修订与提交，请稍后重试或重新打开本页。
+          服务暂时不可用，已暂停修改与提交，请稍后重试或重新打开本页。
         </p>
         <p v-else-if="isCloud">
-          <template v-if="sessionAuthenticated">已通过 Access 验证<span v-if="sessionRole">（角色：{{ sessionRole }}）</span>，提交后进入云端审核队列。</template><template v-else>请先通过 Access 登录后再提交。</template> 草稿仅保存在当前浏览器。
+          <template v-if="sessionAuthenticated">已通过 Access 验证<span v-if="sessionRole">（角色：{{ sessionRole }}）</span>，提交后进入云端审核队列。</template><template v-else>请先通过 Access 登录后再提交。</template> 草稿只保存在当前浏览器。
         </p>
         <p v-else>
-          本机模式无需登录，提交后进入本机审核队列；草稿仅保存在当前浏览器。
+          无需登录。草稿只保存在当前浏览器；提交后进入本机审核队列，审核通过前不影响正式数据。
         </p>
         <div class="scope-card__actions">
-          <a class="btn btn--small btn--accent" href="/review/">进入审阅入口 →</a>
+          <a class="btn btn--small btn--accent" href="/review/">进入审核入口 →</a>
           <a class="btn btn--small" href="/atlas/">年度地图 →</a>
         </div>
       </aside>
@@ -1361,7 +1361,7 @@ onMounted(async () => {
     </section>
 
     <div v-else class="editor-workspace" :inert="submitting ? '' : null" :aria-busy="submitting">
-      <aside class="selector-panel panel" aria-label="要素选择">
+      <aside class="selector-panel panel" aria-label="选择地区">
         <div class="panel-head">
           <p class="panel__kicker">01 · 选择地区</p>
           <h2>选择地区</h2>
@@ -1430,12 +1430,12 @@ onMounted(async () => {
             </select>
           </div>
           <p class="field-note">
-            {{ level === 'province' ? '选择省份定位对应要素。' : `共 ${provinceOptions.find((item) => item.code === province)?.count ?? '—'} 个要素` }}
+            {{ level === 'province' ? '选择省份后，在下方选择地区。' : `共 ${provinceOptions.find((item) => item.code === province)?.count ?? '—'} 个地区` }}
           </p>
         </div>
 
         <div class="field-group">
-          <label class="field-label" for="editor-search">查找要素</label>
+          <label class="field-label" for="editor-search">查找地区</label>
           <div class="search-wrap">
             <input
               id="editor-search"
@@ -1448,10 +1448,10 @@ onMounted(async () => {
             />
           </div>
           <p class="field-note">
-            <template v-if="featuresLoading">正在加载要素列表…</template>
+            <template v-if="featuresLoading">正在加载地区列表…</template>
             <template v-else-if="featuresError">列表加载失败</template>
             <template v-else-if="featureListLoaded">
-              共 {{ features.length }} 个<template v-if="searchTerm.trim()">，筛选出 {{ filteredFeatures.length }} 个</template>
+              共 {{ features.length }} 个地区<template v-if="searchTerm.trim()">，筛选出 {{ filteredFeatures.length }} 个</template>
             </template>
             <template v-else>请先选择年份与省份。</template>
           </p>
@@ -1463,12 +1463,12 @@ onMounted(async () => {
         </div>
 
         <div class="feature-list" :class="{ 'is-loading': featuresLoading }">
-          <p v-if="featuresLoading" class="feature-list__state">正在读取要素列表…</p>
+          <p v-if="featuresLoading" class="feature-list__state">正在加载地区列表…</p>
           <p v-else-if="!featureListLoaded && !featuresError" class="feature-list__state">
             请选择年份与省份。
           </p>
           <p v-else-if="featureListLoaded && !filteredFeatures.length" class="feature-list__state">
-            {{ searchTerm.trim() ? '没有匹配的要素。' : '没有要素。' }}
+            {{ searchTerm.trim() ? '没有匹配的地区。' : '没有地区。' }}
           </p>
           <ul v-else-if="filteredFeatures.length" class="feature-list__items">
             <li v-for="feature in filteredFeatures" :key="featureIdOf(feature)">
@@ -1479,7 +1479,7 @@ onMounted(async () => {
                 :aria-pressed="selectedId === featureIdOf(feature)"
                 @click="selectFeature(feature)"
               >
-                <span class="feature-item__name">{{ feature.properties.name || '未命名要素' }}</span>
+                <span class="feature-item__name">{{ feature.properties.name || '未命名地区' }}</span>
                 <span class="feature-item__meta">
                   <span class="feature-item__code">{{ feature.properties.code !== undefined && feature.properties.code !== null ? feature.properties.code : '—' }}</span>
                   <span v-if="feature.properties.kind" class="feature-item__kind">{{ feature.properties.kind }}</span>
@@ -1493,9 +1493,9 @@ onMounted(async () => {
       <div class="editor-content">
         <section v-if="!selectedFeature" class="empty-panel panel" aria-live="polite">
           <p class="panel__kicker">02 · 修改内容</p>
-          <h2>请选择一个要素开始修订</h2>
-          <p class="empty-panel__text">从左侧选择要素后，可预览边界并修改名称、代码、备注或边界几何。</p>
-          <p v-if="featuresLoading" class="empty-panel__state">正在读取要素列表…</p>
+          <h2>先在左侧选择一个地区</h2>
+          <p class="empty-panel__text">选中地区后，可以查看边界，也可以修改名称、代码、备注或边界。</p>
+          <p v-if="featuresLoading" class="empty-panel__state">正在加载地区列表…</p>
           <p v-else-if="catalogError || featuresError" class="empty-panel__state is-error">数据加载失败，请按左侧提示重试。</p>
         </section>
 
@@ -1503,7 +1503,7 @@ onMounted(async () => {
           <section class="feature-head panel">
             <div class="feature-head__main">
               <div>
-                <h2 class="feature-head__name">{{ selectedProperties.name || '未命名要素' }}</h2>
+                <h2 class="feature-head__name">{{ selectedProperties.name || '未命名地区' }}</h2>
               </div>
               <div class="feature-head__tags">
                 <span class="tag tag--level">{{ LEVEL_LABELS[selectedProperties.level] || LEVEL_LABELS[level] || level }}</span>
@@ -1521,17 +1521,19 @@ onMounted(async () => {
                 <dd>{{ selectedProperties.provinceName || '—' }}<span v-if="selectedProperties.provinceCode" class="mono feature-meta__code"> {{ selectedProperties.provinceCode }}</span></dd>
               </div>
               <div>
-                <dt>标识</dt>
-                <dd><details class="feature-id-details"><summary>查看</summary><span class="mono feature-meta__fid" :title="selectedId">{{ selectedId }}</span></details></dd>
-              </div>
-              <div>
-                <dt>范围</dt>
-                <dd class="mono">{{ formatBbox(selectedBbox) }}</dd>
+                <dt>技术信息</dt>
+                <dd>
+                  <details class="feature-id-details">
+                    <summary>查看标识与范围</summary>
+                    <span class="mono feature-meta__fid" :title="selectedId">标识：{{ selectedId }}</span>
+                    <span class="mono feature-meta__fid">范围：{{ formatBbox(selectedBbox) }}</span>
+                  </details>
+                </dd>
               </div>
             </dl>
             <div class="feature-head__links">
               <a :href="atlasHref">在年度地图查看该区域 →</a>
-              <a href="/review/">审阅入口 →</a>
+              <a href="/review/">审核入口 →</a>
             </div>
           </section>
 
@@ -1566,20 +1568,20 @@ onMounted(async () => {
                 <span v-if="item.key === 'geometry' && geometryDirty" class="field-tab__dot" aria-label="已修改"></span>
               </button>
             </div>
-            <p class="field-note field-note--form" aria-live="polite">{{ activeFieldItem.hint }} 每次提交一个字段。</p>
+            <p class="field-note field-note--form" aria-live="polite">{{ activeFieldItem.hint }} 每次提交一项内容。</p>
 
           <details class="map-disclosure" :open="activeField === 'geometry'">
-            <summary>查看地图与边界</summary>
+            <summary>{{ activeField === 'geometry' ? '地图与边界（正在修改边界）' : '展开地图预览（可选）' }}</summary>
           <section class="map-panel panel map-panel--embedded" aria-labelledby="map-title">
             <div class="panel-head panel-head--row">
               <div>
-                <p class="panel__kicker">地图 · {{ activeField === 'geometry' ? '边界编辑' : '边界预览' }}</p>
-                <h2 id="map-title">{{ activeField === 'geometry' ? '调整边界顶点' : '要素边界' }}</h2>
+                <p class="panel__kicker">地图 · {{ activeField === 'geometry' ? '修改边界' : '查看边界' }}</p>
+                <h2 id="map-title">{{ activeField === 'geometry' ? '拖动边界点调整形状' : '当前边界' }}</h2>
               </div>
               <div class="map-panel__mode" aria-live="polite">
                 <span v-if="activeField !== 'geometry'" class="mode-chip">原始边界</span>
                 <span v-else-if="geometryLimitIssue" class="mode-chip mode-chip--warn">仅可备注</span>
-                <span v-else-if="geometryPreview" class="mode-chip mode-chip--teal">建议预览</span>
+                <span v-else-if="geometryPreview" class="mode-chip mode-chip--teal">效果预览</span>
                 <span v-else class="mode-chip mode-chip--teal">边界编辑中</span>
               </div>
             </div>
@@ -1604,10 +1606,10 @@ onMounted(async () => {
 
             <div v-if="activeField === 'geometry'" class="geometry-toolbar">
               <details class="geometry-advanced">
-                <summary>选择部件与环</summary>
+                <summary>选择局部区域（高级）</summary>
               <div class="component-selectors">
                 <div class="component-selectors__item">
-                  <label class="field-label" for="editor-component">编辑部件</label>
+                  <label class="field-label" for="editor-component">地块</label>
                   <select
                     id="editor-component"
                     v-model.number="componentIndex"
@@ -1622,7 +1624,7 @@ onMounted(async () => {
                   </select>
                 </div>
                 <div class="component-selectors__item">
-                  <label class="field-label" for="editor-ring">编辑环</label>
+                  <label class="field-label" for="editor-ring">轮廓</label>
                   <select
                     id="editor-ring"
                     v-model.number="ringIndex"
@@ -1641,36 +1643,36 @@ onMounted(async () => {
               <div class="geometry-toolbar__actions">
                 <button type="button" class="btn btn--small" :disabled="!geometryEditable || !canUndo" @click="undoGeometry">撤销</button>
                 <button type="button" class="btn btn--small" :disabled="!geometryEditable || !canRedo" @click="redoGeometry">重做</button>
-                <button type="button" class="btn btn--small" :disabled="!geometryEditable || !originalGeometry" @click="resetGeometry">重置为原始几何</button>
+                <button type="button" class="btn btn--small" :disabled="!geometryEditable || !originalGeometry" @click="resetGeometry">恢复原边界</button>
                 <button
                   type="button"
                   class="btn btn--small"
                   :class="{ 'btn--accent': !geometryPreview }"
                   :disabled="!geometryEditable || !editableGeometry"
                   @click="geometryPreview = !geometryPreview"
-                >{{ geometryPreview ? '返回边界编辑' : '预览建议边界' }}</button>
+>{{ geometryPreview ? '继续编辑' : '预览修改效果' }}</button>
                 <button
                   type="button"
                   class="btn btn--small"
                   :class="{ 'btn--accent': focusSelectedComponent }"
                   :disabled="!geometryEditable || !selectedComponentGeometry"
                   @click="focusSelectedComponent = !focusSelectedComponent"
-                >{{ focusSelectedComponent ? '显示全部部件' : '聚焦所选部件' }}</button>
+>{{ focusSelectedComponent ? '显示全部' : '只看所选区域' }}</button>
               </div>
               <details class="geometry-help">
-                <summary>绘制说明</summary>
+                <summary>怎么调整边界</summary>
                 <p class="geometry-toolbar__hint">
-                  拖动顶点调整边界；点「线段增点」后点选线段增点；点选顶点后点「删除所选点」删点。每次操作均可撤销。{{ geometryDirty ? '当前已手动调整。' : '当前与原始一致。' }}
+                  拖动边界上的点即可调整形状；也可以增点、删点。每次操作都能撤销。{{ geometryDirty ? '当前已手动调整。' : '当前与原始一致。' }}
                 </p>
               </details>
             </div>
 
             <div class="geometry-disclaimer" :class="{ 'is-strong': activeField === 'geometry' }">
               <template v-if="activeField === 'geometry'">
-                <strong>说明：</strong>{{ geometryEditorHint }} 提交后进入{{ queueName }}待复核队列。
+                <strong>提示：</strong>{{ geometryEditorHint }}
               </template>
               <template v-else>
-                <strong>边界修订：</strong>切换到「边界几何」可调整顶点。
+                <strong>修改边界：</strong>切换到「边界」即可在地图上调整形状。
               </template>
             </div>
           </section>
@@ -1684,7 +1686,7 @@ onMounted(async () => {
               </div>
 
               <label class="field-label" :for="`editor-new-${activeField}`">
-                新{{ FIELD_LABELS[activeField] || '值' }}
+                新的{{ FIELD_LABELS[activeField] || '值' }}
               </label>
               <textarea
                 v-if="activeField === 'note'"
@@ -1693,7 +1695,7 @@ onMounted(async () => {
                 class="input-textarea"
                 rows="4"
                 :maxlength="MAX_NOTE"
-                placeholder="填写备注…"
+                placeholder="填写备注（可留空）"
                 @input="clearFormFeedback"
               ></textarea>
               <input
@@ -1703,7 +1705,7 @@ onMounted(async () => {
                 class="input-text"
                 type="text"
                 :maxlength="activeField === 'name' ? MAX_NAME : MAX_CODE_LENGTH"
-                :placeholder="activeField === 'name' ? '输入名称' : '输入代码'"
+                :placeholder="activeField === 'name' ? '输入新名称' : '输入新代码'"
                 autocomplete="off"
                 spellcheck="false"
                 @input="clearFormFeedback"
@@ -1750,31 +1752,32 @@ onMounted(async () => {
               </details>
             </div>
 
-            <div class="basis-heading"><p class="panel__kicker">03 · 给出依据并提交审核</p><h3>填写依据</h3></div>
+            <details class="basis-details">
+            <summary><span class="panel__kicker">03 · 给出依据并提交审核</span><span class="basis-summary-title">填写依据并提交</span></summary>
             <div class="basis-grid">
               <div class="field-group">
-                <label class="field-label" for="editor-source">依据来源 <span class="required">*</span></label>
+                <label class="field-label" for="editor-source">修改依据 <span class="required">*</span></label>
                 <input
                   id="editor-source"
                   v-model="source"
                   class="input-text"
                   type="text"
                   :maxlength="MAX_SOURCE"
-                  placeholder="如：2024 年年鉴 P.xx 或公告链接"
+                  placeholder="例如：民政部公告链接、年鉴页码或资料说明"
                   autocomplete="off"
                   @input="clearFormFeedback"
                 />
                 <p class="field-note">必填，最多 {{ MAX_SOURCE }} 字。</p>
               </div>
               <div class="field-group">
-                <label class="field-label" for="editor-reason">修订理由 <span class="required">*</span></label>
+                <label class="field-label" for="editor-reason">修改原因 <span class="required">*</span></label>
                 <textarea
                   id="editor-reason"
                   v-model="reason"
                   class="input-textarea"
                   rows="3"
                   :maxlength="MAX_REASON"
-                  placeholder="说明修改内容与依据…"
+                  placeholder="简单说明为什么这样改，方便审核人员理解"
                   @input="clearFormFeedback"
                 ></textarea>
                 <p class="field-note">必填，最多 {{ MAX_REASON }} 字。</p>
@@ -1786,9 +1789,9 @@ onMounted(async () => {
             </div>
 
             <div v-if="successProposal" class="form-alert form-alert--success" role="status">
-              <strong>已提交修订提案 #{{ successProposal.id }} · {{ featureStatusLabel(successProposal.status) }}</strong>
+              <strong>已提交修改 #{{ successProposal.id }} · {{ featureStatusLabel(successProposal.status) }}</strong>
               <p>
-                已进入{{ isCloud ? '云端' : '本机' }}待复核队列，可在下方查看状态。<a href="/review/">审阅入口</a>
+                已进入{{ isCloud ? '云端' : '本机' }}审核队列，可在下方查看进度。<a href="/review/">审核入口</a>
               </p>
             </div>
 
@@ -1817,8 +1820,9 @@ onMounted(async () => {
               </button>
             </div>
             <p class="form-footnote">
-              提交仅生成{{ queueName }}待复核提案，不直接修改正式数据。
+              提交后由审核人员复核，通过前不会修改正式数据。
             </p>
+            </details>
           </section>
 
           <ProposalHistory
@@ -1848,6 +1852,16 @@ onMounted(async () => {
 .basis-heading { margin: 24px 0 14px; }
 .basis-heading h3 { font-size: 18px; }
 .basis-heading > p:last-child { color: var(--ink-soft); font-size: 13px; margin-top: 5px; }
+.basis-details { margin-top: 24px; padding-top: 14px; border-top: 1px solid var(--line); }
+.basis-details > summary { display: flex; align-items: baseline; gap: 10px; cursor: pointer; list-style: none; }
+.basis-details > summary::-webkit-details-marker { display: none; }
+.basis-details > summary::after { content: '展开'; margin-left: auto; color: var(--teal-deep); font-size: 12px; font-weight: 600; }
+.basis-details[open] > summary::after { content: '收起'; }
+.basis-details > summary .panel__kicker { margin: 0; }
+.basis-details[open] > summary { margin-bottom: 14px; }
+.basis-summary-title { font-family: var(--font-serif); font-size: 18px; font-weight: 600; color: var(--ink); }
+.feature-id-details summary { color: var(--teal-deep); font-size: 12px; }
+.feature-id-details .feature-meta__fid + .feature-meta__fid { margin-top: 2px; }
 
 .editor-page {
   width: min(1320px, calc(100% - 48px));
@@ -1887,7 +1901,7 @@ onMounted(async () => {
 .scope-card {
   padding: 16px 18px;
   border: 1px solid rgba(8, 127, 120, 0.22);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.8), rgba(250, 249, 245, 0.65)),
     radial-gradient(300px 120px at 100% 0%, rgba(8, 127, 120, 0.1), transparent 70%);
@@ -1899,7 +1913,7 @@ onMounted(async () => {
   align-items: center;
   padding: 2px 9px;
   margin-bottom: 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgba(8, 127, 120, 0.11);
   color: var(--teal-deep);
   font-size: 11.5px;
@@ -1928,7 +1942,7 @@ onMounted(async () => {
   margin-bottom: 18px;
   padding: 11px 14px;
   border: 1px solid rgba(8, 127, 120, 0.24);
-  border-radius: 10px;
+  border-radius: var(--radius-card);
   background: rgba(8, 127, 120, 0.07);
   color: var(--teal-deep);
   font-size: 13.5px;
@@ -1959,7 +1973,7 @@ onMounted(async () => {
 
 .panel {
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background: rgba(255, 255, 255, 0.76);
   box-shadow: 0 1px 2px rgba(20, 47, 64, 0.03), 0 14px 34px rgba(20, 47, 64, 0.05);
 }
@@ -2042,7 +2056,7 @@ onMounted(async () => {
 .input-textarea {
   width: 100%;
   border: 1px solid var(--line-strong);
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   background: #fffefb;
   color: var(--ink);
   font-family: var(--font-sans);
@@ -2072,7 +2086,6 @@ onMounted(async () => {
 .input-select:focus,
 .input-text:focus,
 .input-textarea:focus {
-  outline: none;
   border-color: var(--teal);
   box-shadow: 0 0 0 3px rgba(8, 127, 120, 0.12);
 }
@@ -2106,13 +2119,13 @@ onMounted(async () => {
   gap: 4px;
   padding: 3px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: #f5f2e9;
 }
 
 .segmented__btn {
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--ink-soft);
   font-family: var(--font-sans);
@@ -2150,7 +2163,7 @@ onMounted(async () => {
   margin-bottom: 12px;
   padding: 9px 11px;
   border: 1px solid rgba(178, 74, 60, 0.3);
-  border-radius: 8px;
+  border-radius: var(--radius-card);
   background: #fdf4f1;
   color: #8a3327;
   font-size: 12.5px;
@@ -2195,7 +2208,7 @@ onMounted(async () => {
   gap: 8px;
   padding: 8px 10px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--ink);
   font-family: var(--font-sans);
@@ -2307,7 +2320,7 @@ onMounted(async () => {
 
 .session-gate code {
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: rgba(20, 47, 64, 0.07);
   font-family: var(--font-mono);
   font-size: 12.5px;
@@ -2358,7 +2371,7 @@ onMounted(async () => {
   display: inline-flex;
   align-items: center;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgba(20, 47, 64, 0.07);
   color: var(--ink-soft);
   font-size: 11.5px;
@@ -2378,7 +2391,7 @@ onMounted(async () => {
 
 .feature-meta {
   display: grid;
-  grid-template-columns: 0.8fr 1.1fr 1.4fr 1.4fr;
+  grid-template-columns: 0.9fr 1.1fr 1.4fr;
   gap: 10px 18px;
   margin: 0;
   padding-top: 12px;
@@ -2447,7 +2460,7 @@ onMounted(async () => {
   display: inline-flex;
   align-items: center;
   padding: 3px 9px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--line-strong);
   background: #fbfaf6;
   color: var(--ink-soft);
@@ -2482,7 +2495,7 @@ onMounted(async () => {
   grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
   gap: 10px 14px;
   padding: 10px 12px;
-  border-radius: 9px;
+  border-radius: var(--radius-card);
   background: rgba(8, 127, 120, 0.045);
   border: 1px solid rgba(8, 127, 120, 0.12);
 }
@@ -2514,7 +2527,7 @@ onMounted(async () => {
 .geometry-disclaimer {
   margin-top: 12px;
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-card);
   background: rgba(20, 47, 64, 0.035);
   border: 1px solid rgba(20, 47, 64, 0.07);
   color: var(--ink-soft);
@@ -2537,7 +2550,7 @@ onMounted(async () => {
   margin-bottom: 14px;
   padding: 10px 12px;
   border: 1px solid rgba(8, 127, 120, 0.26);
-  border-radius: 9px;
+  border-radius: var(--radius-card);
   background: rgba(8, 127, 120, 0.065);
   font-size: 12.5px;
   line-height: 1.6;
@@ -2559,14 +2572,14 @@ onMounted(async () => {
   gap: 4px;
   padding: 3px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   background: #f5f2e9;
 }
 
 .field-tab {
   position: relative;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--ink-soft);
   font-family: var(--font-sans);
@@ -2607,7 +2620,7 @@ onMounted(async () => {
   gap: 3px;
   margin-bottom: 12px;
   padding: 9px 11px;
-  border-radius: 8px;
+  border-radius: var(--radius-card);
   background: rgba(20, 47, 64, 0.035);
   border: 1px solid rgba(20, 47, 64, 0.06);
 }
@@ -2644,7 +2657,7 @@ onMounted(async () => {
 .geometry-stats div {
   min-width: 0;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-card);
   background: rgba(8, 127, 120, 0.055);
   border: 1px solid rgba(8, 127, 120, 0.1);
 }
@@ -2668,7 +2681,7 @@ onMounted(async () => {
 .geometry-field__warn {
   margin-bottom: 10px;
   padding: 9px 11px;
-  border-radius: 8px;
+  border-radius: var(--radius-card);
   background: #fdf4f1;
   border: 1px solid rgba(178, 74, 60, 0.26);
   color: #8a3327;
@@ -2678,7 +2691,7 @@ onMounted(async () => {
 .geometry-json {
   margin-bottom: 4px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-card);
   background: #fbfaf6;
   font-size: 12px;
 }
@@ -2718,7 +2731,7 @@ onMounted(async () => {
 .form-alert {
   margin-top: 14px;
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-card);
   font-size: 13px;
   line-height: 1.7;
 }
@@ -2772,7 +2785,7 @@ onMounted(async () => {
   gap: 6px;
   padding: 8px 14px;
   border: 1px solid var(--line-strong);
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   background: #fffefb;
   color: var(--ink);
   font-family: var(--font-sans);
@@ -2798,7 +2811,7 @@ onMounted(async () => {
 .btn--small {
   padding: 5px 10px;
   font-size: 12px;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
 }
 
 .btn--ghost {

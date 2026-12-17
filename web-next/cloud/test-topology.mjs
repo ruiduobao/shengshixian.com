@@ -142,10 +142,23 @@ test('Worker 拓扑共边、独立审阅、版本冲突、撤销和授权', asyn
     assert.equal(sql.prepare('SELECT COUNT(*) AS count FROM topology_proposals').get().count, beforeOversize);
     assert.equal(sql.prepare('SELECT COUNT(*) AS count FROM topology_base_locks WHERE year=1952').get().count, 0);
 
+    assert.equal(sql.prepare("SELECT count(*) AS n FROM topology_features WHERE year=1950 AND level='county' AND province='110000'").get().n, 2);
+    assert.equal(sql.prepare("SELECT count(*) AS n FROM topology_neighbors WHERE year=1950 AND level='county' AND province='110000'").get().n, 2);
     assert.equal((await review(reviewer, first.data.id, 'revert')).status, 200);
-    expectGeometry((await getYear(1950)).data, point, 2);
+    expectGeometry((await getYear(1950)).data, point, 0);
     expectGeometry((await getYear(1951)).data, point, 0);
+    assert.equal(sql.prepare("SELECT count(*) AS n FROM topology_features WHERE year=1950 AND level='county' AND province='110000'").get().n, 0);
+    assert.equal(sql.prepare("SELECT count(*) AS n FROM topology_neighbors WHERE year=1950 AND level='county' AND province='110000'").get().n, 0);
     assert.equal((await review(reviewer, first.data.id, 'revert')).status, 409);
+    const reaccepted = await review(reviewer2, first.data.id, 'accept');
+    assert.equal(reaccepted.status, 200, JSON.stringify(reaccepted.data));
+    assert.equal(reaccepted.data.status, 'accepted');
+    expectGeometry((await getYear(1950)).data, moved, 1);
+    expectGeometry((await getYear(1951)).data, point, 0);
+    assert.equal(sql.prepare("SELECT version FROM topology_features WHERE year=1950 AND level='county' AND province='110000' AND feature_id='a'").get().version, 1);
+    assert.deepEqual(sql.prepare("SELECT feature_id,neighbor_id FROM topology_neighbors WHERE year=1950 AND level='county' AND province='110000' ORDER BY feature_id").all().map(r => ({ ...r })),
+      [{ feature_id: 'a', neighbor_id: 'b' }, { feature_id: 'b', neighbor_id: 'a' }]);
+    assert.equal((await review(reviewer2, stale.data.id, 'accept')).status, 409);
     assert.ok(reads.includes('packages/1950/features/county/110000.json'));
   } finally {
     globalThis.fetch = originalFetch;

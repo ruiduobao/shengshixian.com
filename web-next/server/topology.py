@@ -76,11 +76,10 @@ def _digest(features):
 
 
 def _check_base(db, scope, features, bind=False):
-    digest = _digest(features)
     has_table = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='local_topology_bases'").fetchone()
     row = db.execute('SELECT digest FROM local_topology_bases WHERE year=? AND level=? AND province=?', scope).fetchone() if has_table else None
     if row:
-        if row[0] != digest:
+        if row[0] != _digest(features):
             raise FileExistsError('拓扑底图已变化，不能套用既有提案')
         return
     for table in ('local_topology_features', 'local_topology_proposals'):
@@ -92,10 +91,10 @@ def _check_base(db, scope, features, bind=False):
             if db.execute('SELECT 1 FROM ' + table + sql, args).fetchone():
                 raise FileExistsError('既有拓扑记录缺少底图指纹，不能安全套用')
     if bind:
-        db.execute('INSERT INTO local_topology_bases VALUES(?,?,?,?)', (*scope, digest))
+        db.execute('INSERT INTO local_topology_bases VALUES(?,?,?,?)', (*scope, _digest(features)))
 
 
-def _read_rows(year, level, province, features):
+def _read_rows(year, level, province, features, validate_base=True):
     path = proposals.db_path()
     if not path.is_file():
         return []
@@ -103,19 +102,28 @@ def _read_rows(year, level, province, features):
         exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='local_topology_features'").fetchone()
         if not exists:
             return []
-        _check_base(db, (year, level, province), features)
+        if validate_base:
+            _check_base(db, (year, level, province), features)
         return db.execute('SELECT feature_id, feature, version, province FROM local_topology_features WHERE year=? AND level=? AND province=?', (year, level, province)).fetchall()
 
 
-def overlay_features(year, level, province, features, include_version=True):
+def overlay_features(year, level, province, features, include_version=True, validate_base=True):
     if level == 'province' and province != 'all':
         raise ValueError('省级拓扑范围必须为 all')
-    rows = _read_rows(year, level, province, features)
+    rows = _read_rows(year, level, province, features, validate_base=validate_base)
     changed = {row[0]: (json.loads(row[1]) if row[1] else None, row[2]) for row in rows}
     result = []
     for feature in features:
         fid = str(feature['properties']['featureId'])
-        item, version = changed.pop(fid, (feature, 0))
+        if fid not in changed:
+            if include_version:
+                props = {key: feature['properties'].get(key) for key in catalog.PROPERTY_FIELDS}
+                props['version'] = 0
+                result.append({'type': 'Feature', 'properties': props, 'geometry': feature['geometry']})
+            else:
+                result.append(feature)
+            continue
+        item, version = changed.pop(fid)
         if item is not None:
             item = json.loads(_json(item))
             item['properties'] = {key: item['properties'].get(key) for key in catalog.PROPERTY_FIELDS}

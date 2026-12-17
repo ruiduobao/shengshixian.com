@@ -155,6 +155,15 @@ function titleOf(item) {
   return item.title || item.name || '未命名变更记录'
 }
 
+function eventSummary(item) {
+  const raw = titleOf(item).replace(/^[★◎●※\s]+/, '').trim()
+  if (raw.length <= 28) return raw
+  const clause = raw.split(/[，,；;。]/)[0].replace(/[，,；;。]+$/, '').trim()
+  if (clause.length >= 4 && clause.length <= 28) return clause
+  const subject = item.name || item.afterName || item.beforeName
+  return subject ? `${subject}${item.type ? `：${item.type}` : '的变更'}` : `${raw.slice(0, 24)}…`
+}
+
 function sideName(item, side) {
   const indexName = side === 'before' ? item.beforeName : item.afterName
   return indexName || item[side]?.name || '未记录'
@@ -330,6 +339,7 @@ const timelineMounted = ref(initialQuery.view === 'reviews')
 const selectedYear = ref(initialQuery.view === 'reviews' ? initialQuery.year : '')
 const revisionKind = ref('history')
 const copyState = ref('idle')
+const moreFiltersOpen = ref(Boolean(initialQuery.region || initialQuery.type))
 const listRef = ref(null)
 const detailRef = ref(null)
 const embeddedSelection = ref({ history: null, diff: null })
@@ -383,6 +393,14 @@ const hasFilters = computed(() => {
     state.type ||
     state.q.trim()
   )
+})
+
+const moreFilterCount = computed(() => {
+  const state = active.value
+  let count = 0
+  if (state.region && (!props.embedded || state.region !== textOf(props.mapProvince))) count += 1
+  if (state.type) count += 1
+  return count
 })
 
 const historyFiltered = computed(() => filterItems(historyState))
@@ -483,15 +501,15 @@ const sideCards = computed(() => {
     let notice = ''
     if (!object) {
       notice = indexName || indexCode
-        ? '仅有索引线索，尚未绑定可定位对象。'
-        : '未提供可定位对象。'
+        ? '只有索引线索，还没有可定位的对象。'
+        : '没有可定位的对象。'
     } else if (!located) {
       const missing = []
       if (!/^\d{4}$/.test(object.year)) missing.push('有效年份')
       if (!/^\d{6}$/.test(object.provinceCode)) missing.push('省份代码')
       if (!LEVELS.includes(object.level)) missing.push('有效层级')
       if (!object.featureId) missing.push('要素 ID')
-      notice = `对象缺少${missing.join('、')}，暂无法定位。`
+      notice = `缺少${missing.join('、')}，暂时无法定位。`
     }
     return {
       key: side.key,
@@ -532,12 +550,12 @@ const compareHref = computed(() => {
 const compareNote = computed(() => {
   const event = selected.value
   if (!event) return ''
-  if (!event.before || !event.after) return '前后对象未全部提供，暂无双年对照入口。'
+  if (!event.before || !event.after) return '前后对象不完整，暂时无法双年对照。'
   if (!validLocator(event.before) || !validLocator(event.after)) {
-    return '存在未定位对象，暂无双年对照入口。'
+    return '有对象未定位，暂时无法双年对照。'
   }
   if (event.before.level !== event.after.level || event.before.provinceCode !== event.after.provinceCode) {
-    return '两期省份或层级不一致，请分别查看年度地图。'
+    return '前后年份的省份或层级不同，请分别查看各年的地图。'
   }
   return ''
 })
@@ -634,6 +652,7 @@ function resetFilters() {
   state.type = ''
   state.q = ''
   state.page = 1
+  moreFiltersOpen.value = false
 }
 
 async function copyText(value) {
@@ -1085,7 +1104,7 @@ onBeforeUnmount(() => {
         @click="activateMode('changes')"
         @keydown="onTabKey"
       >
-        历史区划变更
+        历史变更
         <span v-if="historyState.loaded && historyState.items.length" class="tab-count">
           {{ historyState.items.length }}
         </span>
@@ -1145,19 +1164,35 @@ onBeforeUnmount(() => {
         <div v-if="!items.length && !(embedded && selected)" class="state-card">
           <div class="state-icon" aria-hidden="true">∅</div>
           <h2>{{ isDiffMode ? `${diffYear} 年暂无年度差异` : '暂无历史区划变更记录' }}</h2>
-          <p v-if="isDiffMode">该年份可能尚未生成或暂不可用，可切换年份重试；相邻年份差异也可能来自制图精度变化。</p>
+          <p v-if="isDiffMode">该年份的差异可能尚未生成，可换一年再试；相邻年份的差异也可能来自制图精度变化。</p>
           <label v-if="isDiffMode" class="empty-year">选择年份
             <select :value="diffYear" :disabled="embedded" @change="changeDiffYear">
               <option v-if="embedded && diffYear === '1949'" value="1949">1949 年（基准年）</option>
               <option v-for="year in diffYearOptions" :key="year" :value="year">{{ year }} 年</option>
             </select>
           </label>
-          <p v-else>暂无可查看的记录，请稍后再试。</p>
+          <p v-else>暂时没有可查看的记录，请稍后再试。</p>
           <button v-if="isDiffMode" class="state-action" type="button" @click="loadDiff">重新加载</button>
         </div>
 
         <template v-else>
           <section class="filters" aria-label="筛选记录">
+            <label class="field field--keyword">
+              <span>关键词</span>
+              <div class="search-box">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <circle cx="10.8" cy="10.8" r="6.5" />
+                  <path d="m16 16 4.2 4.2" />
+                </svg>
+                <input
+                  v-model="qFilter"
+                  type="search"
+                  :placeholder="isDiffMode ? '输入地名或代码' : '输入地名、代码或文号'"
+                  autocomplete="off"
+                  aria-label="按关键词筛选"
+                >
+              </div>
+            </label>
             <label class="field field--year">
               <span>{{ isDiffMode ? '差异年份' : '年份' }}</span>
               <select
@@ -1172,48 +1207,44 @@ onBeforeUnmount(() => {
                   {{ year }} 年
                 </option>
               </select>
-              <select v-else v-model="yearFilter" :disabled="embedded">
+              <select v-else v-model="yearFilter" :disabled="embedded" aria-label="选择年份">
                 <option value="">全部年份</option>
                 <option v-for="year in historyYearOptions" :key="year" :value="year">
                   {{ year }} 年{{ year === '1949' ? '（基准年）' : '' }}
                 </option>
               </select>
             </label>
-            <label class="field">
-              <span>地区</span>
-              <select v-model="regionFilter" :disabled="embedded">
-                <option value="">全部地区</option>
-                <option v-for="region in regionOptions" :key="region.value" :value="region.value">
-                  {{ region.label }}
-                </option>
-              </select>
-            </label>
-            <label class="field">
-              <span>类型</span>
-              <select v-model="typeFilter">
-                <option value="">全部类型</option>
-                <option v-for="type in typeOptions" :key="type" :value="type">{{ typeLabel(type, isDiffMode) }}</option>
-              </select>
-            </label>
-            <label class="field field--keyword">
-              <span>关键词</span>
-              <div class="search-box">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                  <circle cx="10.8" cy="10.8" r="6.5" />
-                  <path d="m16 16 4.2 4.2" />
-                </svg>
-                <input
-                  v-model="qFilter"
-                  type="search"
-                  :placeholder="isDiffMode ? '地名或代码' : '地名、代码或文号'"
-                  autocomplete="off"
-                  aria-label="按关键词筛选"
-                >
-              </div>
-            </label>
             <button v-if="hasFilters" class="clear-filters" type="button" @click="resetFilters">
               清除筛选
             </button>
+            <details
+              class="more-filters"
+              :open="moreFiltersOpen"
+              @toggle="moreFiltersOpen = $event.target.open"
+            >
+              <summary>
+                更多筛选
+                <span v-if="moreFilterCount" class="filter-count">已选 {{ moreFilterCount }} 项</span>
+              </summary>
+              <div class="more-fields">
+                <label class="field">
+                  <span>地区</span>
+                  <select v-model="regionFilter" :disabled="embedded" aria-label="按地区筛选">
+                    <option value="">全部地区</option>
+                    <option v-for="region in regionOptions" :key="region.value" :value="region.value">
+                      {{ region.label }}
+                    </option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>类型</span>
+                  <select v-model="typeFilter" aria-label="按类型筛选">
+                    <option value="">全部类型</option>
+                    <option v-for="type in typeOptions" :key="type" :value="type">{{ typeLabel(type, isDiffMode) }}</option>
+                  </select>
+                </label>
+              </div>
+            </details>
           </section>
 
           <p v-if="isDiffMode" class="scope-note">
@@ -1238,12 +1269,10 @@ onBeforeUnmount(() => {
             <h2>没有符合条件的记录</h2>
             <p>
               {{ isDiffMode
-                ? '当前年份与筛选条件下暂无差异，请调整筛选。'
-                : '当前筛选条件下暂无记录，请调整筛选。' }}
+                ? '当前条件下没有差异，请调整上方筛选。'
+                : '当前条件下没有记录，请调整上方筛选。' }}
             </p>
             <p v-if="!isDiffMode && yearFilter === '1949'">1949 年为基准年，没有上一年可供对照。</p>
-            <button v-if="!isDiffMode && validDiffYear(yearFilter)" class="state-action" type="button" @click="openDiffForHistoryYear">查看 {{ yearFilter }} 年度差异</button>
-            <button class="state-action" type="button" @click="resetFilters">清除全部筛选</button>
           </div>
 
           <div v-if="filtered.length || (embedded && selected)" class="workspace">
@@ -1258,27 +1287,23 @@ onBeforeUnmount(() => {
                     @click="selectItem(item)"
                   >
                     <span class="event-card-top">
-                      <span class="year-chip">{{ item.year || '年份未记' }}</span>
+                      <span class="year-chip">{{ item.year || '年份未记录' }}</span>
                       <span class="type-chip">{{ typeLabel(item.type, isDiffMode) }}</span>
                       <span v-if="locatorState(item) !== 'both'" class="locator-warn">
-                        {{ locatorState(item) === 'none' ? '对象未定位' : '部分未定位' }}
+                        {{ locatorState(item) === 'none' ? '未定位' : '部分未定位' }}
                       </span>
                     </span>
-                    <strong>{{ titleOf(item) }}</strong>
+                    <strong>
+                      {{ eventSummary(item) }}<span v-if="eventSummary(item) !== titleOf(item)" class="sr-only">{{ titleOf(item) }}</span>
+                    </strong>
                     <span class="event-transition">
                       <span>{{ sideName(item, 'before') }}</span>
                       <i aria-hidden="true">→</i>
                       <span>{{ sideName(item, 'after') }}</span>
                     </span>
-                    <span v-if="item.beforeCode || item.afterCode" class="event-codes">
-                      <code>{{ item.beforeCode || '—' }}</code>
-                      <i aria-hidden="true">→</i>
-                      <code>{{ item.afterCode || '—' }}</code>
-                    </span>
                     <span class="event-meta">
-                      <span>{{ provinceLabelOf(item) || '地区未记录' }}</span>
+                      <span v-if="provinceLabelOf(item)">{{ provinceLabelOf(item) }}</span>
                       <span v-if="levelLabel(item.level)">{{ levelLabel(item.level) }}</span>
-                      <code v-if="item.code">{{ item.code }}</code>
                     </span>
                   </button>
                 </li>
@@ -1323,19 +1348,27 @@ onBeforeUnmount(() => {
                 <header class="detail-head">
                   <div class="detail-head-main">
                     <div class="detail-tags">
-                      <span class="year-chip">{{ selected.year || '年份未记' }}</span>
+                      <span class="year-chip">{{ selected.year || '年份未记录' }}</span>
                       <span class="type-chip">{{ typeLabel(selected.type, isDiffMode) }}</span>
-                      <span>{{ provinceLabelOf(selected) || '地区未记录' }}</span>
+                      <span v-if="provinceLabelOf(selected)">{{ provinceLabelOf(selected) }}</span>
                       <span v-if="levelLabel(selected.level)">{{ levelLabel(selected.level) }}</span>
                     </div>
                     <h2>{{ titleOf(selected) }}</h2>
-                    <p v-if="selected.name || selected.code || selected.beforeName || selected.afterName" class="detail-sub">
+                    <p v-if="selected.name || selected.beforeName || selected.afterName" class="detail-sub">
                       <span v-if="selected.name">{{ selected.name }}</span>
                       <span v-if="selected.beforeName || selected.afterName" class="detail-change">
                         {{ selected.beforeName || '未记录' }} → {{ selected.afterName || '未记录' }}
                       </span>
-                      <code v-if="selected.code">{{ selected.code }}</code>
                     </p>
+                    <details v-if="selected.code || selected.beforeCode || selected.afterCode" class="detail-technical">
+                      <summary>查看代码等详细信息</summary>
+                      <dl>
+                        <template v-if="selected.code"><dt>代码</dt><dd><code>{{ selected.code }}</code></dd></template>
+                        <template v-if="selected.beforeCode"><dt>变更前代码</dt><dd><code>{{ selected.beforeCode }}</code></dd></template>
+                        <template v-if="selected.afterCode"><dt>变更后代码</dt><dd><code>{{ selected.afterCode }}</code></dd></template>
+                        <template v-if="selected.level"><dt>层级</dt><dd>{{ levelLabel(selected.level) }}</dd></template>
+                      </dl>
+                    </details>
                   </div>
                   <div class="detail-actions">
                     <button class="copy-btn" type="button" @click="copySelectedLink">
@@ -1351,13 +1384,13 @@ onBeforeUnmount(() => {
 
                 <p v-if="!isDiffMode" class="detail-scope" role="note">
                   <strong>待核线索</strong>
-                  历史线索尚未收齐，请结合原始公文核对。
+                  部分历史线索尚待核对，请以原始公文为准。
                 </p>
 
-                <section class="source-box" :aria-label="isDiffMode ? '对照口径' : '公文依据'">
-                  <span class="section-kicker">{{ isDiffMode ? '对照口径' : '公文依据' }}</span>
+                <section class="source-box" :aria-label="isDiffMode ? '差异说明' : '公文依据'">
+                  <span class="section-kicker">{{ isDiffMode ? '差异说明' : '公文依据' }}</span>
                   <p v-if="sourceParts.length"><template v-for="(part, index) in sourceParts" :key="index"><a v-if="part.href" :href="part.href" target="_blank" rel="noopener noreferrer">{{ part.text }}</a><template v-else>{{ part.text }}</template></template></p>
-                  <p v-else class="muted">{{ isDiffMode ? '未提供对照口径。' : '未提供公文依据。' }}</p>
+                  <p v-else class="muted">{{ isDiffMode ? '未提供差异说明。' : '未提供公文依据。' }}</p>
                 </section>
 
                 <div class="map-wrap">
@@ -1367,10 +1400,10 @@ onBeforeUnmount(() => {
                 <section class="comparison-section" aria-label="前后对象对照">
                   <div class="section-heading">
                     <div>
-                      <span class="section-kicker">对象对照</span>
-                      <h3>前后对象与入口</h3>
+                      <span class="section-kicker">前后对象</span>
+                      <h3>变更前后的区划</h3>
                     </div>
-                    <p>仅按索引对象定位；未定位者不绘制边界。</p>
+                    <p>按索引记录定位，未定位的对象不显示边界。</p>
                   </div>
 
                   <div class="compare-grid">
@@ -1385,7 +1418,6 @@ onBeforeUnmount(() => {
                         <div>
                           <span class="object-tag">{{ card.tag }}</span>
                           <h4>{{ card.displayName }}</h4>
-                          <code v-if="card.displayCode" class="object-code">{{ card.displayCode }}</code>
                         </div>
                         <span class="status-pill" :class="{ off: !card.located }">
                           {{ card.located ? '已定位' : '未定位' }}
@@ -1399,9 +1431,10 @@ onBeforeUnmount(() => {
                         </template>
                       </dl>
 
-                      <details v-if="card.object?.featureId" class="object-details">
-                        <summary>定位信息</summary>
-                        <div>要素 ID：<code>{{ card.object.featureId }}</code></div>
+                      <details v-if="card.object?.featureId || card.displayCode" class="object-details">
+                        <summary>代码与定位信息</summary>
+                        <div v-if="card.displayCode">代码：<code>{{ card.displayCode }}</code></div>
+                        <div v-if="card.object?.featureId">要素 ID：<code>{{ card.object.featureId }}</code></div>
                       </details>
 
                       <p v-if="!card.located" class="object-notice">
@@ -1412,8 +1445,6 @@ onBeforeUnmount(() => {
                       </p>
 
                       <div v-if="card.located" class="object-actions">
-                        <button v-if="embedded" type="button" @click="forwardLocate(card.object)">在主图定位</button>
-                        <a v-else :href="card.atlasHref">查看年度地图 ↗</a>
                         <a :href="card.editHref">修订此对象 ↗</a>
                       </div>
                     </div>
@@ -1429,7 +1460,7 @@ onBeforeUnmount(() => {
                           · {{ selected.before.provinceName || selected.before.provinceCode }}
                         </p>
                       </div>
-                      <a class="primary-link" :href="compareHref">进入双年对照 ↗</a>
+                      <a class="primary-link" :href="compareHref">查看双年对照 ↗</a>
                     </template>
                     <div v-else>
                       <strong>双年对照</strong>
@@ -1441,7 +1472,14 @@ onBeforeUnmount(() => {
               </article>
 
               <div v-else class="detail-empty">
-                <p>从左侧选择一条记录<br>查看边界地图、{{ isDiffMode ? '对照口径' : '公文依据' }}与前后对象。</p>
+                <p>
+                  <template v-if="embedded">从上方选择一条记录</template>
+                  <template v-else>
+                    <span class="hint-desktop">从左侧选择一条记录</span>
+                    <span class="hint-mobile">从上方选择一条记录</span>
+                  </template>
+                  <br>查看边界地图、{{ isDiffMode ? '差异说明' : '公文依据' }}与前后对象。
+                </p>
               </div>
             </div>
           </div>
@@ -1460,7 +1498,7 @@ onBeforeUnmount(() => {
       <p class="timeline-context">
         <strong>时间线范围</strong>
         {{ selectedYear ? `当前选中记录为 ${selectedYear} 年。` : '未选中记录，展示全部年份。' }}
-        以下为已采纳的协作修订，与历史变更、年度差异分开记录。
+        以下为已采纳的协作修订，与历史变更、年度差异分别记录。
       </p>
       <RevisionTimeline :year="selectedYear" />
     </section>
@@ -1549,7 +1587,7 @@ onBeforeUnmount(() => {
 
 .filters {
   display: grid;
-  grid-template-columns: 132px minmax(120px, 1fr) minmax(120px, 1fr) minmax(200px, 1.6fr) auto;
+  grid-template-columns: minmax(200px, 1fr) 132px auto;
   align-items: end;
   gap: 12px;
   padding: 16px 18px;
@@ -1557,6 +1595,104 @@ onBeforeUnmount(() => {
   border-radius: 10px;
   background: #fff;
   box-shadow: var(--shadow-soft);
+}
+
+.more-filters {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.more-filters summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--teal-deep);
+  font-size: 12px;
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+}
+
+.more-filters summary::-webkit-details-marker {
+  display: none;
+}
+
+.more-filters summary::before {
+  color: #8aa09d;
+  content: "▸";
+  font-size: 11px;
+}
+
+.more-filters[open] summary::before {
+  content: "▾";
+}
+
+.filter-count {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #eef7f4;
+  color: var(--teal-deep);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.more-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 10px;
+  padding-top: 12px;
+  border-top: 1px dashed #e3ebe6;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.hint-mobile {
+  display: none;
+}
+
+.detail-technical {
+  margin-top: 8px;
+  color: var(--ink-muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.detail-technical summary {
+  color: var(--teal-deep);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.detail-technical dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 10px;
+  margin: 6px 0 0;
+}
+
+.detail-technical dt {
+  color: #8a9c99;
+}
+
+.detail-technical dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.detail-technical code {
+  font-family: var(--font-mono);
+  font-size: 11px;
 }
 
 .field {
@@ -2450,11 +2586,7 @@ onBeforeUnmount(() => {
 
 @media (max-width: 980px) {
   .filters {
-    grid-template-columns: 1fr 1fr 1fr;
-  }
-
-  .field--keyword {
-    grid-column: span 2;
+    grid-template-columns: minmax(160px, 1fr) 132px auto;
   }
 
   .clear-filters {
@@ -2496,18 +2628,26 @@ onBeforeUnmount(() => {
   }
 
   .filters {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) 112px;
     gap: 10px;
     padding: 14px;
-  }
-
-  .field--keyword {
-    grid-column: 1 / -1;
   }
 
   .clear-filters {
     grid-column: 1 / -1;
     justify-self: start;
+  }
+
+  .more-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .hint-desktop {
+    display: none;
+  }
+
+  .hint-mobile {
+    display: inline;
   }
 
   .scope-note {
@@ -2547,12 +2687,11 @@ onBeforeUnmount(() => {
 
 @media (max-width: 450px) {
   .filters {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr) 104px;
   }
 
-  .field--keyword,
   .clear-filters {
-    grid-column: auto;
+    grid-column: 1 / -1;
   }
 
   .page-numbers {
@@ -2592,13 +2731,13 @@ onBeforeUnmount(() => {
 .changes-page--embedded .mode-tabs { margin-bottom: 12px; }
 .changes-page--embedded .mode-tab { padding: 9px 10px; font-size: 12px; }
 .changes-page--embedded .filters {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr) 116px;
   gap: 8px;
   padding: 11px;
   box-shadow: none;
 }
-.changes-page--embedded .field--keyword { grid-column: 1 / -1; }
 .changes-page--embedded .clear-filters { grid-column: 1 / -1; justify-self: start; }
+.changes-page--embedded .more-fields { grid-template-columns: 1fr; }
 .changes-page--embedded .workspace { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .changes-page--embedded .list-panel,
 .changes-page--embedded .detail-panel { padding: 12px; box-shadow: none; }
@@ -2628,7 +2767,6 @@ onBeforeUnmount(() => {
 .changes-page--embedded :deep(.note) { margin: 10px 12px 14px; }
 @container (max-width: 300px) {
   .changes-page--embedded .filters { grid-template-columns: minmax(0, 1fr); }
-  .changes-page--embedded .field--keyword,
   .changes-page--embedded .clear-filters { grid-column: auto; }
 }
 </style>

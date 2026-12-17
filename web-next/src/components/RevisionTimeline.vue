@@ -824,16 +824,16 @@ onBeforeUnmount(() => {
 .rev-timeline {
   --rt-ink: var(--ink, #142f40);
   --rt-ink-soft: var(--ink-soft, #3c5766);
-  --rt-muted: var(--ink-muted, #6b7f8a);
+  --rt-muted: var(--ink-muted, #566b74);
   --rt-teal: var(--teal, #087f78);
   --rt-teal-deep: var(--teal-deep, #05635e);
   --rt-amber: #b87318;
   --rt-amber-deep: #7c4d0d;
   --rt-line: var(--line, #e3ded2);
   --rt-line-strong: var(--line-strong, #cfc7b6);
-  --rt-serif: var(--font-serif, "Noto Serif SC", "Source Han Serif SC", "Songti SC", Georgia, serif);
-  --rt-sans: var(--font-sans, "Inter", -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif);
-  --rt-mono: var(--font-mono, "SFMono-Regular", "JetBrains Mono", Consolas, monospace);
+  --rt-serif: var(--font-serif);
+  --rt-sans: var(--font-sans);
+  --rt-mono: var(--font-mono);
 
   width: 100%;
   min-width: 0;
@@ -852,7 +852,7 @@ onBeforeUnmount(() => {
   position: relative;
   overflow: hidden;
   border: 1px solid rgba(207, 199, 182, 0.78);
-  border-radius: 16px;
+  border-radius: var(--radius-card);
   background:
     radial-gradient(640px 200px at 100% -10%, rgba(8, 127, 120, 0.085), transparent 70%),
     radial-gradient(480px 180px at -10% 0%, rgba(184, 115, 24, 0.055), transparent 70%),
@@ -918,7 +918,7 @@ onBeforeUnmount(() => {
   min-width: 68px;
   padding: 8px 12px 9px;
   border: 1px solid rgba(8, 127, 120, 0.18);
-  border-radius: 10px;
+  border-radius: var(--radius-card);
   background: rgba(255, 253, 248, 0.72);
 }
 
@@ -946,7 +946,7 @@ onBeforeUnmount(() => {
   margin: 0 26px;
   padding: 12px 14px;
   border: 1px solid rgba(207, 199, 182, 0.66);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background: rgba(255, 253, 248, 0.72);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7);
 }
@@ -960,7 +960,7 @@ onBeforeUnmount(() => {
   height: 38px;
   padding: 0 8px 0 34px;
   border: 1px solid var(--rt-line-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: #fff;
   transition: border-color 0.16s ease, box-shadow 0.16s ease;
 }
@@ -987,7 +987,6 @@ onBeforeUnmount(() => {
   height: 100%;
   padding: 0;
   border: 0;
-  outline: 0;
   background: transparent;
   color: var(--rt-ink);
   font: inherit;
@@ -1029,7 +1028,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 2px;
   padding: 3px;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: rgba(20, 47, 64, 0.06);
 }
 
@@ -1040,7 +1039,7 @@ onBeforeUnmount(() => {
   height: 30px;
   padding: 0 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--rt-ink-soft);
   font: inherit;
@@ -1080,7 +1079,7 @@ onBeforeUnmount(() => {
   height: 38px;
   padding: 0 6px 0 11px;
   border: 1px solid var(--rt-line-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: #fff;
   color: var(--rt-muted);
   font-size: 12px;
@@ -1094,7 +1093,6 @@ onBeforeUnmount(() => {
   height: 30px;
   padding: 0 2px;
   border: 0;
-  outline: 0;
   background: transparent;
   color: var(--rt-ink);
   font: inherit;
@@ -1102,10 +1100,9 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
-.rev-timeline :where(button, a, select):focus-visible {
+.rev-timeline :where(button, a, select, input, [tabindex]):focus-visible {
   outline: 2px solid var(--rt-teal);
   outline-offset: 2px;
-  border-radius: 4px;
 }
 
 /* ---------- 主体 ---------- */
@@ -1118,6 +1115,7 @@ onBeforeUnmount(() => {
   color: var(--rt-muted);
   font-size: 11.5px;
   letter-spacing: 0.01em;
+  overflow-wrap: anywhere;
 }
 
 .rt-list {
@@ -1137,7 +1135,7 @@ onBeforeUnmount(() => {
   top: 18px;
   bottom: 18px;
   width: 1.5px;
-  border-radius: 2px;
+  border-radius: var(--radius-pill);
   background: linear-gradient(180deg, rgba(8, 127, 120, 0.38), rgba(207, 199, 182, 0.72) 70%, rgba(207, 199, 182, 0));
   pointer-events: none;
 }
@@ -1181,7 +1179,7 @@ onBeforeUnmount(() => {
   position: relative;
   padding: 15px 17px 13px;
   border: 1px solid rgba(207, 199, 182, 0.72);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background: rgba(255, 255, 255, 0.78);
   box-shadow:
     0 1px 2px rgba(20, 47, 64, 0.035),
@@ -1196,7 +1194,7 @@ onBeforeUnmount(() => {
   top: 14px;
   bottom: 14px;
   width: 2.5px;
-  border-radius: 0 3px 3px 0;
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
   background: var(--rt-teal);
   opacity: 0.55;
   transition: opacity 0.18s ease;
@@ -1239,7 +1237,7 @@ onBeforeUnmount(() => {
   gap: 4px;
   height: 21px;
   padding: 0 7px;
-  border-radius: 4px;
+  border-radius: var(--radius-pill);
   font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.015em;
@@ -1334,7 +1332,7 @@ onBeforeUnmount(() => {
 
 .rt-card__meta code {
   padding: 1px 5px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: rgba(20, 47, 64, 0.055);
   color: var(--rt-ink-soft);
   font-family: var(--rt-mono);
@@ -1350,7 +1348,7 @@ onBeforeUnmount(() => {
   height: 31px;
   padding: 0 10px;
   border: 1px solid rgba(8, 127, 120, 0.3);
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   background: rgba(8, 127, 120, 0.055);
   color: var(--rt-teal-deep);
   font-size: 12px;
@@ -1401,7 +1399,7 @@ onBeforeUnmount(() => {
   gap: 8px;
   padding: 10px 11px;
   border: 1px solid rgba(207, 199, 182, 0.62);
-  border-radius: 9px;
+  border-radius: var(--radius-card);
   background: rgba(250, 249, 245, 0.78);
 }
 
@@ -1499,7 +1497,7 @@ onBeforeUnmount(() => {
   margin: 9px 0 0;
   padding: 7px 9px;
   border-left: 2px solid var(--rt-amber);
-  border-radius: 0 5px 5px 0;
+  border-radius: 0 var(--radius-control) var(--radius-control) 0;
   background: rgba(184, 115, 24, 0.075);
   color: var(--rt-amber-deep);
   font-size: 11.5px;
@@ -1540,7 +1538,7 @@ onBeforeUnmount(() => {
   align-items: center;
   height: 19px;
   padding: 0 5px;
-  border-radius: 3px;
+  border-radius: var(--radius-pill);
   background: rgba(8, 127, 120, 0.09);
   color: var(--rt-teal-deep);
   font-size: 10px;
@@ -1606,7 +1604,7 @@ onBeforeUnmount(() => {
   height: 34px;
   padding: 0 18px;
   border: 1px solid rgba(8, 127, 120, 0.32);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgba(255, 253, 248, 0.9);
   color: var(--rt-teal-deep);
   font: inherit;
@@ -1651,7 +1649,7 @@ onBeforeUnmount(() => {
   margin-top: 2px;
   padding: 26px 18px;
   border: 1px dashed rgba(207, 199, 182, 0.9);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background: rgba(255, 253, 248, 0.55);
   color: var(--rt-muted);
   text-align: center;
@@ -1709,7 +1707,7 @@ onBeforeUnmount(() => {
   margin-top: 4px;
   padding: 0 14px;
   border: 1px solid rgba(8, 127, 120, 0.4);
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   background: #fffdf8;
   color: var(--rt-teal-deep);
   font: inherit;
@@ -1795,14 +1793,14 @@ onBeforeUnmount(() => {
   gap: 9px;
   padding: 16px 17px;
   border: 1px solid rgba(207, 199, 182, 0.55);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background: rgba(255, 255, 255, 0.55);
 }
 
 .rt-skeleton__line {
   display: block;
   height: 10px;
-  border-radius: 6px;
+  border-radius: var(--radius-pill);
   background: linear-gradient(
     90deg,
     rgba(20, 47, 64, 0.055) 25%,
@@ -1825,7 +1823,7 @@ onBeforeUnmount(() => {
 .rt-skeleton__line--body {
   width: 100%;
   height: 42px;
-  border-radius: 8px;
+  border-radius: var(--radius-card);
 }
 
 .rt-skeleton__line--foot {
@@ -1923,6 +1921,7 @@ onBeforeUnmount(() => {
   .rt-tools {
     flex-direction: column;
     align-items: stretch;
+    margin: 0 12px;
   }
 
   .rt-search {
@@ -1930,11 +1929,12 @@ onBeforeUnmount(() => {
   }
 
   .rt-filter {
+    flex-wrap: wrap;
     justify-content: space-between;
   }
 
   .rt-filter__btn {
-    flex: 1;
+    flex: 1 1 auto;
     justify-content: center;
   }
 

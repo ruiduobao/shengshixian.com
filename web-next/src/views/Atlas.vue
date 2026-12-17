@@ -29,9 +29,52 @@ const LEVEL_LABEL = { province: '省级', prefecture: '地级', county: '县级'
 const CHANGES_VIEW_KEYS = { history: 'history', diff: 'diff', diffs: 'diff', reviews: 'reviews' }
 // 变更工作台专用参数：收起面板时从地址清除
 const CHANGES_URL_KEYS = ['view', 'tab', 'id', 'q', 'region', 'type', 'mapYear']
+// 标准省级名称兜底：所选省在某年目录中缺失时（如 1949 无海南）仍显示中文省名而非裸代码
+const STANDARD_PROVINCE_NAMES = Object.freeze({
+  110000: '北京市',
+  120000: '天津市',
+  130000: '河北省',
+  140000: '山西省',
+  150000: '内蒙古自治区',
+  210000: '辽宁省',
+  220000: '吉林省',
+  230000: '黑龙江省',
+  310000: '上海市',
+  320000: '江苏省',
+  330000: '浙江省',
+  340000: '安徽省',
+  350000: '福建省',
+  360000: '江西省',
+  370000: '山东省',
+  410000: '河南省',
+  420000: '湖北省',
+  430000: '湖南省',
+  440000: '广东省',
+  450000: '广西壮族自治区',
+  460000: '海南省',
+  500000: '重庆市',
+  510000: '四川省',
+  520000: '贵州省',
+  530000: '云南省',
+  540000: '西藏自治区',
+  610000: '陕西省',
+  620000: '甘肃省',
+  630000: '青海省',
+  640000: '宁夏回族自治区',
+  650000: '新疆维吾尔自治区',
+  710000: '台湾省',
+  810000: '香港特别行政区',
+  820000: '澳门特别行政区'
+})
 
 function normLevel(value) {
   return LEVELS.some((item) => item.key === value) ? value : 'province'
+}
+
+function normProvince(value) {
+  const text = String(value ?? '').trim()
+  if (text === 'all') return 'all'
+  return /^\d{6}$/.test(text) ? text : ''
 }
 
 // App 已将 /changes 与 /atlas 同指向本工作台：/changes 路径即变更面板展开态
@@ -53,7 +96,7 @@ function readQuery() {
     year: yearValue,
     mapYear: mapYearValue,
     level: normLevel(query.get('level') || 'province'),
-    province: /^\d{6}$/.test(rawProvince) ? rawProvince : '',
+    province: normProvince(rawProvince),
     featureId: feature,
     changesView: CHANGES_VIEW_KEYS[rawView] || '',
     changesId: (query.get('id') || '').trim().slice(0, 120)
@@ -61,6 +104,7 @@ function readQuery() {
 }
 
 const initialQuery = readQuery()
+const initialProvince = initialQuery.province || (initialQuery.level === 'province' ? '' : 'all')
 
 const mapRef = ref(null)
 const searchInput = ref(null)
@@ -75,8 +119,8 @@ const booted = ref(false)
 const year = ref(null)
 const scrubYear = ref(null)
 const level = ref(initialQuery.level)
-const province = ref(initialQuery.province)
-const lastProvince = ref(initialQuery.province || '')
+const province = ref(initialProvince)
+const lastProvince = ref(initialProvince)
 const featureId = ref(initialQuery.featureId)
 const hoverId = ref('')
 
@@ -92,6 +136,8 @@ let pendingFocus = Boolean(initialQuery.featureId)
 const catalog = ref(null)
 const catalogLoading = ref(false)
 const catalogError = ref('')
+// 跨年份保留已加载目录中出现的省名，配合标准省名兜底
+const knownProvinceNames = ref({ ...STANDARD_PROVINCE_NAMES })
 
 const features = ref([])
 const featuresKey = ref('')
@@ -124,11 +170,22 @@ let playTimerResolve = null
 let playFrameStarted = 0
 let playGeneration = 0
 let prefetchCtrl = null
+let prefetchTimer = null
+const PREFETCH_TIMEOUT = 5000
 let currentCatalogLoad = Promise.resolve()
 let scrubTimer = null
 let shareTimer = null
+// 仅随层级/省份范围变化触发一次适配；年份切换沿用同一视野，避免播放时每年重算 fit 跳动
+const viewFitKey = ref('')
+let lastFitScope = ''
+let fitToken = 0
+let fitResetTimer = null
 
 const levelLabel = computed(() => LEVEL_LABEL[level.value] || '省级')
+// 保留旧目录时仅在新目录确实对应当前年份时展示继承/说明信息
+const catalogMatchesYear = computed(() => Boolean(catalog.value && Number(catalog.value.year) === Number(year.value)))
+const catalogInherited = computed(() => catalogMatchesYear.value && Boolean(catalog.value?.inherited))
+const catalogSourceYear = computed(() => (catalogMatchesYear.value ? catalog.value?.sourceYear : null))
 const selectedId = computed(() => featureId.value)
 const selected = computed(() => {
   if (!featureId.value) return null
@@ -136,16 +193,41 @@ const selected = computed(() => {
 })
 const activeProvince = computed(() => (level.value === 'province' ? 'all' : province.value))
 
+function provinceDisplayName(code) {
+  const text = String(code || '')
+  if (!text || text === 'all') return '全国'
+  const found = (catalog.value?.levels?.province || []).find((item) => item.code === text)
+  if (found?.name) return found.name
+  return knownProvinceNames.value[text] || text
+}
+
+function rememberCatalogProvinceNames(data) {
+  const entries = data?.levels?.province
+  if (!Array.isArray(entries) || !entries.length) return
+  let changed = false
+  const next = { ...knownProvinceNames.value }
+  for (const item of entries) {
+    if (!item || !/^\d{6}$/.test(String(item.code || '')) || !item.name) continue
+    const code = String(item.code)
+    const name = String(item.name)
+    if (next[code] !== name) {
+      next[code] = name
+      changed = true
+    }
+  }
+  if (changed) knownProvinceNames.value = next
+}
+
 const provinceOptions = computed(() => {
-  const seen = new Set()
-  const out = []
+  const seen = new Set(['all'])
+  const out = [{ code: 'all', name: '全国' }]
   for (const item of catalog.value?.levels?.province || []) {
     if (!/^\d{6}$/.test(item.code) || seen.has(item.code)) continue
     seen.add(item.code)
-    out.push({ code: item.code, name: item.name || item.code })
+    out.push({ code: item.code, name: item.name || knownProvinceNames.value[item.code] || item.code })
   }
-  if (province.value && !seen.has(province.value)) {
-    out.push({ code: province.value, name: province.value })
+  if (province.value && province.value !== 'all' && !seen.has(province.value)) {
+    out.push({ code: province.value, name: provinceDisplayName(province.value) })
   }
   return out
 })
@@ -161,6 +243,8 @@ function levelCount(key) {
   return total > 0 ? total : list.length
 }
 
+const provinceName = computed(() => provinceDisplayName(province.value))
+
 const loading = computed(() => !booted.value || catalogLoading.value || featuresLoading.value)
 const scene = computed(() => buildScene(features.value))
 const items = computed(() => scene.value.items)
@@ -169,6 +253,11 @@ const yearIndex = computed(() => {
   const index = years.value.indexOf(Number(year.value))
   return index < 0 ? 0 : index
 })
+const playDisabled = computed(() =>
+  years.value.length < 2 ||
+  Boolean(catalogError.value || featuresError.value) ||
+  (!playing.value && yearIndex.value >= years.value.length - 1)
+)
 const sliderIndex = computed(() => {
   const target = Number(scrubYear.value ?? year.value)
   const index = years.value.indexOf(target)
@@ -197,12 +286,13 @@ const emptyState = computed(() => {
     return { kind: 'error', title: '地图数据加载失败', text: featuresError.value, canRetry: true }
   }
   if (!features.value.length) {
+    const scopeText = province.value === 'all' ? '全国' : `${provinceName.value}（${province.value}）`
     return {
       kind: 'empty',
       title: `${year.value || ''} 年暂无${levelLabel.value}数据`,
       text: level.value === 'province'
         ? '可切换年份查看。'
-        : '可切换年份、层级或省份。',
+        : `${scopeText}该年为 0 个单元，可切换年份、层级或省份。`,
       canRetry: false
     }
   }
@@ -213,11 +303,11 @@ const notes = computed(() => {
   const list = []
   const y = Number(year.value)
   if (!y) return list
-  if (catalog.value?.inherited) {
+  if (catalogInherited.value) {
     list.push({
       key: 'inherit',
       label: '继承数据',
-      text: `继承自 ${catalog.value.sourceYear ?? '—'} 年。`
+      text: `继承自 ${catalogSourceYear.value ?? '—'} 年。`
     })
   }
   if (y >= 1949 && y <= 1979) {
@@ -251,27 +341,6 @@ const notes = computed(() => {
 
 /* ---------- 数据加载 ---------- */
 
-function provinceCodesForLevel(targetLevel) {
-  const entries = catalog.value?.levels?.province || []
-  const base = entries.map((item) => item.code).filter((code) => /^\d{6}$/.test(code))
-  if (targetLevel === 'province' || !base.length) return base
-  const levelEntries = catalog.value?.levels?.[targetLevel]
-  if (!Array.isArray(levelEntries) || !levelEntries.length) return base
-  const byCode = new Map()
-  for (const entry of levelEntries) {
-    if (!entry || !/^\d{6}$/.test(entry.code)) continue
-    const existing = byCode.get(entry.code)
-    const count = Number.isFinite(entry.count) ? entry.count : 1
-    byCode.set(entry.code, (existing || 0) + count)
-  }
-  // 目录可能按省汇总（code 为省级代码），借此优先选择在该层级确实有数据的省份
-  const preferred = base.filter((code) => {
-    const count = byCode.get(code)
-    return count == null || count > 0
-  })
-  return preferred.length ? preferred : base
-}
-
 // 记住用户明确选中的省份（地图点击、检索、下拉选择、URL 初始参数），
 // 避免切换层级或年份时被回退逻辑覆盖成默认省份（如北京）。
 function rememberProvinceSelection(feature) {
@@ -282,19 +351,16 @@ function rememberProvinceSelection(feature) {
   lastProvince.value = code
 }
 
-function chooseProvinceCode(codes) {
-  if (!Array.isArray(codes) || !codes.length) return ''
-  if (codes.includes(lastProvince.value)) return lastProvince.value
-  if (codes.includes(province.value)) return province.value
-  return codes.includes('110000') ? '110000' : codes[0]
-}
-
 function repairProvince() {
   if (level.value === 'province') return
-  const codes = provinceCodesForLevel(level.value)
-  if (!codes.length) return
-  const chosen = chooseProvinceCode(codes)
-  if (chosen && chosen !== province.value) province.value = chosen
+  // 全国与任何合法省码都必须原样保留；即使该年该省没有数据也保持省码并显示 0，
+  // 不能根据目录/数量把用户选择悄悄改成其他省份（例如北京）。
+  if (province.value === 'all' || /^\d{6}$/.test(province.value)) return
+  if (lastProvince.value === 'all' || /^\d{6}$/.test(lastProvince.value)) {
+    province.value = lastProvince.value
+  } else {
+    province.value = 'all'
+  }
 }
 
 async function focusSelection(id) {
@@ -327,7 +393,6 @@ async function loadReviews(y) {
   reviewCtrl = new AbortController()
   reviewsLoading.value = true
   reviewsError.value = ''
-  reviews.value = []
   try {
     const list = await fetchReviews(y, reviewCtrl.signal)
     if (seq !== reviewSeq) return
@@ -335,7 +400,6 @@ async function loadReviews(y) {
     if (!list.length) showRevisions.value = false
   } catch (error) {
     if (isAbortError(error) || seq !== reviewSeq) return
-    reviews.value = []
     reviewsError.value = error?.message || '协作修订数据暂不可用'
     showRevisions.value = false
   } finally {
@@ -343,27 +407,20 @@ async function loadReviews(y) {
   }
 }
 
-function resetFeatureState() {
+function cancelFeatureLoad() {
   featureSeq++
   featureCtrl?.abort()
   featureCtrl = null
   inflightKey = ''
-  features.value = []
-  featuresKey.value = ''
-  featuresError.value = ''
-  hoverId.value = ''
   featuresLoading.value = false
 }
 
 async function loadFeatures({ force = false } = {}) {
   const y = year.value
   const lv = level.value
-  const pv = lv === 'province' ? 'all' : province.value
+  let pv = lv === 'province' ? 'all' : province.value
+  if (lv !== 'province' && pv !== 'all' && !/^\d{6}$/.test(pv)) pv = 'all'
   if (!y) return
-  if (lv !== 'province' && !/^\d{6}$/.test(pv)) {
-    resetFeatureState()
-    return
-  }
   const key = `${y}|${lv}|${pv}`
   if (!force && key === featuresKey.value && !featuresError.value) return
   if (!force && key === inflightKey && featuresLoading.value) return
@@ -372,20 +429,29 @@ async function loadFeatures({ force = false } = {}) {
   featureCtrl?.abort()
   featureCtrl = new AbortController()
   inflightKey = key
-  if (key !== featuresKey.value) {
-    features.value = []
-    featuresKey.value = ''
-    hoverId.value = ''
-  }
   featuresLoading.value = true
   featuresError.value = ''
 
   try {
     const result = await fetchFeatures({ year: y, level: lv, province: pv }, featureCtrl.signal)
     if (seq !== featureSeq) return
+    // 旧地图保留到新要素就绪后一次性替换，避免播放/切年时清空 features 造成白屏闪烁
+    if (key !== featuresKey.value) hoverId.value = ''
     features.value = result.features
     featuresKey.value = key
     inflightKey = ''
+    const scope = `${lv}|${pv}`
+    if (scope !== lastFitScope) {
+      lastFitScope = scope
+      fitToken += 1
+      const token = `${scope}|${fitToken}`
+      viewFitKey.value = token
+      if (fitResetTimer) clearTimeout(fitResetTimer)
+      fitResetTimer = setTimeout(() => {
+        fitResetTimer = null
+        if (viewFitKey.value === token) viewFitKey.value = ''
+      }, 80)
+    }
     resolvePendingSelection()
     if (featureId.value && !features.value.some((item) => item.featureId === featureId.value)) {
       featureId.value = ''
@@ -394,8 +460,7 @@ async function loadFeatures({ force = false } = {}) {
   } catch (error) {
     if (isAbortError(error) || seq !== featureSeq) return
     inflightKey = ''
-    features.value = []
-    featuresKey.value = ''
+    // 保留上一帧画面，由错误浮层提示，避免黑屏/白屏
     featuresError.value = error?.message || '要素加载失败'
     stopPlay()
   } finally {
@@ -415,21 +480,23 @@ async function runLoadCatalog(y) {
   catalogCtrl = new AbortController()
   catalogLoading.value = true
   catalogError.value = ''
-  catalog.value = null
-  resetFeatureState()
+  // 保留上一帧 catalog/features，等新目录与要素都就绪后一次性替换；
+  // 等待期间只显示顶部轻量进度条，不清空地图，避免播放闪烁/白屏。
+  cancelFeatureLoad()
+  featuresError.value = ''
   loadReviews(y)
   try {
     const data = await fetchCatalog(y, catalogCtrl.signal)
     if (seq !== catalogSeq) return
+    rememberCatalogProvinceNames(data)
     catalog.value = data
     repairProvince()
     syncUrl()
     await loadFeatures()
   } catch (error) {
     if (isAbortError(error) || seq !== catalogSeq) return
-    catalog.value = null
     catalogError.value = error?.message || '目录加载失败'
-    resetFeatureState()
+    cancelFeatureLoad()
     stopPlay()
   } finally {
     if (seq === catalogSeq) catalogLoading.value = false
@@ -474,7 +541,7 @@ function syncUrl() {
   // - 有变更上下文时 year 为事件年（面板维护，本页不触碰），地图年不同则写入 mapYear。
   const params = new URLSearchParams(window.location.search)
   params.set('level', level.value)
-  if (level.value !== 'province' && province.value) params.set('province', province.value)
+  if (level.value !== 'province' && (province.value === 'all' || /^\d{6}$/.test(province.value))) params.set('province', province.value)
   else params.delete('province')
   if (featureId.value) params.set('featureId', featureId.value)
   else params.delete('featureId')
@@ -522,10 +589,13 @@ function setLevel(value) {
   searchQuery.value = ''
   searchOpen.value = false
   if (next !== 'province') {
-    const codes = provinceCodesForLevel(next)
-    if (codes.length) {
-      const chosen = chooseProvinceCode(codes)
-      if (chosen && chosen !== province.value) province.value = chosen
+    // 全国与已选省码始终保留（即使该年/层级无数据也显示 0），不回退到任何默认省
+    if (province.value === 'all' || /^\d{6}$/.test(province.value)) {
+      // keep current explicit choice
+    } else if (lastProvince.value === 'all' || /^\d{6}$/.test(lastProvince.value)) {
+      province.value = lastProvince.value
+    } else {
+      province.value = 'all'
     }
   }
   syncUrl()
@@ -535,7 +605,7 @@ function setLevel(value) {
 function setProvince(code) {
   stopPlay()
   const next = String(code || '')
-  if (!/^\d{6}$/.test(next) || next === province.value) return
+  if (!(next === 'all' || /^\d{6}$/.test(next)) || next === province.value) return
   province.value = next
   lastProvince.value = next
   featureId.value = ''
@@ -588,7 +658,7 @@ function writeChangesParam() {
     }
     if (year.value) params.set('year', String(year.value))
     params.set('level', level.value)
-    if (level.value !== 'province' && province.value) params.set('province', province.value)
+    if (level.value !== 'province' && (province.value === 'all' || /^\d{6}$/.test(province.value))) params.set('province', province.value)
     if (featureId.value) params.set('featureId', featureId.value)
     if (path.replace(/\/+$/, '').toLowerCase() !== '/atlas') path = '/atlas/'
   }
@@ -646,7 +716,7 @@ function locateFromChanges(payload) {
   const nextYear = Number(payload.year)
   const nextLevel = normLevel(payload.level)
   const nextProvinceRaw = String(payload.provinceCode ?? '').trim()
-  const nextProvince = /^\d{6}$/.test(nextProvinceRaw) ? nextProvinceRaw : ''
+  const nextProvince = normProvince(nextProvinceRaw)
   const yearChanged = Number.isInteger(nextYear) && years.value.includes(nextYear) && nextYear !== year.value
   const levelChanged = nextLevel !== level.value
   const provinceChanged = nextLevel !== 'province' && nextProvince && nextProvince !== province.value
@@ -709,6 +779,10 @@ function onPopState() {
   } else {
     changesOpen.value = false
   }
+  if (scrubTimer) {
+    clearTimeout(scrubTimer)
+    scrubTimer = null
+  }
   const list = years.value
   const nextYear = query.mapYear && list.includes(query.mapYear)
     ? query.mapYear
@@ -720,6 +794,10 @@ function onPopState() {
   if (query.province) {
     province.value = query.province
     lastProvince.value = query.province
+  } else if (query.level !== 'province') {
+    // 非省级地址缺省 province 语义为全国，不沿用旧省码，更不会跳到其他省份
+    province.value = 'all'
+    lastProvince.value = 'all'
   }
   featureId.value = query.featureId
   pendingFeatureId = query.featureId
@@ -944,6 +1022,53 @@ function cyclePlaySpeed() {
   scheduleFrame()
 }
 
+function cancelPrefetch() {
+  if (prefetchTimer) {
+    clearTimeout(prefetchTimer)
+    prefetchTimer = null
+  }
+  if (prefetchCtrl) {
+    const controller = prefetchCtrl
+    prefetchCtrl = null
+    controller.abort()
+  }
+}
+
+function startPrefetch(nextYear) {
+  cancelPrefetch()
+  const lv = level.value
+  let pv = lv === 'province' ? 'all' : activeProvince.value
+  if (lv !== 'province' && pv !== 'all' && !/^\d{6}$/.test(pv)) pv = 'all'
+  const canFetchFeatures = lv === 'province' || pv === 'all' || /^\d{6}$/.test(pv)
+  const controller = new AbortController()
+  prefetchCtrl = controller
+  prefetchTimer = setTimeout(() => {
+    if (prefetchCtrl === controller) {
+      prefetchCtrl = null
+      prefetchTimer = null
+      controller.abort()
+    }
+  }, PREFETCH_TIMEOUT)
+  const requests = [
+    fetchCatalog(nextYear, controller.signal),
+    fetchReviews(nextYear, controller.signal)
+  ]
+  if (canFetchFeatures) {
+    requests.push(fetchFeatures({ year: nextYear, level: lv, province: pv }, controller.signal))
+  }
+  const promise = Promise.allSettled(requests).then((results) => {
+    if (prefetchCtrl === controller) {
+      prefetchCtrl = null
+      if (prefetchTimer) {
+        clearTimeout(prefetchTimer)
+        prefetchTimer = null
+      }
+    }
+    return results
+  })
+  return { year: nextYear, promise }
+}
+
 async function playYears(generation) {
   while (playing.value && generation === playGeneration) {
     await currentCatalogLoad
@@ -959,17 +1084,18 @@ async function playYears(generation) {
       return
     }
     const next = years.value[index + 1]
-    const controller = new AbortController()
-    prefetchCtrl = controller
-    // 只预取下一年；省级要素规模受限，其他层级只预取目录。
-    const requests = [fetchCatalog(next, controller.signal)]
-    if (level.value === 'province') {
-      requests.push(fetchFeatures({ year: next, level: 'province', province: 'all' }, controller.signal))
-    }
-    await Promise.all([Promise.allSettled(requests), waitForFrame()])
-    if (prefetchCtrl === controller) prefetchCtrl = null
+    // 预取下一年的目录、要素与修订；同时等待最小帧间隔，
+    // 数据未就绪时保持当前画面不动，就绪后一次性切换，避免白屏/闪屏。
+    const prefetch = startPrefetch(next)
+    const frame = waitForFrame()
+    await Promise.all([frame, prefetch.promise])
     if (!playing.value || generation !== playGeneration) return
     await setYear(next, { fromPlay: true })
+    if (!playing.value || generation !== playGeneration) return
+    if (catalogError.value || featuresError.value) {
+      stopPlay()
+      return
+    }
   }
 }
 
@@ -978,22 +1104,22 @@ function togglePlay() {
     stopPlay()
     return
   }
-  if (years.value.length < 2 || catalogError.value || featuresError.value) return
+  if (playDisabled.value) return
   if (scrubTimer) clearTimeout(scrubTimer)
   scrubTimer = null
   scrubYear.value = year.value
+  const index = years.value.indexOf(Number(year.value))
+  // 已在最新年份时保持当前画面，不回绕跳转到 1949
+  if (index < 0 || index >= years.value.length - 1) return
   playing.value = true
   const generation = ++playGeneration
-  const index = years.value.indexOf(Number(year.value))
-  if (index >= years.value.length - 1) setYear(years.value[0], { fromPlay: true })
   playYears(generation)
 }
 
 function stopPlay() {
   playing.value = false
   playGeneration++
-  prefetchCtrl?.abort()
-  prefetchCtrl = null
+  cancelPrefetch()
   if (playTimer) clearTimeout(playTimer)
   playTimer = null
   if (playTimerResolve) playTimerResolve()
@@ -1297,7 +1423,7 @@ const compareHref = computed(() => {
     else if (/^\d{6}$/.test(province.value)) prov = province.value
     else prov = '370000'
   } else {
-    prov = /^\d{6}$/.test(province.value) ? province.value : '370000'
+    prov = province.value === 'all' ? 'all' : (/^\d{6}$/.test(province.value) ? province.value : '370000')
   }
   params.set('province', prov)
   return `/compare/?${params.toString()}`
@@ -1341,6 +1467,7 @@ onBeforeUnmount(() => {
   stopPlay()
   if (scrubTimer) clearTimeout(scrubTimer)
   if (shareTimer) clearTimeout(shareTimer)
+  if (fitResetTimer) clearTimeout(fitResetTimer)
 })
 </script>
 
@@ -1382,7 +1509,7 @@ onBeforeUnmount(() => {
           >
             <option v-if="!provinceOptions.length" value="">暂无可选省份</option>
             <option v-for="option in provinceOptions" :key="option.code" :value="option.code">
-              {{ option.name }}（{{ option.code }}）
+              {{ option.code === 'all' ? '全国' : `${option.name}（${option.code}）` }}
             </option>
           </select>
         </div>
@@ -1489,7 +1616,7 @@ onBeforeUnmount(() => {
         ref="mapRef"
         :items="items"
         :bbox="scene.bbox"
-        :fit-key="featuresKey"
+        :fit-key="viewFitKey"
         :selected-id="featureId"
         :hover-id="hoverId"
         :show-revisions="revisionsActive"
@@ -1510,7 +1637,7 @@ onBeforeUnmount(() => {
             <template v-if="loading">加载中…</template>
             <template v-else>{{ features.length }} 个单元</template>
           </span>
-          <span v-if="catalog?.inherited" class="tag tag--amber">继承自 {{ catalog.sourceYear ?? '—' }} 年</span>
+          <span v-if="catalogInherited" class="tag tag--amber">继承自 {{ catalogSourceYear ?? '—' }} 年</span>
         </div>
       </div>
 
@@ -1649,9 +1776,9 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="timeline__play"
-          :aria-label="playing ? '暂停年份播放' : '播放年份变化'"
-          :title="playing ? '暂停' : '逐年播放'"
-          :disabled="years.length < 2 || Boolean(catalogError || featuresError)"
+          :aria-label="playing ? '暂停年份播放' : (yearIndex >= years.length - 1 ? '已是最新年份' : '播放年份变化')"
+          :title="playing ? '暂停' : (yearIndex >= years.length - 1 ? '已是最新年份' : '逐年播放')"
+          :disabled="playDisabled"
           @click="togglePlay"
         >
           <svg v-if="!playing" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.8 2.9v10.2L13 8z" fill="currentColor" /></svg>
@@ -1737,7 +1864,7 @@ onBeforeUnmount(() => {
                 </template>
                 <template v-else>
                   <strong>CTAmap {{ selected.year }} 年</strong>
-                  <small v-if="catalog?.inherited">继承自 {{ catalog.sourceYear ?? '—' }} 年</small>
+                  <small v-if="catalogInherited">继承自 {{ catalogSourceYear ?? '—' }} 年</small>
                   <small v-else-if="featureReviews.length">有 {{ featureReviews.length }} 条修订未叠加</small>
                 </template>
               </div>
@@ -1871,7 +1998,7 @@ onBeforeUnmount(() => {
   overflow: hidden;
   background: var(--paper, #faf9f5);
   color: var(--ink, #142f40);
-  font-family: var(--font-sans, "Inter", "PingFang SC", "Microsoft YaHei", sans-serif);
+  font-family: var(--font-sans, "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif);
 }
 
 .rail {
@@ -1892,7 +2019,7 @@ onBeforeUnmount(() => {
 
 .rail__title {
   margin: 0;
-  font-family: var(--font-serif, Georgia, serif);
+  font-family: var(--font-serif, "Noto Serif SC", "Songti SC", Georgia, serif);
   font-size: 25px;
   font-weight: 600;
   line-height: 1.15;
@@ -1917,7 +2044,7 @@ onBeforeUnmount(() => {
   grid-template-columns: repeat(3, 1fr);
   gap: 2px;
   padding: 3px;
-  border-radius: 6px;
+  border-radius: var(--radius-control, 6px);
   background: rgba(20, 47, 64, 0.06);
 }
 
@@ -1929,7 +2056,7 @@ onBeforeUnmount(() => {
   height: 31px;
   padding: 0 4px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-xs, 4px);
   background: transparent;
   color: var(--ink-soft, #3c5766);
   font: inherit;
@@ -1951,7 +2078,7 @@ onBeforeUnmount(() => {
 }
 
 .seg__count {
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono, "Cascadia Mono", Consolas, monospace);
   font-size: 9.5px;
   font-weight: 400;
   color: var(--ink-muted, #6b7f8a);
@@ -1983,7 +2110,7 @@ onBeforeUnmount(() => {
   height: 36px;
   padding: 0 30px 0 10px;
   border: 1px solid var(--line-strong, #cfc7b6);
-  border-radius: 5px;
+  border-radius: var(--radius-control, 6px);
   background: #fffdf8;
   color: var(--ink, #142f40);
   font: inherit;
@@ -2023,7 +2150,7 @@ onBeforeUnmount(() => {
   height: 36px;
   padding: 0 30px 0 32px;
   border: 1px solid var(--line-strong, #cfc7b6);
-  border-radius: 5px;
+  border-radius: var(--radius-control, 6px);
   background: #fffdf8;
   color: var(--ink, #142f40);
   font: inherit;
@@ -2074,7 +2201,7 @@ onBeforeUnmount(() => {
   padding: 4px;
   overflow-y: auto;
   border: 1px solid var(--line-strong, #cfc7b6);
-  border-radius: 6px;
+  border-radius: var(--radius-md, 8px);
   background: #fffdf8;
   box-shadow: 0 12px 30px rgba(20, 47, 64, 0.14);
 }
@@ -2093,7 +2220,7 @@ onBeforeUnmount(() => {
   width: 100%;
   padding: 6px 8px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-xs, 4px);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -2116,7 +2243,7 @@ onBeforeUnmount(() => {
 
 .search__meta {
   flex-shrink: 0;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono, "Cascadia Mono", Consolas, monospace);
   font-size: 9.5px;
   color: var(--ink-muted, #6b7f8a);
 }
@@ -2130,7 +2257,7 @@ onBeforeUnmount(() => {
 
 .rail__utils :deep(.re-trigger) {
   padding: 7px 11px;
-  border-radius: 5px;
+  border-radius: var(--radius-control, 6px);
   font-size: 12.5px;
   line-height: 1.25;
 }
@@ -2172,7 +2299,7 @@ onBeforeUnmount(() => {
   display: inline-block;
   width: 13px;
   height: 10px;
-  border-radius: 2px;
+  border-radius: var(--radius-xs, 4px);
 }
 
 .legend__swatch--original {
@@ -2208,7 +2335,7 @@ onBeforeUnmount(() => {
   gap: 6px;
   min-height: 32px;
   padding: 5px 2px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs, 4px);
   color: var(--ink-soft, #3c5766);
   font-size: 11.5px;
   font-weight: 600;
@@ -2269,7 +2396,7 @@ onBeforeUnmount(() => {
   display: inline-block;
   margin-right: 6px;
   padding: 0 4px;
-  border-radius: 2px;
+  border-radius: var(--radius-xs, 4px);
   background: rgba(20, 47, 64, 0.06);
   color: var(--ink-soft, #3c5766);
   font-weight: 600;
@@ -2355,7 +2482,7 @@ onBeforeUnmount(() => {
   gap: 10px;
   padding: 8px 14px 9px;
   border: 1px solid rgba(207, 199, 182, 0.75);
-  border-radius: 8px;
+  border-radius: var(--radius-card, 12px);
   background: rgba(250, 249, 245, 0.86);
   backdrop-filter: blur(8px) saturate(130%);
   box-shadow: 0 1px 2px rgba(20, 47, 64, 0.04);
@@ -2363,7 +2490,7 @@ onBeforeUnmount(() => {
 }
 
 .stage__year-num {
-  font-family: var(--font-serif, Georgia, serif);
+  font-family: var(--font-serif, "Noto Serif SC", "Songti SC", Georgia, serif);
   font-size: 38px;
   font-weight: 600;
   line-height: 0.95;
@@ -2398,7 +2525,7 @@ onBeforeUnmount(() => {
   align-items: center;
   align-self: flex-start;
   padding: 1px 6px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs, 4px);
   font-style: normal;
   font-size: 10px;
   font-weight: 600;
@@ -2437,7 +2564,7 @@ onBeforeUnmount(() => {
   display: flex;
   overflow: hidden;
   border: 1px solid rgba(207, 199, 182, 0.8);
-  border-radius: 6px;
+  border-radius: var(--radius-control, 6px);
   background: rgba(250, 249, 245, 0.88);
   backdrop-filter: blur(8px);
 }
@@ -2463,7 +2590,7 @@ onBeforeUnmount(() => {
   min-width: 34px;
   padding: 0 8px;
   border: 1px solid rgba(207, 199, 182, 0.8);
-  border-radius: 6px;
+  border-radius: var(--radius-control, 6px);
   background: rgba(250, 249, 245, 0.88);
   backdrop-filter: blur(8px);
   color: var(--ink-soft, #3c5766);
@@ -2501,7 +2628,7 @@ onBeforeUnmount(() => {
 }
 
 .tool__count {
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono, "Cascadia Mono", Consolas, monospace);
   font-size: 10px;
   opacity: 0.85;
 }
@@ -2515,7 +2642,7 @@ onBeforeUnmount(() => {
   display: inline-block;
   width: 24px;
   height: 13px;
-  border-radius: 8px;
+  border-radius: var(--radius-pill, 999px);
   background: rgba(20, 47, 64, 0.2);
   transition: background-color 0.15s ease;
 }
@@ -2545,7 +2672,7 @@ onBeforeUnmount(() => {
   right: calc(var(--changes-offset, 0px) + 16px);
   z-index: 18;
   padding: 6px 11px;
-  border-radius: 5px;
+  border-radius: var(--radius-control, 6px);
   background: rgba(20, 47, 64, 0.88);
   color: #faf9f5;
   font-size: 12px;
@@ -2604,7 +2731,7 @@ onBeforeUnmount(() => {
 
 .stage__state h3 {
   margin: 0 0 6px;
-  font-family: var(--font-serif, Georgia, serif);
+  font-family: var(--font-serif, "Noto Serif SC", "Songti SC", Georgia, serif);
   font-size: 19px;
   font-weight: 600;
   color: var(--ink, #142f40);
@@ -2622,7 +2749,7 @@ onBeforeUnmount(() => {
   height: 34px;
   padding: 0 16px;
   border: 1px solid var(--teal, #087f78);
-  border-radius: 5px;
+  border-radius: var(--radius-control, 6px);
   background: var(--teal, #087f78);
   color: #fff;
   font: inherit;
@@ -2652,7 +2779,7 @@ onBeforeUnmount(() => {
   width: min(366px, calc(100% - var(--detail-offset, 0px) - var(--changes-offset, 0px) - 32px));
   max-height: calc(100% - 146px);
   border: 1px solid var(--line-strong, #cfc7b6);
-  border-radius: 8px;
+  border-radius: var(--radius-dialog, 16px);
   background: var(--paper, #faf9f5);
   box-shadow: 0 16px 42px rgba(20, 47, 64, 0.16);
   overflow: hidden;
@@ -2668,7 +2795,7 @@ onBeforeUnmount(() => {
 
 .info__head h3 {
   margin: 0;
-  font-family: var(--font-serif, Georgia, serif);
+  font-family: var(--font-serif, "Noto Serif SC", "Songti SC", Georgia, serif);
   font-size: 16px;
   font-weight: 600;
 }
@@ -2708,7 +2835,7 @@ onBeforeUnmount(() => {
   display: inline-block;
   margin-right: 6px;
   padding: 0 4px;
-  border-radius: 2px;
+  border-radius: var(--radius-xs, 4px);
   background: rgba(8, 127, 120, 0.09);
   color: var(--teal-deep, #05635e);
   font-size: 10.5px;
@@ -2744,9 +2871,9 @@ onBeforeUnmount(() => {
   margin-right: 3px;
   padding: 0 4px;
   border: 1px solid var(--line-strong, #cfc7b6);
-  border-radius: 3px;
+  border-radius: var(--radius-xs, 4px);
   background: #fffdf8;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono, "Cascadia Mono", Consolas, monospace);
   font-size: 10px;
   text-align: center;
 }
@@ -2764,7 +2891,7 @@ onBeforeUnmount(() => {
   min-height: 58px;
   padding: 8px 16px 7px;
   border: 1px solid rgba(207, 199, 182, 0.8);
-  border-radius: 8px;
+  border-radius: var(--radius-card, 12px);
   background: rgba(250, 249, 245, 0.9);
   backdrop-filter: blur(10px) saturate(130%);
   box-shadow: 0 2px 14px rgba(20, 47, 64, 0.07);
@@ -2807,7 +2934,7 @@ onBeforeUnmount(() => {
   height: 29px;
   padding: 0;
   border: 1px solid var(--line-strong, #cfc7b6);
-  border-radius: 5px;
+  border-radius: var(--radius-control, 6px);
   background: #fffdf8;
   color: var(--teal-deep, #05635e);
   font-size: 12px;
@@ -2844,7 +2971,7 @@ onBeforeUnmount(() => {
 .timeline__range:focus-visible {
   outline: 2px solid var(--teal, #087f78);
   outline-offset: 4px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs, 4px);
 }
 
 .timeline__range:disabled {
@@ -2854,7 +2981,7 @@ onBeforeUnmount(() => {
 
 .timeline__range::-webkit-slider-runnable-track {
   height: 4px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs, 4px);
   background: linear-gradient(
     90deg,
     var(--teal, #087f78) 0 var(--pct, 0%),
@@ -2876,13 +3003,13 @@ onBeforeUnmount(() => {
 
 .timeline__range::-moz-range-track {
   height: 4px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs, 4px);
   background: #d8d2c4;
 }
 
 .timeline__range::-moz-range-progress {
   height: 4px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs, 4px);
   background: var(--teal, #087f78);
 }
 
@@ -2905,7 +3032,7 @@ onBeforeUnmount(() => {
   position: absolute;
   top: 0;
   transform: translateX(-50%);
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono, "Cascadia Mono", Consolas, monospace);
   font-size: 9px;
   color: var(--ink-muted, #6b7f8a);
   white-space: nowrap;
@@ -2920,7 +3047,7 @@ onBeforeUnmount(() => {
 .timeline__now {
   flex-shrink: 0;
   min-width: 46px;
-  font-family: var(--font-serif, Georgia, serif);
+  font-family: var(--font-serif, "Noto Serif SC", "Songti SC", Georgia, serif);
   font-size: 17px;
   font-weight: 600;
   color: var(--ink, #142f40);
@@ -2931,7 +3058,7 @@ onBeforeUnmount(() => {
 
 .timeline__now small {
   margin-left: 2px;
-  font-family: var(--font-sans, sans-serif);
+  font-family: var(--font-sans, "Microsoft YaHei", sans-serif);
   font-size: 10.5px;
   font-weight: 400;
   color: var(--ink-muted, #6b7f8a);
@@ -3015,7 +3142,7 @@ onBeforeUnmount(() => {
 
 .detail__title h2 {
   margin: 0;
-  font-family: var(--font-serif, Georgia, serif);
+  font-family: var(--font-serif, "Noto Serif SC", "Songti SC", Georgia, serif);
   font-size: 25px;
   font-weight: 600;
   line-height: 1.2;
@@ -3044,7 +3171,7 @@ onBeforeUnmount(() => {
 }
 
 .detail__sub code {
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono, "Cascadia Mono", Consolas, monospace);
   font-size: 12px;
   color: var(--teal-deep, #05635e);
   letter-spacing: 0.03em;
@@ -3057,7 +3184,7 @@ onBeforeUnmount(() => {
   margin: 8px 0 0;
   padding: 4px 0;
   border: 0;
-  border-radius: 2px;
+  border-radius: var(--radius-xs, 4px);
   background: transparent;
   color: var(--teal-deep, #05635e);
   font: inherit;
@@ -3100,7 +3227,7 @@ onBeforeUnmount(() => {
 .detail__kind {
   padding: 0 6px;
   border: 1px solid var(--line, #e3ded2);
-  border-radius: 3px;
+  border-radius: var(--radius-xs, 4px);
   font-size: 10.5px;
   color: var(--ink-soft, #3c5766);
   line-height: 1.6;
@@ -3112,7 +3239,7 @@ onBeforeUnmount(() => {
   gap: 8px;
   margin-bottom: 14px;
   padding: 8px 10px;
-  border-radius: 0 4px 4px 0;
+  border-radius: 0 var(--radius-xs, 4px) var(--radius-xs, 4px) 0;
   font-size: 11.5px;
   line-height: 1.55;
 }
@@ -3212,7 +3339,7 @@ onBeforeUnmount(() => {
 
 .fact--revised dd {
   background: linear-gradient(90deg, rgba(184, 115, 24, 0.07), transparent 90%);
-  border-radius: 3px;
+  border-radius: var(--radius-xs, 4px);
   padding: 2px 4px;
   margin: -2px -4px;
 }
@@ -3220,7 +3347,7 @@ onBeforeUnmount(() => {
 .detail__hint {
   margin: 12px 0 0;
   padding: 8px 10px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs, 4px);
   background: rgba(184, 115, 24, 0.08);
   font-size: 11.5px;
   line-height: 1.6;
@@ -3241,14 +3368,14 @@ onBeforeUnmount(() => {
   align-items: baseline;
   gap: 7px;
   margin: 0 0 8px;
-  font-family: var(--font-serif, Georgia, serif);
+  font-family: var(--font-serif, "Noto Serif SC", "Songti SC", Georgia, serif);
   font-size: 14px;
   font-weight: 600;
   color: var(--ink, #142f40);
 }
 
 .revisions__title small {
-  font-family: var(--font-sans, sans-serif);
+  font-family: var(--font-sans, "Microsoft YaHei", sans-serif);
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.04em;
@@ -3274,7 +3401,7 @@ onBeforeUnmount(() => {
 }
 
 .rev__field code {
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono, "Cascadia Mono", Consolas, monospace);
   font-size: 10px;
   font-weight: 400;
   color: var(--ink-muted, #6b7f8a);
@@ -3314,7 +3441,7 @@ onBeforeUnmount(() => {
 
 .rev__meta {
   margin: 3px 0 0;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono, "Cascadia Mono", Consolas, monospace);
   font-size: 9.5px;
   color: var(--ink-muted, #6b7f8a);
   overflow-wrap: anywhere;
@@ -3350,7 +3477,7 @@ onBeforeUnmount(() => {
   height: 36px;
   padding: 0 9px;
   border: 1px solid var(--line-strong, #cfc7b6);
-  border-radius: 5px;
+  border-radius: var(--radius-control, 6px);
   background: #fffdf8;
   color: var(--ink, #142f40);
   font: inherit;
@@ -3379,7 +3506,7 @@ onBeforeUnmount(() => {
   height: 36px;
   padding: 0 9px;
   border: 1px solid var(--line-strong, #cfc7b6);
-  border-radius: 5px;
+  border-radius: var(--radius-control, 6px);
   background: #fffdf8;
   color: var(--ink, #142f40);
   font: inherit;
@@ -3475,7 +3602,7 @@ onBeforeUnmount(() => {
 
 .changes-dock__title h2 {
   margin: 0;
-  font-family: var(--font-serif, Georgia, serif);
+  font-family: var(--font-serif, "Noto Serif SC", "Songti SC", Georgia, serif);
   font-size: 18px;
   font-weight: 600;
   line-height: 1.2;
@@ -3770,7 +3897,7 @@ onBeforeUnmount(() => {
     max-height: 64%;
     border-left: 0;
     border-top: 1px solid var(--line-strong, #cfc7b6);
-    border-radius: 12px 12px 0 0;
+    border-radius: var(--radius-lg, 12px) var(--radius-lg, 12px) 0 0;
     box-shadow: 0 -14px 36px rgba(20, 47, 64, 0.16);
   }
 
@@ -3800,7 +3927,7 @@ onBeforeUnmount(() => {
     max-height: min(60%, calc(100% - 68px));
     border-left: 0;
     border-top: 1px solid var(--line-strong, #cfc7b6);
-    border-radius: 12px 12px 0 0;
+    border-radius: var(--radius-lg, 12px) var(--radius-lg, 12px) 0 0;
     box-shadow: 0 -14px 36px rgba(20, 47, 64, 0.16);
   }
 

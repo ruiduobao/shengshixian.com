@@ -31,6 +31,7 @@ for _path in (SERVER_DIR, PROJECT_ROOT):
 import catalog  # noqa: E402
 import island_overlay  # noqa: E402
 import local_paths  # noqa: E402
+import topology  # noqa: E402
 
 PROPERTY_FIELDS = {
     "featureId",
@@ -89,7 +90,13 @@ class CatalogTestCase(unittest.TestCase):
         # 无论本机 paths.json 是否启用修正，原始数据回归都使用不存在的目录。
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        env = patch.dict(os.environ, {"CTAMAP_ISLAND_DIR": str(Path(temp.name) / "disabled")})
+        env = patch.dict(
+            os.environ,
+            {
+                "CTAMAP_ISLAND_DIR": str(Path(temp.name) / "disabled"),
+                "CTAMAP_PROPOSALS_DB": str(Path(temp.name) / "proposals.sqlite"),
+            },
+        )
         env.start()
         self.addCleanup(env.stop)
 
@@ -739,11 +746,20 @@ class CatalogTestCase(unittest.TestCase):
             ("/api/catalog?year=1948", "越界年份"),
             ("/api/catalog?year=2027", "越界年份"),
             ("/api/catalog?year=abcd", "非数字年份"),
+            ("/api/features?level=county&province=all", "缺少 year"),
+            ("/api/features?year=2026&province=all", "缺少 level"),
+            ("/api/features?year=2026&level=&province=all", "空 level"),
             ("/api/features?year=2026&level=town&province=all", "非法 level"),
-            ("/api/features?year=2026&level=county&province=all", "县级不支持 all"),
-            ("/api/features?year=2026&level=province&province=12345", "省码长度错误"),
+            ("/api/features?year=2026&level=County&province=all", "大小写 level"),
             ("/api/features?year=2026&level=prefecture", "缺少 province"),
+            ("/api/features?year=2026&level=prefecture&province=", "空 province"),
+            ("/api/features?year=2026&level=province&province=12345", "省码长度错误"),
+            ("/api/features?year=2026&level=county&province=1100000", "省码过长"),
+            ("/api/features?year=2026&level=county&province=11000a", "省码非数字"),
+            ("/api/features?year=2026&level=county&province=ALL", "省码 all 大小写"),
+            ("/api/features?year=2026&level=county&province=all%20", "省码 all 带空格"),
             ("/api/features?year=1899&level=province&province=all", "越界年份"),
+            ("/api/features?year=02026&level=county&province=all", "五位年份"),
             ("/api/download?year=1900", "下载越界年份"),
         ]
         for path, label in cases:
@@ -754,9 +770,274 @@ class CatalogTestCase(unittest.TestCase):
                 self.assertEqual(set(payload), {"error"})
                 self.assertIsInstance(payload["error"], str)
                 self.assertTrue(payload["error"].strip())
+        with patch.object(catalog, "load_features") as load_features:
+            status, _, payload = self.get_json(
+                "/api/features?year=2026&level=county&province=ALL"
+            )
+            self.assertEqual(status, 400)
+            self.assertEqual(set(payload), {"error"})
+            load_features.assert_not_called()
+
+
+    def test_nationwide_feature_collections_union_counts_and_schema(self):
+        status, headers, payload = self.get_json(
+            "/api/features?year=2026&level=province&province=all"
+        )
+        self.assertEqual(status, 200)
+        self.assert_no_cors(headers)
+        self.assertEqual(payload["type"], "FeatureCollection")
+        self.assertEqual(len(payload["features"]), 34)
+
+        for level, expected_total in (("prefecture", 345), ("county", 2854)):
+            with self.subTest(level=level):
+                status, headers, payload = self.get_json(
+                    f"/api/features?year=2026&level={level}&province=all"
+                )
+                self.assertEqual(status, 200)
+                self.assert_no_cors(headers)
+                self.assertEqual(set(payload), {"type", "features"})
+                self.assertEqual(payload["type"], "FeatureCollection")
+                features = payload["features"]
+                self.assertEqual(len(features), expected_total)
+
+                expected_counts = {
+                    province: count
+                    for (year, lv, province), count in self.actual_counts.items()
+                    if year == 2026 and lv == level
+                }
+                self.assertEqual(sum(expected_counts.values()), expected_total)
+
+                nationwide_ids = set()
+                nationwide_props = {}
+                nationwide_counts = {}
+                for feature in features:
+                    self.assertEqual(feature.get("type"), "Feature")
+                    props = feature.get("properties")
+                    self.assertIsInstance(props, dict)
+                    self.assertEqual(set(props), PROPERTY_FIELDS)
+                    self.assertRegex(str(props.get("provinceCode")), r"^[0-9]{6}$")
+                    self.assertEqual(props.get("level"), level)
+                    self.assertEqual(props.get("year"), 2026)
+                    fid = props.get("featureId")
+                    self.assertIsInstance(fid, str)
+                    self.assertTrue(fid)
+                    self.assertNotIn(fid, nationwide_ids)
+                    nationwide_ids.add(fid)
+                    nationwide_props[fid] = props
+                    province = props["provinceCode"]
+                    nationwide_counts[province] = nationwide_counts.get(province, 0) + 1
+                self.assertEqual(nationwide_counts, expected_counts)
+
+                union_ids = set()
+                union_props = {}
+                for province in sorted(expected_counts):
+                    with self.subTest(level=level, province=province):
+                        status, headers, single = self.get_json(
+                            f"/api/features?year=2026&level={level}&province={province}"
+                        )
+                        self.assertEqual(status, 200)
+                        self.assert_no_cors(headers)
+                        self.assertEqual(single.get("type"), "FeatureCollection")
+                        single_features = single.get("features", [])
+                        self.assertEqual(len(single_features), expected_counts[province])
+                        single_ids = set()
+                        for feature in single_features:
+                            props = feature.get("properties")
+                            self.assertEqual(set(props), PROPERTY_FIELDS)
+                            self.assertEqual(props.get("provinceCode"), province)
+                            self.assertEqual(props.get("level"), level)
+                            self.assertEqual(props.get("year"), 2026)
+                            fid = props.get("featureId")
+                            self.assertNotIn(fid, single_ids)
+                            single_ids.add(fid)
+                            union_ids.add(fid)
+                            previous = union_props.setdefault(fid, props)
+                            self.assertEqual(previous, props)
+                        self.assertTrue(single_ids <= nationwide_ids)
+                self.assertEqual(union_ids, nationwide_ids)
+                self.assertEqual(union_props, nationwide_props)
+
+    def test_nationwide_skips_edit_layers_while_single_province_uses_them(self):
+        raw = catalog.load_features(2026, "county", "all")
+        expected = {
+            feature["properties"]["featureId"]: feature
+            for feature in raw
+            if feature["properties"]["provinceCode"] == "110000"
+        }
+        self.assertTrue(expected)
+        marker_geometry = {
+            "type": "Polygon",
+            "coordinates": [
+                [[116.0, 39.9], [116.1, 39.9], [116.1, 40.0], [116.0, 39.9]]
+            ],
+        }
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            layer_path = (
+                root
+                / "runtime"
+                / "edit-layers"
+                / "2026"
+                / "features"
+                / "county"
+                / "110000.json"
+            )
+            layer_path.parent.mkdir(parents=True)
+            layer_path.write_text(
+                json.dumps(
+                    {
+                        "type": "FeatureCollection",
+                        "features": [
+                            {
+                                "type": "Feature",
+                                "properties": dict(feature["properties"]),
+                                "geometry": marker_geometry,
+                            }
+                            for feature in expected.values()
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            with patch.object(catalog, "_PROJECT_ROOT", root):
+                status, _, nationwide = self.get_json(
+                    "/api/features?year=2026&level=county&province=all"
+                )
+                self.assertEqual(status, 200)
+                single_status, _, single = self.get_json(
+                    "/api/features?year=2026&level=county&province=110000"
+                )
+                self.assertEqual(single_status, 200)
+
+        nationwide_by_id = {
+            feature["properties"]["featureId"]: feature
+            for feature in nationwide["features"]
+            if feature["properties"]["provinceCode"] == "110000"
+        }
+        single_by_id = {
+            feature["properties"]["featureId"]: feature
+            for feature in single["features"]
+        }
+        self.assertEqual(set(nationwide_by_id), set(expected))
+        self.assertEqual(set(single_by_id), set(expected))
+        for fid, original in expected.items():
+            self.assertEqual(nationwide_by_id[fid]["geometry"], original["geometry"])
+            self.assertNotEqual(nationwide_by_id[fid]["geometry"], marker_geometry)
+            self.assertEqual(single_by_id[fid]["geometry"], marker_geometry)
+
+    def test_nationwide_topology_overlay_is_grouped_by_province(self):
+        # 选取 2026 年无省级编辑层的两个省级单元，确保单省与全国分组底图一致。
+        provinces = ("530000", "650000")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "proposals.sqlite"
+            with patch.dict(os.environ, {"CTAMAP_PROPOSALS_DB": str(db_path)}):
+                with closing(topology._connect()) as db:
+                    db.commit()
+                for level in ("prefecture", "county"):
+                    with self.subTest(level=level):
+                        baseline = catalog.load_features(2026, level, "all")
+                        groups = {}
+                        for feature in baseline:
+                            code = feature["properties"]["provinceCode"]
+                            groups.setdefault(code, []).append(feature)
+                        expected_changes = []
+                        with closing(topology._connect()) as db:
+                            for province in provinces:
+                                group = groups[province]
+                                self.assertTrue(group)
+                                original = group[0]
+                                fid = original["properties"]["featureId"]
+                                marker = {
+                                    "type": "Polygon",
+                                    "coordinates": [
+                                        [
+                                            [100.0, 30.0],
+                                            [100.1, 30.0],
+                                            [100.1, 30.1],
+                                            [100.0, 30.1],
+                                            [100.0, 30.0],
+                                        ]
+                                    ],
+                                }
+                                stored = {
+                                    "type": "Feature",
+                                    "properties": dict(
+                                        original["properties"], ignored="drop"
+                                    ),
+                                    "geometry": marker,
+                                }
+                                db.execute(
+                                    "INSERT INTO local_topology_bases VALUES(?,?,?,?)",
+                                    (
+                                        2026,
+                                        level,
+                                        province,
+                                        topology._digest(group),
+                                    ),
+                                )
+                                db.execute(
+                                    "INSERT INTO local_topology_features VALUES(?,?,?,?,?,?,?)",
+                                    (
+                                        2026,
+                                        level,
+                                        province,
+                                        fid,
+                                        json.dumps(stored, ensure_ascii=False),
+                                        1,
+                                        "[]",
+                                    ),
+                                )
+                                expected_changes.append(
+                                    (province, fid, original, marker)
+                                )
+                            db.commit()
+
+                        status, _, payload = self.get_json(
+                            f"/api/features?year=2026&level={level}&province=all"
+                        )
+                        self.assertEqual(status, 200)
+                        self.assertEqual(payload.get("type"), "FeatureCollection")
+                        features = payload["features"]
+                        self.assertEqual(len(features), len(baseline))
+                        by_id = {}
+                        for feature in features:
+                            props = feature["properties"]
+                            self.assertEqual(set(props), PROPERTY_FIELDS)
+                            self.assertNotIn("version", props)
+                            fid = props["featureId"]
+                            self.assertNotIn(fid, by_id)
+                            by_id[fid] = feature
+                        for province, fid, original, marker in expected_changes:
+                            self.assertEqual(by_id[fid]["properties"], original["properties"])
+                            self.assertEqual(by_id[fid]["properties"]["provinceCode"], province)
+                            self.assertEqual(by_id[fid]["geometry"], marker)
+
+                        status, _, single = self.get_json(
+                            "/api/features?year=2026&level="
+                            f"{level}&province={provinces[0]}"
+                        )
+                        self.assertEqual(status, 200)
+                        single_by_id = {
+                            feature["properties"]["featureId"]: feature
+                            for feature in single["features"]
+                        }
+                        province, fid, original, marker = expected_changes[0]
+                        self.assertEqual(single_by_id[fid]["properties"], original["properties"])
+                        self.assertEqual(single_by_id[fid]["geometry"], marker)
 
 
 class ConfiguredIslandIntegrationTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        env = patch.dict(
+            os.environ,
+            {"CTAMAP_PROPOSALS_DB": str(Path(temp.name) / "proposals.sqlite")},
+        )
+        env.start()
+        self.addCleanup(env.stop)
+
     def test_real_configured_overlay(self):
         # 使用实际配置；只有没有配置时跳过，已配置但数据损坏必须失败。
         if not os.environ.get("CTAMAP_ISLAND_DIR", "").strip():
@@ -801,6 +1082,25 @@ class ConfiguredIslandIntegrationTest(unittest.TestCase):
             target = by_id[spec["target_feature_id"]]["geometry"]
             self.assertFalse(any(island_overlay._contains(p, point) for p in island_overlay._polygons(source)))
             self.assertTrue(any(island_overlay._contains(p, point) for p in island_overlay._polygons(target)))
+
+        for level in ("prefecture", "county"):
+            h = _FakeHandler()
+            catalog.handle(
+                h,
+                "/api/features",
+                {"year": str(year), "level": level, "province": "all"},
+            )
+            self.assertEqual(h.status, 200, h.wfile.getvalue()[:500])
+            features = json.loads(h.wfile.getvalue())["features"]
+            by_id = {f["properties"]["featureId"]: f for f in features}
+            spec = manifest["levels"][level]
+            point = spec["point"]
+            source = by_id[spec["source_feature_id"]]["geometry"]
+            target = by_id[spec["target_feature_id"]]["geometry"]
+            self.assertFalse(any(island_overlay._contains(p, point) for p in island_overlay._polygons(source)))
+            self.assertTrue(any(island_overlay._contains(p, point) for p in island_overlay._polygons(target)))
+            self.assertGreater(len({f["properties"]["provinceCode"] for f in features}), 1)
+            self.assertTrue(all(set(f["properties"]) == PROPERTY_FIELDS for f in features))
 
         h = _FakeHandler()
         catalog.handle(h, "/api/files", {})

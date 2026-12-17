@@ -175,7 +175,7 @@ function proposalReason(proposal) {
 .history {
   padding: 18px 20px 20px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background: rgba(255, 255, 255, 0.76);
   box-shadow: 0 1px 2px rgba(20, 47, 64, 0.03), 0 14px 34px rgba(20, 47, 64, 0.05);
 }
@@ -195,7 +195,7 @@ function proposalReason(proposal) {
   gap: 6px;
   padding: 8px 14px;
   border: 1px solid var(--line-strong);
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   background: #fffefb;
   color: var(--ink);
   font-family: var(--font-sans);
@@ -221,7 +221,7 @@ function proposalReason(proposal) {
 .btn--small {
   padding: 5px 10px;
   font-size: 12px;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
 }
 
 .history__head {
@@ -243,7 +243,7 @@ function proposalReason(proposal) {
   margin: 0;
   padding: 20px 18px;
   border: 1px dashed var(--line-strong);
-  border-radius: 10px;
+  border-radius: var(--radius-card);
   background: #fcfbf7;
   color: var(--ink-soft);
   font-size: 14px;
@@ -276,7 +276,7 @@ function proposalReason(proposal) {
 .history-item {
   padding: 14px 16px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-card);
   background: #fcfbf8;
 }
 
@@ -297,7 +297,7 @@ function proposalReason(proposal) {
 
 .history-item__field {
   padding: 1px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgba(20, 47, 64, 0.07);
   color: var(--ink-soft);
   font-size: 12px;
@@ -314,7 +314,7 @@ function proposalReason(proposal) {
   display: inline-flex;
   align-items: center;
   padding: 1px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   font-size: 12px;
   font-weight: 600;
   line-height: 1.7;
@@ -369,7 +369,7 @@ function proposalReason(proposal) {
   gap: 3px;
   min-width: 0;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-card);
   background: rgba(20, 47, 64, 0.035);
 }
 

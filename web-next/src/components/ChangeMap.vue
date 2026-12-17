@@ -202,10 +202,10 @@ function endDrag(event) { if (drag?.id === event.pointerId) drag = null }
   color: var(--ink);
   background: #fbfcf8;
   border: 1px solid #dbe7df;
-  border-radius: 20px;
+  border-radius: var(--radius-card);
   overflow: hidden;
   box-shadow: 0 12px 36px rgba(24, 61, 57, 0.07);
-  font-family: inherit;
+  font-family: var(--font-sans);
 }
 
 .heading {
@@ -214,8 +214,10 @@ function endDrag(event) { if (drag?.id === event.pointerId) drag = null }
 
 .heading h3 {
   margin: 0 0 4px;
+  font-family: var(--font-serif);
   font-size: 21px;
   line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 
 .heading p {
@@ -235,7 +237,7 @@ function endDrag(event) { if (drag?.id === event.pointerId) drag = null }
   min-width: 0;
   padding: 14px;
   border: 1px solid var(--line);
-  border-radius: 13px;
+  border-radius: var(--radius-card);
   background: #fff;
 }
 
@@ -317,7 +319,7 @@ function endDrag(event) { if (drag?.id === event.pointerId) drag = null }
   margin: 0 16px 16px;
   overflow: hidden;
   border: 1px solid #dbe9e2;
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   background-color: #eef5ef;
   background-image:
     linear-gradient(rgba(47, 112, 98, 0.06) 1px, transparent 1px),
@@ -378,7 +380,7 @@ function endDrag(event) { if (drag?.id === event.pointerId) drag = null }
   width: 36px;
   height: 36px;
   border: 1px solid #d6e5dc;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: rgba(255, 255, 255, 0.95);
   color: #244b48;
   font: inherit;
@@ -401,7 +403,7 @@ function endDrag(event) { if (drag?.id === event.pointerId) drag = null }
   left: 12px;
   bottom: 10px;
   padding: 5px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-pill);
   background: rgba(255, 255, 255, 0.85);
   color: #648078;
   font-size: 11px;
@@ -410,8 +412,8 @@ function endDrag(event) { if (drag?.id === event.pointerId) drag = null }
 
 button:focus-visible,
 a:focus-visible {
-  outline: 2px solid #087e74;
-  outline-offset: 3px;
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
 }
 
 @container (max-width: 400px) {

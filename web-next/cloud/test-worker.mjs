@@ -317,9 +317,12 @@ test('years/catalog/features/search follow the local public API contract', async
   for (const [bad, error] of [
     ['/api/features', 'year 必须是 1949 至 2026 的四位年份'],
     ['/api/features?year=2026&level=town&province=all', 'level 必须是 province、prefecture 或 county'],
-    ['/api/features?year=2026&level=county&province=all', '仅省级层支持 province=all'],
+    ['/api/features?year=2026&level=province&province=110000', '省级层仅支持 province=all'],
     ['/api/features?year=2026&level=province&province=12345', 'province 必须是六位省级代码，或省级层的 all'],
+    ['/api/features?year=2026&level=province&province=', '缺少 province 参数'],
     ['/api/features?year=2026&level=prefecture', '缺少 province 参数'],
+    ['/api/features?year=2026&level=county&province=allx', 'province 必须是六位省级代码，或省级层的 all'],
+    ['/api/features?year=2026&level=county&province=all&province=all', 'province 必须是六位省级代码，或省级层的 all'],
   ]) {
     res = await call(env, bad);
     assert.equal(res.status, 400, bad);
@@ -930,4 +933,248 @@ test('session.mjs and proposals.mjs are integrated via dynamic import with R2 fe
   res = await call(authEnv, '/api/reviews?status=pending', { headers: cookie });
   assert.equal(res.status, 403);
   assert.ok(sql.prepare('SELECT count(*) n FROM web_proposals').get().n >= 3);
+});
+
+test('nationwide prefecture/county features merge catalog shards in deterministic order', async () => {
+  const entries = {
+    'packages/2026/catalog.json': {
+      year: 2026,
+      levels: {
+        province: [{ code: '110000' }],
+        prefecture: [{ code: '650000' }, { code: '110000' }],
+        county: [{ code: '650000' }, { code: '110000' }],
+      },
+    },
+    'packages/2026/features/county/110000.json': {
+      type: 'FeatureCollection',
+      features: [feature('c-110101', '110101', '东城区', 'county', '110000', '北京市', '市辖区')],
+    },
+    'packages/2026/features/county/650000.json': {
+      type: 'FeatureCollection',
+      features: [feature('c-650000', '', '云林县', 'county', '650000', '新疆维吾尔自治区', '')],
+    },
+    'packages/2026/features/prefecture/110000.json': {
+      type: 'FeatureCollection',
+      features: [feature('d-110100', '110100', '北京市', 'prefecture', '110000', '北京市', '地级市')],
+    },
+    'packages/2026/features/prefecture/650000.json': {
+      type: 'FeatureCollection',
+      features: [feature('d-650000', '650100', '乌鲁木齐市', 'prefecture', '650000', '新疆维吾尔自治区', '地级市')],
+    },
+  };
+  const data = new FakeR2(entries);
+  const env = { DATA: data };
+  let res = await call(env, '/api/features?year=2026&level=county&province=all');
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'), /^application\/json/);
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+  assertNoCors(res);
+  let fc = await json(res);
+  assert.deepEqual(Object.keys(fc), ['type', 'features']);
+  assert.equal(fc.type, 'FeatureCollection');
+  assert.deepEqual(fc.features.map((f) => f.properties.featureId), ['c-110101', 'c-650000']);
+  assert.ok(fc.features.every((f) => f.type === 'Feature'
+    && f.properties.level === 'county' && f.properties.year === 2026));
+  assert.deepEqual(data.calls, [
+    'packages/2026/features/county/all.json',
+    'packages/2026/catalog.json',
+    'packages/2026/features/county/110000.json',
+    'packages/2026/features/county/650000.json',
+  ]);
+  data.reset();
+  res = await call(env, '/api/features?year=2026&level=prefecture&province=all');
+  assert.equal(res.status, 200);
+  fc = await json(res);
+  assert.deepEqual(fc.features.map((f) => f.properties.featureId), ['d-110100', 'd-650000']);
+  assert.deepEqual(data.calls, [
+    'packages/2026/features/prefecture/all.json',
+    'packages/2026/catalog.json',
+    'packages/2026/features/prefecture/110000.json',
+    'packages/2026/features/prefecture/650000.json',
+  ]);
+});
+
+test('nationwide features prefer all.json and preserve response shape/order', async () => {
+  const collection = {
+    type: 'FeatureCollection',
+    features: [
+      feature('all-650000', '', '云林县', 'county', '650000', '新疆维吾尔自治区', ''),
+      feature('all-110101', '110101', '东城区', 'county', '110000', '北京市', '市辖区'),
+    ],
+  };
+  const data = new FakeR2({
+    'packages/2026/features/county/all.json': JSON.stringify(collection),
+    'packages/2026/catalog.json': '{broken',
+  });
+  let res = await call({ DATA: data }, '/api/features?year=2026&level=county&province=all');
+  assert.equal(res.status, 200);
+  const text = await res.text();
+  assert.equal(text, JSON.stringify(collection));
+  assert.deepEqual(JSON.parse(text).features.map((f) => f.properties.featureId), ['all-650000', 'all-110101']);
+  assert.deepEqual(data.calls, ['packages/2026/features/county/all.json']);
+
+  for (const badAll of ['{broken', '{"type":"FeatureCollection"}', '[]']) {
+    const bad = new FakeR2({
+      'packages/2026/features/county/all.json': badAll,
+      'packages/2026/catalog.json': { year: 2026, levels: { county: [{ code: '110000' }] } },
+    });
+    res = await call({ DATA: bad }, '/api/features?year=2026&level=county&province=all');
+    assert.equal(res.status, 503, badAll);
+    assert.deepEqual(await json(res), { error: '目录暂不可用' });
+    assert.deepEqual(bad.calls, ['packages/2026/features/county/all.json']);
+  }
+});
+
+test('nationwide features fail closed on missing or invalid catalog and shards', async () => {
+  let res = await call({ DATA: new FakeR2({}) }, '/api/features?year=2026&level=county&province=all');
+  assert.equal(res.status, 404);
+  assert.deepEqual(await json(res), { error: '未找到对应要素数据' });
+
+  res = await call({}, '/api/features?year=2026&level=county&province=all');
+  assert.equal(res.status, 503);
+  assert.deepEqual(await json(res), { error: '目录暂不可用' });
+
+  for (const catalog of ['{broken', '[]', { year: 2026 }, { levels: { county: {} } },
+    { year: 2025, levels: { county: [] } },
+    { year: 2026, levels: { county: [{ code: '11000' }] } },
+    { year: 2026, levels: { county: [{ code: '110000' }, { code: '110000' }] } }]) {
+    const data = new FakeR2({ 'packages/2026/catalog.json': catalog });
+    res = await call({ DATA: data }, '/api/features?year=2026&level=county&province=all');
+    assert.equal(res.status, 503, JSON.stringify(catalog));
+    assert.deepEqual(await json(res), { error: '目录暂不可用' });
+  }
+
+  let data = new FakeR2({
+    'packages/2026/catalog.json': {
+      year: 2026,
+      levels: { county: [{ code: '110000' }, { code: '120000' }] },
+    },
+    'packages/2026/features/county/110000.json': {
+      type: 'FeatureCollection',
+      features: [feature('c-110101', '110101', '东城区', 'county', '110000', '北京市', '市辖区')],
+    },
+  });
+  res = await call({ DATA: data }, '/api/features?year=2026&level=county&province=all');
+  assert.equal(res.status, 404);
+  assert.deepEqual(await json(res), { error: '未找到对应要素数据' });
+
+  for (const shard of ['{broken', { type: 'FeatureCollection' }, []]) {
+    data = new FakeR2({
+      'packages/2026/catalog.json': { year: 2026, levels: { county: [{ code: '110000' }] } },
+      'packages/2026/features/county/110000.json': shard,
+    });
+    res = await call({ DATA: data }, '/api/features?year=2026&level=county&province=all');
+    assert.equal(res.status, 503, JSON.stringify(shard));
+    assert.deepEqual(await json(res), { error: '目录暂不可用' });
+  }
+});
+
+test('EDIT_LAYERS_ENABLED overlays edits per province nationwide and preserves single-province behavior', async () => {
+  const entries = buildData();
+  const editedGeometry = {
+    type: 'Polygon',
+    coordinates: [[[118, 30], [119, 30], [119, 31], [118, 31], [118, 30]]],
+  };
+  entries['edit-layers/2026/features/county/110000.json'] = {
+    type: 'FeatureCollection',
+    features: [{
+      type: 'Feature',
+      properties: { featureId: 'c-110101', year: 2026, level: 'county' },
+      geometry: editedGeometry,
+    }],
+  };
+  const data = new FakeR2(entries);
+  const env = { DATA: data, EDIT_LAYERS_ENABLED: 'true' };
+
+  data.reset();
+  let res = await call(env, '/api/features?year=2026&level=county&province=all');
+  assert.equal(res.status, 200);
+  let fc = await json(res);
+  assert.deepEqual(fc.features.map((f) => f.properties.featureId), ['c-110101', 'c-empty-1980']);
+  assert.deepEqual(fc.features[0].geometry, editedGeometry);
+  assert.notDeepEqual(fc.features[1].geometry, editedGeometry);
+  assert.equal(data.calls[0], 'packages/2026/features/county/all.json');
+  assert.ok(data.calls.includes('edit-layers/2026/features/county/110000.json'));
+  assert.ok(data.calls.includes('edit-layers/2026/features/county/650000.json'));
+
+  data.reset();
+  res = await call(env, '/api/features?year=2026&level=county&province=110000');
+  assert.equal(res.status, 200);
+  fc = await json(res);
+  assert.deepEqual(fc.features[0].geometry, editedGeometry);
+  assert.deepEqual(data.calls, [
+    'packages/2026/features/county/110000.json',
+    'edit-layers/2026/features/county/110000.json',
+  ]);
+
+  data.remove('edit-layers/2026/features/county/110000.json');
+  data.reset();
+  res = await call(env, '/api/features?year=2026&level=county&province=110000');
+  assert.equal(res.status, 200);
+  fc = await json(res);
+  assert.notDeepEqual(fc.features[0].geometry, editedGeometry);
+
+  entries['edit-layers/2026/features/county/110000.json'] = {
+    type: 'FeatureCollection',
+    features: [{
+      type: 'Feature',
+      properties: { featureId: 'c-110101', year: 2026, level: 'county' },
+      geometry: null,
+    }],
+  };
+  const invalidEnv = { DATA: new FakeR2(entries), EDIT_LAYERS_ENABLED: 'true' };
+  for (const path of ['/api/features?year=2026&level=county&province=all',
+    '/api/features?year=2026&level=county&province=110000']) {
+    res = await call(invalidEnv, path);
+    assert.equal(res.status, 503, path);
+    assert.deepEqual(await json(res), { error: '编辑底图无效' });
+  }
+
+  const disabled = new FakeR2(entries);
+  res = await call({ DATA: disabled, EDIT_LAYERS_ENABLED: 'false' }, '/api/features?year=2026&level=county&province=all');
+  assert.equal(res.status, 200);
+  assert.equal(disabled.calls.some((key) => key.startsWith('edit-layers/')), false);
+});
+
+test('nationwide topology overlay applies per-province revisions without leaking versions', async () => {
+  const { sql, db } = setupDatabase();
+  try {
+    const entries = buildData();
+    const baseGroup = {
+      type: 'FeatureCollection',
+      features: [feature('c-110101', '110101', '东城区', 'county', '110000', '北京市', '市辖区')],
+    };
+    const hash = createHash('sha256').update(JSON.stringify(baseGroup)).digest('hex');
+    sql.prepare('INSERT INTO topology_base_locks(year,level,province,base_hash) VALUES(?,?,?,?)')
+      .run(2026, 'county', '110000', hash);
+    const revised = feature('c-110101', '110101', '东城区', 'county', '110000', '北京市', '市辖区');
+    revised.geometry = {
+      type: 'Polygon',
+      coordinates: [[[118, 30], [119, 30], [119, 31], [118, 31], [118, 30]]],
+    };
+    sql.prepare('INSERT INTO topology_features(year,level,province,feature_id,feature,version) VALUES(?,?,?,?,?,?)')
+      .run(2026, 'county', '110000', 'c-110101', JSON.stringify(revised), 1);
+    const env = { DATA: new FakeR2(entries), DB: db };
+
+    let res = await call(env, '/api/features?year=2026&level=county&province=all');
+    assert.equal(res.status, 200);
+    let fc = await json(res);
+    assert.deepEqual(fc.features.map((f) => f.properties.featureId), ['c-110101', 'c-empty-1980']);
+    assert.deepEqual(fc.features[0].geometry, revised.geometry);
+    assert.equal(Object.prototype.hasOwnProperty.call(fc.features[0].properties, 'version'), false);
+    assert.notDeepEqual(fc.features[1].geometry, revised.geometry);
+    for (const item of fc.features) {
+      assert.deepEqual(Object.keys(item.properties), [
+        'featureId', 'code', 'name', 'level', 'provinceCode', 'provinceName', 'year', 'kind',
+      ]);
+    }
+
+    res = await call(env, '/api/features?year=2026&level=county&province=110000');
+    assert.equal(res.status, 200);
+    fc = await json(res);
+    assert.deepEqual(fc.features[0].geometry, revised.geometry);
+    assert.equal(Object.prototype.hasOwnProperty.call(fc.features[0].properties, 'version'), false);
+  } finally {
+    sql.close();
+  }
 });

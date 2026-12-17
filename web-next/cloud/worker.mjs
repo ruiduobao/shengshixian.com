@@ -188,6 +188,158 @@ async function handleCatalog(env, params) {
   return jsonTextResponse(text);
 }
 
+async function applyEditLayerToFeatures(env, year, level, province, features) {
+  const editText = await readR2Text(env, `edit-layers/${year}/features/${level}/${province}.json`, '编辑底图暂不可用');
+  if (editText === null) return null;
+  const edit = parseJsonText(editText, '编辑底图暂不可用');
+  if (!edit || edit.type !== 'FeatureCollection' || !Array.isArray(edit.features)) throw new DataError(503, '编辑底图无效');
+  const indexed = new Map();
+  for (const f of edit.features) {
+    const p = f?.properties, id = p?.featureId;
+    if (f?.type !== 'Feature' || typeof id !== 'string' || !id || indexed.has(id) || Number(p.year) !== year || p.level !== level || !f.geometry || !['Polygon','MultiPolygon'].includes(f.geometry.type) || !Array.isArray(f.geometry.coordinates)) throw new DataError(503, '编辑底图无效');
+    indexed.set(id, f.geometry);
+  }
+  const seen = new Set();
+  const edited = features.map(f => {
+    const id = f?.properties?.featureId;
+    if (typeof id !== 'string' || seen.has(id) || !indexed.has(id) || Number(f.properties.year) !== year || f.properties.level !== level) throw new DataError(503, '编辑底图无效');
+    seen.add(id);
+    return { ...f, geometry: indexed.get(id) };
+  });
+  if (seen.size !== indexed.size) throw new DataError(503, '编辑底图无效');
+  return edited;
+}
+
+async function applyNationwideEditLayers(env, year, level, collection) {
+  if (env?.EDIT_LAYERS_ENABLED !== 'true') return collection;
+  const groups = new Map();
+  for (let index = 0; index < collection.features.length; index += 1) {
+    const code = collection.features[index]?.properties?.provinceCode;
+    if (typeof code !== 'string' || !PROVINCE_RE.test(code)) continue;
+    if (!groups.has(code)) groups.set(code, []);
+    groups.get(code).push(index);
+  }
+  if (!groups.size) return collection;
+  let features = collection.features;
+  let changed = false;
+  for (const code of [...groups.keys()].sort()) {
+    const indexes = groups.get(code);
+    const edited = await applyEditLayerToFeatures(env, year, level, code, indexes.map((index) => features[index]));
+    if (edited === null) continue;
+    if (!changed) {
+      features = collection.features.slice();
+      changed = true;
+    }
+    for (let i = 0; i < indexes.length; i += 1) features[indexes[i]] = edited[i];
+  }
+  return changed ? { ...collection, features } : collection;
+}
+
+async function applyEditLayers(env, year, level, province, collection) {
+  if (env?.EDIT_LAYERS_ENABLED !== 'true') return collection;
+  if (province === 'all' && level !== 'province') {
+    return applyNationwideEditLayers(env, year, level, collection);
+  }
+  const edited = await applyEditLayerToFeatures(env, year, level, province, collection.features);
+  return edited === null ? collection : { ...collection, features: edited };
+}
+
+function parseFeatureCollection(text) {
+  const collection = parseJsonText(text, '目录暂不可用');
+  if (!collection || collection.type !== 'FeatureCollection' || !Array.isArray(collection.features)) {
+    throw new DataError(503, '目录暂不可用');
+  }
+  return collection;
+}
+
+function catalogProvinceCodes(catalog, year, level) {
+  if (!catalog || typeof catalog !== 'object' || Array.isArray(catalog)
+    || !catalog.levels || typeof catalog.levels !== 'object' || Array.isArray(catalog.levels)) {
+    throw new DataError(503, '目录暂不可用');
+  }
+  if (catalog.year !== undefined && catalog.year !== year) throw new DataError(503, '目录暂不可用');
+  const entries = catalog.levels[level];
+  if (!Array.isArray(entries)) throw new DataError(503, '目录暂不可用');
+  const codes = new Set();
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)
+      || typeof entry.code !== 'string' || !PROVINCE_RE.test(entry.code) || codes.has(entry.code)) {
+      throw new DataError(503, '目录暂不可用');
+    }
+    codes.add(entry.code);
+  }
+  return [...codes].sort();
+}
+
+async function loadFeaturesForScope(env, year, level, province) {
+  if (province !== 'all' || level === 'province') {
+    const key = level === 'province'
+      ? `packages/${year}/features/province/all.json`
+      : `packages/${year}/features/${level}/${province}.json`;
+    const text = await readR2Text(env, key, '目录暂不可用');
+    if (text === null) return null;
+    return { collection: parseFeatureCollection(text), text, nationwide: false };
+  }
+  // Nationwide prefecture/county: prefer the prebuilt all.json, otherwise
+  // merge per-province shards in catalogue order.
+  const allText = await readR2Text(env, `packages/${year}/features/${level}/all.json`, '目录暂不可用');
+  if (allText !== null) {
+    return { collection: parseFeatureCollection(allText), text: allText, nationwide: true };
+  }
+  const catalogText = await readR2Text(env, `packages/${year}/catalog.json`, '目录暂不可用');
+  if (catalogText === null) return null;
+  const catalog = parseJsonText(catalogText, '目录暂不可用');
+  const codes = catalogProvinceCodes(catalog, year, level);
+  const features = [];
+  for (const code of codes) {
+    const text = await readR2Text(env, `packages/${year}/features/${level}/${code}.json`, '目录暂不可用');
+    if (text === null) return null;
+    features.push(...parseFeatureCollection(text).features);
+  }
+  return { collection: { type: 'FeatureCollection', features }, text: null, nationwide: true };
+}
+
+async function overlayNationwide(overlay, db, year, level, collection) {
+  const groups = new Map();
+  for (let index = 0; index < collection.features.length; index += 1) {
+    const code = collection.features[index]?.properties?.provinceCode;
+    if (typeof code !== 'string' || !PROVINCE_RE.test(code)) continue;
+    if (!groups.has(code)) groups.set(code, []);
+    groups.get(code).push(index);
+  }
+  if (!groups.size) return collection;
+  const replaced = new Map();
+  const removed = new Set();
+  const extras = [];
+  for (const code of [...groups.keys()].sort()) {
+    const indexes = groups.get(code);
+    const group = indexes.map((index) => collection.features[index]);
+    const scoped = await overlay(db, { year, level, province: code }, { type: 'FeatureCollection', features: group }, false);
+    const byId = new Map();
+    for (const feature of scoped.features) {
+      const id = feature?.properties?.featureId;
+      if (typeof id === 'string' && !byId.has(id)) byId.set(id, feature);
+    }
+    for (const index of indexes) {
+      const id = collection.features[index]?.properties?.featureId;
+      if (typeof id === 'string' && byId.has(id)) {
+        replaced.set(index, byId.get(id));
+        byId.delete(id);
+      } else {
+        removed.add(index);
+      }
+    }
+    for (const feature of byId.values()) extras.push(feature);
+  }
+  const features = [];
+  for (let index = 0; index < collection.features.length; index += 1) {
+    if (removed.has(index)) continue;
+    features.push(replaced.get(index) ?? collection.features[index]);
+  }
+  features.push(...extras);
+  return { ...collection, features };
+}
+
 async function handleFeatures(env, params) {
   const year = parseYearParam(params);
   if (year === null) return errorJson(400, 'year 必须是 1949 至 2026 的四位年份');
@@ -199,45 +351,20 @@ async function handleFeatures(env, params) {
   if (provinceValues.length === 0 || provinceValues[0] === '') return errorJson(400, '缺少 province 参数');
   if (provinceValues.length !== 1) return errorJson(400, 'province 必须是六位省级代码，或省级层的 all');
   const province = provinceValues[0];
-  if (province === 'all') {
-    if (level !== 'province') return errorJson(400, '仅省级层支持 province=all');
-  } else if (!PROVINCE_RE.test(province)) {
+  if (province !== 'all' && !PROVINCE_RE.test(province)) {
     return errorJson(400, 'province 必须是六位省级代码，或省级层的 all');
   }
   if (level === 'province' && province !== 'all') return errorJson(400, '省级层仅支持 province=all');
-  const key = `packages/${year}/features/${level}/${province}.json`;
-  const text = await readR2Text(env, key, '目录暂不可用');
-  if (text === null) return errorJson(404, '未找到对应要素数据');
-  const collection = parseJsonText(text, '目录暂不可用');
-  if (!collection || collection.type !== 'FeatureCollection' || !Array.isArray(collection.features)) {
-    throw new DataError(503, '目录暂不可用');
+  const loaded = await loadFeaturesForScope(env, year, level, province);
+  if (loaded === null) return errorJson(404, '未找到对应要素数据');
+  const { collection, text, nationwide } = loaded;
+  const base = await applyEditLayers(env, year, level, province, collection);
+  if (!env?.DB) {
+    if (base === collection && text !== null) return jsonTextResponse(text);
+    return jsonResponse(base);
   }
-  let base = collection;
-  if (env?.EDIT_LAYERS_ENABLED === 'true') {
-    const editText = await readR2Text(env, `edit-layers/${year}/features/${level}/${province}.json`, '编辑底图暂不可用');
-    if (editText !== null) {
-      const edit = parseJsonText(editText, '编辑底图暂不可用');
-      if (!edit || edit.type !== 'FeatureCollection' || !Array.isArray(edit.features)) throw new DataError(503, '编辑底图无效');
-      const indexed = new Map();
-      for (const f of edit.features) {
-        const p = f?.properties, id = p?.featureId;
-        if (f?.type !== 'Feature' || typeof id !== 'string' || !id || indexed.has(id) || Number(p.year) !== year || p.level !== level || !f.geometry || !['Polygon','MultiPolygon'].includes(f.geometry.type) || !Array.isArray(f.geometry.coordinates)) throw new DataError(503, '编辑底图无效');
-        indexed.set(id, f.geometry);
-      }
-      const seen = new Set();
-      const features = collection.features.map(f => {
-        const id = f?.properties?.featureId;
-        if (typeof id !== 'string' || seen.has(id) || !indexed.has(id) || Number(f.properties.year) !== year || f.properties.level !== level) throw new DataError(503, '编辑底图无效');
-        seen.add(id);
-        return { ...f, geometry: indexed.get(id) };
-      });
-      if (seen.size !== indexed.size) throw new DataError(503, '编辑底图无效');
-      base = { ...collection, features };
-    }
-  }
-  if (!env?.DB && base === collection) return jsonTextResponse(text);
-  if (!env?.DB) return jsonResponse(base);
   const { overlay } = await import('./topology.mjs');
+  if (nationwide) return jsonResponse(await overlayNationwide(overlay, env.DB, year, level, base));
   return jsonResponse(await overlay(env.DB, { year, level, province }, base, false));
 }
 

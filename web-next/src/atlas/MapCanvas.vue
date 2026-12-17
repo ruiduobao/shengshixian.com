@@ -442,7 +442,11 @@ watch(() => props.fitKey, () => {
 })
 
 watch(bounds, (value) => {
-  if (value && (!hasFit.value || props.fitKey) && size.w && size.h) {
+  if (!value) {
+    hasFit.value = false
+    return
+  }
+  if (!hasFit.value && size.w && size.h) {
     nextTick(() => fit())
   }
 })
@@ -598,7 +602,8 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
 }
 
 .map:focus-visible {
-  box-shadow: inset 0 0 0 2px rgba(8, 127, 120, 0.55);
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
 }
 
 .map.is-dragging {
@@ -694,7 +699,7 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
   stroke: #faf9f5;
   stroke-linejoin: round;
   pointer-events: none;
-  font-family: var(--font-sans, "Inter", "PingFang SC", "Microsoft YaHei", sans-serif);
+  font-family: var(--font-sans);
   font-weight: 500;
   letter-spacing: 0.02em;
 }
@@ -718,7 +723,7 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
   align-items: flex-end;
   gap: 3px;
   color: var(--ink-soft, #3c5766);
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: 10.5px;
   line-height: 1;
   pointer-events: none;

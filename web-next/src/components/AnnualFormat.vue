@@ -23,10 +23,10 @@ const formats = [
 </template>
 
 <style scoped>
-.annual-format { margin: 0 0 16px; padding: 0; border: 0; min-width: 0; }
+.annual-format { margin: 0 0 16px; padding: 0; border: 0; min-width: 0; font-family: var(--font-sans); }
 .annual-format legend { margin-bottom: 8px; color: var(--ink-muted, #6b7f8a); font-size: 11px; font-weight: 600; }
 .annual-format__options { display: flex; flex-wrap: wrap; gap: 6px; }
-.annual-format label { position: relative; padding: 6px 9px; border: 1px solid var(--line-strong, #cfc7b6); border-radius: 4px; color: var(--ink-soft, #3c5766); font-size: 12px; cursor: pointer; }
+.annual-format label { position: relative; padding: 6px 9px; border: 1px solid var(--line-strong, #cfc7b6); border-radius: var(--radius-control); color: var(--ink-soft, #3c5766); font-size: 12px; cursor: pointer; }
 .annual-format label.is-selected { border-color: var(--teal-deep, #05635e); background: rgba(8, 127, 120, 0.08); color: var(--teal-deep, #05635e); font-weight: 600; }
 .annual-format label:focus-within { outline: 2px solid var(--teal, #087f78); outline-offset: 2px; }
 .annual-format input { position: absolute; opacity: 0; }

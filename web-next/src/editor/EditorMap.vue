@@ -1124,7 +1124,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .editor-map {
   position: relative;
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   overflow: hidden;
   border: 1px solid var(--line);
   background: #f4f2ea;
@@ -1158,7 +1158,7 @@ onBeforeUnmount(() => {
   min-height: 36px;
   padding: 0 12px;
   border: 1px solid rgba(20, 47, 64, 0.18);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: #ffffff;
   color: var(--ink-soft);
   font-family: inherit;
@@ -1399,7 +1399,7 @@ onBeforeUnmount(() => {
   gap: 8px;
   max-width: calc(100% - 96px);
   padding: 6px 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgba(250, 249, 245, 0.93);
   border: 1px solid rgba(20, 47, 64, 0.12);
   box-shadow: 0 2px 10px rgba(20, 47, 64, 0.08);
@@ -1421,7 +1421,7 @@ onBeforeUnmount(() => {
 
 .editor-map__chip-badge {
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgba(8, 127, 120, 0.12);
   color: var(--teal-deep);
   font-weight: 600;
@@ -1436,7 +1436,7 @@ onBeforeUnmount(() => {
   gap: 12px;
   max-width: calc(100% - 28px);
   padding: 6px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-xs);
   background: rgba(250, 249, 245, 0.93);
   border: 1px solid rgba(20, 47, 64, 0.1);
   font-size: 11.5px;
@@ -1455,7 +1455,7 @@ onBeforeUnmount(() => {
   display: inline-block;
   width: 16px;
   height: 10px;
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
 }
 
 .legend-swatch--edited {
@@ -1487,7 +1487,7 @@ onBeforeUnmount(() => {
   right: 14px;
   bottom: 14px;
   padding: 5px 9px;
-  border-radius: 7px;
+  border-radius: var(--radius-xs);
   background: rgba(20, 47, 64, 0.86);
   color: #f6f4ec;
   font-family: var(--font-mono);

@@ -188,6 +188,10 @@ const cloudAuthorized = computed(
   () => sessionMode.value === 'cloud' && sessionAuthenticated.value && isReviewRole(sessionRole.value)
 )
 const cloudBlocked = computed(() => sessionMode.value === 'cloud' && !cloudAuthorized.value)
+const reviewAuthorized = computed(() => {
+  if (sessionMode.value === 'cloud') return cloudAuthorized.value
+  return sessionMode.value === 'local' && Boolean(token.value)
+})
 const apiMode = computed(() => (sessionMode.value === 'cloud' ? 'cloud' : 'local'))
 const scopeLabel = computed(() => (sessionMode.value === 'local' ? '本机修订层' : '修订层'))
 
@@ -264,6 +268,10 @@ async function checkSession() {
       sessionAuthenticated.value = false
       sessionRole.value = null
       sessionForbidden.value = false
+      if (!token.value) {
+        listState.value = 'ready'
+        return
+      }
       listState.value = 'loading'
       const ok = await loadList(status.value, { selectMode: 'first' })
       if (ok && mounted && seq === sessionSeq) loadAllCounts()
@@ -637,10 +645,10 @@ const activeTabLabel = computed(() => {
 })
 
 const emptyListText = computed(() => {
-  if (hasActiveFilters.value && statusItems.value.length) return '当前筛选条件下没有匹配的建议。'
-  if (status.value === 'all') return '暂无修订建议。'
-  if (status.value === 'pending') return '当前没有待审建议。'
-  return `当前没有${activeTabLabel.value}建议。`
+  if (hasActiveFilters.value && statusItems.value.length) return '当前筛选条件下没有匹配的修改。'
+  if (status.value === 'all') return '暂无修改记录。'
+  if (status.value === 'pending') return '暂无待审核的修改。'
+  return `暂无${activeTabLabel.value}修改。`
 })
 
 const needsToken = computed(
@@ -1111,9 +1119,9 @@ onBeforeUnmount(() => {
     <div class="wrap review-wrap">
       <header class="review-head">
         <div class="head-copy">
-          <h1>修订审阅</h1>
+          <h1>修改审核</h1>
           <p class="lede">
-            逐条核对修订建议，明确采纳、驳回或撤回。
+            逐条核对修改，选择采纳、驳回或撤回。
           </p>
         </div>
       </header>
@@ -1185,8 +1193,12 @@ onBeforeUnmount(() => {
       </div>
 
       <template v-else>
-        <form v-if="sessionMode === 'local'" class="auth-bar" :class="{ 'needs-token': needsToken || loginError }" aria-label="审阅登录" @submit.prevent="login">
-          <label class="auth-label" for="review-password"><strong>审阅登录</strong></label>
+        <form v-if="sessionMode === 'local'" class="auth-bar" :class="{ 'needs-token': needsToken || loginError, 'auth-bar--gate': !token }" :aria-label="token ? '审核登录状态' : '审核登录'" @submit.prevent="login">
+          <label v-if="token" class="auth-label" for="review-password"><strong>审核登录</strong></label>
+          <div v-else class="login-card__head">
+            <h2>审核登录</h2>
+            <p>输入审核密码后，查看修改记录并进行审核。</p>
+          </div>
           <div class="auth-controls">
             <div class="auth-input-row">
               <input
@@ -1234,8 +1246,9 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
+      <template v-if="reviewAuthorized">
       <div class="status-bar">
-        <div class="status-tabs" role="group" aria-label="按审阅状态筛选">
+        <div class="status-tabs" role="group" aria-label="按审核状态筛选">
           <button
             v-for="tab in STATUS_TABS"
             :key="tab.value"
@@ -1386,8 +1399,8 @@ onBeforeUnmount(() => {
             </div>
 
             <div v-else-if="!visible.length" class="list-state">
-              <p class="state-title">{{ hasActiveFilters && statusItems.length ? '没有匹配的建议' : '暂无建议' }}</p>
-              <p class="state-text">{{ emptyListText }}</p>
+              <p class="state-title">{{ hasActiveFilters && statusItems.length ? '没有匹配的修改' : (status === 'pending' ? '暂无待审核的修改' : '暂无修改') }}</p>
+              <p class="state-text">{{ hasActiveFilters && statusItems.length ? '调整或清除筛选条件后再试。' : (status === 'pending' ? '新的修改提交后会显示在这里。' : emptyListText) }}</p>
               <button v-if="hasActiveFilters" type="button" class="btn-ghost small" @click="clearFilters">
                 清除筛选条件
               </button>
@@ -1836,6 +1849,7 @@ onBeforeUnmount(() => {
         @auth-invalid="handleAuthFailure"
       />
       </template>
+      </template>
     </div>
   </div>
 </template>
@@ -1888,7 +1902,7 @@ onBeforeUnmount(() => {
   margin-top: 16px;
   padding: 12px 15px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-card);
   background: rgba(255, 255, 255, 0.58);
   transition: border-color 0.18s ease, background-color 0.18s ease;
 }
@@ -1896,6 +1910,44 @@ onBeforeUnmount(() => {
 .auth-bar.needs-token {
   border-color: rgba(8, 127, 120, 0.48);
   background: rgba(8, 127, 120, 0.045);
+}
+
+.auth-bar--gate {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+  max-width: 560px;
+  margin: 22px auto 0;
+  padding: 24px 26px;
+  border-radius: var(--radius-card);
+  background: var(--paper-raised);
+  box-shadow: var(--shadow-soft);
+}
+
+.login-card__head h2 {
+  font-size: 21px;
+  margin: 0;
+}
+
+.login-card__head p {
+  margin: 5px 0 0;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--ink-muted);
+}
+
+.auth-bar--gate .auth-controls {
+  flex: none;
+  align-items: stretch;
+}
+
+.auth-bar--gate .auth-input-row {
+  max-width: none;
+}
+
+.auth-bar--gate .token-input {
+  height: 40px;
+  border-radius: var(--radius-control);
 }
 
 .auth-label {
@@ -1934,7 +1986,7 @@ onBeforeUnmount(() => {
 .auth-label code,
 .action-lead code {
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: rgba(20, 47, 64, 0.06);
   font-family: var(--font-mono);
   font-size: 11.5px;
@@ -1985,7 +2037,7 @@ onBeforeUnmount(() => {
   margin-top: 16px;
   padding: 12px 15px;
   border: 1px solid rgba(8, 127, 120, 0.26);
-  border-radius: 10px;
+  border-radius: var(--radius-card);
   background: rgba(8, 127, 120, 0.05);
 }
 
@@ -2023,7 +2075,7 @@ onBeforeUnmount(() => {
   gap: 5px;
   padding: 3px 10px;
   border: 1px solid var(--line);
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   font-size: 11.5px;
   font-weight: 600;
   line-height: 1.55;
@@ -2067,7 +2119,7 @@ onBeforeUnmount(() => {
   margin-top: 22px;
   padding: 42px 28px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background: rgba(255, 255, 255, 0.6);
   box-shadow: var(--shadow-soft);
   text-align: center;
@@ -2139,7 +2191,7 @@ onBeforeUnmount(() => {
   height: 38px;
   padding: 0 10px;
   border: 1px solid var(--line-strong);
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: var(--paper-raised);
   color: var(--ink);
   font: inherit;
@@ -2157,7 +2209,6 @@ onBeforeUnmount(() => {
 }
 
 .field-control:focus {
-  outline: none;
   border-color: var(--teal);
   box-shadow: 0 0 0 3px rgba(8, 127, 120, 0.14);
 }
@@ -2175,7 +2226,7 @@ select.field-control {
   height: 38px;
   padding: 0 14px;
   border: 1px solid var(--line-strong);
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: var(--paper-raised);
   color: var(--ink-soft);
   font: inherit;
@@ -2282,7 +2333,7 @@ select.field-control {
   gap: 2px;
   padding: 4px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   background: rgba(20, 47, 64, 0.045);
   max-width: 100%;
   overflow-x: auto;
@@ -2295,7 +2346,7 @@ select.field-control {
   min-height: 36px;
   padding: 7px 14px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--ink-soft);
   font: inherit;
@@ -2320,7 +2371,7 @@ select.field-control {
 
 .status-tab .count {
   padding: 1px 6px;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   background: rgba(20, 47, 64, 0.07);
   color: var(--ink-muted);
   font-size: 11px;
@@ -2350,7 +2401,7 @@ select.field-control {
   margin-top: 12px;
   padding: 13px 15px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-card);
   background: rgba(255, 255, 255, 0.62);
 }
 
@@ -2428,7 +2479,7 @@ select.field-control {
   margin-bottom: 12px;
   padding: 10px 12px;
   border: 1px solid;
-  border-radius: 8px;
+  border-radius: var(--radius-card);
   font-size: 13px;
   line-height: 1.65;
   overflow-wrap: anywhere;
@@ -2496,7 +2547,7 @@ select.field-control {
   max-height: calc(100vh - var(--header-h) - 28px);
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background: rgba(255, 255, 255, 0.55);
 }
 
@@ -2533,7 +2584,7 @@ select.field-control {
 
 .list-scroll::-webkit-scrollbar-thumb {
   border: 2px solid transparent;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   background: #d8d1c2;
   background-clip: padding-box;
 }
@@ -2555,7 +2606,7 @@ select.field-control {
   width: 100%;
   padding: 11px 12px 10px 14px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--ink);
   font: inherit;
@@ -2582,7 +2633,7 @@ select.field-control {
   top: 9px;
   bottom: 9px;
   width: 3px;
-  border-radius: 0 3px 3px 0;
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
   background: var(--teal);
 }
 
@@ -2603,7 +2654,7 @@ select.field-control {
   margin-left: auto;
   padding: 1px 6px;
   border: 1px solid #ead9b5;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   background: #fcf6e6;
   color: #76571b;
   font-size: 10.5px;
@@ -2670,7 +2721,7 @@ select.field-control {
   gap: 5px;
   padding: 2px 8px;
   border: 1px solid transparent;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   font-size: 11px;
   font-weight: 600;
   line-height: 1.55;
@@ -2740,14 +2791,14 @@ select.field-control {
   width: 100%;
   padding: 12px 12px 13px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-card);
   background: rgba(255, 255, 255, 0.6);
 }
 
 .skeleton-line {
   display: block;
   height: 9px;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   background: linear-gradient(90deg, #ebe6db 25%, #f5f1e8 50%, #ebe6db 75%);
   background-size: 200% 100%;
   animation: review-shimmer 1.5s ease-in-out infinite;
@@ -2778,7 +2829,7 @@ select.field-control {
 .detail-card {
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background: var(--paper-raised);
   box-shadow: var(--shadow-soft);
 }
@@ -2808,7 +2859,7 @@ select.field-control {
 .chip {
   padding: 2px 9px;
   border: 1px solid var(--line);
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   background: rgba(250, 249, 245, 0.85);
   color: var(--ink-soft);
   font-size: 11.5px;
@@ -2838,7 +2889,7 @@ select.field-control {
   max-width: 190px;
   padding: 8px 12px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-card);
   background: var(--paper);
   text-align: right;
 }
@@ -2914,7 +2965,7 @@ select.field-control {
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--radius-card);
   background: var(--paper);
 }
 
@@ -3001,7 +3052,7 @@ select.field-control {
   overflow: auto;
   padding: 9px 10px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: rgba(255, 255, 255, 0.72);
   color: var(--ink-soft);
   font-family: var(--font-mono);
@@ -3084,7 +3135,7 @@ select.field-control {
   margin-top: 14px;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-card);
   background: var(--paper);
 }
 
@@ -3125,7 +3176,7 @@ select.field-control {
   width: 22px;
   height: 0;
   border-top: 2.5px solid var(--teal);
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
 }
 
 .legend-swatch.is-old {
@@ -3142,7 +3193,7 @@ select.field-control {
   max-height: 380px;
   aspect-ratio: 3 / 2;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-card);
   background-color: #fffdf8;
   background-image:
     linear-gradient(rgba(20, 47, 64, 0.045) 1px, transparent 1px),
@@ -3231,7 +3282,7 @@ select.field-control {
 .metric-chip {
   padding: 3px 9px;
   border: 1px solid var(--line);
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   background: rgba(20, 47, 64, 0.04);
   color: var(--ink-soft);
   font-size: 11.5px;
@@ -3308,7 +3359,7 @@ select.field-control {
   margin-top: 12px;
   padding: 8px 10px;
   border: 1px dashed var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-card);
   background: rgba(250, 249, 245, 0.7);
   font-size: 12px;
   line-height: 1.65;
@@ -3396,7 +3447,7 @@ select.field-control {
   min-height: 90px;
   padding: 10px 12px 24px;
   border: 1px solid var(--line-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: var(--paper-raised);
   color: var(--ink);
   font: inherit;
@@ -3415,7 +3466,6 @@ select.field-control {
 }
 
 .reason-textarea:focus {
-  outline: none;
   border-color: var(--teal);
   box-shadow: 0 0 0 3px rgba(8, 127, 120, 0.14);
 }
@@ -3451,7 +3501,7 @@ select.field-control {
   min-height: 42px;
   padding: 9px 18px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   font: inherit;
   font-size: 14px;
   font-weight: 600;
@@ -3536,7 +3586,7 @@ select.field-control {
   min-height: 340px;
   padding: 40px 28px;
   border: 1px dashed var(--line-strong);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background: rgba(255, 255, 255, 0.42);
   text-align: center;
 }

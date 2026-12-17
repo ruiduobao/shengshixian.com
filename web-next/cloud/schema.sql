@@ -97,12 +97,20 @@ CREATE TRIGGER IF NOT EXISTS topology_review_check BEFORE INSERT ON topology_rev
   ) THEN RAISE(ABORT,'version conflict') END;
 END;
 CREATE TRIGGER IF NOT EXISTS topology_review_apply AFTER INSERT ON topology_review_events BEGIN
+  DELETE FROM topology_features
+    WHERE NEW.action='revert' AND EXISTS (
+      SELECT 1 FROM topology_proposals p, json_each(p.changes) c
+      WHERE p.id=NEW.proposal_id AND p.status='accepted'
+        AND topology_features.year=p.year AND topology_features.level=p.level
+        AND topology_features.province=p.province AND topology_features.feature_id=json_extract(c.value,'$.id')
+        AND json_extract(c.value,'$.version')=0
+    );
   INSERT INTO topology_features(year,level,province,feature_id,feature,version)
     SELECT p.year,p.level,p.province,json_extract(c.value,'$.id'),
       json_extract(c.value,CASE WHEN NEW.action='accept' THEN '$.after' ELSE '$.before' END),
-      json_extract(c.value,'$.version') + CASE WHEN NEW.action='accept' THEN 1 ELSE 2 END
+      json_extract(c.value,'$.version') + CASE WHEN NEW.action='accept' THEN 1 ELSE 0 END
     FROM topology_proposals p, json_each(p.changes) c WHERE p.id=NEW.proposal_id
-      AND (NEW.action='accept' OR (NEW.action='revert' AND p.status='accepted'))
+      AND (NEW.action='accept' OR (NEW.action='revert' AND p.status='accepted' AND json_extract(c.value,'$.version')>0))
     ON CONFLICT(year,level,province,feature_id) DO UPDATE SET feature=excluded.feature,version=excluded.version;
   DELETE FROM topology_neighbors WHERE (year,level,province) IN
     (SELECT year,level,province FROM topology_proposals WHERE id=NEW.proposal_id AND

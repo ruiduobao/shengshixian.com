@@ -1232,7 +1232,7 @@ const emptyListText = computed(() =>
   height: 38px;
   padding: 0 14px;
   border: 1px solid var(--line-strong);
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: var(--paper-raised);
   color: var(--ink-soft);
   font: inherit;
@@ -1313,7 +1313,7 @@ const emptyListText = computed(() =>
   margin-top: 16px;
   padding: 4px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   background: rgba(20, 47, 64, 0.045);
   max-width: 100%;
   overflow-x: auto;
@@ -1326,7 +1326,7 @@ const emptyListText = computed(() =>
   min-height: 36px;
   padding: 7px 14px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--ink-soft);
   font: inherit;
@@ -1351,7 +1351,7 @@ const emptyListText = computed(() =>
 
 .tp-tab-count {
   padding: 1px 6px;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   background: rgba(20, 47, 64, 0.07);
   color: var(--ink-muted);
   font-size: 11px;
@@ -1370,7 +1370,7 @@ const emptyListText = computed(() =>
   margin-top: 12px;
   padding: 10px 12px;
   border: 1px solid;
-  border-radius: 8px;
+  border-radius: var(--radius-card);
   font-size: 13px;
   line-height: 1.65;
   overflow-wrap: anywhere;
@@ -1423,7 +1423,7 @@ const emptyListText = computed(() =>
   max-height: calc(100vh - var(--header-h, 64px) - 28px);
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background: rgba(255, 255, 255, 0.55);
 }
 
@@ -1471,7 +1471,7 @@ const emptyListText = computed(() =>
   width: 100%;
   padding: 11px 12px 10px 14px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--ink);
   font: inherit;
@@ -1498,7 +1498,7 @@ const emptyListText = computed(() =>
   top: 9px;
   bottom: 9px;
   width: 3px;
-  border-radius: 0 3px 3px 0;
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
   background: var(--teal);
 }
 
@@ -1569,14 +1569,14 @@ const emptyListText = computed(() =>
   width: 100%;
   padding: 12px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-card);
   background: rgba(255, 255, 255, 0.6);
 }
 
 .tp-skel-line {
   display: block;
   height: 9px;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   background: linear-gradient(90deg, #ebe6db 25%, #f5f1e8 50%, #ebe6db 75%);
   background-size: 200% 100%;
   animation: tp-shimmer 1.5s ease-in-out infinite;
@@ -1604,7 +1604,7 @@ const emptyListText = computed(() =>
   gap: 5px;
   padding: 2px 8px;
   border: 1px solid transparent;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   font-size: 11px;
   font-weight: 600;
   line-height: 1.55;
@@ -1653,7 +1653,7 @@ const emptyListText = computed(() =>
 .tp-card {
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background: var(--paper-raised);
   box-shadow: var(--shadow-soft);
 }
@@ -1675,7 +1675,7 @@ const emptyListText = computed(() =>
 .tp-chip {
   padding: 2px 9px;
   border: 1px solid var(--line);
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   background: rgba(250, 249, 245, 0.85);
   color: var(--ink-soft);
   font-size: 11.5px;
@@ -1726,7 +1726,7 @@ const emptyListText = computed(() =>
 .tp-change {
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--radius-card);
   background: var(--paper);
 }
 
@@ -1765,7 +1765,7 @@ const emptyListText = computed(() =>
   flex: 0 0 auto;
   width: 22px;
   height: 22px;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   background: rgba(20, 47, 64, 0.07);
   color: var(--ink-soft);
   font-size: 11.5px;
@@ -1789,7 +1789,7 @@ const emptyListText = computed(() =>
 .tp-tag {
   padding: 1px 7px;
   border: 1px solid var(--line);
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   background: rgba(250, 249, 245, 0.85);
   color: var(--ink-soft);
   font-size: 10.5px;
@@ -1848,7 +1848,7 @@ const emptyListText = computed(() =>
 .tp-geo {
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-card);
   background: var(--paper-raised);
 }
 
@@ -1889,7 +1889,7 @@ const emptyListText = computed(() =>
   width: 22px;
   height: 0;
   border-top: 2.5px solid var(--teal);
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
 }
 
 .tp-swatch.is-old {
@@ -1915,7 +1915,7 @@ const emptyListText = computed(() =>
   max-height: 360px;
   aspect-ratio: 3 / 2;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-card);
   background-color: #fffdf8;
   background-image:
     linear-gradient(rgba(20, 47, 64, 0.045) 1px, transparent 1px),
@@ -1990,7 +1990,7 @@ const emptyListText = computed(() =>
 .tp-metric {
   padding: 3px 9px;
   border: 1px solid var(--line);
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   background: rgba(20, 47, 64, 0.04);
   color: var(--ink-soft);
   font-size: 11.5px;
@@ -2017,7 +2017,7 @@ const emptyListText = computed(() =>
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--radius-card);
   background: var(--paper);
 }
 
@@ -2114,7 +2114,7 @@ const emptyListText = computed(() =>
   align-self: stretch;
   padding: 9px 10px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: rgba(255, 255, 255, 0.72);
   color: var(--ink-soft);
   font-family: var(--font-mono);
@@ -2174,7 +2174,7 @@ const emptyListText = computed(() =>
 .tp-meta code,
 .tp-action-lead code {
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: rgba(20, 47, 64, 0.06);
   font-family: var(--font-mono);
   font-size: 11.5px;
@@ -2230,7 +2230,7 @@ const emptyListText = computed(() =>
   min-height: 90px;
   padding: 10px 12px 24px;
   border: 1px solid var(--line-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: var(--paper-raised);
   color: var(--ink);
   font: inherit;
@@ -2249,7 +2249,6 @@ const emptyListText = computed(() =>
 }
 
 .tp-textarea:focus {
-  outline: none;
   border-color: var(--teal);
   box-shadow: 0 0 0 3px rgba(8, 127, 120, 0.14);
 }
@@ -2285,7 +2284,7 @@ const emptyListText = computed(() =>
   min-height: 42px;
   padding: 9px 18px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   font: inherit;
   font-size: 14px;
   font-weight: 600;
@@ -2370,7 +2369,7 @@ const emptyListText = computed(() =>
   min-height: 260px;
   padding: 36px 24px;
   border: 1px dashed var(--line-strong);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background: rgba(255, 255, 255, 0.42);
   text-align: center;
 }

@@ -416,7 +416,7 @@ onUnmounted(() => {
 
 .page-head h1 {
   margin: 0;
-  font-family: var(--font-serif, Georgia, serif);
+  font-family: var(--font-serif);
   font-size: clamp(32px, 4vw, 46px);
   font-weight: 600;
   line-height: 1.16;
@@ -486,7 +486,7 @@ onUnmounted(() => {
   margin-top: 6px;
   padding: 8px 32px 8px 10px;
   border: 1px solid var(--line-strong, #cfc7b6);
-  border-radius: 4px;
+  border-radius: var(--radius-control);
   background: #fff;
   color: var(--ink, #142f40);
   font: inherit;
@@ -495,13 +495,13 @@ onUnmounted(() => {
 }
 
 .quick-year:focus-visible {
-  outline: 2px solid var(--teal, #087f78);
-  outline-offset: 3px;
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
 }
 
 .selection__number {
   margin-top: 10px;
-  font-family: var(--font-serif, Georgia, serif);
+  font-family: var(--font-serif);
   font-size: clamp(56px, 5.8vw, 76px);
   font-weight: 600;
   line-height: 0.92;
@@ -511,7 +511,7 @@ onUnmounted(() => {
 
 .selection__number span {
   margin-left: 8px;
-  font-family: var(--font-sans, sans-serif);
+  font-family: var(--font-sans);
   font-size: 16px;
   font-weight: 500;
   letter-spacing: 0.12em;
@@ -565,7 +565,7 @@ onUnmounted(() => {
 
 .fact dd {
   margin: 0;
-  font-family: var(--font-serif, Georgia, serif);
+  font-family: var(--font-serif);
   font-size: 18px;
   font-weight: 600;
   line-height: 1.25;
@@ -584,7 +584,7 @@ onUnmounted(() => {
   width: 100%;
   padding: 10px 14px;
   border: 1px solid var(--teal-deep, #05635e);
-  border-radius: 4px;
+  border-radius: var(--radius-control);
   background: #ffffff;
   color: var(--teal-deep, #05635e);
   font-size: 13px;
@@ -603,10 +603,10 @@ onUnmounted(() => {
   display: block;
   padding: 10px 14px;
   border: 1px solid var(--ink, #142f40);
-  border-radius: 4px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--ink, #142f40);
-  font-family: var(--font-sans, sans-serif);
+  font-family: var(--font-sans);
   font-size: 13px;
   font-weight: 600;
   line-height: 1.45;
@@ -642,7 +642,7 @@ onUnmounted(() => {
   min-height: 68px;
   padding: 12px 16px;
   border-width: 2px;
-  border-radius: 5px;
+  border-radius: var(--radius-control);
   box-shadow: 0 8px 20px rgba(5, 99, 94, 0.2);
 }
 
@@ -699,7 +699,7 @@ onUnmounted(() => {
 
 .section-head h2 {
   margin: 0;
-  font-family: var(--font-serif, Georgia, serif);
+  font-family: var(--font-serif);
   font-size: clamp(24px, 2.4vw, 29px);
   font-weight: 600;
   line-height: 1.25;
@@ -725,10 +725,10 @@ onUnmounted(() => {
   gap: 8px;
   padding: 7px 12px;
   border: 1px solid var(--line-strong, #cfc7b6);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--ink-soft, #3c5766);
-  font-family: var(--font-sans, sans-serif);
+  font-family: var(--font-sans);
   font-size: 12.5px;
   line-height: 1.4;
   cursor: pointer;
@@ -751,7 +751,7 @@ onUnmounted(() => {
 }
 
 .segment__count {
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: 10.5px;
   opacity: 0.62;
 }
@@ -771,7 +771,7 @@ onUnmounted(() => {
   align-items: stretch;
   min-width: 0;
   border: 1px solid var(--line, #e3ded2);
-  border-radius: 4px;
+  border-radius: var(--radius-card);
   background: rgba(255, 255, 255, 0.55);
   transition: border-color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease;
 }
@@ -798,13 +798,13 @@ onUnmounted(() => {
   border: 0;
   background: transparent;
   color: var(--ink, #142f40);
-  font-family: var(--font-sans, sans-serif);
+  font-family: var(--font-sans);
   text-align: left;
   cursor: pointer;
 }
 
 .year-card__year {
-  font-family: var(--font-serif, Georgia, serif);
+  font-family: var(--font-serif);
   font-size: 23px;
   font-weight: 600;
   line-height: 1.15;
@@ -827,7 +827,7 @@ onUnmounted(() => {
 .year-card__current {
   padding: 0 5px;
   border: 1px solid var(--teal, #087f78);
-  border-radius: 2px;
+  border-radius: var(--radius-pill);
   font-size: 9.5px;
   line-height: 1.5;
   letter-spacing: 0.08em;
@@ -909,8 +909,8 @@ onUnmounted(() => {
   height: 18px;
   flex-shrink: 0;
   border: 1px solid var(--line-strong, #cfc7b6);
-  border-radius: 3px;
-  font-family: var(--font-mono, monospace);
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1;
   color: var(--teal-deep, #05635e);

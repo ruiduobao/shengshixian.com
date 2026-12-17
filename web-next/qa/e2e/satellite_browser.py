@@ -153,17 +153,36 @@ def imagery_stats(body):
     return stat.mean[0], stat.stddev[0]
 
 
-def live_fetch(url, origin, timeout=30.0):
-    """Python 侧拉取真实瓦片（走系统代理环境变量；driver 直连在本网络不可用）。"""
+def live_fetch(url, origin, timeout=20.0, attempts=6):
+    """Python 侧拉取真实瓦片（走系统代理环境变量；driver 直连在本网络不可用）。
+
+    本机到影像服务器的 TLS 握手间歇性被重置（SSL UNEXPECTED_EOF），故对传输类错误
+    指数退避重试；HTTP 4xx/5xx 属服务响应，不重试、如实返回。
+    """
+    import random
+    import time as _time
+    import urllib.error
     import urllib.request
 
-    request = urllib.request.Request(url, headers={
+    headers = {
         "User-Agent": "Mozilla/5.0",
         "Referer": origin + "/",
         "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
-    })
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return response.status, response.headers.get("Content-Type", "image/jpeg"), response.read()
+    }
+    last_error = None
+    for attempt in range(attempts):
+        try:
+            request = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return (response.status,
+                        response.headers.get("Content-Type", "image/jpeg"),
+                        response.read())
+        except urllib.error.HTTPError as exc:
+            return exc.code, exc.headers.get("Content-Type", "text/plain"), exc.read()
+        except Exception as exc:  # 传输层错误：退避后重试
+            last_error = exc
+            _time.sleep(min(3.0, 0.3 * (2 ** attempt)) + random.random() * 0.2)
+    raise last_error
 
 
 class TileStub:

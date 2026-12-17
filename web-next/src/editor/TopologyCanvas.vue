@@ -411,12 +411,12 @@ onBeforeUnmount(cancelInsert)
 .topology-canvas__split { fill: none; stroke: #df572d; stroke-dasharray: 8 5; pointer-events: none; }
 .topology-canvas__split-point { fill: #df572d; pointer-events: none; }
 .topology-canvas__split-preview { opacity: .6; }
-.topology-canvas__satellite-controls { box-sizing: border-box; width: 232px; display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid #a9bcb7; border-radius: 4px; background: rgba(255, 255, 255, .96); color: #173b40; font: 13px sans-serif; cursor: default; }
+.topology-canvas__satellite-controls { box-sizing: border-box; width: 232px; display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid #a9bcb7; border-radius: var(--radius-card); background: rgba(255, 255, 255, .96); color: #173b40; font: 13px var(--font-sans); cursor: default; }
 .topology-canvas__satellite-controls label { display: flex; align-items: center; gap: 6px; }
 .topology-canvas__satellite-controls select, .topology-canvas__satellite-controls input[type="range"] { min-width: 0; flex: 1; }
 .topology-canvas__satellite-controls small { overflow-wrap: anywhere; line-height: 1.3; }
 .topology-canvas__satellite-controls a { color: #1769aa; }
-.topology-canvas__controls { display: grid; grid-template-columns: repeat(2, 76px); grid-template-rows: repeat(2, 44px); gap: 4px; font: 14px sans-serif; }
-.topology-canvas__controls button { box-sizing: border-box; width: 76px; height: 44px; min-width: 0; min-height: 0; border: 1px solid #a9bcb7; border-radius: 4px; background: white; color: #173b40; padding: 0; font: inherit; cursor: pointer; touch-action: manipulation; }
+.topology-canvas__controls { display: grid; grid-template-columns: repeat(2, 76px); grid-template-rows: repeat(2, 44px); gap: 4px; font: 14px var(--font-sans); }
+.topology-canvas__controls button { box-sizing: border-box; width: 76px; height: 44px; min-width: 0; min-height: 0; border: 1px solid #a9bcb7; border-radius: var(--radius-control); background: white; color: #173b40; padding: 0; font: inherit; cursor: pointer; touch-action: manipulation; }
 .topology-canvas__controls button:disabled { opacity: .5; cursor: default; }
 </style>

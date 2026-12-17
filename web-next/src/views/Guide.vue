@@ -357,7 +357,7 @@ const annualDocs = [
 
 .guide-head h1 {
   margin: 0;
-  font-family: var(--font-serif, Georgia, serif);
+  font-family: var(--font-serif);
   font-size: clamp(34px, 4.2vw, 52px);
   font-weight: 600;
   line-height: 1.16;
@@ -419,7 +419,7 @@ const annualDocs = [
 }
 
 .section__index {
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: 11.5px;
   font-weight: 600;
   letter-spacing: 0.1em;
@@ -428,7 +428,7 @@ const annualDocs = [
 
 .section__head h2 {
   margin: 0;
-  font-family: var(--font-serif, Georgia, serif);
+  font-family: var(--font-serif);
   font-size: clamp(24px, 2.6vw, 31px);
   font-weight: 600;
   line-height: 1.25;
@@ -462,7 +462,7 @@ const annualDocs = [
 
 .step h3 {
   margin: 11px 0 7px;
-  font-family: var(--font-serif, Georgia, serif);
+  font-family: var(--font-serif);
   font-size: 18px;
   font-weight: 600;
 }
@@ -491,7 +491,7 @@ const annualDocs = [
 .catalog-group h3,
 .year-block h3 {
   margin: 0;
-  font-family: var(--font-serif, Georgia, serif);
+  font-family: var(--font-serif);
   font-size: 17px;
   font-weight: 600;
   line-height: 1.4;
@@ -565,7 +565,7 @@ const annualDocs = [
   display: block;
   padding: 7px 4px;
   border: 1px solid var(--line, #e3ded2);
-  border-radius: 2px;
+  border-radius: var(--radius-control);
   background: rgba(255, 255, 255, 0.55);
   color: var(--ink-soft, #3c5766);
   font-size: 12.5px;
@@ -608,7 +608,7 @@ const annualDocs = [
 
 .note h3 {
   margin: 0 0 7px;
-  font-family: var(--font-serif, Georgia, serif);
+  font-family: var(--font-serif);
   font-size: 17px;
   font-weight: 600;
 }
@@ -631,9 +631,9 @@ const annualDocs = [
 
 .note code {
   padding: 1px 4px;
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
   background: rgba(20, 47, 64, 0.055);
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: 0.88em;
   color: var(--ink, #142f40);
   overflow-wrap: anywhere;
@@ -653,7 +653,7 @@ const annualDocs = [
 
 .subhead {
   margin: 28px 0 0;
-  font-family: var(--font-serif, Georgia, serif);
+  font-family: var(--font-serif);
   font-size: 16px;
   font-weight: 600;
 }

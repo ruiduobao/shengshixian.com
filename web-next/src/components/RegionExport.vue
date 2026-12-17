@@ -40,8 +40,8 @@ const yearText = computed(() => String(props.year ?? ''))
 const provinceText = computed(() => String(props.province ?? ''))
 const selectedId = computed(() => String(props.featureId ?? ''))
 const validYear = computed(() => /^\d{4}$/.test(yearText.value) && Number(yearText.value) >= 1949 && Number(yearText.value) <= 2026)
-const validRegion = computed(() => Boolean(levels[props.level]) && (/^\d{6}$/.test(provinceText.value) || (props.level === 'province' && provinceText.value === 'all')))
-const scopeLabel = computed(() => provinceText.value === 'all' && props.level === 'province' ? '全国省级' : '整省本级')
+const validRegion = computed(() => Boolean(levels[props.level]) && (/^\d{6}$/.test(provinceText.value) || provinceText.value === 'all'))
+const scopeLabel = computed(() => provinceText.value === 'all' ? `全国${levels[props.level] || ''}` : '整省本级')
 const downloadUrl = computed(() => `/api/download?${new URLSearchParams({ year: yearText.value })}`)
 const titleText = computed(() => props.selectedOnly ? '下载所选区划' : '导出当前范围')
 const eyebrowText = computed(() => props.selectedOnly ? 'CTAmap · 数据下载' : 'CTAmap · 数据导出')
@@ -78,7 +78,7 @@ function show() {
   nextTick(() => dialog.value?.focus())
   if (!props.selectedOnly) return
   if (!validYear.value) { message.value = '请选择 1949—2026 年的有效年份。'; return }
-  if (!validRegion.value) { message.value = '请选择有效的区划层级和省份；地级、县级须选择单一省份。'; return }
+  if (!validRegion.value) { message.value = '请选择有效的区划层级和省份范围。'; return }
   if (!selectedId.value) { message.value = '请先在地图上选中一个区划。'; return }
   loadSelectedFeature()
 }
@@ -208,7 +208,7 @@ async function exportSelected(key) {
   if (busy.value || loadingFeature.value) return
   message.value = ''
   if (!validYear.value) { message.value = '请选择 1949—2026 年的有效年份。'; return }
-  if (!validRegion.value) { message.value = '请选择有效的区划层级和省份；地级、县级须选择单一省份。'; return }
+  if (!validRegion.value) { message.value = '请选择有效的区划层级和省份范围。'; return }
   const selected = selectedId.value
   const feature = selectedFeature.value
   if (!selected || !feature) { message.value = '当前范围中没有找到所选的区划对象，请重新选择。'; return }
@@ -257,7 +257,7 @@ async function exportRegion() {
   if (busy.value) return
   message.value = ''
   if (!validYear.value) { message.value = '请选择 1949—2026 年的有效年份。'; return }
-  if (!validRegion.value) { message.value = '请选择有效的区划层级和省份；地级、县级须选择单一省份。'; return }
+  if (!validRegion.value) { message.value = '请选择有效的区划层级和省份范围。'; return }
   if (scope.value === 'selected' && !selectedId.value) { message.value = '请先在地图上选中一个区划。'; return }
   const id = ++requestId
   const currentController = new AbortController()
@@ -311,7 +311,7 @@ watch(() => [props.year, props.level, props.province, props.featureId, props.sel
   }
   message.value = ''
   if (!validYear.value) { message.value = '请选择 1949—2026 年的有效年份。'; return }
-  if (!validRegion.value) { message.value = '请选择有效的区划层级和省份；地级、县级须选择单一省份。'; return }
+  if (!validRegion.value) { message.value = '请选择有效的区划层级和省份范围。'; return }
   if (!selectedId.value) { message.value = '请先在地图上选中一个区划。'; return }
   loadSelectedFeature()
 })
@@ -358,7 +358,7 @@ onBeforeUnmount(() => {
             <label><input v-model="format" type="radio" value="geojson" name="re-format"> GeoJSON（含简化边界）</label>
             <label><input v-model="format" type="radio" value="csv" name="re-format"> 属性 CSV（UTF-8 BOM）</label>
           </fieldset>
-          <p v-if="!validRegion" class="re-hint">地级、县级导出需要先选择单一省份。</p>
+          <p v-if="!validRegion" class="re-hint">选择“全国”可导出全国范围数据。</p>
           <p v-if="message" class="re-status" role="status" aria-live="polite">{{ message }}</p>
           <button type="button" class="re-primary" :disabled="busy || !validYear || !validRegion || (scope === 'selected' && !selectedId)" @click="exportRegion">{{ busy ? '正在生成…' : '下载展示数据' }}</button>
           <div class="re-original">
@@ -374,5 +374,30 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.re-trigger,.re-primary{border:1px solid #1c716d;border-radius:7px;background:#1c716d;color:#fff;font:inherit;font-size:.875rem;font-weight:600;cursor:pointer;padding:.48rem .8rem;line-height:1.3}.re-trigger:hover,.re-primary:hover:not(:disabled){background:#155d59}.re-primary:disabled{opacity:.5;cursor:not-allowed}.re-overlay{position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(15,35,48,.52)}.re-dialog{box-sizing:border-box;width:min(100%,480px);max-height:calc(100dvh - 32px);overflow:auto;padding:24px;border:1px solid #d9e3df;border-radius:14px;background:#fbfaf5;color:#203b49;box-shadow:0 18px 55px rgba(15,35,48,.25);font-family:inherit}.re-dialog:focus{outline:none}.re-heading{display:flex;justify-content:space-between;gap:16px;align-items:flex-start}.re-heading h2{margin:3px 0 0;font-size:1.3rem}.re-eyebrow{margin:0;color:#43827b;font-size:.72rem;font-weight:700;letter-spacing:.08em}.re-close{border:0;background:transparent;color:#435c65;font-size:1.6rem;line-height:1;cursor:pointer}.re-context{font-size:.85rem;font-weight:600;margin:16px 0 8px}.re-note,.re-hint,.re-status{font-size:.84rem;line-height:1.6}.re-note{color:#536a70;margin:0 0 15px}.re-hint,.re-status{color:#235c59;margin:10px 0}fieldset{border:0;border-top:1px solid #e0e9e4;margin:0;padding:13px 0}legend{padding:0 8px 0 0;font-weight:700;font-size:.88rem}label{display:block;margin:8px 0;font-size:.88rem;cursor:pointer}input{accent-color:#1c716d;vertical-align:middle;margin-right:5px}.re-muted{color:#75858a;font-size:.82rem}.re-original{border-top:1px solid #dce6e1;margin-top:20px;padding-top:16px;font-size:.85rem}.re-original p{color:#536a70;line-height:1.6;margin:6px 0 10px}.re-link{color:#176b66;font-weight:700;text-underline-offset:3px}.re-downloads{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:16px}.re-format-btn{box-sizing:border-box;width:100%;min-height:44px;cursor:pointer}.re-dialog :is(button,input,a):focus-visible,.re-trigger:focus-visible{outline:3px solid #69aaa1;outline-offset:3px}@media(max-width:480px){.re-overlay{align-items:flex-end;padding:8px}.re-dialog{max-height:calc(100dvh - 16px);padding:20px;border-radius:14px 14px 8px 8px}.re-downloads{grid-template-columns:1fr}}
+.re-trigger,.re-primary{border:1px solid #1c716d;border-radius:var(--radius-control);background:#1c716d;color:#fff;font:inherit;font-size:.875rem;font-weight:600;cursor:pointer;padding:.48rem .8rem;line-height:1.3}
+.re-trigger:hover,.re-primary:hover:not(:disabled){background:#155d59}
+.re-primary:disabled{opacity:.5;cursor:not-allowed}
+.re-overlay{position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(15,35,48,.52)}
+.re-dialog{box-sizing:border-box;width:min(100%,480px);max-height:calc(100dvh - 32px);overflow:auto;padding:24px;border:1px solid #d9e3df;border-radius:var(--radius-dialog);background:#fbfaf5;color:#203b49;box-shadow:0 18px 55px rgba(15,35,48,.25);font-family:var(--font-sans)}
+.re-heading{display:flex;justify-content:space-between;gap:16px;align-items:flex-start}
+.re-heading>div{min-width:0}
+.re-heading h2{margin:3px 0 0;font-family:var(--font-serif);font-size:1.3rem;overflow-wrap:anywhere}
+.re-eyebrow{margin:0;color:#43827b;font-size:.72rem;font-weight:700;letter-spacing:.08em}
+.re-close{border:0;border-radius:var(--radius-control);background:transparent;color:#435c65;font-size:1.6rem;line-height:1;cursor:pointer}
+.re-context{font-size:.85rem;font-weight:600;margin:16px 0 8px;overflow-wrap:anywhere}
+.re-note,.re-hint,.re-status{font-size:.84rem;line-height:1.6}
+.re-note{color:#536a70;margin:0 0 15px}
+.re-hint,.re-status{color:#235c59;margin:10px 0;overflow-wrap:anywhere}
+fieldset{min-width:0;border:0;border-top:1px solid #e0e9e4;margin:0;padding:13px 0}
+legend{padding:0 8px 0 0;font-weight:700;font-size:.88rem}
+label{display:block;margin:8px 0;font-size:.88rem;cursor:pointer;overflow-wrap:anywhere}
+input{accent-color:#1c716d;vertical-align:middle;margin-right:5px}
+.re-muted{color:#75858a;font-size:.82rem}
+.re-original{border-top:1px solid #dce6e1;margin-top:20px;padding-top:16px;font-size:.85rem}
+.re-original p{color:#536a70;line-height:1.6;margin:6px 0 10px;overflow-wrap:anywhere}
+.re-link{color:#176b66;font-weight:700;text-underline-offset:3px}
+.re-downloads{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:16px}
+.re-format-btn{box-sizing:border-box;width:100%;min-height:44px;cursor:pointer}
+.re-trigger:focus-visible,.re-dialog :is(button,input,a):focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+@media(max-width:480px){.re-overlay{align-items:flex-end;padding:8px}.re-dialog{max-height:calc(100dvh - 16px);padding:20px;border-radius:var(--radius-dialog)}.re-downloads{grid-template-columns:1fr}}
 </style>

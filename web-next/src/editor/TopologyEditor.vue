@@ -32,14 +32,16 @@ const submitForm = ref(null)
 const submitDraftDirty = ref(false)
 const submitting = ref(false)
 const tools = [
-  { id: 'select', label: '选择', icon: '↖', key: '1', hint: '点击地图选择地区，拖动地图平移。' },
-  { id: 'move', label: '移动点', icon: '✥', key: '2', hint: '拖动共享边界上的点以移动。' },
-  { id: 'insert', label: '增加点', icon: '＋', key: '3', hint: '点击共享边界线段以增加点。' },
-  { id: 'delete', label: '删除点', icon: '−', key: '4', hint: '点击共享边界上的点以删除。' },
-  { id: 'split', label: '分割', icon: '✂', key: '5', hint: '在地图上依次点击绘制分割线，再填写新区域信息。' }
+  { id: 'select', label: '选地区', icon: '↖', key: '1', hint: '点击地图选择地区；拖动地图可以平移。' },
+  { id: 'move', label: '拖点', icon: '✥', key: '2', hint: '拖动边界上的点，调整地区形状。' },
+  { id: 'insert', label: '加点', icon: '＋', key: '3', hint: '点击边界线，增加一个点。' },
+  { id: 'delete', label: '删点', icon: '−', key: '4', hint: '点击边界上的点，删除这个点。' },
+  { id: 'split', label: '分割', icon: '✂', key: '5', hint: '在地图上画一条线，把地区分成两块。' }
 ]
 const activeTool = computed(() => tools.find(tool => tool.id === mode.value))
-function showSubmit() {
+async function showSubmit() {
+  submitForm.value?.open?.()
+  await nextTick()
   submitArea.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   submitArea.value?.focus({ preventScroll: true })
 }
@@ -66,7 +68,7 @@ async function chooseMode(next) {
   mode.value = next
   toolHint.value = ''
   await nextTick()
-  if (!selectedId.value && next !== 'select') toolHint.value = '请先选择地区。'
+  if (!selectedId.value && next !== 'select') toolHint.value = '请先选择一个地区。'
   else if (selectedId.value && ['move', 'insert', 'delete'].includes(next)) {
     const selector = next === 'insert' ? '[data-testid="topology-edge"]' : '[data-testid="topology-vertex"]'
     if (!canvas.value?.$el?.querySelector(selector)) toolHint.value = '该地区暂无可编辑的共享边界点或线段。'
@@ -222,17 +224,17 @@ onBeforeUnmount(() => { controller?.abort(); window.removeEventListener('beforeu
 <template>
   <main class="topology-editor">
     <header class="topbar" :inert="submitting ? '' : null" :aria-busy="submitting">
-      <h1>地图编辑</h1>
+      <h1>修改边界</h1>
       <div class="scope-controls" :inert="submitting ? '' : null">
         <label>年份<select aria-label="年份" :value="year" :disabled="loading" @change="changeScope('year', $event.target.value, $event)"><option v-for="y in 78" :key="y" :value="2027-y">{{ 2027-y }}</option></select></label>
         <label>层级<select aria-label="层级" :value="level" :disabled="loading" @change="changeScope('level', $event.target.value, $event)"><option value="county">县级</option><option value="prefecture">地级</option><option value="province">省级</option></select></label>
         <label>省份<select aria-label="省份" :value="province" :disabled="loading || !options.length" @change="changeScope('province', $event.target.value, $event)"><option v-if="level === 'province'" value="">全部</option><option v-for="item in options" :key="item.code" :value="item.code">{{ item.name || item.code }}</option></select></label>
       </div>
-      <div class="search-box"><label class="search"><span class="visually-hidden">查找地区</span><input v-model="search" type="search" :disabled="loading" :placeholder="loading ? '正在加载地区…' : '搜索名称、代码或标识'" /></label>
+      <div class="search-box"><label class="search"><span class="visually-hidden">查找地区</span><input v-model="search" type="search" :disabled="loading" :placeholder="loading ? '正在加载地区…' : '搜索地区名称或代码'" /></label>
         <ul v-if="search.trim()" class="results"><li v-for="f in results" :key="idOf(f)"><button type="button" @click="selectFeature(idOf(f))">{{ f.properties?.name || '未命名' }} · {{ f.properties?.code || idOf(f) }}</button></li><li v-if="!results.length">没有匹配地区</li></ul>
       </div>
-      <button type="button" class="attribute-button" @click="attributes">属性编辑</button>
-      <button type="button" class="save-button" @click="showSubmit">保存<span v-if="ops.length"> · {{ ops.length }}</span></button>
+      <button type="button" class="attribute-button" @click="attributes">修改属性</button>
+      <button type="button" class="save-button" @click="showSubmit">提交修改<span v-if="ops.length"> · {{ ops.length }}</span></button>
     </header>
     <div class="workspace" :inert="submitting || loading ? '' : null" :aria-busy="submitting || loading">
       <section class="map-area" aria-label="边界地图">
@@ -252,10 +254,10 @@ onBeforeUnmount(() => { controller?.abort(); window.removeEventListener('beforeu
         </div>
       </section>
       <aside class="sidebar" aria-label="地区检查器">
-        <div class="inspector-heading"><span>地区检查器</span><span v-if="ops.length" class="edit-count">{{ ops.length }} 次修改</span></div>
-        <div class="selection"><span class="eyebrow">当前选择</span><h2>{{ selected?.properties?.name || selectedId || '尚未选择地区' }}</h2><p v-if="selected">代码：{{ selected.properties?.code || '未提供' }}</p><p v-if="selectedId">标识：{{ selectedId }}</p><p v-else>在地图上点击地区，或通过搜索选择。</p></div>
-        <div v-if="mode === 'split'" class="split-fields"><strong>分割区域</strong><p>在地图上绘制分割线（{{ line.length }} 点）。</p><label>新区域名称<input v-model="splitName" /></label><label>新区域代码（选填）<input v-model="splitCode" maxlength="64" placeholder="未知可留空" /></label><div class="split-actions"><button type="button" :disabled="!selectedId" @click="split">执行分割</button><button type="button" :disabled="!line.length" @click="line = []">清除分割线</button></div></div>
-        <div class="changes"><strong>变更前后</strong><p>原始 {{ original.length }} 个要素 → 当前 {{ features.length }} 个要素；{{ ops.length }} 次操作，{{ changed.length }} 个要素发生变化。</p><p v-if="originalSelected && selected">所选区域坐标点：{{ pointCount(originalSelected.geometry?.coordinates) }} → {{ pointCount(selected.geometry?.coordinates) }}</p><p>受影响邻区：{{ neighbors.length ? neighbors.join('、') : '无' }}</p></div>
+        <div class="inspector-heading"><span>当前地区</span><span v-if="ops.length" class="edit-count">{{ ops.length }} 次修改</span></div>
+        <div class="selection"><span class="eyebrow">当前选择</span><h2>{{ selected?.properties?.name || selectedId || '尚未选择地区' }}</h2><p v-if="selected">代码：{{ selected.properties?.code || '未提供' }}</p><p v-else>点击地图上的地区，或在上方搜索。</p><details v-if="selectedId" class="selection__more"><summary>查看地区标识</summary><p>标识：{{ selectedId }}</p></details></div>
+        <div v-if="mode === 'split'" class="split-fields"><strong>分割地区</strong><p>在地图上画一条线，把地区分成两块（已选 {{ line.length }} 个点）。</p><label>新地区名称<input v-model="splitName" /></label><label>新地区代码（选填）<input v-model="splitCode" maxlength="64" placeholder="不知道可以留空" /></label><div class="split-actions"><button type="button" :disabled="!selectedId" @click="split">完成分割</button><button type="button" :disabled="!line.length" @click="line = []">重画</button></div></div>
+        <details class="changes" :open="ops.length > 0"><summary>修改摘要<span v-if="ops.length" class="edit-count"> · {{ ops.length }} 次</span></summary><p>原有 {{ original.length }} 个地区 → 现在 {{ features.length }} 个地区；{{ ops.length }} 次操作，其中 {{ changed.length }} 个地区有变化。</p><p v-if="originalSelected && selected">所选地区边界点数：{{ pointCount(originalSelected.geometry?.coordinates) }} → {{ pointCount(selected.geometry?.coordinates) }}</p><p>相邻地区：{{ neighbors.length ? neighbors.join('、') : '无' }}</p></details>
         <div ref="submitArea" class="submit-area" tabindex="-1"><TopologySubmit ref="submitForm" :year="year" :level="level" :province="province" :selected-id="selectedId" :ops="ops.map(entry => entry.op)" :features="features" :original="original" @submitted="submitted" @draft-change="submitDraftDirty = $event" @busy-change="submitting = $event" /></div>
       </aside>
     </div>
@@ -268,13 +270,13 @@ onBeforeUnmount(() => { controller?.abort(); window.removeEventListener('beforeu
 .topbar { margin-bottom:12px; }
 .topbar h1 { font-size:22px; margin:0 auto 0 0; }
 label { display:flex; flex-direction:column; gap:4px; font-size:13px; font-weight:600; }
-button,select,input { font:inherit; border:1px solid #a9bcb7; border-radius:6px; background:white; color:inherit; padding:8px; min-height:38px; }
+button,select,input { font:inherit; border:1px solid #a9bcb7; border-radius:var(--radius-control); background:white; color:inherit; padding:8px; min-height:38px; }
 button { cursor:pointer; } button:disabled { opacity:.5; cursor:not-allowed; } button.active { background:#087f78; color:white; }
 .workspace { display:grid; grid-template-columns:minmax(0,1fr) 300px; gap:12px; align-items:start; }
-.map-area,.sidebar { min-width:0; background:white; border:1px solid #d8e1dc; border-radius:9px; padding:10px; }
+.map-area,.sidebar { min-width:0; background:white; border:1px solid #d8e1dc; border-radius:var(--radius-card); padding:10px; }
 .map-area { min-height:65vh; } .toolbar { margin-bottom:8px; } .sidebar { display:grid; gap:14px; font-size:14px; }
-.sidebar p { margin:0; line-height:1.6; } .search-box { position:relative; } .results { position:absolute; z-index:5; top:100%; left:0; right:0; list-style:none; margin:0; padding:4px; max-height:220px; overflow:auto; background:white; border:1px solid #a9bcb7; border-radius:6px; box-shadow:0 4px 12px #0002; } .results button { width:100%; text-align:left; } .tool-hint { margin:4px 0; font-size:13px; color:#8a4c08; }
-.split-fields { display:grid; gap:8px; } .changes { padding:10px; background:#eef6f3; border-radius:6px; overflow-wrap:anywhere; } .error { color:#a53325; }
+.sidebar p { margin:0; line-height:1.6; } .search-box { position:relative; } .results { position:absolute; z-index:5; top:100%; left:0; right:0; list-style:none; margin:0; padding:4px; max-height:220px; overflow:auto; background:white; border:1px solid #a9bcb7; border-radius:var(--radius-control); box-shadow:0 4px 12px #0002; } .results button { width:100%; text-align:left; } .tool-hint { margin:4px 0; font-size:13px; color:#8a4c08; }
+.split-fields { display:grid; gap:8px; } .changes { padding:10px; background:#eef6f3; border-radius:var(--radius-card); overflow-wrap:anywhere; } .error { color:#a53325; }
 @media(max-width:760px) { .topology-editor { width:calc(100% - 16px); margin:6px auto; } .topbar { gap:6px; } .topbar h1 { font-size:18px; } .search-box { order:2; flex:1 1 100%; } .search-box input { width:100%; } .workspace { grid-template-columns:1fr; } .map-area { min-height:0; padding:6px; } .toolbar { gap:4px; } .toolbar button { padding:6px; min-height:36px; font-size:13px; } .sidebar { gap:10px; } }
 /* Map-first workspace */
 .topology-editor { width:100%; margin:0; color:#263d40; background:#f3f6f5; }
@@ -283,7 +285,7 @@ button { cursor:pointer; } button:disabled { opacity:.5; cursor:not-allowed; } b
 .topbar h1 { margin:0 8px 0 0; font-size:20px; white-space:nowrap; }
 .scope-controls { display:flex; align-items:end; gap:6px; }
 button:hover:not(:disabled) { border-color:#087f78; }
-button:focus-visible,select:focus-visible,input:focus-visible { outline:3px solid #56bdb0; outline-offset:2px; }
+button:focus-visible,select:focus-visible,input:focus-visible { outline:2px solid var(--teal); outline-offset:2px; }
 .save-button { margin-left:auto; padding:9px 18px; background:#087f78; border-color:#087f78; color:white; font-weight:700; }
 .search-box { flex:1 1 180px; max-width:300px; } .search-box input { width:100%; }
 .results { z-index:8; margin-top:4px; } .results button { border:0; }
@@ -291,18 +293,20 @@ button:focus-visible,select:focus-visible,input:focus-visible { outline:3px soli
 .map-area { display:flex; min-width:0; min-height:0; padding:0; border:0; border-radius:0; }
 .map-frame { position:relative; flex:1; min-width:0; min-height:65vh; overflow:hidden; }
 .map-frame :deep(.topology-canvas) { width:100%; height:100%; }
-.toolbar { position:absolute; top:12px; left:12px; z-index:2; display:flex; flex-direction:column; align-items:stretch; margin:0; padding:4px; gap:2px; background:#fff; border:1px solid #d3dfdc; border-radius:8px; box-shadow:0 3px 12px #203c3c26; }
+.toolbar { position:absolute; top:12px; left:12px; z-index:2; display:flex; flex-direction:column; align-items:stretch; margin:0; padding:4px; gap:2px; background:#fff; border:1px solid #d3dfdc; border-radius:var(--radius-card); box-shadow:0 3px 12px #203c3c26; }
 .toolbar button { position:relative; display:grid; place-items:center; width:40px; height:40px; min-height:40px; padding:0; border:0; font-size:23px; line-height:1; }
 .toolbar small { position:absolute; right:3px; bottom:2px; font-size:9px; opacity:.75; }
 .toolbar-divider { height:1px; margin:3px 4px; background:#d9e3e0; }
 .map-messages { position:absolute; z-index:1; right:12px; bottom:12px; left:64px; display:flex; align-items:flex-start; flex-direction:column; gap:5px; pointer-events:none; }
-.map-messages p { max-width:100%; margin:0; padding:8px 10px; background:#fff; border-radius:5px; box-shadow:0 2px 8px #0002; font-size:13px; line-height:1.45; pointer-events:auto; }
+.map-messages p { max-width:100%; margin:0; padding:8px 10px; background:#fff; border-radius:var(--radius-control); box-shadow:0 2px 8px #0002; font-size:13px; line-height:1.45; pointer-events:auto; }
 .tool-hint strong { color:#087f78; }
 .sidebar { min-width:0; max-height:calc(100vh - 75px); overflow:auto; padding:16px; display:grid; align-content:start; gap:16px; background:#fff; border:0; border-left:1px solid #d9e3e0; border-radius:0; font-size:14px; }
 .sidebar p { margin:4px 0; line-height:1.5; overflow-wrap:anywhere; } .inspector-heading { display:flex; justify-content:space-between; gap:8px; font-weight:700; }
 .edit-count { color:#087f78; font-size:12px; } .selection { padding-bottom:12px; border-bottom:1px solid #e3ebe8; }
 .selection h2 { margin:4px 0; font-size:19px; overflow-wrap:anywhere; } .eyebrow { color:#68807b; font-size:12px; }
-.split-fields input { width:100%; } .split-actions { display:flex; flex-wrap:wrap; gap:6px; } .submit-area:focus { outline:none; }
+.selection__more { margin-top:6px; font-size:12px; color:#68807b; } .selection__more summary, .changes summary { cursor:pointer; color:#087f78; font-weight:600; } .selection__more p { margin:2px 0 0; font-size:12px; color:#68807b; }
+.changes > p { margin:4px 0; }
+.split-fields input { width:100%; } .split-actions { display:flex; flex-wrap:wrap; gap:6px; }
 .visually-hidden { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
 @media(max-width:760px) { .topology-editor { width:100%; margin:0; } .topbar { gap:6px; padding:8px; } .scope-controls { order:2; flex:1 1 100%; } .scope-controls label { flex:1; min-width:0; } .scope-controls select { width:100%; } .search-box { order:3; flex:1 1 100%; max-width:none; } .attribute-button { margin-left:auto; } .save-button { margin-left:0; } .workspace { grid-template-columns:1fr; } .map-frame { min-height:55vh; } .toolbar { top:8px; left:8px; } .toolbar button { width:38px; height:38px; min-height:38px; } .map-messages { right:8px; bottom:8px; left:58px; } .sidebar { max-height:none; overflow:visible; border-left:0; border-top:1px solid #d9e3e0; padding:14px; } }
 </style>

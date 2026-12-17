@@ -371,19 +371,29 @@ def _handle_features(handler, query):
     if province is None or province == "":
         _send_json(handler, 400, {"error": "缺少 province 参数"})
         return
-    if province == "all":
-        if level != "province":
-            _send_json(handler, 400, {"error": "仅省级层支持 province=all"})
-            return
-    elif not _PROVINCE_RE.match(province):
-        _send_json(handler, 400, {"error": "province 必须是六位省级代码，或省级层的 all"})
+    if province != "all" and not _PROVINCE_RE.match(province):
+        _send_json(handler, 400, {"error": "province 必须是六位省级代码，或 all"})
         return
 
     try:
-        scope_province = 'all' if level == 'province' else province
+        scope_province = 'all' if (level == 'province' or province == 'all') else province
         features = load_features(year, level, scope_province)
         import topology
-        features = topology.overlay_features(year, level, scope_province, features, include_version=False)
+        if scope_province == 'all' and level != 'province':
+            # Nationwide views combine each province's own verified edit overlay.
+            groups = {}
+            for feature in features:
+                code = feature['properties'].get('provinceCode') or ''
+                groups.setdefault(code, []).append(feature)
+            combined = []
+            for code, group in groups.items():
+                if _PROVINCE_RE.match(str(code)):
+                    combined.extend(topology.overlay_features(year, level, code, group, include_version=False, validate_base=False))
+                else:
+                    combined.extend(group)
+            features = combined
+        else:
+            features = topology.overlay_features(year, level, scope_province, features, include_version=False)
         if level == 'province' and province != 'all':
             features = [feature for feature in features if feature['properties']['provinceCode'] == province]
     except (OSError, ValueError, sqlite3.Error, RuntimeError):
@@ -394,6 +404,22 @@ def _handle_features(handler, query):
 
 def load_features(year, level, province):
     """从只读目录和已验证的岛屿修正加载同一范围的底图。"""
+    if province == "all" and level != "province":
+        # Nationwide browsing uses the compact catalog geometry plus the verified
+        # island overlay; detailed per-province edit layers are loaded on demand
+        # when a single province is selected.
+        with closing(_connect_ro()) as connection:
+            rows = connection.execute(
+                "SELECT f.properties, g.body FROM feature f LEFT JOIN geometry g "
+                "ON g.geometry_id = f.geometry_id WHERE f.year = ? AND f.level = ? "
+                "ORDER BY f.province, f.fid", (year, level)).fetchall()
+        features = [_feature_from_row(props, geom) for props, geom in rows]
+        path, version = _resolve_gpkg(year)
+        overlay = _load_island_overlay(year, path, version)
+        if overlay is not None:
+            import island_overlay
+            features = island_overlay.apply_features(overlay, year, level, '440000', features)
+        return features
     sql = ("SELECT f.properties, g.body FROM feature f LEFT JOIN geometry g "
            "ON g.geometry_id = f.geometry_id WHERE f.year = ? AND f.level = ?")
     params = [year, level]
