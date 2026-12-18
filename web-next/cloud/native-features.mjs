@@ -19,6 +19,19 @@ const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
 const FULL_SCOPE_REGISTRY_KEY = '.native-features-full-scope-registry.json';
 const FULL_SCOPE_REGISTRY_SCHEMA = 'ctamap-native-full-scope-registry-v1';
 const MAX_SCOPE_REGISTRY_BYTES = 8 * 1024 * 1024;
+// Optional Cloudflare Cache API edge caching. The cache key is a fixed schema
+// plus verified root/year-index content pins, never a self-reported version.
+const EDGE_CACHE_SCHEMA = 'ctamap-native-feature-edge-cache-v1';
+const EDGE_CACHE_PATH_PREFIX = '/__ctamap_native_features_edge_cache';
+// Shared edge cache has a smaller bound than the 32 MiB direct response cap so
+// cache reads never parse a full maxResponseBytes body.
+const EDGE_CACHE_MAX_BYTES = 2 * 1024 * 1024;
+// Internal stored responses use cacheable headers; browser responses always keep
+// JSON_HEADERS (Cache-Control: no-store) and are reconstructed on cache hits.
+const EDGE_CACHE_STORED_HEADERS = Object.freeze({
+  'Content-Type': 'application/json; charset=utf-8',
+  'Cache-Control': 'public, max-age=3600, immutable',
+});
 
 
 export const NATIVE_FEATURE_LIMITS = Object.freeze({
@@ -1090,7 +1103,8 @@ async function loadYearIndex(env, year, contract = null) {
     NATIVE_FEATURE_LIMITS.maxYearIndexBytes, '原生要素索引');
   if (yearBytes === null) fail(503, 'unavailable', '原生要素索引暂不可用', contract);
   if (yearBytes.byteLength !== entry.bytes) fail(503, 'corrupt', '原生要素索引体积不一致', contract);
-  if (await sha256Hex(yearBytes) !== entry.sha256) {
+  const yearSha = await sha256Hex(yearBytes);
+  if (yearSha !== entry.sha256) {
     fail(503, 'corrupt', '原生要素索引校验失败', contract);
   }
   const yearIndex = decodeAndParse(yearBytes, '原生要素索引').data;
@@ -1102,7 +1116,12 @@ async function loadYearIndex(env, year, contract = null) {
     contract.nationwideForYear = false;
     verifyYearIndexAgainstScopeRegistry(contract, year, yearIndex);
   }
-  return { bucket, levels: yearIndex.levels, contract };
+  return {
+    bucket,
+    levels: yearIndex.levels,
+    contract,
+    yearIndexPin: { key: expectedKey, bytes: yearBytes.byteLength, sha256: yearSha },
+  };
 }
 
 function parseEntry(raw, year, level, province) {
@@ -1466,9 +1485,9 @@ async function resolveNativeScope(env, year, level, province, contract = null) {
     contract = loaded.contract;
   }
   ensureScopeAllowed(contract, year, level, province);
-  const { bucket, levels } = await loadYearIndex(env, year, contract);
+  const { bucket, levels, yearIndexPin } = await loadYearIndex(env, year, contract);
   const scope = selectScope(levels, year, level, province);
-  return { bucket, scope, contract };
+  return { bucket, scope, contract, yearIndexPin };
 }
 
 async function loadResolvedCore(bucket, year, level, scope, featureId) {
@@ -1790,7 +1809,255 @@ function normalizedApiPath(pathname) {
   return pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
 }
 
-export async function handleNativeFeatures(request, env) {
+function edgeCacheEnabled(env) {
+  const value = env?.NATIVE_FEATURE_EDGE_CACHE;
+  return value === 'true' || value === true;
+}
+
+function edgeCacheRequestEligible(request, url, province, featureId) {
+  // Single-feature reads and arbitrary query parameters (bbox etc.) are never
+  // served from or written to the edge cache.
+  if (featureId !== null) return false;
+  // Never cache the real nationwide all scope; partial roots must continue to
+  // go through ensureScopeAllowed and reject all unchanged.
+  if (province === 'all') return false;
+  if (typeof province !== 'string' || !CODE_RE.test(province)) return false;
+  const allowed = ['year', 'level', 'province'];
+  for (const name of allowed) {
+    if (url.searchParams.getAll(name).length !== 1) return false;
+  }
+  const keys = [...url.searchParams.keys()];
+  if (keys.length !== allowed.length) return false;
+  for (const key of keys) {
+    if (!allowed.includes(key)) return false;
+  }
+  // Credentialed/private requests bypass the shared public edge cache.
+  const headers = request?.headers;
+  if (headers && typeof headers.get === 'function') {
+    for (const name of ['authorization', 'cookie', 'cf-access-jwt-assertion', 'proxy-authorization']) {
+      const value = headers.get(name);
+      if (typeof value === 'string' && value.trim() !== '') return false;
+    }
+  }
+  return true;
+}
+
+function edgeCacheContractEligible(contract) {
+  if (!contract || typeof contract !== 'object') return false;
+  if (typeof contract.versionId !== 'string' || !SHA_RE.test(contract.versionId)) return false;
+  if (typeof contract.rootIndexSha256 !== 'string' || !SHA_RE.test(contract.rootIndexSha256)) return false;
+  if (typeof contract.manifestSha256 !== 'string' || !SHA_RE.test(contract.manifestSha256)) return false;
+  // Only approved immutable root contracts are cacheable: full roots with an
+  // approved independent full-scope registry pin, or verified partial overlay
+  // roots with manifest double-lock and baseline dependency pins. Legacy-local
+  // and preview/draft roots stay uncached.
+  if (contract.mode === 'full') {
+    if (contract.fullCoverage !== true) return false;
+    if (typeof contract.fullScopeRegistrySha256 !== 'string'
+      || !SHA_RE.test(contract.fullScopeRegistrySha256)) {
+      return false;
+    }
+  } else if (contract.mode === 'overlay') {
+    if (contract.fullCoverage === true || contract.previewOnly === true) return false;
+    if (contract.scope !== OVERLAY_SCOPE) return false;
+    const dep = contract.baselineDependency;
+    if (!isObject(dep)
+      || typeof dep.stateSha256 !== 'string' || !SHA_RE.test(dep.stateSha256)
+      || typeof dep.journalSha256 !== 'string' || !SHA_RE.test(dep.journalSha256)) {
+      return false;
+    }
+  } else {
+    return false;
+  }
+  if (contract.previewOnly === true) return false;
+  const root = contract._root;
+  if (isObject(root) && (root.private === true || root.draft === true || root.previewOnly === true)) {
+    return false;
+  }
+  return true;
+}
+
+function edgeCacheYearPinValid(pin, year) {
+  return isObject(pin) && pin.key === `${PREFIX}index/${year}.json`
+    && Number.isSafeInteger(pin.bytes) && pin.bytes > 0
+    && typeof pin.sha256 === 'string' && SHA_RE.test(pin.sha256);
+}
+
+function edgeCacheScopeBounded(scope) {
+  if (!isObject(scope)) return false;
+  if (scope.kind === 'single') {
+    return isObject(scope.entry) && Number.isSafeInteger(scope.entry.bytes)
+      && scope.entry.bytes > 0 && scope.entry.bytes <= EDGE_CACHE_MAX_BYTES;
+  }
+  if (scope.kind === 'merge') {
+    if (!Array.isArray(scope.entries) || scope.entries.length === 0) return false;
+    let total = 0;
+    for (const entry of scope.entries) {
+      if (!isObject(entry) || !Number.isSafeInteger(entry.bytes) || entry.bytes < 1) return false;
+      total += entry.bytes;
+      if (total > EDGE_CACHE_MAX_BYTES) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+function edgeCacheKeyUrl(origin, contract, yearPin, year, level, province) {
+  const segments = [
+    EDGE_CACHE_SCHEMA,
+    contract.versionId,
+    contract.rootIndexSha256,
+    contract.manifestSha256,
+    contract.fullScopeRegistrySha256 || 'no-scope-registry',
+    String(yearPin.bytes),
+    yearPin.sha256,
+    String(year),
+    level,
+    province,
+  ].map((value) => encodeURIComponent(String(value)));
+  return `${origin}${EDGE_CACHE_PATH_PREFIX}/${segments.join('/')}`;
+}
+
+function edgeCacheApi() {
+  const api = globalThis.caches;
+  const cache = api && typeof api === 'object' ? api.default : null;
+  return cache && typeof cache.match === 'function' && typeof cache.put === 'function'
+    ? cache
+    : null;
+}
+
+async function readEdgeCacheBody(cached) {
+  const contentLength = cached.headers && typeof cached.headers.get === 'function'
+    ? cached.headers.get('content-length')
+    : null;
+  if (typeof contentLength === 'string' && /^[0-9]+$/.test(contentLength.trim())
+    && Number(contentLength.trim()) > EDGE_CACHE_MAX_BYTES) {
+    return null;
+  }
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const body = cached.body;
+  if (body && typeof body.getReader === 'function') {
+    const reader = body.getReader();
+    const chunks = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (!(value instanceof Uint8Array)) {
+          await reader.cancel().catch(() => {});
+          return null;
+        }
+        total += value.byteLength;
+        if (total > EDGE_CACHE_MAX_BYTES) {
+          await reader.cancel().catch(() => {});
+          return null;
+        }
+        chunks.push(value);
+      }
+    } catch {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    try {
+      return decoder.decode(bytes);
+    } catch {
+      return null;
+    }
+  }
+  if (typeof cached.text === 'function') {
+    let text;
+    try {
+      text = await cached.text();
+    } catch {
+      return null;
+    }
+    if (typeof text !== 'string') return null;
+    try {
+      if (new TextEncoder().encode(text).byteLength > EDGE_CACHE_MAX_BYTES) return null;
+    } catch {
+      return null;
+    }
+    return text;
+  }
+  let buffer;
+  try {
+    buffer = await cached.arrayBuffer();
+  } catch {
+    return null;
+  }
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  if (bytes.byteLength > EDGE_CACHE_MAX_BYTES) return null;
+  try {
+    return decoder.decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+async function readEdgeCacheHit(cache, keyUrl, contract) {
+  let cached;
+  try {
+    cached = await cache.match(new Request(keyUrl, { method: 'GET' }));
+  } catch {
+    return null;
+  }
+  if (!cached || cached.status !== 200) return null;
+  const text = await readEdgeCacheBody(cached);
+  if (text === null) return null;
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!isObject(data) || data.type !== 'FeatureCollection'
+    || data.precision !== 'native' || !Array.isArray(data.features)
+    || !Array.isArray(data.catalogueOnlyIds)) {
+    return null;
+  }
+  if (data.rootVersion !== contract.versionId
+    || data.rootIndexSha256 !== contract.rootIndexSha256
+    || (data.manifestSha256 ?? null) !== (contract.manifestSha256 ?? null)
+    || (data.fullScopeRegistrySha256 ?? null) !== (contract.fullScopeRegistrySha256 ?? null)) {
+    return null;
+  }
+  if (data.reviewedOverlay === true || data.private === true || data.draft === true) return null;
+  return text;
+}
+
+async function writeEdgeCache(cache, keyUrl, body, bodyBytes, ctx) {
+  let stored;
+  try {
+    stored = new Response(body, {
+      status: 200,
+      headers: { ...EDGE_CACHE_STORED_HEADERS, 'Content-Length': String(bodyBytes) },
+    });
+  } catch {
+    return;
+  }
+  const task = (async () => {
+    try {
+      await cache.put(new Request(keyUrl, { method: 'GET' }), stored);
+    } catch {
+      // Cache writes are best-effort; never affect the public response.
+    }
+  })();
+  try {
+    if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(task);
+  } catch {
+    // Ignore a broken/missing execution context.
+  }
+  await task;
+}
+
+export async function handleNativeFeatures(request, env, ctx) {
   let activeContract = null;
   try {
     if (!request || typeof request.url !== 'string') {
@@ -1828,6 +2095,7 @@ export async function handleNativeFeatures(request, env) {
     let reviewed = false;
     let reviewedCount = 0;
     let catalogueOnlyIds = [];
+    let edgeCacheStore = null;
     if (applicable) {
       // Reviewed topology revisions require the complete base scope for base
       // hash/version verification before any featureId filtering. Province
@@ -1852,7 +2120,7 @@ export async function handleNativeFeatures(request, env) {
     } else {
       // Large chunked scopes (nationwide province=all or a large single
       // region) stream chunk-by-chunk instead of materialising every feature.
-      const { bucket, scope } = await resolveNativeScope(
+      const { bucket, scope, yearIndexPin } = await resolveNativeScope(
         scopedEnv, year, level, province, activeContract,
       );
       if (featureId === null && scope.kind === 'single' && scope.entry.kind === 'chunked') {
@@ -1860,6 +2128,24 @@ export async function handleNativeFeatures(request, env) {
           await streamedChunkedResponse(bucket, year, level, scope, activeContract),
           activeContract,
         );
+      }
+      if (edgeCacheEnabled(env)
+        && edgeCacheRequestEligible(request, url, province, featureId)
+        && edgeCacheContractEligible(activeContract)
+        && edgeCacheYearPinValid(yearIndexPin, year)
+        && edgeCacheScopeBounded(scope)) {
+        const cache = edgeCacheApi();
+        if (cache) {
+          const keyUrl = edgeCacheKeyUrl(url.origin, activeContract, yearIndexPin, year, level, province);
+          const cachedText = await readEdgeCacheHit(cache, keyUrl, activeContract);
+          if (cachedText !== null) {
+            return new Response(cachedText, {
+              status: 200,
+              headers: { ...JSON_HEADERS, ...contractHeaders(activeContract) },
+            });
+          }
+          edgeCacheStore = { cache, keyUrl };
+        }
       }
       const result = await loadResolvedCore(bucket, year, level, scope, featureId);
       features = result.features;
@@ -1875,8 +2161,14 @@ export async function handleNativeFeatures(request, env) {
       payload.reviewedOverlayFeatures = reviewedCount;
     }
     const body = JSON.stringify(payload);
-    if (new TextEncoder().encode(body).byteLength > NATIVE_FEATURE_LIMITS.maxResponseBytes) {
+    const bodyBytes = new TextEncoder().encode(body).byteLength;
+    if (bodyBytes > NATIVE_FEATURE_LIMITS.maxResponseBytes) {
       fail(413, 'too_large', '原生要素响应体积过大');
+    }
+    if (edgeCacheStore && reviewed !== true && payload.precision === 'native'
+      && payload.rootVersion === activeContract.versionId
+      && bodyBytes <= EDGE_CACHE_MAX_BYTES) {
+      await writeEdgeCache(edgeCacheStore.cache, edgeCacheStore.keyUrl, body, bodyBytes, ctx);
     }
     return new Response(body, {
       status: 200,
