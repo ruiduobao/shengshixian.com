@@ -65,33 +65,84 @@ export function countRenderableGeometry(features) {
   return count
 }
 
-function scanBounds(features) {  let minLon = Infinity
+// 几何引用级缓存仅用于原精度场景（现有 Atlas 正常入口按几何引用替换，不原地改坐标）：
+// - 非 native（概览/legacy/编辑）与显式 cache:false 完全走原计算路径，不读写缓存；
+// - 每个几何只保留最近一个精度变体，避免集合变化导致 overview tolerance 反复变化时无界积累。
+// 源坐标保持不变，只缓存统计与按当前精度参数生成的 path/锚点/包围盒。
+const geometryCache = new WeakMap()
+
+function rawGeometryOf(geometry) {
+  if (!geometry || typeof geometry !== 'object') return null
+  const raw = toRaw(geometry)
+  return raw && typeof raw === 'object' ? raw : null
+}
+
+function geometryEntry(rawGeometry) {
+  let entry = geometryCache.get(rawGeometry)
+  if (!entry) {
+    entry = { stats: null, resultKey: null, result: null }
+    geometryCache.set(rawGeometry, entry)
+  }
+  return entry
+}
+
+function computeRawStats(polygons) {
+  let minLon = Infinity
+  let minLat = Infinity
+  let maxLon = -Infinity
+  let maxLat = -Infinity
+  let pointCount = 0
+  for (const polygon of polygons) {
+    if (!Array.isArray(polygon)) continue
+    for (const ring of polygon) {
+      if (!Array.isArray(ring)) continue
+      for (const pos of ring) {
+        if (!Array.isArray(pos) || pos.length < 2) continue
+        const lon = pos[0]
+        const lat = pos[1]
+        if (typeof lon !== 'number' || typeof lat !== 'number') continue
+        if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue
+        if (lon < -180 || lon > 180 || lat < -90 || lat > 90) continue
+        if (lon < minLon) minLon = lon
+        if (lon > maxLon) maxLon = lon
+        if (lat < minLat) minLat = lat
+        if (lat > maxLat) maxLat = lat
+        pointCount++
+      }
+    }
+  }
+  return { minLon, minLat, maxLon, maxLat, pointCount }
+}
+
+function geometryStats(rawGeometry) {
+  const entry = geometryEntry(rawGeometry)
+  if (entry.stats) return entry.stats
+  entry.stats = computeRawStats(polygonList(rawGeometry))
+  return entry.stats
+}
+
+function scanBounds(features, useGeometryCache) {
+  let minLon = Infinity
   let minLat = Infinity
   let maxLon = -Infinity
   let maxLat = -Infinity
   let pointCount = 0
   for (const feature of features) {
     if (!feature || !feature.geometry) continue
-    const polygons = polygonList(feature.geometry)
-    for (const polygon of polygons) {
-      if (!Array.isArray(polygon)) continue
-      for (const ring of polygon) {
-        if (!Array.isArray(ring)) continue
-        for (const pos of ring) {
-          if (!Array.isArray(pos) || pos.length < 2) continue
-          const lon = pos[0]
-          const lat = pos[1]
-          if (typeof lon !== 'number' || typeof lat !== 'number') continue
-          if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue
-          if (lon < -180 || lon > 180 || lat < -90 || lat > 90) continue
-          if (lon < minLon) minLon = lon
-          if (lon > maxLon) maxLon = lon
-          if (lat < minLat) minLat = lat
-          if (lat > maxLat) maxLat = lat
-          pointCount++
-        }
-      }
+    let stats
+    if (useGeometryCache) {
+      const rawGeometry = rawGeometryOf(feature.geometry)
+      if (!rawGeometry) continue
+      stats = geometryStats(rawGeometry)
+    } else {
+      stats = computeRawStats(polygonList(feature.geometry))
     }
+    if (!stats.pointCount) continue
+    pointCount += stats.pointCount
+    if (stats.minLon < minLon) minLon = stats.minLon
+    if (stats.maxLon > maxLon) maxLon = stats.maxLon
+    if (stats.minLat < minLat) minLat = stats.minLat
+    if (stats.maxLat > maxLat) maxLat = stats.maxLat
   }
   return { minLon, minLat, maxLon, maxLat, pointCount }
 }
@@ -269,6 +320,57 @@ export function shortLabel(name, level) {
   return text
 }
 
+function computeGeometryPolygons(polygons, tolerance, digits, holeMinArea) {
+  let path = ''
+  let bestArea = -1
+  let bestCentroid = null
+  let fMinX = Infinity
+  let fMinY = Infinity
+  let fMaxX = -Infinity
+  let fMaxY = -Infinity
+  let itemPoints = 0
+
+  for (const polygon of polygons) {
+    if (!Array.isArray(polygon) || !polygon.length) continue
+    const outer = ringToPath(polygon[0], tolerance, digits)
+    if (!outer) continue
+    path += outer.d
+    itemPoints += outer.pointCount
+    if (outer.area > bestArea) {
+      bestArea = outer.area
+      bestCentroid = outer.centroid
+    }
+    if (outer.bbox[0] < fMinX) fMinX = outer.bbox[0]
+    if (outer.bbox[1] < fMinY) fMinY = outer.bbox[1]
+    if (outer.bbox[2] > fMaxX) fMaxX = outer.bbox[2]
+    if (outer.bbox[3] > fMaxY) fMaxY = outer.bbox[3]
+
+    for (let ringIndex = 1; ringIndex < polygon.length; ringIndex++) {
+      const hole = ringToPath(polygon[ringIndex], tolerance, digits)
+      if (!hole) continue
+      // 过滤简化后过小的空洞，避免噪声
+      if (hole.area < holeMinArea) continue
+      path += hole.d
+      itemPoints += hole.pointCount
+    }
+  }
+
+  if (!path || !bestCentroid || !Number.isFinite(bestArea)) return null
+  return {
+    path,
+    area: bestArea,
+    centroid: bestCentroid,
+    bbox: [fMinX, fMinY, fMaxX, fMaxY],
+    pointCount: itemPoints
+  }
+}
+
+function computeGeometryResult(rawGeometry, tolerance, digits, holeMinArea) {
+  const polygons = polygonList(rawGeometry)
+  if (!polygons.length) return null
+  return computeGeometryPolygons(polygons, tolerance, digits, holeMinArea)
+}
+
 /**
  * 将规范化要素数组构建为可渲染场景。
  * @param {Array} features [{ featureId, code, name, level, geometry, ... }]
@@ -278,10 +380,11 @@ export function buildScene(features, options = {}) {
   if (!Array.isArray(features) || !features.length) return empty
 
   const native = options.precision === 'native'
+  const useGeometryCache = native && options.cache !== false
   const explicitTolerance = Number.isFinite(options.tolerance) ? Math.max(0, options.tolerance) : null
   const digits = Number.isFinite(options.digits) ? Math.max(0, Math.min(6, Math.trunc(options.digits))) : (native ? 4 : 3)
 
-  const stats = scanBounds(features)
+  const stats = scanBounds(features, useGeometryCache)
   if (!Number.isFinite(stats.minLon) || stats.pointCount === 0) return empty
 
   const bounds = projectedBounds(stats)
@@ -295,6 +398,7 @@ export function buildScene(features, options = {}) {
     ? 1e-8
     : Math.max(tolerance * tolerance * 2, 0.01)
 
+  const resultKey = `${tolerance}|${digits}|${holeMinArea}`
   const items = []
   const seen = new Set()
   let totalPoints = 0
@@ -307,46 +411,27 @@ export function buildScene(features, options = {}) {
     if (!feature || !feature.geometry) continue
     const id = String(feature.featureId ?? '')
     if (!id || seen.has(id)) continue
-    const polygons = polygonList(feature.geometry)
-    if (!polygons.length) continue
-
-    let path = ''
-    let bestArea = -1
-    let bestCentroid = null
-    let fMinX = Infinity
-    let fMinY = Infinity
-    let fMaxX = -Infinity
-    let fMaxY = -Infinity
-    let itemPoints = 0
-
-    for (const polygon of polygons) {
-      if (!Array.isArray(polygon) || !polygon.length) continue
-      const outer = ringToPath(polygon[0], tolerance, digits)
-      if (!outer) continue
-      path += outer.d
-      itemPoints += outer.pointCount
-      if (outer.area > bestArea) {
-        bestArea = outer.area
-        bestCentroid = outer.centroid
+    let result
+    if (useGeometryCache) {
+      const rawGeometry = rawGeometryOf(feature.geometry)
+      if (!rawGeometry) continue
+      const entry = geometryEntry(rawGeometry)
+      if (entry.resultKey === resultKey) {
+        result = entry.result
+      } else {
+        result = computeGeometryResult(rawGeometry, tolerance, digits, holeMinArea)
+        entry.resultKey = resultKey
+        entry.result = result
       }
-      if (outer.bbox[0] < fMinX) fMinX = outer.bbox[0]
-      if (outer.bbox[1] < fMinY) fMinY = outer.bbox[1]
-      if (outer.bbox[2] > fMaxX) fMaxX = outer.bbox[2]
-      if (outer.bbox[3] > fMaxY) fMaxY = outer.bbox[3]
-
-      for (let ringIndex = 1; ringIndex < polygon.length; ringIndex++) {
-        const hole = ringToPath(polygon[ringIndex], tolerance, digits)
-        if (!hole) continue
-        // 过滤简化后过小的空洞，避免噪声
-        if (hole.area < holeMinArea) continue
-        path += hole.d
-        itemPoints += hole.pointCount
-      }
+    } else {
+      const polygons = polygonList(feature.geometry)
+      if (!polygons.length) continue
+      result = computeGeometryPolygons(polygons, tolerance, digits, holeMinArea)
     }
-
-    if (!path || !bestCentroid || !Number.isFinite(bestArea)) continue
+    if (!result) continue
     seen.add(id)
-    totalPoints += itemPoints
+    totalPoints += result.pointCount
+    const [fMinX, fMinY, fMaxX, fMaxY] = result.bbox
     if (fMinX < minX) minX = fMinX
     if (fMinY < minY) minY = fMinY
     if (fMaxX > maxX) maxX = fMaxX
@@ -360,11 +445,11 @@ export function buildScene(features, options = {}) {
       name,
       label: shortLabel(name, level),
       level,
-      d: path,
-      centroid: bestCentroid,
+      d: result.path,
+      centroid: [result.centroid[0], result.centroid[1]],
       bbox: [fMinX, fMinY, fMaxX, fMaxY],
-      area: bestArea,
-      pointCount: itemPoints
+      area: result.area,
+      pointCount: result.pointCount
     })
   }
 
