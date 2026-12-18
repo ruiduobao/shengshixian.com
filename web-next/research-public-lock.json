@@ -1,0 +1,58 @@
+{
+  "authorization": {
+    "allowlist_schema": "ctamap.research_manifest.public_allowlist.v1",
+    "allowlist_sha256": "614ef4c7dce5513fa85dd179bbc141ca2c171dfc541a3dcb2bcd84c6fca30627",
+    "allowlist_version": 1,
+    "authorized_categories": [],
+    "authorized_item_ids": {},
+    "status": "approved_public_scope_applied",
+    "summary_schema": "ctamap.topology.public-aggregate.v2",
+    "summary_sha256": "7acb6b1efd880c334d4034c1602ef7885d9eb8683ba7f5e351f89f196aa90398"
+  },
+  "files": {
+    "attributes": {
+      "bytes": 565,
+      "contentSha256": "521aa538453eafe19f060750d4919d3c6d43fda3331814515cf37ccee3a9d543",
+      "fileSha256": "69f804284bdc74fbcd02bfeb1a6a528404cdc8768246d3d9e982fa8d51479e88",
+      "lineEndings": "LF",
+      "material": "research_manifest.attributes.json"
+    },
+    "identity": {
+      "bytes": 563,
+      "contentSha256": "cd6d3451cc871a4b25602f7d8875d7c577a761eb187a20a9003dd302a7e52eed",
+      "fileSha256": "929b4068f2d4aaa5e3cdc7c08c2f4174464e6f779977522c3eb7d3cac040a66c",
+      "lineEndings": "LF",
+      "material": "research_manifest.identity.json"
+    },
+    "index": {
+      "bytes": 6183,
+      "contentSha256": "1cda3431281ebfde9d9e26f2c3ee65385c2e6cd3442782199e00255badb61d45",
+      "fileSha256": "ec9aec1db971ef0316c6b1f04faf07d4cf8d3170d65bed9c29b40d2156d48fda",
+      "lineEndings": "LF",
+      "material": "research_manifest.index.json"
+    },
+    "timeline": {
+      "bytes": 563,
+      "contentSha256": "c030a4aa883ae7f4f9658686f5e879b65f3edf2cf2c175eb2202010e039baac3",
+      "fileSha256": "4eaa2e4f5e8ff7d8b638bdc42c87547084a8c4c213f5d7c2e726cb990d43399d",
+      "lineEndings": "LF",
+      "material": "research_manifest.timeline.json"
+    },
+    "topology": {
+      "bytes": 563,
+      "contentSha256": "2ffb346e8a93d59f29815f07b9f19f30b14fa2c716d92d6854cdc6b3f1ce0279",
+      "fileSha256": "99e07d5a66f974c68d8ce96ced6e8b1b73273ed10c2f7cbc97fe782999b8d251",
+      "lineEndings": "LF",
+      "material": "research_manifest.topology.json"
+    }
+  },
+  "indexCategorySha256": {
+    "attributes": "521aa538453eafe19f060750d4919d3c6d43fda3331814515cf37ccee3a9d543",
+    "identity": "cd6d3451cc871a4b25602f7d8875d7c577a761eb187a20a9003dd302a7e52eed",
+    "timeline": "c030a4aa883ae7f4f9658686f5e879b65f3edf2cf2c175eb2202010e039baac3",
+    "topology": "2ffb346e8a93d59f29815f07b9f19f30b14fa2c716d92d6854cdc6b3f1ce0279"
+  },
+  "schema": "ctamap.research_manifest.public_lock.v1",
+  "scope": "public_allowlist_only",
+  "version": 1
+}
