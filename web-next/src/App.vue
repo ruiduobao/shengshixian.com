@@ -23,7 +23,8 @@ const routes = {
   '/edit': 'Editor',
   '/guide': 'Guide',
   '/review': 'Review',
-  '/compare': 'Compare'
+  '/compare': 'Compare',
+  '/clues': 'Clues'
 }
 
 const titles = {
@@ -35,6 +36,7 @@ const titles = {
   '/review': '修订审核 · CTAmap',
   '/compare': '双年对照 · CTAmap',
   '/changes': '地图与变更 · CTAmap',
+  '/clues': '提供线索 · CTAmap',
   '/login': '登录与注册 · CTAmap'
 }
 
@@ -182,7 +184,8 @@ const navItems = [
   { href: '/atlas/', label: '地图与变更', match: ['/atlas', '/changes'] },
   { href: '/compare/', label: '双年对照', match: ['/compare'] },
   { href: '/download/', label: '数据下载', match: ['/download'] },
-  { href: '/edit/', label: '协作修订', match: ['/edit'] }
+  { href: '/edit/', label: '协作修订', match: ['/edit'] },
+  { href: '/clues/', label: '提供线索', match: ['/clues'] }
 ]
 
 function isActive(item) {

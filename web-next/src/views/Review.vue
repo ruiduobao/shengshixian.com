@@ -15,6 +15,7 @@ import {
 import { compareGeometryShapes, formatBBox } from '../review/geometry.js'
 import { loadOriginalGeometry as fetchOriginalGeometry, clearFeatureCaches } from '../review/features.js'
 import TopologyReview from '../review/TopologyReview.vue'
+import ClueReview from '../clues/ClueReview.vue'
 
 const STATUS_TABS = [
   { value: 'pending', label: '待审' },
@@ -48,6 +49,7 @@ const sessionRole = ref(null)
 const sessionMessage = ref('')
 const sessionForbidden = ref(false)
 
+const activeSection = ref('reviews') // reviews | clues
 const status = ref('pending')
 const proposals = ref([])
 const allCache = ref(null)
@@ -172,6 +174,13 @@ function focusToken() {
   })
 }
 
+function setSection(next) {
+  if (next !== 'reviews' && next !== 'clues') return
+  if (activeSection.value === next) return
+  activeSection.value = next
+  clearActionFeedback()
+}
+
 function clearActionFeedback() {
   actionError.value = ''
   actionErrorKind.value = ''
@@ -213,6 +222,7 @@ const cloudGateText = computed(() => {
 
 function resetDataState() {
   clearFeatureCaches()
+  activeSection.value = 'reviews'
   filters.q = ''
   filters.year = ''
   filters.level = ''
@@ -1173,6 +1183,7 @@ onBeforeUnmount(() => {
         </span>
         <h2>{{ cloudGateTitle }}</h2>
         <p>{{ cloudGateText }}</p>
+        <p class="gate-hint">公开地图、数据查询与下载无需登录，可照常使用；审阅仅对已授权审核员开放。</p>
         <div class="gate-actions">
           <button
             type="button"
@@ -1198,6 +1209,7 @@ onBeforeUnmount(() => {
           <div v-else class="login-card__head">
             <h2>审核登录</h2>
             <p>输入审核密码后，查看修改记录并进行审核。</p>
+            <p>未持有审核口令时，公开地图、数据查询与下载无需登录仍可使用。</p>
           </div>
           <div class="auth-controls">
             <div class="auth-input-row">
@@ -1247,6 +1259,11 @@ onBeforeUnmount(() => {
       </section>
 
       <template v-if="reviewAuthorized">
+        <div class="module-tabs" role="tablist" aria-label="审核模块">
+          <button type="button" role="tab" class="module-tab" :aria-selected="activeSection === 'reviews' ? 'true' : 'false'" @click="setSection('reviews')">修改审核</button>
+          <button type="button" role="tab" class="module-tab" :aria-selected="activeSection === 'clues' ? 'true' : 'false'" @click="setSection('clues')">线索处理</button>
+        </div>
+        <template v-if="activeSection === 'reviews'">
       <div class="status-bar">
         <div class="status-tabs" role="group" aria-label="按审核状态筛选">
           <button
@@ -1848,7 +1865,15 @@ onBeforeUnmount(() => {
         @session-expired="handleAuthFailure"
         @auth-invalid="handleAuthFailure"
       />
-      </template>
+        </template>
+
+        <ClueReview
+          v-else
+          :mode="apiMode"
+          :token="token"
+          @auth-failure="handleAuthFailure"
+        />
+        </template>
       </template>
     </div>
   </div>
@@ -2315,6 +2340,40 @@ select.field-control {
 
 .link-button.inline-link {
   margin-left: 6px;
+}
+
+/* ---------- 模块页签 ---------- */
+.module-tabs {
+  display: inline-flex;
+  gap: 4px;
+  max-width: 100%;
+  margin-top: 16px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: rgba(20, 47, 64, 0.045);
+  overflow-x: auto;
+}
+.module-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 38px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.module-tab[aria-selected="true"] {
+  background: var(--paper-raised);
+  color: var(--ink);
+  font-weight: 600;
 }
 
 /* ---------- 状态栏 ---------- */

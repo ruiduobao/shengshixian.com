@@ -65,7 +65,7 @@ YEARS = tuple(range(1949, 2027))
 # Homepage is handled by dist/index.html.  These are the eight named SPA
 # pages; together with the homepage they are the new-site routes.  The
 # changes route also keeps any dist/changes/index.json intact.
-SPA_ROUTES = ("atlas", "download", "edit", "guide", "review", "compare", "changes", "login")
+SPA_ROUTES = ("atlas", "download", "edit", "guide", "review", "compare", "changes", "login", "clues")
 SITE_ORIGIN = "https://www.shengshixian.com"
 
 TWIKOO_MARKER = b"<!-- ctamap-legacy-twikoo-loader -->"
@@ -368,16 +368,16 @@ const ctamapSeoTitles = {
   atlas: "地图与变更 · CTAmap", download: "数据下载 · CTAmap",
   edit: "协作修订 · CTAmap", guide: "文档 · CTAmap",
   compare: "双年对照 · CTAmap", changes: "地图与变更 · CTAmap",
-  review: "修订审核 · CTAmap", login: "登录 · CTAmap"
+  review: "修订审核 · CTAmap", login: "登录 · CTAmap", clues: "提供线索 · CTAmap"
 };
-const ctamapPrivatePages = new Set(['review', 'login']);
+const ctamapPrivatePages = new Set(['review', 'login', 'clues']);
 const ctamapSeoWorker = {
   async fetch(request, env, ctx) {
     const response = await ORIGINAL.fetch(request, env, ctx);
     const url = new URL(request.url);
     let path;
     try { path = decodeURIComponent(url.pathname); } catch { return response; }
-    const match = /^\\/(?:(atlas|download|edit|guide|compare|changes|review|login)(?:\\/+index\\.htm)?\\/*|index\\.htm)?$/.exec(path);
+    const match = /^\\/(?:(atlas|download|edit|guide|compare|changes|review|login|clues)(?:\\/+index\\.htm)?\\/*|index\\.htm)?$/.exec(path);
     if (!match || !response.ok || !['GET', 'HEAD'].includes(request.method)) return response;
     const page = match[1] || '';
     const headers = new Headers(response.headers);

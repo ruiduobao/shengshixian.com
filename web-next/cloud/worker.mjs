@@ -16,8 +16,8 @@ const SAFE_NAME_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const MAX_SEARCH_TERM = 64;
 const MAX_SEARCH_RESULTS = 50;
 
-const NEW_PAGES = new Set(['atlas', 'download', 'edit', 'guide', 'review', 'compare', 'changes', 'login']);
-const PRIVATE_NEW_PAGES = new Set(['review', 'login']);
+const NEW_PAGES = new Set(['atlas', 'download', 'edit', 'guide', 'review', 'compare', 'changes', 'login', 'clues']);
+const PRIVATE_NEW_PAGES = new Set(['review', 'login', 'clues']);
 const ROOT_FILES = new Set([
   '/favicon.svg', '/favicon.ico', '/favicon.png', '/apple-touch-icon.png',
   '/robots.txt', '/sitemap.xml', '/manifest.webmanifest', '/site.webmanifest',

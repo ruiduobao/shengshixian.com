@@ -77,9 +77,9 @@ QUERY_HANDLE_MODULES = frozenset({"accounts"})
 MODULE_RETRY_SECONDS = 2.0
 
 NEW_PAGE_NAMES = frozenset(
-    {"atlas", "download", "edit", "guide", "review", "compare", "changes", "login"}
+    {"atlas", "download", "edit", "guide", "review", "compare", "changes", "login", "clues"}
 )
-PRIVATE_NEW_PAGE_NAMES = frozenset({"review", "login"})
+PRIVATE_NEW_PAGE_NAMES = frozenset({"review", "login", "clues"})
 ROOT_WHITELIST = frozenset(
     {
         "/favicon.svg",
