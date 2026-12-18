@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import AnnualFormat from '../components/AnnualFormat.vue'
 import BatchDownload from '../components/BatchDownload.vue'
+import PublishedZenodoLayers from '../components/PublishedZenodoLayers.vue'
 
 /*
  * 数据下载页。
@@ -273,6 +274,8 @@ onUnmounted(() => {
       <h1>下载年度行政区划数据</h1>
       <p class="lede">选择年份和格式，下载当年行政区划数据。年度包为发布快照，不含后续协作修订。</p>
     </header>
+
+    <PublishedZenodoLayers />
 
     <p v-if="loading" class="state" role="status">正在读取文件清单…</p>
 
