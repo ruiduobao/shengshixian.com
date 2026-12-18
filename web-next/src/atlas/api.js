@@ -157,12 +157,16 @@ async function requestJson(url, { signal, timeout = 20000 } = {}) {
       if (timedOut) throw new ApiError('请求超时，请稍后重试')
       body = null
     }
+    // Abort can win after body parsing but before the caller consumes data.
+    if (signal && signal.aborted) throw abortError()
 
     if (!response.ok) {
       const message = body && typeof body.error === 'string' && body.error
         ? body.error
         : `数据请求失败（HTTP ${response.status}）`
-      throw new ApiError(message, response.status)
+      const error = new ApiError(message, response.status)
+      if (body && typeof body.code === 'string' && body.code) error.code = body.code
+      throw error
     }
     if (!body || typeof body !== 'object') {
       throw new ApiError('数据服务返回了无法解析的内容')
@@ -413,8 +417,23 @@ const sharedTasks = new Map()
 // Cache and in-flight task keys include this root version so old/new roots
 // sharing identical year/level/province keys never reuse each other's data.
 let nativeRootVersion = ''
+const NATIVE_META_URL = `${API_BASE}/native-features-meta`
+// Short window to coalesce identical meta reads from concurrent views
+// (Atlas/Compare); expiry forces a fresh root-version check.
+const NATIVE_META_CACHE_TTL = 2000
+let nativeMetaCache = null
+// Monotonic epoch for root binding + meta cache state. External setNativeRootVersion,
+// drift invalidation, and meta commits advance it, so a late meta response from an
+// older epoch can never rebind the current root or overwrite the valid cache.
+let nativeMetaEpoch = 0
 export function setNativeRootVersion(versionId) {
-  nativeRootVersion = versionId == null ? '' : String(versionId).trim()
+  const next = versionId == null ? '' : String(versionId).trim()
+  if (next !== nativeRootVersion) {
+    nativeRootVersion = next
+    // An external binding change makes any short-lived meta snapshot suspect.
+    nativeMetaCache = null
+    nativeMetaEpoch += 1
+  }
 }
 
 function reviewCacheGet(key) {
@@ -481,6 +500,164 @@ function sharedRequest(key, load, signal) {
       }
     )
   })
+}
+
+function copyNativeArrayFields(source, target, keys) {
+  for (const key of keys) {
+    if (Array.isArray(source[key])) target[key] = source[key].slice()
+  }
+  return target
+}
+
+function sanitizeNativeCoverage(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  return copyNativeArrayFields(raw, {
+    mode: raw.mode == null ? '' : String(raw.mode),
+    complete: raw.complete === true,
+    fullCoverage: raw.fullCoverage === true,
+    notNationwide: raw.notNationwide === true
+  }, ['years', 'levels', 'provinces', 'scopeIds', 'unsupported'])
+}
+
+function sanitizeNativeOverlay(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  return copyNativeArrayFields(raw, {
+    kind: raw.kind == null ? '' : String(raw.kind),
+    notNationwide: raw.notNationwide === true
+  }, ['years', 'levels'])
+}
+
+function validateNativeMeta(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload) || payload.ok !== true) {
+    throw new ApiError('原精度要素根元数据无效：缺少 ok=true 或根版本锁')
+  }
+  const rootVersion = typeof payload.rootVersion === 'string' ? payload.rootVersion.trim() : ''
+  if (!rootVersion) throw new ApiError('原精度要素根元数据无效：缺少 rootVersion')
+  if (typeof payload.fullCoverage !== 'boolean') {
+    throw new ApiError('原精度要素根元数据无效：缺少完整覆盖标记')
+  }
+  const partial = payload.partial === true
+  if (payload.fullCoverage === true && partial) {
+    throw new ApiError('原精度要素根元数据无效：完整与局部覆盖标记矛盾')
+  }
+  if (payload.fullCoverage === false && !partial) {
+    throw new ApiError('原精度要素根元数据无效：局部覆盖缺少 partial 标记')
+  }
+  const previewOnly = payload.previewOnly === true
+  if (previewOnly && payload.fullCoverage === true) {
+    throw new ApiError('原精度要素根元数据无效：预览根不得声明完整覆盖')
+  }
+  const coverage = sanitizeNativeCoverage(payload.coverage)
+  if (payload.fullCoverage === false) {
+    if (!coverage) throw new ApiError('原精度要素根元数据无效：局部覆盖缺少 coverage')
+    if (coverage.complete === true || coverage.fullCoverage === true || coverage.notNationwide === false) {
+      throw new ApiError('原精度要素根元数据无效：局部覆盖标记矛盾')
+    }
+  } else if (coverage && (coverage.complete === false || coverage.fullCoverage === false)) {
+    throw new ApiError('原精度要素根元数据无效：完整覆盖与 coverage 标记矛盾')
+  }
+  // Sanitized meta only: never retain baselineDependency (incl. baselineDependency.root).
+  return {
+    ok: true,
+    rootVersion,
+    scope: payload.scope == null ? '' : String(payload.scope),
+    fullCoverage: payload.fullCoverage,
+    partial,
+    previewOnly,
+    coverage,
+    overlay: sanitizeNativeOverlay(payload.overlay)
+  }
+}
+
+function cloneNativeMetaBranch(branch) {
+  if (!branch || typeof branch !== 'object') return null
+  const out = {}
+  for (const [key, value] of Object.entries(branch)) {
+    out[key] = Array.isArray(value) ? value.slice() : value
+  }
+  return out
+}
+
+function cloneNativeMeta(meta) {
+  if (!meta) return meta
+  return {
+    ...meta,
+    coverage: cloneNativeMetaBranch(meta.coverage),
+    overlay: cloneNativeMetaBranch(meta.overlay)
+  }
+}
+
+function nativeMetaCacheGet() {
+  if (!nativeMetaCache) return null
+  if (Date.now() >= nativeMetaCache.expiresAt) {
+    nativeMetaCache = null
+    return null
+  }
+  return nativeMetaCache.meta
+}
+
+function invalidateStaleNativeMeta(observedRootVersion = '') {
+  if (nativeMetaCache && observedRootVersion && nativeMetaCache.meta.rootVersion === observedRootVersion) {
+    return
+  }
+  nativeMetaCache = null
+  nativeMetaEpoch += 1
+}
+
+function apiErrorWithCode(message, code) {
+  const error = new ApiError(message)
+  error.code = code
+  return error
+}
+
+function staleNativeMetaError() {
+  return apiErrorWithCode('原精度要素根版本在准备期间已变化，请重新获取根元数据', 'stale_root_version')
+}
+
+/**
+ * Shared native root-meta preparation contract (Atlas / Compare / Editor-compatible callers):
+ * 1) GET /api/native-features-meta; validate ok/rootVersion/fullCoverage/partial/previewOnly/coverage.
+ * 2) Bind the validated rootVersion via setNativeRootVersion on success.
+ * 3) Return a fresh sanitized meta object whose rootVersion is the validated value:
+ *    { ok, rootVersion, scope, fullCoverage, partial, previewOnly, coverage, overlay }.
+ * 4) Coalesce concurrent identical reads via sharedRequest for a short TTL; one cancelled
+ *    subscriber never aborts the shared task while another subscriber remains. Expired reads
+ *    (or cache invalidation after root drift) refetch.
+ * Callers should pass meta.rootVersion explicitly as fetchNativeFeatures({ ..., rootVersion }).
+ */
+export async function prepareNativeFeatures(signal) {
+  if (signal && signal.aborted) throw abortError()
+  const cached = nativeMetaCacheGet()
+  if (cached) return cloneNativeMeta(cached)
+  // Snapshot epoch + bound version synchronously at call time. Keying the shared
+  // task by epoch prevents a call issued after a root change from joining an
+  // obsolete in-flight meta read.
+  const observedEpoch = nativeMetaEpoch
+  const observedBinding = nativeRootVersion
+  const assertCurrent = (sharedSignal) => {
+    if (sharedSignal && sharedSignal.aborted) throw abortError()
+    if (nativeMetaEpoch !== observedEpoch || nativeRootVersion !== observedBinding) {
+      throw staleNativeMetaError()
+    }
+  }
+  const meta = await sharedRequest(`native-features-meta|${observedEpoch}`, async (sharedSignal) => {
+    assertCurrent(sharedSignal)
+    const again = nativeMetaCacheGet()
+    if (again) return again
+    const data = await requestJson(NATIVE_META_URL, { signal: sharedSignal, timeout: 15000 })
+    assertCurrent(sharedSignal)
+    const validated = validateNativeMeta(data)
+    assertCurrent(sharedSignal)
+    if (validated.rootVersion !== nativeRootVersion) {
+      setNativeRootVersion(validated.rootVersion)
+    }
+    nativeMetaCache = { meta: validated, expiresAt: Date.now() + NATIVE_META_CACHE_TTL }
+    // Advance epoch on commit so any older same-epoch task (e.g. one detached by
+    // a last-subscriber abort) cannot write afterwards.
+    nativeMetaEpoch += 1
+    return validated
+  }, signal)
+  return cloneNativeMeta(meta)
 }
 
 /** GET /api/years -> 排序后的年份数组 */
@@ -583,12 +760,20 @@ export async function fetchFeatures({ year, level, province }, signal) {
  * GET /api/native-features?year=&level=&province=&featureId=（可选）
  * 返回原始精度 FeatureCollection；返回结构与 fetchFeatures 一致并保留顶层 precision。
  * precision 必须是明确的 'native'；否则不冒充原图（保留服务端原值/空串）。
+ *
+ * 版本锁：第一个参数对象可传明确 rootVersion（Atlas/Compare 应传 prepareNativeFeatures()
+ * 返回的 meta.rootVersion）；未传时在请求开始时同步快照 setNativeRootVersion 绑定值，
+ * 兼容 Editor 等旧调用方。版本在请求开始时固定，整个缓存/共享任务/校验过程只用局部固定值，
+ * 不回读可变的模块全局。需要版本时（显式或已绑定），响应缺 rootVersion 或版本漂移均抛
+ * ApiError 拒绝；无绑定（旧 GeoJSON 导出等单调用兼容路径）保留原有宽容行为。
  */
-export async function fetchNativeFeatures({ year, level, province, featureId } = {}, signal) {
+export async function fetchNativeFeatures({ year, level, province, featureId, rootVersion } = {}, signal) {
   const requestedYear = Number(year)
   const rawLevel = level == null ? '' : String(level).trim()
   const rawProvince = province == null ? '' : String(province).trim()
   const safeFeatureId = featureId == null ? '' : String(featureId).trim()
+  const explicitRootVersion = typeof rootVersion === 'string' ? rootVersion.trim() : ''
+  const invalidRootVersion = rootVersion != null && (typeof rootVersion !== 'string' || explicitRootVersion === '')
   const invalidYear = !Number.isInteger(requestedYear) || requestedYear < YEAR_MIN || requestedYear > YEAR_MAX
   const invalidLevel = !LEVELS.includes(rawLevel)
   // 服务端规则：省级允许 province=all 或六位省码；地级/县级只允许具体六位省码（all 拒绝）
@@ -616,10 +801,15 @@ export async function fetchNativeFeatures({ year, level, province, featureId } =
   if (invalidLevel) return rejection('请求参数无效，已拒绝：level 必须是 province、prefecture 或 county')
   if (invalidProvince) return rejection('请求参数无效，已拒绝：province 必须是六位省级代码（省级可用 all）')
   if (invalidFeatureId) return rejection('请求参数无效，已拒绝：featureId 格式无效')
+  if (invalidRootVersion) return rejection('请求参数无效，已拒绝：rootVersion 必须是非空字符串')
   const safeLevel = rawLevel
   const safeProvince = rawProvince
   const safeYear = String(requestedYear)
-  const rootKey = nativeRootVersion || 'unset-root-version'
+  // Pin the version at request start: explicit wins over the current binding.
+  // Never consult the mutable global after this point for this request.
+  const boundRootVersion = nativeRootVersion ? String(nativeRootVersion).trim() : ''
+  const pinnedRootVersion = explicitRootVersion || boundRootVersion
+  const rootKey = pinnedRootVersion || 'unset-root-version'
   const key = `${rootKey}|${safeYear}|${safeLevel}|${safeProvince}|${safeFeatureId}`
   if (signal && signal.aborted) throw abortError()
   const cached = cacheGet(nativeFeatureCache, key)
@@ -638,8 +828,20 @@ export async function fetchNativeFeatures({ year, level, province, featureId } =
       `${API_BASE}/native-features?${query}`,
       { signal: sharedSignal, timeout: 60000 }
     )
+    if (sharedSignal && sharedSignal.aborted) throw abortError()
     if (!data || data.type !== 'FeatureCollection' || !Array.isArray(data.features)) {
       throw new ApiError('原始精度要素数据格式不正确')
+    }
+    const responseRootVersion = typeof data.rootVersion === 'string' ? data.rootVersion.trim() : ''
+    if (pinnedRootVersion) {
+      if (!responseRootVersion) {
+        invalidateStaleNativeMeta()
+        throw apiErrorWithCode('原始精度数据缺少必需版本 rootVersion', 'missing_root_version')
+      }
+      if (responseRootVersion !== pinnedRootVersion) {
+        invalidateStaleNativeMeta(responseRootVersion)
+        throw apiErrorWithCode('原始精度数据版本与当前根不一致', 'stale_root_version')
+      }
     }
     const rawPrecision = typeof data.precision === 'string' ? data.precision.trim().toLowerCase() : ''
     const params = {
@@ -685,9 +887,6 @@ export async function fetchNativeFeatures({ year, level, province, featureId } =
     if (rawCatalogueOnly != null && !Array.isArray(rawCatalogueOnly)) {
       warnings = [...warnings, '接口返回的 catalogueOnlyIds 格式无效，已忽略']
     }
-    if (nativeRootVersion && data.rootVersion && String(data.rootVersion) !== nativeRootVersion) {
-      throw new ApiError('原始精度数据版本与当前根不一致')
-    }
     const result = {
       year: requestedYear,
       level: safeLevel,
@@ -700,7 +899,7 @@ export async function fetchNativeFeatures({ year, level, province, featureId } =
       historicalReference: Boolean(data.historicalReference),
       precisionNote: data.precisionNote == null ? '' : String(data.precisionNote),
       rejected: false,
-      rootVersion: typeof data.rootVersion === 'string' ? data.rootVersion : '',
+      rootVersion: responseRootVersion,
       scope: data.scope == null ? '' : String(data.scope),
       fullCoverage: typeof data.fullCoverage === 'boolean' ? data.fullCoverage : null,
       partial: Boolean(data.partial),
