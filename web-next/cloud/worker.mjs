@@ -584,6 +584,7 @@ async function handleDownload(env, params, method = 'GET') {
 let sessionModulePromise = null;
 let proposalsModulePromise = null;
 let accountsModulePromise = null;
+let cluesModulePromise = null;
 
 function loadSessionModule() {
   if (!sessionModulePromise) {
@@ -613,6 +614,16 @@ function loadProposalsModule() {
     });
   }
   return proposalsModulePromise;
+}
+
+function loadCluesModule() {
+  if (!cluesModulePromise) {
+    cluesModulePromise = import('./clues.mjs').catch((error) => {
+      cluesModulePromise = null;
+      throw error;
+    });
+  }
+  return cluesModulePromise;
 }
 
 async function callSession(request, env, path) {
@@ -663,6 +674,22 @@ async function callAuth(request, env, path) {
     return hardenPrivateResponse(response);
   } catch {
     return hardenPrivateResponse(errorJson(503, '登录服务暂不可用'));
+  }
+}
+
+async function callClues(request, env, path) {
+  const route = normalizeRoutePath(path);
+  if (route !== '/api/clues' && !route.startsWith('/api/clues/')) return null;
+  try {
+    const mod = await loadCluesModule();
+    if (!mod || typeof mod.handleClues !== 'function') {
+      return hardenPrivateResponse(errorJson(503, '线索服务暂不可用'));
+    }
+    const response = await mod.handleClues(request, env);
+    if (!(response instanceof Response)) return hardenPrivateResponse(errorJson(404, '接口不存在'));
+    return hardenPrivateResponse(response);
+  } catch {
+    return hardenPrivateResponse(errorJson(503, '线索服务暂不可用'));
   }
 }
 
@@ -912,6 +939,8 @@ export default {
       }
       const authResponse = await callAuth(request, env, path);
       if (authResponse) return authResponse;
+      const cluesResponse = await callClues(request, env, path);
+      if (cluesResponse) return cluesResponse;
 
       if (path === '/api' || path.startsWith('/api/')) {
         return await handleApi(request, env, url, path, method);
