@@ -10,8 +10,8 @@
   "verified_entry_contract": {
     "file": "web-next/tools/attribute_derivation/liaocheng_1957_1958_full_year_entry/full_year_entry.py",
     "sha256": "2ab263f1867fd9f5023bacb2e4e0d3d86d2d2320b8014853b146665001df8339",
-    "redistributed_here": false,
-    "attach_mode": "reuse existing verified local instance; no code change, no wrapper, no new gate"
+    "redistributed_here": true,
+    "attach_mode": "use the Git-tracked entry at the repository-relative file path; source bytes are unchanged"
   },
   "derived_from_verified_config": {
     "sha256": "9716b6c1ec24e39de02b40c3f7cee29bb0ae1d3bb7a76ee71e3facb53e5433e0",
