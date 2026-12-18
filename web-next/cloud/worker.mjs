@@ -693,7 +693,7 @@ async function callClues(request, env, path) {
   }
 }
 
-async function callNativeFeatures(request, env, path, method) {
+async function callNativeFeatures(request, env, path, method, context) {
   const route = normalizeRoutePath(path);
   if (route !== '/api/native-features' && route !== '/api/native-features-meta') return null;
   if (method !== 'GET') {
@@ -707,11 +707,30 @@ async function callNativeFeatures(request, env, path, method) {
     if (typeof handler !== 'function') {
       return hardenPrivateResponse(errorJson(503, '原生要素服务暂不可用'));
     }
-    const response = await handler(request, env);
+    const response = await handler(request, env, context);
     if (!(response instanceof Response)) return hardenPrivateResponse(errorJson(404, '接口不存在'));
     return hardenPrivateResponse(response);
   } catch {
     return hardenPrivateResponse(errorJson(503, '原生要素服务暂不可用'));
+  }
+}
+
+async function callMapCatalog(request, env, path, method) {
+  const route = normalizeRoutePath(path);
+  if (route !== '/api/map-catalog') return null;
+  if (method !== 'GET' && method !== 'HEAD') {
+    return errorJson(405, '仅支持 GET、HEAD 请求', { Allow: 'GET, HEAD' });
+  }
+  try {
+    const mod = await import('./map-catalog.mjs');
+    if (!mod || typeof mod.handleMapCatalog !== 'function') {
+      return errorJson(503, '地图目录服务暂不可用');
+    }
+    const response = await mod.handleMapCatalog(request, env);
+    if (!(response instanceof Response)) return errorJson(404, '接口不存在');
+    return response;
+  } catch {
+    return errorJson(503, '地图目录服务暂不可用');
   }
 }
 
@@ -1002,8 +1021,10 @@ export default {
       if (authResponse) return authResponse;
       const cluesResponse = await callClues(request, env, path);
       if (cluesResponse) return cluesResponse;
-      const nativeResponse = await callNativeFeatures(request, env, path, method);
+      const nativeResponse = await callNativeFeatures(request, env, path, method, ctx);
       if (nativeResponse) return nativeResponse;
+      const mapCatalogResponse = await callMapCatalog(request, env, path, method);
+      if (mapCatalogResponse) return mapCatalogResponse;
 
       if (path === '/api' || path.startsWith('/api/')) {
         return await handleApi(request, env, url, path, method);
