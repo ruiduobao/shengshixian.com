@@ -174,8 +174,16 @@ class SeedMapCatalogTests(unittest.TestCase):
                 summary["seed_sql"]["d1_batch"]["sha256"],
                 hashlib.sha256(batch_bytes).hexdigest(),
             )
-            self.assertEqual(summary["seed_sql"]["d1_batch"]["statements"], 4)
-            self.assertEqual(summary["seed_sql"]["d1_batch"]["endpoint"], seed.D1_BATCH_ENDPOINT)
+            batch_info = summary["seed_sql"]["d1_batch"]
+            self.assertEqual(batch_info["statements"], 4)
+            self.assertEqual(batch_info["endpoint"], seed.D1_BATCH_ENDPOINT)
+            self.assertIn("does not explicitly promise a single transaction", batch_info["atomicity"])
+            self.assertIn("D1Database.batch()", batch_info["atomicity"])
+            self.assertIn("batch array request body", batch_info["evidence"]["rest_batch_api"])
+            self.assertIn("does not explicitly", batch_info["evidence"]["rest_batch_api"])
+            self.assertIn("D1Database.batch()", batch_info["evidence"]["worker_batch_atomicity"])
+            self.assertIn("one SQLite transaction", batch_info["evidence"]["worker_batch_atomicity"])
+            self.assertIn("rolls back", batch_info["evidence"]["worker_batch_atomicity"])
             payload = json.loads(batch_bytes.decode("utf-8"))
             self.assertEqual(set(payload), {"batch"})
             self.assertIsInstance(payload["batch"], list)

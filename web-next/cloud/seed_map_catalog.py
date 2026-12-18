@@ -6,11 +6,17 @@ Zenodo record 22179207 layer manifest), validates source identity, exact
 81-layer coverage, layer fields, duplicates, scale and pinned manifest
 SHA-256, then writes:
 
-  * D1 batch-form seed SQL (statements only; execute ALL statements in one
-    atomic D1 batch()/batch API call),
+  * D1 batch-form seed SQL (statements only; execute ALL statements via
+    Worker binding D1Database.batch() or a single documented D1 REST batch
+    request; see the two evidence notes below),
   * a deployable single-batch JSON request body for the official D1 query
     endpoint (POST /accounts/{account_id}/d1/database/{database_id}/query):
-    {"batch": [{"sql": ...}, ...]}, with no transaction control statements,
+    {"batch": [{"sql": ...}, ...]}, with no transaction control statements.
+    The official REST Query API supports this batch array request shape, but
+    that reference page does not explicitly promise a single transaction. The
+    explicit single-transaction/rollback guarantee is documented for Worker
+    binding D1Database.batch(): all statements run in one SQLite transaction
+    and the entire batch rolls back if a statement fails,
   * local SQLite transaction-form seed SQL (BEGIN IMMEDIATE ... COMMIT),
   * a deterministic, verifiable JSON summary (source/rows/SQL digests),
   * optionally applies the shared map-catalog.sql schema (idempotently, so an
@@ -113,6 +119,17 @@ SOURCE_HINT = (
     "or extra bytes are not accepted as the same attestation."
 )
 D1_BATCH_ENDPOINT = "POST /accounts/{account_id}/d1/database/{database_id}/query"
+REST_BATCH_API_EVIDENCE = (
+    "Cloudflare D1 REST Query API supports POST "
+    "/accounts/{account_id}/d1/database/{database_id}/query with the documented "
+    "batch array request body; that API reference page does not explicitly "
+    "promise a single transaction."
+)
+WORKER_BATCH_ATOMICITY_EVIDENCE = (
+    "Cloudflare D1 Worker binding D1Database.batch() explicitly runs the "
+    "statements in one SQLite transaction and rolls back the entire batch on "
+    "failure; do not include SQL transaction control statements in a batch."
+)
 
 
 class SeedError(Exception):
@@ -512,13 +529,14 @@ def build_seed_sql(manifest, source_sha256: str, source_label: str, *, sqlite: b
 
 
 def build_d1_batch_payload(manifest, source_sha256: str) -> dict:
-    """Build the exact deployable D1 request body for one atomic batch call.
+    """Build the deployable D1 REST batch request body (four statements).
 
-    Official D1 query endpoint body form:
+    Official REST Query API body form:
       POST /accounts/{account_id}/d1/database/{database_id}/query
       {"batch": [{"sql": "..."}, ...]}
-    Each item is a single SQL statement without transaction control; D1 runs
-    all items in one transaction and rolls back the entire batch on failure.
+    The REST reference supports this batch array shape but does not explicitly
+    promise a single transaction. The explicit single-transaction/rollback
+    guarantee is documented for Worker binding D1Database.batch().
     """
     return {
         "batch": [{"sql": statement} for statement in seed_statements(manifest, source_sha256)]
@@ -581,10 +599,19 @@ def build_summary(manifest, source_info: dict, source_label: str,
             "d1_batch": {
                 "form": "d1-query-endpoint-batch-body",
                 "endpoint": D1_BATCH_ENDPOINT,
-                "atomicity": "single D1 batch request; all statements run in one D1 transaction",
+                "atomicity": (
+                    "Worker binding D1Database.batch() explicitly guarantees one "
+                    "SQLite transaction and rollback on failure; the REST batch "
+                    "request shape is supported, but the REST reference page does "
+                    "not explicitly promise a single transaction."
+                ),
                 "statements": 4,
                 "bytes": len(d1_batch_bytes),
                 "sha256": hashlib.sha256(d1_batch_bytes).hexdigest(),
+                "evidence": {
+                    "rest_batch_api": REST_BATCH_API_EVIDENCE,
+                    "worker_batch_atomicity": WORKER_BATCH_ATOMICITY_EVIDENCE,
+                },
             },
             "local_sqlite": {
                 "form": "sqlite-transaction",
@@ -813,7 +840,9 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "write deployable single-batch request body JSON for the official D1 query endpoint "
-            "(POST .../query; use the whole file as one request body, never split statements)"
+            "(POST .../query; REST reference supports the batch array but does not explicitly "
+            "promise one transaction; Worker D1Database.batch() has the explicit transaction/"
+            "rollback guarantee; never split statements)"
         ),
     )
     parser.add_argument(
