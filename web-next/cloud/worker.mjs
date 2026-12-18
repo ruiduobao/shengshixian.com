@@ -16,7 +16,8 @@ const SAFE_NAME_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const MAX_SEARCH_TERM = 64;
 const MAX_SEARCH_RESULTS = 50;
 
-const NEW_PAGES = new Set(['atlas', 'download', 'edit', 'guide', 'review', 'compare', 'changes']);
+const NEW_PAGES = new Set(['atlas', 'download', 'edit', 'guide', 'review', 'compare', 'changes', 'login']);
+const PRIVATE_NEW_PAGES = new Set(['review', 'login']);
 const ROOT_FILES = new Set([
   '/favicon.svg', '/favicon.ico', '/favicon.png', '/apple-touch-icon.png',
   '/robots.txt', '/sitemap.xml', '/manifest.webmanifest', '/site.webmanifest',
@@ -577,6 +578,7 @@ async function handleDownload(env, params, method = 'GET') {
 
 let sessionModulePromise = null;
 let proposalsModulePromise = null;
+let accountsModulePromise = null;
 
 function loadSessionModule() {
   if (!sessionModulePromise) {
@@ -586,6 +588,16 @@ function loadSessionModule() {
     });
   }
   return sessionModulePromise;
+}
+
+function loadAccountsModule() {
+  if (!accountsModulePromise) {
+    accountsModulePromise = import('./accounts.mjs').catch((error) => {
+      accountsModulePromise = null;
+      throw error;
+    });
+  }
+  return accountsModulePromise;
 }
 
 function loadProposalsModule() {
@@ -609,6 +621,43 @@ async function callSession(request, env, path) {
     return response instanceof Response ? response : null;
   } catch {
     return route === '/api/session' ? errorJson(503, '会话服务暂不可用') : null;
+  }
+}
+
+function hardenPrivateResponse(response) {
+  const headers = new Headers(response.headers);
+  if (!/\bno-store\b/i.test(headers.get('Cache-Control') || '')) {
+    headers.set('Cache-Control', 'no-store');
+  }
+  headers.set('CDN-Cache-Control', 'no-store');
+  headers.set('Cloudflare-CDN-Cache-Control', 'no-store');
+  headers.set('Pragma', 'no-cache');
+  headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set('Referrer-Policy', 'no-referrer');
+  headers.delete('Access-Control-Allow-Origin');
+  headers.delete('Access-Control-Allow-Credentials');
+  headers.delete('Access-Control-Allow-Methods');
+  headers.delete('Access-Control-Allow-Headers');
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+async function callAuth(request, env, path) {
+  const route = normalizeRoutePath(path);
+  if (route !== '/api/auth' && !route.startsWith('/api/auth/')) return null;
+  try {
+    const mod = await loadAccountsModule();
+    if (!mod || typeof mod.handleAuth !== 'function') {
+      return hardenPrivateResponse(errorJson(503, '登录服务暂不可用'));
+    }
+    const response = await mod.handleAuth(request, env);
+    if (!(response instanceof Response)) return hardenPrivateResponse(errorJson(503, '登录服务暂不可用'));
+    return hardenPrivateResponse(response);
+  } catch {
+    return hardenPrivateResponse(errorJson(503, '登录服务暂不可用'));
   }
 }
 
@@ -751,7 +800,12 @@ async function handleNewPage(request, env, url, path, method) {
   // SPA shell is returned without redirecting the browser away from /atlas/ etc.
   const response = await fetchAsset(request, env, url, '/', method);
   if (!response.ok) return notFound(path);
-  return withHeaders(response, { 'X-CTAmap-Site': 'next' });
+  const privatePage = PRIVATE_NEW_PAGES.has(info.page);
+  return withHeaders(response, {
+    'X-CTAmap-Site': 'next',
+    'Cache-Control': privatePage ? 'no-store' : 'no-cache',
+    ...(privatePage ? { 'X-Robots-Tag': 'noindex, nofollow' } : {}),
+  });
 }
 
 async function handleChangesAsset(request, env, url, path, method) {
@@ -844,7 +898,15 @@ export default {
     const method = (request.method || 'GET').toUpperCase();
     try {
       const sessionResponse = await callSession(request, env, path);
-      if (sessionResponse) return sessionResponse;
+      if (sessionResponse) {
+        const sessionRoute = normalizeRoutePath(path);
+        if (sessionRoute === '/api/auth' || sessionRoute.startsWith('/api/auth/')) {
+          return hardenPrivateResponse(sessionResponse);
+        }
+        return sessionResponse;
+      }
+      const authResponse = await callAuth(request, env, path);
+      if (authResponse) return authResponse;
 
       if (path === '/api' || path.startsWith('/api/')) {
         return await handleApi(request, env, url, path, method);
