@@ -11,7 +11,7 @@
   模块文件后出现也能被延迟加载（无需重启）；--reload 可在模块变动后热重载。
 * 新站只从 dist/ 提供以下页面与资源：
     /、/index.html
-    /atlas/、/download/、/edit/、/guide/、/review/、/compare/、/changes/（含无尾斜线与 /index.html）
+    /atlas/、/download/、/edit/、/guide/、/review/、/compare/、/changes/、/login/（含无尾斜线与 /index.html）
     /changes/index.json、/changes/diffs/YYYY.json（新站静态事件/差异文件，直接 200，不做目录规范化重定向）
     /years/YYYY/（直接 dist/years/YYYY/index.html，不做 SPA 兜底）
     /sitemap-years.xml、/favicon.*、/robots.txt、/sitemap.xml、/manifest*
@@ -73,8 +73,9 @@ MODULE_CALL_ORDER = ("topology", "review", "search", "catalog", "proposals")
 MODULE_RETRY_SECONDS = 2.0
 
 NEW_PAGE_NAMES = frozenset(
-    {"atlas", "download", "edit", "guide", "review", "compare", "changes"}
+    {"atlas", "download", "edit", "guide", "review", "compare", "changes", "login"}
 )
+PRIVATE_NEW_PAGE_NAMES = frozenset({"review", "login"})
 ROOT_WHITELIST = frozenset(
     {
         "/favicon.svg",
@@ -1056,7 +1057,7 @@ ul {{ padding-left:1.2rem; }}
 <p>{html.escape(detail)}</p>
 <p>请求路径：<code>{html.escape(request_path)}</code></p>
 <ul>
-<li>新站页面仅提供 <a href="/">/</a>、<a href="/atlas/">/atlas/</a>、<a href="/download/">/download/</a>、<a href="/edit/">/edit/</a>、<a href="/guide/">/guide/</a>、<a href="/review/">/review/</a>、<a href="/compare/">/compare/</a>、<a href="/changes/">/changes/</a> 与 <code>/years/YYYY/</code>。</li>
+<li>新站页面仅提供 <a href="/">/</a>、<a href="/atlas/">/atlas/</a>、<a href="/download/">/download/</a>、<a href="/edit/">/edit/</a>、<a href="/guide/">/guide/</a>、<a href="/review/">/review/</a>、<a href="/compare/">/compare/</a>、<a href="/changes/">/changes/</a>、<a href="/login/">/login/</a> 与 <code>/years/YYYY/</code>。</li>
 <li>旧网址按原路径到 <code>legacy/</code> 镜像查找；未知路径不会回退到首页。</li>
 <li>当前状态：dist={html.escape(dist_state)}，legacy={html.escape(legacy_state)}；modules: {html.escape(module_state)}</li>
 </ul>
@@ -1171,6 +1172,7 @@ ul {{ padding-left:1.2rem; }}
         resolved: Path,
         extra_headers: dict[str, str] | None = None,
         route: str = "static",
+        cache_control: str = "no-cache",
     ) -> None:
         try:
             stream = resolved.open("rb")
@@ -1198,7 +1200,7 @@ ul {{ padding-left:1.2rem; }}
                 self.send_response(304)
                 self.send_header("ETag", etag)
                 self.send_header("Last-Modified", last_modified)
-                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Cache-Control", cache_control)
                 if extra_headers:
                     for key, value in extra_headers.items():
                         self.send_header(key, value)
@@ -1212,7 +1214,7 @@ ul {{ padding-left:1.2rem; }}
             self.send_header("Content-Length", str(st.st_size))
             self.send_header("Last-Modified", last_modified)
             self.send_header("ETag", etag)
-            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Cache-Control", cache_control)
             if extra_headers:
                 for key, value in extra_headers.items():
                     self.send_header(key, value)
@@ -1336,10 +1338,15 @@ ul {{ padding-left:1.2rem; }}
             return True
         if self._rotate_to_index_dir(path):
             return True
+        private_page = page in PRIVATE_NEW_PAGE_NAMES
+        extra_headers = {"X-CTAmap-Site": "next"}
+        if private_page:
+            extra_headers["X-Robots-Tag"] = "noindex, nofollow"
         self._serve_resolved(
             target,
-            extra_headers={"X-CTAmap-Site": "next"},
+            extra_headers=extra_headers,
             route=f"new:{page or 'home'}",
+            cache_control="no-store" if private_page else "no-cache",
         )
         return True
 
