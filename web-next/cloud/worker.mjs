@@ -741,8 +741,47 @@ async function handleProposalRoutes(request, env, path) {
   }
 }
 
+// Native annual data owns /api/files and /api/download when the deployment
+// explicitly opts in. Missing/incomplete/corrupt native index fails closed;
+// the legacy Worker download path remains the no-native-material fallback.
+let nativeAnnualModulePromise = null;
+function loadNativeAnnualModule() {
+  if (!nativeAnnualModulePromise) {
+    nativeAnnualModulePromise = import('./native-annual.mjs').catch((error) => {
+      nativeAnnualModulePromise = null;
+      throw error;
+    });
+  }
+  return nativeAnnualModulePromise;
+}
+
+async function callNativeAnnual(request, env, route, method) {
+  if (env?.NATIVE_ANNUAL_ENABLED !== 'true') return null;
+  if (route !== '/api/files' && route !== '/api/download') return null;
+  let mod;
+  try {
+    mod = await loadNativeAnnualModule();
+  } catch {
+    return errorJson(503, '原生年度数据暂不可用');
+  }
+  if (!mod || typeof mod.handleNativeAnnual !== 'function') {
+    return errorJson(503, '原生年度数据暂不可用');
+  }
+  const response = await mod.handleNativeAnnual(request, env);
+  if (!(response instanceof Response)) return errorJson(503, '原生年度数据暂不可用');
+  const headers = new Headers(response.headers);
+  if (route === '/api/files') headers.set('X-CTAmap-Precision', 'native');
+  const init = { status: response.status, statusText: response.statusText, headers };
+  if (method === 'HEAD' || response.status === 204 || response.status === 304) {
+    return new Response(null, init);
+  }
+  return new Response(response.body, init);
+}
+
 async function handleApi(request, env, url, path, method) {
   const route = normalizeRoutePath(path);
+  const nativeAnnualResponse = await callNativeAnnual(request, env, route, method);
+  if (nativeAnnualResponse) return nativeAnnualResponse;
   if (route === '/api/topology' || route === '/api/topology/reviews') {
     try {
       const { handleTopology } = await import('./topology.mjs');
