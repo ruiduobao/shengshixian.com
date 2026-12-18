@@ -495,6 +495,11 @@ async function handleDownload(env, params, method = 'GET') {
   if (formats.length > 1 || (formats.length === 1 && !['gpkg', 'shp', 'kml', 'geojson'].includes(formats[0]))) {
     return errorJson(400, 'format 必须是 gpkg、shp、kml 或 geojson');
   }
+  const layers = params.getAll('layer');
+  if (layers.length > 1 || (layers.length === 1 && !['maritime', 'county', 'prefecture', 'province'].includes(layers[0]))) {
+    return errorJson(400, 'layer 必须是 maritime、county、prefecture 或 province');
+  }
+  if (layers.length === 1) return errorJson(404, `未找到 ${year} 年的 ${layers[0]} 图层数据`);
   const format = formats[0] ?? 'gpkg';
   if (format !== 'gpkg') {
     const label = format.toUpperCase();
