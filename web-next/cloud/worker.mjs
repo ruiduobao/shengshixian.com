@@ -693,6 +693,28 @@ async function callClues(request, env, path) {
   }
 }
 
+async function callNativeFeatures(request, env, path, method) {
+  const route = normalizeRoutePath(path);
+  if (route !== '/api/native-features' && route !== '/api/native-features-meta') return null;
+  if (method !== 'GET') {
+    return hardenPrivateResponse(errorJson(405, '仅支持 GET 请求', { Allow: 'GET' }));
+  }
+  try {
+    const mod = await import('./native-features.mjs');
+    const handler = route === '/api/native-features-meta'
+      ? mod?.handleNativeFeaturesMeta
+      : mod?.handleNativeFeatures;
+    if (typeof handler !== 'function') {
+      return hardenPrivateResponse(errorJson(503, '原生要素服务暂不可用'));
+    }
+    const response = await handler(request, env);
+    if (!(response instanceof Response)) return hardenPrivateResponse(errorJson(404, '接口不存在'));
+    return hardenPrivateResponse(response);
+  } catch {
+    return hardenPrivateResponse(errorJson(503, '原生要素服务暂不可用'));
+  }
+}
+
 function makeLookupFeature(env) {
   return async (year, level, province, featureId) => {
     if (typeof year === 'string' && YEAR_RE.test(year)) year = Number(year);
@@ -980,6 +1002,8 @@ export default {
       if (authResponse) return authResponse;
       const cluesResponse = await callClues(request, env, path);
       if (cluesResponse) return cluesResponse;
+      const nativeResponse = await callNativeFeatures(request, env, path, method);
+      if (nativeResponse) return nativeResponse;
 
       if (path === '/api' || path.startsWith('/api/')) {
         return await handleApi(request, env, url, path, method);

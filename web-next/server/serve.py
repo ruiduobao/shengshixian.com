@@ -71,8 +71,8 @@ SERVER_DIR_DEFAULT = Path(__file__).resolve().parent
 SITE_ROOT_DEFAULT = SERVER_DIR_DEFAULT.parent
 
 # 模块导入顺序（依赖在前）与请求分发顺序（更具体的 API 在前）。
-MODULE_IMPORT_ORDER = ("accounts", "catalog", "proposals", "search", "review", "topology")
-MODULE_CALL_ORDER = ("accounts", "topology", "review", "search", "catalog", "proposals")
+MODULE_IMPORT_ORDER = ("accounts", "catalog", "proposals", "search", "review", "topology", "native_features")
+MODULE_CALL_ORDER = ("accounts", "native_features", "topology", "review", "search", "catalog", "proposals")
 QUERY_HANDLE_MODULES = frozenset({"accounts"})
 MODULE_RETRY_SECONDS = 2.0
 

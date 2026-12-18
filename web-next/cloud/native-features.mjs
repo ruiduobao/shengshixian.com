@@ -1,0 +1,1951 @@
+// Native-precision feature API. Objects live in R2 (env.DATA) under the
+// explicit native-features/ whitelist tree produced by tools/build_native_features.py.
+// This module never falls back to packages/ (which may contain simplified
+// geometry) and has no static dependency on topology/collaboration modules.
+const FIRST_YEAR = 1949;
+const LAST_YEAR = 2026;
+const LEVELS = Object.freeze(['province', 'prefecture', 'county']);
+const PREFIX = 'native-features/';
+const FORMAT = 'ctamap-native-features';
+const YEAR_RE = /^[0-9]{4}$/;
+const CODE_RE = /^[0-9]{6}$/;
+const SHA_RE = /^[0-9a-f]{64}$/;
+const PUBLIC_FIELDS = Object.freeze([
+  'featureId', 'code', 'name', 'level', 'provinceCode', 'provinceName', 'year', 'kind',
+]);
+const MANIFEST_KEY = '.native-features-manifest.json';
+const OVERLAY_SCOPE = 'five-prefecture-layer-overlay';
+const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
+const FULL_SCOPE_REGISTRY_KEY = '.native-features-full-scope-registry.json';
+const FULL_SCOPE_REGISTRY_SCHEMA = 'ctamap-native-full-scope-registry-v1';
+const MAX_SCOPE_REGISTRY_BYTES = 8 * 1024 * 1024;
+
+
+export const NATIVE_FEATURE_LIMITS = Object.freeze({
+  maxIndexBytes: 512 * 1024,
+  maxYearIndexBytes: 512 * 1024,
+  maxScopeIndexBytes: 4 * 1024 * 1024,
+  maxShardBytes: 8 * 1024 * 1024,
+  maxChunkBytes: 8 * 1024 * 1024,
+  maxMergeBytes: 16 * 1024 * 1024,
+  maxMergeShards: 80,
+  maxScopeChunks: 512,
+  maxShardFeatures: 20000,
+  maxMergeFeatures: 20000,
+  // Buffered JSON response budget (non-streaming paths). Large chunked scopes
+  // stream instead of being buffered under this cap.
+  maxResponseBytes: 32 * 1024 * 1024,
+  // Large chunked scopes (e.g. nationwide province=all, ~42 MiB worst case)
+  // are served by bounded streaming concatenation: one <=8 MiB chunk is
+  // parsed at a time and nothing close to the full scope is held in memory.
+  maxStreamBytes: 64 * 1024 * 1024,
+  // Per-request R2 GET budget (Cloudflare Workers subrequest ceiling; real
+  // province=all uses ~11 reads, multi-province merges stay bounded by this).
+  maxR2Subrequests: 50,
+  maxFeatureIdLength: 256,
+});
+
+const JSON_HEADERS = {
+  'Content-Type': 'application/json; charset=utf-8',
+  'Cache-Control': 'no-store',
+  'X-Content-Type-Options': 'nosniff',
+};
+
+export class NativeFeaturesError extends Error {
+  constructor(status, code, message, context = null) {
+    super(message);
+    this.name = 'NativeFeaturesError';
+    this.status = status;
+    this.code = code;
+    this.context = context;
+  }
+}
+
+function fail(status, code, message, context = null) {
+  throw new NativeFeaturesError(status, code, message, context);
+}
+
+function isObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function hasOwn(value, key) {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+function jsonResponse(data, status = 200, extra = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { ...JSON_HEADERS, ...extra },
+  });
+}
+
+function normalizeYear(raw) {
+  if (typeof raw === 'string') {
+    if (!YEAR_RE.test(raw)) fail(400, 'invalid_request', 'year 必须是 1949 至 2026 的四位年份');
+    const year = Number(raw);
+    if (!Number.isInteger(year) || year < FIRST_YEAR || year > LAST_YEAR) {
+      fail(400, 'invalid_request', 'year 必须是 1949 至 2026 的四位年份');
+    }
+    return year;
+  }
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= FIRST_YEAR && raw <= LAST_YEAR) {
+    return raw;
+  }
+  fail(400, 'invalid_request', 'year 必须是 1949 至 2026 的四位年份');
+}
+
+function normalizeLevel(value) {
+  if (typeof value !== 'string' || !LEVELS.includes(value)) {
+    fail(400, 'invalid_request', 'level 必须是 province、prefecture 或 county');
+  }
+  return value;
+}
+
+function normalizeProvince(value) {
+  if (value === 'all' || (typeof value === 'string' && CODE_RE.test(value))) return value;
+  fail(400, 'invalid_request', 'province 必须是六位省级代码，或 all');
+}
+
+function normalizeFeatureId(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string' || value.length === 0
+    || value.length > NATIVE_FEATURE_LIMITS.maxFeatureIdLength
+    || /[\x00-\x1f\x7f]/.test(value)) {
+    fail(400, 'invalid_request', 'featureId 须为 1 至 256 个有效字符');
+  }
+  return value;
+}
+
+function normalizeCatalogueIds(raw) {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)
+    || raw.length > NATIVE_FEATURE_LIMITS.maxMergeFeatures) {
+    fail(503, 'corrupt', '原生要素名录索引无效');
+  }
+  const result = [];
+  const seen = new Set();
+  for (const value of raw) {
+    if (typeof value !== 'string' || value.length === 0
+      || value.length > NATIVE_FEATURE_LIMITS.maxFeatureIdLength
+      || /[\x00-\x1f\x7f]/.test(value) || seen.has(value)) {
+      fail(503, 'corrupt', '原生要素名录索引无效');
+    }
+    seen.add(value);
+    result.push(value);
+  }
+  return result;
+}
+
+function filterCatalogueIds(ids, features) {
+  if (!ids || !ids.length) return [];
+  const present = new Set(features.map((feature) => feature.properties.featureId));
+  return ids.filter((id) => present.has(id));
+}
+
+function oneQueryValue(params, name, required) {
+  const values = params.getAll(name);
+  if (values.length === 0) {
+    if (required) fail(400, 'invalid_request', `缺少 ${name} 参数`);
+    return null;
+  }
+  if (values.length !== 1) fail(400, 'invalid_request', `${name} 参数重复`);
+  return values[0];
+}
+
+function validateHeader(data, label) {
+  if (!isObject(data) || data.schemaVersion !== 1 || data.format !== FORMAT
+    || data.precision !== 'native' || data.simplified !== false) {
+    fail(503, 'corrupt', `${label}无效`);
+  }
+}
+
+function bucketOf(env) {
+  const bucket = env?.DATA;
+  if (!bucket || typeof bucket.get !== 'function') {
+    fail(503, 'unavailable', '原生要素数据暂不可用');
+  }
+  return bucket;
+}
+
+function budgetedEnv(env, limit) {
+  const bucket = env?.DATA;
+  if (!env || typeof env !== 'object' || !bucket || typeof bucket.get !== 'function') {
+    return env;
+  }
+  let reads = 0;
+  const wrapped = {
+    async get(key) {
+      reads += 1;
+      if (reads > limit) {
+        fail(413, 'too_large', '原生要素 R2 子请求超出预算');
+      }
+      return bucket.get(key);
+    },
+  };
+  const scoped = Object.create(env);
+  scoped.DATA = wrapped;
+  return scoped;
+}
+
+async function readBytes(bucket, key, limit, label) {
+  let object;
+  try {
+    object = await bucket.get(key);
+  } catch (error) {
+    if (error instanceof NativeFeaturesError) throw error;
+    const status = Number(error?.status ?? error?.statusCode);
+    if (status === 401 || status === 403) fail(403, 'forbidden', '无权读取原生要素数据');
+    fail(503, 'unavailable', `${label}暂不可用`);
+  }
+  if (object === null || object === undefined) return null;
+  let bytes;
+  try {
+    if (typeof object.arrayBuffer === 'function') {
+      const buffer = await object.arrayBuffer();
+      bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+    } else if (typeof object.text === 'function') {
+      const text = await object.text();
+      if (typeof text !== 'string') throw new Error('text');
+      bytes = new TextEncoder().encode(text);
+    } else {
+      throw new Error('unreadable');
+    }
+  } catch (error) {
+    if (error instanceof NativeFeaturesError) throw error;
+    fail(503, 'unavailable', `${label}暂不可用`);
+  }
+  if (bytes.byteLength > limit) fail(413, 'too_large', `${label}体积过大`);
+  if (Number.isInteger(object.size) && object.size >= 0 && object.size !== bytes.byteLength) {
+    fail(503, 'corrupt', `${label}体积不一致`);
+  }
+  return bytes;
+}
+
+const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+
+function decodeAndParse(bytes, label) {
+  let text;
+  try {
+    text = UTF8_DECODER.decode(bytes);
+  } catch {
+    fail(503, 'corrupt', `${label}编码无效`);
+  }
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    fail(503, 'corrupt', `${label}格式无效`);
+  }
+  return { text, data };
+}
+
+async function sha256Hex(bytes) {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle || typeof subtle.digest !== 'function') {
+    fail(503, 'unavailable', '原生要素校验服务暂不可用');
+  }
+  let digest;
+  try {
+    digest = await subtle.digest('SHA-256', bytes);
+  } catch {
+    fail(503, 'unavailable', '原生要素校验失败');
+  }
+  const view = new Uint8Array(digest);
+  let output = '';
+  for (let index = 0; index < view.length; index += 1) {
+    output += view[index].toString(16).padStart(2, '0');
+  }
+  return output;
+}
+
+function stableStringify(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`).join(',')}}`;
+}
+
+function objectFromBytes(bytes) {
+  return {
+    size: bytes.byteLength,
+    async arrayBuffer() {
+      return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    },
+    async text() {
+      return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    },
+  };
+}
+
+async function objectBytes(object) {
+  if (typeof object.arrayBuffer === 'function') {
+    const buffer = await object.arrayBuffer();
+    return buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  }
+  if (typeof object.text === 'function') {
+    const text = await object.text();
+    if (typeof text !== 'string') throw new Error('unreadable');
+    return new TextEncoder().encode(text);
+  }
+  throw new Error('unreadable');
+}
+
+function makeVersionedBucket(bucket, versionId, cache) {
+  if (!(cache instanceof Map)) return bucket;
+  return {
+    async get(key) {
+      const nsKey = `${versionId}\u0000${key}`;
+      if (cache.has(nsKey)) return objectFromBytes(cache.get(nsKey));
+      const object = await bucket.get(key);
+      if (object === null || object === undefined) return object;
+      let bytes;
+      try {
+        bytes = await objectBytes(object);
+      } catch {
+        fail(503, 'unavailable', '原生要素对象暂不可用');
+      }
+      if (Number.isInteger(object.size) && object.size >= 0 && object.size !== bytes.byteLength) {
+        fail(503, 'corrupt', '原生要素对象体积不一致');
+      }
+      cache.set(nsKey, bytes);
+      return objectFromBytes(bytes);
+    },
+  };
+}
+
+// Versioned object resolver: the only cache namespace is (versionId, key).
+// The same bucket key read under two different root versions never shares a
+// cache entry, even when both roots use identical object keys.
+export class VersionedObjectResolver {
+  constructor(bucket, cache = new Map()) {
+    if (!bucket || typeof bucket.get !== 'function') {
+      fail(503, 'unavailable', '原生要素对象解析器暂不可用');
+    }
+    this.bucket = bucket;
+    this.cache = cache;
+    this.calls = [];
+  }
+
+  async get(versionId, key) {
+    if (typeof versionId !== 'string' || !versionId) {
+      fail(503, 'corrupt', '原生要素对象解析缺少版本锁');
+    }
+    if (typeof key !== 'string' || !key.startsWith(PREFIX)) {
+      fail(503, 'corrupt', '原生要素对象解析键超出白名单');
+    }
+    const nsKey = `${versionId}\u0000${key}`;
+    if (this.cache.has(nsKey)) {
+      this.calls.push({ versionId, key, hit: true });
+      return objectFromBytes(this.cache.get(nsKey));
+    }
+    this.calls.push({ versionId, key, hit: false });
+    const object = await this.bucket.get(key);
+    if (object === null || object === undefined) return null;
+    let bytes;
+    try {
+      bytes = await objectBytes(object);
+    } catch {
+      fail(503, 'unavailable', '原生要素对象暂不可用');
+    }
+    if (Number.isInteger(object.size) && object.size >= 0 && object.size !== bytes.byteLength) {
+      fail(503, 'corrupt', '原生要素对象体积不一致');
+    }
+    this.cache.set(nsKey, bytes);
+    return objectFromBytes(bytes);
+  }
+}
+
+function deriveCoverage(root, manifest, mode, overlay) {
+  const source = isObject(root.coverage) && Object.keys(root.coverage).length
+    ? root.coverage
+    : (isObject(manifest) && isObject(manifest.coverage) ? manifest.coverage : {});
+  const cov = { ...source };
+  const ov = isObject(overlay) ? overlay : {};
+  if (mode === 'overlay') {
+    if (!Array.isArray(cov.years) && Array.isArray(ov.years)) cov.years = ov.years;
+    if (!Array.isArray(cov.levels) && Array.isArray(ov.levels)) cov.levels = ov.levels;
+    cov.mode = cov.mode || OVERLAY_SCOPE;
+    cov.complete = false;
+    cov.fullCoverage = false;
+    cov.notNationwide = true;
+  } else if (mode === 'preview') {
+    cov.mode = cov.mode || root.scope || 'narrow-preview-only';
+    cov.complete = false;
+    cov.fullCoverage = false;
+    cov.notNationwide = true;
+  } else if (mode === 'legacy-local') {
+    cov.mode = 'legacy-local-only';
+    cov.complete = false;
+    cov.fullCoverage = false;
+    cov.notNationwide = true;
+    if (!Array.isArray(cov.years)) {
+      cov.years = Object.keys(root.years || {}).map(Number).sort((a, b) => a - b);
+    }
+  } else if (mode === 'full') {
+    cov.mode = cov.mode || 'full';
+    cov.complete = true;
+    cov.fullCoverage = true;
+    cov.notNationwide = false;
+    if (!Array.isArray(cov.years)) cov.years = Object.keys(root.years || {}).map(Number).sort((a, b) => a - b);
+  }
+  return cov;
+}
+
+function contractContext(root, rootSha, manifest, manifestSha, options) {
+  const mode = options.mode;
+  const scope = options.scope;
+  const fullCoverage = options.fullCoverage === true;
+  const overlay = options.overlay === undefined ? null : options.overlay;
+  const coverage = options.coverage || deriveCoverage(root, manifest, mode, overlay);
+  const partial = mode === 'overlay' || mode === 'preview' || mode === 'legacy-local' || !fullCoverage;
+  return {
+    mode,
+    scope,
+    fullCoverage,
+    partial,
+    previewOnly: mode === 'preview',
+    nationwideForYear: false,
+    coverage,
+    overlay,
+    versionId: options.versionId,
+    rootIndexKey: `${PREFIX}index.json`,
+    rootIndexSha256: rootSha,
+    manifestKey: manifest ? MANIFEST_KEY : null,
+    manifestSha256: manifestSha,
+    fullScopeRegistrySha256: options.fullScopeRegistrySha256 || null,
+    baselineDependency: manifest && isObject(manifest.baselineDependency)
+      ? manifest.baselineDependency : null,
+  };
+}
+
+function publicScope(scope) {
+  if (typeof scope !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(scope)) return 'unknown';
+  return scope;
+}
+
+function publicCoverage(coverage) {
+  if (!isObject(coverage)) return null;
+  const out = {};
+  if (typeof coverage.mode === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(coverage.mode)) {
+    out.mode = coverage.mode;
+  }
+  for (const key of ['complete', 'fullCoverage', 'notNationwide']) {
+    if (typeof coverage[key] === 'boolean') out[key] = coverage[key];
+  }
+  if (Array.isArray(coverage.years)) {
+    out.years = [...new Set(coverage.years.filter((y) => Number.isInteger(y)))];
+  }
+  if (Array.isArray(coverage.levels)) {
+    out.levels = [...new Set(coverage.levels.filter((lv) => LEVELS.includes(lv)))];
+  }
+  if (Array.isArray(coverage.provinces)) {
+    out.provinces = [...new Set(coverage.provinces.filter((c) => typeof c === 'string' && CODE_RE.test(c)))];
+  }
+  if (Array.isArray(coverage.scopeIds)) {
+    out.scopeIds = [...new Set(coverage.scopeIds.filter((id) =>
+      typeof id === 'string' && /^[0-9]{4}\/(?:province|prefecture|county)\/(?:all|[0-9]{6})$/.test(id)))];
+  }
+  if (Array.isArray(coverage.unsupported)) {
+    out.unsupported = coverage.unsupported
+      .filter((item) => typeof item === 'string' && item.length <= 120
+        && !/[\/:\\]/.test(item) && !/[\x00-\x1f\x7f]/.test(item))
+      .slice(0, 32);
+  }
+  return out;
+}
+
+function publicOverlay(overlay) {
+  if (!isObject(overlay)) return null;
+  const out = {};
+  if (typeof overlay.kind === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(overlay.kind)) {
+    out.kind = overlay.kind;
+  }
+  for (const key of ['notNationwide', 'fullDomainExcluded']) {
+    if (typeof overlay[key] === 'boolean') out[key] = overlay[key];
+  }
+  if (Array.isArray(overlay.years)) {
+    out.years = [...new Set(overlay.years.filter((y) => Number.isInteger(y)))];
+  }
+  if (Array.isArray(overlay.levels)) {
+    out.levels = [...new Set(overlay.levels.filter((lv) => LEVELS.includes(lv)))];
+  }
+  if (typeof overlay.compositionPlanSchema === 'string'
+    && /^[A-Za-z0-9._-]{1,128}$/.test(overlay.compositionPlanSchema)) {
+    out.compositionPlanSchema = overlay.compositionPlanSchema;
+  }
+  if (typeof overlay.contentVersion === 'number' && Number.isFinite(overlay.contentVersion)) {
+    out.contentVersion = overlay.contentVersion;
+  } else if (typeof overlay.contentVersion === 'string'
+    && /^[A-Za-z0-9._-]{1,64}$/.test(overlay.contentVersion)) {
+    out.contentVersion = overlay.contentVersion;
+  }
+  return out;
+}
+
+// Public API exposes only the two baseline SHA pins; the internal contract may
+// keep baselineDependency.root for pinning, but local paths never cross the API.
+function publicBaselineDependency(dep) {
+  if (!isObject(dep)) return null;
+  const out = {};
+  if (typeof dep.stateSha256 === 'string' && SHA_RE.test(dep.stateSha256)) {
+    out.stateSha256 = dep.stateSha256;
+  }
+  if (typeof dep.journalSha256 === 'string' && SHA_RE.test(dep.journalSha256)) {
+    out.journalSha256 = dep.journalSha256;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+function contractPayload(contract) {
+  if (!contract) return {};
+  return {
+    rootVersion: contract.versionId,
+    scope: publicScope(contract.scope),
+    fullCoverage: contract.fullCoverage === true,
+    partial: contract.partial === true,
+    previewOnly: contract.mode === 'preview',
+    nationwideForYear: contract.fullCoverage === true && contract.nationwideForYear === true,
+    coverage: publicCoverage(contract.coverage),
+    overlay: publicOverlay(contract.overlay),
+    baselineDependency: publicBaselineDependency(contract.baselineDependency),
+    rootIndexSha256: contract.rootIndexSha256,
+    manifestSha256: contract.manifestSha256,
+    fullScopeRegistrySha256: contract.fullScopeRegistrySha256 || null,
+  };
+}
+
+function errorContractView(contract) {
+  if (!contract) return null;
+  return {
+    ...contract,
+    fullCoverage: false,
+    partial: true,
+    nationwideForYear: false,
+  };
+}
+
+function contractHeaderValue(value) {
+  return String(value == null ? '' : value).replace(/[^\x21-\x7e]/g, '_');
+}
+
+function contractHeaders(contract) {
+  if (!contract) return {};
+  const nationwide = contract.fullCoverage === true && contract.nationwideForYear === true;
+  return {
+    'X-CTAmap-Root-Version': contractHeaderValue(contract.versionId),
+    'X-CTAmap-Data-Scope': contractHeaderValue(publicScope(contract.scope)),
+    'X-CTAmap-Full-Coverage': contract.fullCoverage ? 'true' : 'false',
+    'X-CTAmap-Partial-Coverage': contract.partial ? 'true' : 'false',
+    'X-CTAmap-Nationwide-For-Year': nationwide ? 'true' : 'false',
+  };
+}
+
+function withContractHeaders(response, contract) {
+  if (!contract) return response;
+  const headers = new Headers(response.headers);
+  for (const [name, value] of Object.entries(contractHeaders(contract))) headers.set(name, value);
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+function ensureScopeAllowed(contract, year, level, province) {
+  if (!contract || contract.fullCoverage === true) return;
+  if (province === 'all') {
+    fail(409, 'partial_coverage_nationwide_unavailable',
+      `当前根仅声明有限局部覆盖（${contract.scope}），province=all 不宣称全国，已拒绝`,
+      contract);
+  }
+  const cov = isObject(contract.coverage) ? contract.coverage : {};
+  const scopeId = `${year}/${level}/${province}`;
+  const years = Array.isArray(cov.years) ? new Set(cov.years.map(String)) : null;
+  const levels = Array.isArray(cov.levels) ? new Set(cov.levels.map(String)) : null;
+  const provinces = Array.isArray(cov.provinces) ? new Set(cov.provinces.map(String)) : null;
+  const scopeIds = Array.isArray(cov.scopeIds) ? new Set(cov.scopeIds.map(String)) : null;
+  if ((years && !years.has(String(year))) || (levels && !levels.has(level))
+    || (provinces && !provinces.has(province))
+    || (scopeIds && !scopeIds.has(scopeId))) {
+    fail(404, 'not_found',
+      `当前有限覆盖根（${contract.scope}）未声明范围 ${scopeId}，不宣称全国`,
+      contract);
+  }
+}
+
+function contractRootUnsupported(root, manifest, manifestSha, rootSha, versionId, reason) {
+  const rootScope = typeof root.scope === 'string' ? root.scope : null;
+  const manifestScope = manifest && typeof manifest.scope === 'string' ? manifest.scope : null;
+  const rootOverlay = isObject(root.overlay) ? root.overlay : null;
+  const manifestOverlay = manifest && isObject(manifest.overlay) ? manifest.overlay : null;
+  const overlayIntent = rootScope === OVERLAY_SCOPE
+    || (rootOverlay && rootOverlay.notNationwide === true)
+    || manifestScope === OVERLAY_SCOPE
+    || (manifestOverlay && manifestOverlay.notNationwide === true);
+  const baseCoverage = isObject(root.coverage)
+    ? root.coverage
+    : (manifest && isObject(manifest.coverage) ? manifest.coverage : {});
+  const coverage = {
+    ...baseCoverage,
+    mode: baseCoverage.mode || (overlayIntent ? OVERLAY_SCOPE : 'rejected-partial'),
+    complete: false,
+    fullCoverage: false,
+    notNationwide: true,
+  };
+  return contractContext(root, rootSha, manifest, manifestSha, {
+    mode: overlayIntent ? 'overlay' : 'rejected',
+    scope: overlayIntent ? OVERLAY_SCOPE : (rootScope || manifestScope || 'unknown'),
+    fullCoverage: false,
+    overlay: rootOverlay || manifestOverlay || null,
+    coverage,
+    versionId,
+  });
+}
+
+function expectedFullYearStrings() {
+  const years = [];
+  for (let year = FIRST_YEAR; year <= LAST_YEAR; year += 1) years.push(String(year));
+  return years;
+}
+
+function approvedFullScopeRegistryShas(env) {
+  const raw = env?.NATIVE_FULL_SCOPE_REGISTRY_SHA256;
+  const values = Array.isArray(raw) ? raw : (typeof raw === 'string' ? raw.split(',') : []);
+  const out = new Set();
+  for (const item of values) {
+    if (typeof item !== 'string') continue;
+    const sha = item.trim().toLowerCase();
+    if (SHA_RE.test(sha)) out.add(sha);
+  }
+  return out;
+}
+
+function parseFullScopeRegistry(registry, rootBytesLength, rootSha, errorContext) {
+  const failReg = (message) =>
+    fail(503, 'corrupt', `原生要素全量范围登记合同无效：${message}`,
+      errorContext('full-scope-registry-invalid'));
+  if (!isObject(registry) || registry.schema !== FULL_SCOPE_REGISTRY_SCHEMA) {
+    failReg('schema 无效');
+  }
+  if (!isObject(registry.rootIndex)
+    || registry.rootIndex.key !== `${PREFIX}index.json`
+    || registry.rootIndex.bytes !== rootBytesLength
+    || registry.rootIndex.sha256 !== rootSha) {
+    failReg('未锁定根索引 bytes/SHA');
+  }
+  if (registry.firstYear !== FIRST_YEAR || registry.lastYear !== LAST_YEAR) {
+    failReg('年份配置与现有配置不一致');
+  }
+  if (!Array.isArray(registry.levels) || registry.levels.length !== LEVELS.length
+    || !LEVELS.every((level, index) => registry.levels[index] === level)) {
+    failReg('层级配置与现有配置不一致');
+  }
+  const expectedYears = expectedFullYearStrings();
+  if (!isObject(registry.years)) failReg('缺少 years');
+  const yearKeys = Object.keys(registry.years).sort();
+  if (yearKeys.length !== expectedYears.length
+    || yearKeys.some((year, index) => year !== expectedYears[index])) {
+    failReg('years 未覆盖现有配置全部年份');
+  }
+  const out = new Map();
+  for (const year of expectedYears) {
+    const yearInfo = registry.years[year];
+    if (!isObject(yearInfo)) failReg(`${year} 年不是对象`);
+    const normalized = {};
+    for (const level of LEVELS) {
+      const item = yearInfo[level];
+      if (!isObject(item)) failReg(`${year}/${level} 缺少 scope 登记`);
+      const provinceCodes = item.provinceCodes;
+      const scopeKeys = item.scopeKeys;
+      if (!Array.isArray(provinceCodes) || provinceCodes.length === 0
+        || provinceCodes.some((code) => typeof code !== 'string' || !CODE_RE.test(code))
+        || new Set(provinceCodes).size !== provinceCodes.length) {
+        failReg(`${year}/${level} provinceCodes 无效`);
+      }
+      if (!Array.isArray(scopeKeys) || scopeKeys.length === 0
+        || scopeKeys.some((scope) => typeof scope !== 'string')
+        || new Set(scopeKeys).size !== scopeKeys.length) {
+        failReg(`${year}/${level} scopeKeys 无效`);
+      }
+      const sortedCodes = [...provinceCodes].sort();
+      const expectedScopes = level === 'province'
+        ? [...sortedCodes, 'all'].sort()
+        : [...sortedCodes];
+      const sortedScopes = [...scopeKeys].sort();
+      if (level === 'province' && item.allScope !== 'all') {
+        failReg(`${year}/province 缺少 allScope='all' 登记`);
+      }
+      if (level !== 'province' && item.allScope != null) {
+        failReg(`${year}/${level} 不应声明省级 allScope`);
+      }
+      if (sortedScopes.length !== expectedScopes.length
+        || sortedScopes.some((scope, index) => scope !== expectedScopes[index])) {
+        failReg(`${year}/${level} scopeKeys 与 provinceCodes/省级 all 登记不一致`);
+      }
+      normalized[level] = {
+        provinceCodes: sortedCodes,
+        scopeKeys: sortedScopes,
+        allScope: level === 'province' ? 'all' : null,
+      };
+    }
+    out.set(year, normalized);
+  }
+  return out;
+}
+
+async function loadFullScopeRegistry(env, bucket, manifest, rootBytesLength, rootSha, errorContext) {
+  const ref = manifest.fullScopeRegistry;
+  if (!isObject(ref) || ref.key !== FULL_SCOPE_REGISTRY_KEY
+    || !Number.isSafeInteger(ref.bytes) || ref.bytes < 1
+    || ref.bytes > MAX_SCOPE_REGISTRY_BYTES
+    || typeof ref.sha256 !== 'string' || !SHA_RE.test(ref.sha256)) {
+    fail(503, 'full_scope_registry_missing',
+      '完整根缺少独立可信的 fullScopeRegistry 合同登记',
+      errorContext('full-scope-registry-missing'));
+  }
+  const bytes = await readBytes(bucket, FULL_SCOPE_REGISTRY_KEY,
+    MAX_SCOPE_REGISTRY_BYTES, '原生要素全量范围登记合同');
+  if (bytes === null) {
+    fail(503, 'full_scope_registry_missing',
+      '完整根 fullScopeRegistry 合同对象缺失',
+      errorContext('full-scope-registry-missing'));
+  }
+  if (bytes.byteLength !== ref.bytes) {
+    fail(503, 'corrupt', '完整根 fullScopeRegistry 合同体积不一致',
+      errorContext('full-scope-registry-bytes'));
+  }
+  const registrySha = await sha256Hex(bytes);
+  if (registrySha !== ref.sha256) {
+    fail(503, 'corrupt', '完整根 fullScopeRegistry 合同 SHA 不一致',
+      errorContext('full-scope-registry-sha'));
+  }
+  if (!approvedFullScopeRegistryShas(env).has(registrySha)) {
+    fail(503, 'full_scope_registry_unapproved',
+      '完整根缺少独立批准的全量范围登记合同发布键',
+      errorContext('full-scope-registry-unapproved'));
+  }
+  const parsed = decodeAndParse(bytes, '原生要素全量范围登记合同').data;
+  const yearScopes = parseFullScopeRegistry(parsed, rootBytesLength, rootSha, errorContext);
+  return { registrySha256: registrySha, yearScopes };
+}
+
+function validateFullRootBasics(root, manifest, coverage, errorContext) {
+  const failFull = (message) =>
+    fail(503, 'incomplete_full_coverage', message, errorContext('incomplete-full-coverage'));
+  const expectedYears = expectedFullYearStrings();
+  const sameYears = (value) => {
+    if (!Array.isArray(value)) return false;
+    const list = value.map(String);
+    return list.length === expectedYears.length && list.every((year, index) => year === expectedYears[index]);
+  };
+  const sameLevels = (value) => {
+    if (!Array.isArray(value)) return false;
+    return value.length === LEVELS.length && LEVELS.every((level, index) => value[index] === level);
+  };
+  const checkCoverage = (value, label) => {
+    if (!isObject(value)) return;
+    if (value.complete === false || value.fullCoverage === false || value.notNationwide === true) {
+      failFull(`${label} 声明局部/非全国覆盖，不能作为完整根`);
+    }
+    if (Array.isArray(value.years) && !sameYears(value.years)) {
+      failFull(`${label} 年份集合未覆盖现有配置全部年份`);
+    }
+    if (Array.isArray(value.levels)
+      && (value.levels.length !== LEVELS.length
+        || !LEVELS.every((level) => value.levels.includes(level)))) {
+      failFull(`${label} 层级集合未覆盖现有配置全部层级`);
+    }
+  };
+  checkCoverage(root.coverage, '根索引 coverage');
+  if (isObject(root.coverage) && isObject(manifest?.coverage)
+    && stableStringify(root.coverage) !== stableStringify(manifest.coverage)) {
+    fail(503, 'corrupt', '根索引与总清单 coverage 标记不一致',
+      errorContext('coverage-mismatch'));
+  }
+  checkCoverage(manifest?.coverage, '总清单 coverage');
+  if (!sameYears(Object.keys(root.years || {}).sort())) {
+    failFull('完整根必须登记现有配置全部年份索引，不能将有限年份样本标为全国');
+  }
+  if (!sameYears(manifest.years)) {
+    failFull('完整根总清单 years 未覆盖现有配置全部年份');
+  }
+  if (!sameLevels(manifest.levels)) {
+    failFull('完整根总清单 levels 未覆盖现有配置全部层级');
+  }
+  if (!Array.isArray(manifest.files) || manifest.files.length === 0) {
+    failFull('完整根总清单缺少 files 索引登记');
+  }
+  const registered = new Map();
+  let totalBytes = 0;
+  let shardCount = 0;
+  let scopeCount = 0;
+  for (const file of manifest.files) {
+    if (!isObject(file) || typeof file.key !== 'string' || !file.key.startsWith(PREFIX)
+      || !Number.isSafeInteger(file.bytes) || file.bytes < 1
+      || typeof file.sha256 !== 'string' || !SHA_RE.test(file.sha256)
+      || registered.has(file.key)) {
+      failFull('完整根总清单 files 登记无效或重复');
+    }
+    registered.set(file.key, file);
+    totalBytes += file.bytes;
+    if (file.key.includes('/shards/') || file.key.includes('/chunks/')) shardCount += 1;
+    if (file.key.includes('/scopes/')) scopeCount += 1;
+  }
+  if (manifest.shardCount !== shardCount || manifest.scopeCount !== scopeCount
+    || manifest.totalBytes !== totalBytes) {
+    failFull('完整根总清单 shardCount/scopeCount/totalBytes 与 files 登记不一致');
+  }
+  const rootKey = `${PREFIX}index.json`;
+  const rootRecord = registered.get(rootKey);
+  if (!rootRecord || rootRecord.bytes !== manifest.entryIndex.bytes
+    || rootRecord.sha256 !== manifest.entryIndex.sha256) {
+    failFull('完整根总清单 files 缺少根索引登记');
+  }
+  for (const year of expectedYears) {
+    const entry = root.years[year];
+    const yearKey = `${PREFIX}index/${year}.json`;
+    if (!isObject(entry) || entry.key !== yearKey
+      || !Number.isSafeInteger(entry.bytes) || entry.bytes < 1
+      || entry.bytes > NATIVE_FEATURE_LIMITS.maxYearIndexBytes
+      || typeof entry.sha256 !== 'string' || !SHA_RE.test(entry.sha256)) {
+      failFull('完整根年份索引登记无效');
+    }
+    const record = registered.get(yearKey);
+    if (!record || record.bytes !== entry.bytes || record.sha256 !== entry.sha256) {
+      failFull('完整根总清单 files 未按实际索引登记年份索引');
+    }
+  }
+  return registered;
+}
+
+function assertFullScopeRegistration(registered, scopeRegistry, errorContext) {
+  const failFull = (message) =>
+    fail(503, 'incomplete_full_coverage', message, errorContext('incomplete-full-coverage'));
+  const layerPatterns = [
+    /^native-features\/shards\/([0-9]{4})\/(province|prefecture|county)\/([^/]+)\.json$/,
+    /^native-features\/chunks\/([0-9]{4})\/(province|prefecture|county)\/([^/]+)\/[0-9]+\.json$/,
+    /^native-features\/scopes\/([0-9]{4})\/(province|prefecture|county)\/([^/]+)\.json$/,
+  ];
+  const registeredScopes = new Set();
+  for (const key of registered.keys()) {
+    for (const pattern of layerPatterns) {
+      const match = pattern.exec(key);
+      if (!match) continue;
+      registeredScopes.add(`${match[1]}/${match[2]}/${match[3]}`);
+      break;
+    }
+  }
+  for (const [year, levelsMap] of scopeRegistry.entries()) {
+    for (const level of LEVELS) {
+      const info = levelsMap[level];
+      for (const scope of info.scopeKeys) {
+        if (!registeredScopes.has(`${year}/${level}/${scope}`)) {
+          failFull(`完整根总清单未登记 ${year}/${level}/${scope} 层对象，不能声称全国完整`);
+        }
+      }
+    }
+  }
+}
+
+function verifyYearIndexAgainstScopeRegistry(contract, year, yearIndex) {
+  const failYear = (message) => {
+    fail(503, 'year_scope_registry_mismatch', message,
+      errorContractView(contract));
+  };
+  const scopeRegistry = contract._scopeRegistry;
+  if (!scopeRegistry) failYear('完整根缺少独立 fullScopeRegistry 合同');
+  const yearInfo = scopeRegistry.get(String(year));
+  if (!yearInfo) failYear(`完整根独立范围登记合同缺少 ${year} 年`);
+  const registered = contract._registeredFiles || new Map();
+  const levels = yearIndex.levels;
+  for (const level of LEVELS) {
+    const expected = yearInfo[level];
+    if (!expected) failYear(`完整根 ${year} 年缺少 ${level} 层登记`);
+    const entries = isObject(levels[level]) ? levels[level] : null;
+    if (!entries) failYear(`完整根 ${year} 年索引缺少 ${level} 层`);
+    const actualKeys = Object.keys(entries).sort();
+    if (actualKeys.length !== expected.scopeKeys.length
+      || actualKeys.some((key, index) => key !== expected.scopeKeys[index])) {
+      failYear(`${year}/${level} 年索引范围与独立范围登记合同不一致`);
+    }
+    if (level === 'province' && !hasOwn(entries, 'all')) {
+      failYear(`完整根 ${year} 年省级索引缺少 all 登记`);
+    }
+    if (level !== 'province' && hasOwn(entries, 'all')) {
+      failYear(`${year}/${level} 年索引不应以 all 冒充省级范围`);
+    }
+    for (const scope of expected.scopeKeys) {
+      let parsed;
+      try {
+        parsed = parseEntry(entries[scope], year, level, scope);
+      } catch {
+        failYear(`${year}/${level}/${scope} 年索引条目无效`);
+      }
+      const single = parsed.kind === 'single';
+      const topKey = single ? parsed.key : parsed.manifest.key;
+      const topBytes = single ? parsed.bytes : parsed.manifest.bytes;
+      const topSha = single ? parsed.sha256 : parsed.manifest.sha256;
+      const record = registered.get(topKey);
+      if (!record || record.bytes !== topBytes || record.sha256 !== topSha) {
+        failYear(`${year}/${level}/${scope} 年索引条目未按总清单登记`);
+      }
+    }
+  }
+  contract.nationwideForYear = true;
+}
+
+async function loadRootContract(env) {
+  const bucket = bucketOf(env);
+  const rootBytes = await readBytes(bucket, `${PREFIX}index.json`,
+    NATIVE_FEATURE_LIMITS.maxIndexBytes, '原生要素索引');
+  if (rootBytes === null) fail(404, 'not_built', '原生要素数据尚未构建');
+  const rootParsed = decodeAndParse(rootBytes, '原生要素索引');
+  const root = rootParsed.data;
+  validateHeader(root, '原生要素索引');
+  if (!isObject(root.years)) fail(503, 'corrupt', '原生要素索引无效');
+  const rootSha = await sha256Hex(rootBytes);
+
+  const manifestBytes = await readBytes(bucket, MANIFEST_KEY,
+    MAX_MANIFEST_BYTES, '原生要素总清单');
+  let manifest = null;
+  let manifestSha = null;
+  if (manifestBytes !== null) {
+    manifest = decodeAndParse(manifestBytes, '原生要素总清单').data;
+    manifestSha = await sha256Hex(manifestBytes);
+  }
+  const versionId = await sha256Hex(new TextEncoder().encode(
+    manifestBytes !== null
+      ? `manifest:${manifestSha}:root:${rootSha}`
+      : `root:${rootSha}`,
+  ));
+  const errorContext = (reason) => contractRootUnsupported(
+    root, manifest, manifestSha, rootSha, versionId, reason,
+  );
+
+  if (manifestBytes !== null) {
+    try {
+      validateHeader(manifest, '原生要素总清单');
+    } catch {
+      fail(503, 'corrupt', '原生要素总清单无效', errorContext('invalid-manifest-header'));
+    }
+    if (!isObject(manifest.entryIndex)
+      || manifest.entryIndex.key !== `${PREFIX}index.json`
+      || manifest.entryIndex.bytes !== rootBytes.byteLength
+      || manifest.entryIndex.sha256 !== rootSha) {
+      fail(503, 'corrupt', '原生要素总清单与根索引双锁不一致',
+        errorContext('entry-index-mismatch'));
+    }
+    const rootScope = typeof root.scope === 'string' ? root.scope : null;
+    const rootFull = typeof root.fullCoverage === 'boolean' ? root.fullCoverage : null;
+    const manifestScope = typeof manifest.scope === 'string' ? manifest.scope : null;
+    const manifestFull = typeof manifest.fullCoverage === 'boolean' ? manifest.fullCoverage : null;
+    if (rootScope === null || rootFull === null || manifestScope === null || manifestFull === null) {
+      fail(503, 'corrupt', '根索引与总清单缺少 scope/fullCoverage 双标记',
+        errorContext('missing-scope-marker'));
+    }
+    if (rootScope !== manifestScope || rootFull !== manifestFull) {
+      fail(503, 'corrupt', '根索引与总清单 scope/fullCoverage 标记不一致',
+        errorContext('scope-mismatch'));
+    }
+    const rootOverlay = root.overlay === undefined ? null : root.overlay;
+    const manifestOverlay = manifest.overlay === undefined ? null : manifest.overlay;
+    if (stableStringify(rootOverlay) !== stableStringify(manifestOverlay)) {
+      fail(503, 'corrupt', '根索引与总清单 overlay 标记不一致',
+        errorContext('overlay-mismatch'));
+    }
+    if (rootScope === OVERLAY_SCOPE) {
+      if (rootFull !== false || !isObject(rootOverlay)
+        || rootOverlay.notNationwide !== true) {
+        fail(503, 'corrupt', 'overlay 根标记必须声明 fullCoverage=false/notNationwide=true',
+          errorContext('overlay-marker-invalid'));
+      }
+      const dep = manifest.baselineDependency;
+      if (!isObject(dep)
+        || typeof dep.stateSha256 !== 'string' || !SHA_RE.test(dep.stateSha256)
+        || typeof dep.journalSha256 !== 'string' || !SHA_RE.test(dep.journalSha256)) {
+        fail(503, 'corrupt', 'overlay 总清单缺少 baselineDependency 双摘要锁',
+          errorContext('baseline-dependency-missing'));
+      }
+      if (isObject(manifest.coverage) && isObject(root.coverage)
+        && stableStringify(manifest.coverage) !== stableStringify(root.coverage)) {
+        fail(503, 'corrupt', '根索引与总清单 coverage 标记不一致',
+          errorContext('coverage-mismatch'));
+      }
+      const coverage = deriveCoverage(root, manifest, 'overlay', rootOverlay);
+      const context = contractContext(root, rootSha, manifest, manifestSha, {
+        mode: 'overlay', scope: rootScope, fullCoverage: false,
+        overlay: rootOverlay, coverage, versionId,
+      });
+      context._root = root;
+      return { contract: context, root };
+    }
+    // A complete root carrying a manifest must explicitly declare complete
+    // full coverage; an unknown non-full manifest is not silently accepted.
+    if (rootFull !== true) {
+      fail(503, 'corrupt', '非 overlay 总清单根必须声明 fullCoverage=true',
+        errorContext('full-marker-invalid'));
+    }
+    if (isObject(rootOverlay) && rootOverlay.notNationwide === true) {
+      fail(503, 'corrupt', '完整根不能携带 overlay notNationwide 标记',
+        errorContext('full-overlay-conflict'));
+    }
+    const coverage = deriveCoverage(root, manifest, 'full', null);
+    const registered = validateFullRootBasics(root, manifest, coverage, errorContext);
+    const registryInfo = await loadFullScopeRegistry(
+      env, bucket, manifest, rootBytes.byteLength, rootSha, errorContext,
+    );
+    assertFullScopeRegistration(registered, registryInfo.yearScopes, errorContext);
+    const context = contractContext(root, rootSha, manifest, manifestSha, {
+      mode: 'full', scope: rootScope, fullCoverage: true,
+      overlay: null, coverage, versionId,
+      fullScopeRegistrySha256: registryInfo.registrySha256,
+    });
+    context._root = root;
+    context._scopeRegistry = registryInfo.yearScopes;
+    context._registeredFiles = registered;
+    return { contract: context, root };
+  }
+
+  // No manifest: overlay markers require the manifest double lock. A root that
+  // explicitly claims full coverage without manifest + independent scope
+  // registry is rejected; declared partial roots stay readable locally and
+  // reject province=all; old manifest-less roots serve only partial local native
+  // precision (never a nationwide guarantee, even with an old approval env key).
+  const overlayIntent = root.scope === OVERLAY_SCOPE
+    || (isObject(root.overlay) && root.overlay.notNationwide === true);
+  if (overlayIntent) {
+    fail(503, 'overlay_manifest_missing',
+      '根索引声明 overlay 覆盖但缺少 .native-features-manifest.json 双锁',
+      errorContext('manifest-missing'));
+  }
+  const fullClaim = root.fullCoverage === true
+    || root.scope === 'full-national'
+    || (typeof root.scope === 'string' && root.scope.startsWith('full-domain'));
+  if (fullClaim) {
+    fail(503, 'full_scope_registry_missing',
+      '根索引声称完整覆盖但缺少 manifest 与独立 fullScopeRegistry 合同',
+      errorContext('full-claim-without-registry'));
+  }
+  const previewLike = root.previewOnly === true || root.complete === false
+    || (isObject(root.coverage) && (root.coverage.complete === false
+      || (root.fullCoverage === false && isObject(root.coverage))));
+  if (previewLike) {
+    if (!isObject(root.coverage)) {
+      fail(503, 'corrupt', '局部根缺少声明 coverage',
+        errorContext('preview-coverage-missing'));
+    }
+    const coverage = deriveCoverage(root, null, 'preview', root.overlay || null);
+    const context = contractContext(root, rootSha, null, null, {
+      mode: 'preview',
+      scope: typeof root.scope === 'string' ? root.scope : (coverage.mode || 'narrow-preview-only'),
+      fullCoverage: false,
+      overlay: isObject(root.overlay) ? root.overlay : null,
+      coverage,
+      versionId,
+    });
+    context._root = root;
+    return { contract: context, root };
+  }
+  const coverage = deriveCoverage(root, null, 'legacy-local', null);
+  const context = contractContext(root, rootSha, null, null, {
+    mode: 'legacy-local',
+    scope: 'legacy-local-only',
+    fullCoverage: false,
+    overlay: null,
+    coverage,
+    versionId,
+  });
+  context._root = root;
+  return { contract: context, root };
+}
+
+export async function loadNativeRootContract(env) {
+  const scopedEnv = budgetedEnv(env, NATIVE_FEATURE_LIMITS.maxR2Subrequests);
+  const { contract } = await loadRootContract(scopedEnv);
+  return contractPayload(contract);
+}
+
+async function loadYearIndex(env, year, contract = null) {
+  if (!contract || !contract._root) {
+    const loaded = await loadRootContract(env);
+    contract = loaded.contract;
+  }
+  const root = contract._root;
+  const yearKey = String(year);
+  if (!hasOwn(root.years, yearKey)) {
+    fail(404, 'not_found', '未找到该年份的原生要素数据', contract);
+  }
+  const entry = root.years[yearKey];
+  const expectedKey = `${PREFIX}index/${year}.json`;
+  if (!isObject(entry) || entry.key !== expectedKey
+    || !Number.isSafeInteger(entry.bytes) || entry.bytes < 1
+    || entry.bytes > NATIVE_FEATURE_LIMITS.maxYearIndexBytes
+    || typeof entry.sha256 !== 'string' || !SHA_RE.test(entry.sha256)) {
+    fail(503, 'corrupt', '原生要素索引无效', contract);
+  }
+  const bucket = makeVersionedBucket(bucketOf(env), contract.versionId,
+    env && env.NATIVE_OBJECT_CACHE);
+  const yearBytes = await readBytes(bucket, expectedKey,
+    NATIVE_FEATURE_LIMITS.maxYearIndexBytes, '原生要素索引');
+  if (yearBytes === null) fail(503, 'unavailable', '原生要素索引暂不可用', contract);
+  if (yearBytes.byteLength !== entry.bytes) fail(503, 'corrupt', '原生要素索引体积不一致', contract);
+  if (await sha256Hex(yearBytes) !== entry.sha256) {
+    fail(503, 'corrupt', '原生要素索引校验失败', contract);
+  }
+  const yearIndex = decodeAndParse(yearBytes, '原生要素索引').data;
+  validateHeader(yearIndex, '原生要素索引');
+  if (yearIndex.year !== year || !isObject(yearIndex.levels)) {
+    fail(503, 'corrupt', '原生要素索引无效', contract);
+  }
+  if (contract.fullCoverage === true) {
+    contract.nationwideForYear = false;
+    verifyYearIndexAgainstScopeRegistry(contract, year, yearIndex);
+  }
+  return { bucket, levels: yearIndex.levels, contract };
+}
+
+function parseEntry(raw, year, level, province) {
+  if (!isObject(raw)) fail(503, 'corrupt', '原生要素分片索引无效');
+  if (hasOwn(raw, 'manifest') || !hasOwn(raw, 'key')) {
+    const manifest = raw.manifest;
+    const expectedManifest = `${PREFIX}scopes/${year}/${level}/${province}.json`;
+    if (!isObject(manifest) || manifest.key !== expectedManifest
+      || !Number.isSafeInteger(manifest.bytes) || manifest.bytes < 1
+      || manifest.bytes > NATIVE_FEATURE_LIMITS.maxScopeIndexBytes
+      || typeof manifest.sha256 !== 'string' || !SHA_RE.test(manifest.sha256)) {
+      fail(503, 'corrupt', '原生要素范围索引无效');
+    }
+    if (!Number.isSafeInteger(raw.bytes) || raw.bytes < 1
+      || !Number.isSafeInteger(raw.features) || raw.features < 0
+      || !Number.isSafeInteger(raw.chunks) || raw.chunks < 1) {
+      fail(503, 'corrupt', '原生要素范围索引无效');
+    }
+    if (raw.chunks > NATIVE_FEATURE_LIMITS.maxScopeChunks) {
+      fail(413, 'too_large', '原生要素分片数量过多');
+    }
+    return {
+      kind: 'chunked',
+      province,
+      manifest: {
+        key: expectedManifest, bytes: manifest.bytes, sha256: manifest.sha256,
+      },
+      bytes: raw.bytes,
+      features: raw.features,
+      chunks: raw.chunks,
+      catalogueOnlyIds: normalizeCatalogueIds(raw.catalogueOnlyIds),
+    };
+  }
+  const expectedKey = `${PREFIX}shards/${year}/${level}/${province}.json`;
+  if (raw.key !== expectedKey) fail(503, 'corrupt', '原生要素分片路径无效');
+  if (!Number.isSafeInteger(raw.bytes) || raw.bytes < 1) {
+    fail(503, 'corrupt', '原生要素分片索引无效');
+  }
+  if (raw.bytes > NATIVE_FEATURE_LIMITS.maxShardBytes) {
+    fail(413, 'too_large', '原生要素分片体积过大');
+  }
+  if (typeof raw.sha256 !== 'string' || !SHA_RE.test(raw.sha256)) {
+    fail(503, 'corrupt', '原生要素分片索引无效');
+  }
+  let features = null;
+  if (raw.features !== undefined) {
+    if (!Number.isSafeInteger(raw.features) || raw.features < 0) {
+      fail(503, 'corrupt', '原生要素分片索引无效');
+    }
+    if (raw.features > NATIVE_FEATURE_LIMITS.maxShardFeatures) {
+      fail(413, 'too_large', '原生要素分片数量过大');
+    }
+    features = raw.features;
+  }
+  return {
+    kind: 'single', province, key: expectedKey, bytes: raw.bytes, sha256: raw.sha256,
+    features, catalogueOnlyIds: normalizeCatalogueIds(raw.catalogueOnlyIds),
+  };
+}
+
+function parseChunkEntry(raw, year, level, province, index) {
+  if (!isObject(raw)) fail(503, 'corrupt', '原生要素细块索引无效');
+  const expectedKey = `${PREFIX}chunks/${year}/${level}/${province}/${index}.json`;
+  if (raw.key !== expectedKey
+    || !Number.isSafeInteger(raw.bytes) || raw.bytes < 1
+    || typeof raw.sha256 !== 'string' || !SHA_RE.test(raw.sha256)) {
+    fail(503, 'corrupt', '原生要素细块索引无效');
+  }
+  let features = null;
+  if (raw.features !== undefined) {
+    if (!Number.isSafeInteger(raw.features) || raw.features < 0) {
+      fail(503, 'corrupt', '原生要素细块索引无效');
+    }
+    features = raw.features;
+  }
+  return {
+    key: expectedKey,
+    bytes: raw.bytes,
+    sha256: raw.sha256,
+    features,
+    oversized: raw.bytes > NATIVE_FEATURE_LIMITS.maxChunkBytes,
+  };
+}
+
+function selectScope(levels, year, level, province) {
+  const entries = levels[level];
+  if (!isObject(entries)) fail(404, 'not_found', '未找到对应原生要素数据');
+  if (level === 'province') {
+    if (province === 'all') {
+      if (!hasOwn(entries, 'all')) fail(404, 'not_found', '未找到对应原生要素数据');
+      return {
+        kind: 'single',
+        entry: parseEntry(entries.all, year, level, 'all'),
+        filterProvince: null,
+      };
+    }
+    if (hasOwn(entries, province)) {
+      return {
+        kind: 'single',
+        entry: parseEntry(entries[province], year, level, province),
+        filterProvince: null,
+      };
+    }
+    if (hasOwn(entries, 'all')) {
+      return {
+        kind: 'single',
+        entry: parseEntry(entries.all, year, level, 'all'),
+        filterProvince: province,
+      };
+    }
+    fail(404, 'not_found', '未找到对应原生要素数据');
+  }
+  if (province === 'all') {
+    if (hasOwn(entries, 'all')) {
+      return {
+        kind: 'single',
+        entry: parseEntry(entries.all, year, level, 'all'),
+        filterProvince: null,
+      };
+    }
+    const codes = Object.keys(entries).filter((code) => CODE_RE.test(code)).sort();
+    if (codes.length === 0) fail(404, 'not_found', '未找到对应原生要素数据');
+    if (codes.length > NATIVE_FEATURE_LIMITS.maxMergeShards) {
+      fail(413, 'too_large', '原生要素合并分片数量过大');
+    }
+    const list = codes.map((code) => parseEntry(entries[code], year, level, code));
+    let totalBytes = 0;
+    let totalFeatures = 0;
+    for (const item of list) {
+      totalBytes += item.bytes;
+      if (totalBytes > NATIVE_FEATURE_LIMITS.maxMergeBytes) {
+        fail(413, 'too_large', '原生要素合并体积过大');
+      }
+      if (item.features !== null) {
+        totalFeatures += item.features;
+        if (totalFeatures > NATIVE_FEATURE_LIMITS.maxMergeFeatures) {
+          fail(413, 'too_large', '原生要素合并数量过大');
+        }
+      }
+    }
+    return { kind: 'merge', entries: list, filterProvince: null };
+  }
+  if (!hasOwn(entries, province)) fail(404, 'not_found', '未找到对应原生要素数据');
+  return {
+    kind: 'single',
+    entry: parseEntry(entries[province], year, level, province),
+    filterProvince: null,
+  };
+}
+
+async function readShard(bucket, entry) {
+  const bytes = await readBytes(bucket, entry.key,
+    NATIVE_FEATURE_LIMITS.maxShardBytes, '原生要素分片');
+  if (bytes === null) fail(404, 'not_found', '未找到对应原生要素数据');
+  if (bytes.byteLength !== entry.bytes) fail(503, 'corrupt', '原生要素分片体积不一致');
+  if (await sha256Hex(bytes) !== entry.sha256) {
+    fail(503, 'corrupt', '原生要素分片校验失败');
+  }
+  const parsed = decodeAndParse(bytes, '原生要素分片');
+  if (!isObject(parsed.data) || parsed.data.type !== 'FeatureCollection'
+    || !Array.isArray(parsed.data.features)) {
+    fail(503, 'corrupt', '原生要素分片格式无效');
+  }
+  if (parsed.data.features.length > NATIVE_FEATURE_LIMITS.maxShardFeatures) {
+    fail(413, 'too_large', '原生要素分片数量过大');
+  }
+  if (entry.features !== null && parsed.data.features.length !== entry.features) {
+    fail(503, 'corrupt', '原生要素分片数量不一致');
+  }
+  return parsed;
+}
+
+async function readChunk(bucket, chunk) {
+  if (chunk.oversized) fail(413, 'too_large', '原生要素细块体积过大');
+  const bytes = await readBytes(bucket, chunk.key,
+    NATIVE_FEATURE_LIMITS.maxChunkBytes, '原生要素细块');
+  if (bytes === null) fail(404, 'not_found', '未找到对应原生要素数据');
+  if (bytes.byteLength !== chunk.bytes) fail(503, 'corrupt', '原生要素细块体积不一致');
+  if (await sha256Hex(bytes) !== chunk.sha256) {
+    fail(503, 'corrupt', '原生要素细块校验失败');
+  }
+  const parsed = decodeAndParse(bytes, '原生要素细块');
+  if (!isObject(parsed.data) || parsed.data.type !== 'FeatureCollection'
+    || !Array.isArray(parsed.data.features)) {
+    fail(503, 'corrupt', '原生要素细块格式无效');
+  }
+  if (parsed.data.features.length > NATIVE_FEATURE_LIMITS.maxShardFeatures) {
+    fail(413, 'too_large', '原生要素细块数量过大');
+  }
+  if (chunk.features !== null && parsed.data.features.length !== chunk.features) {
+    fail(503, 'corrupt', '原生要素细块数量不一致');
+  }
+  return parsed;
+}
+
+async function readScopeManifest(bucket, year, level, province, entry) {
+  const bytes = await readBytes(bucket, entry.manifest.key,
+    NATIVE_FEATURE_LIMITS.maxScopeIndexBytes, '原生要素范围索引');
+  if (bytes === null) fail(404, 'not_found', '未找到对应原生要素数据');
+  if (bytes.byteLength !== entry.manifest.bytes) {
+    fail(503, 'corrupt', '原生要素范围索引体积不一致');
+  }
+  if (await sha256Hex(bytes) !== entry.manifest.sha256) {
+    fail(503, 'corrupt', '原生要素范围索引校验失败');
+  }
+  const data = decodeAndParse(bytes, '原生要素范围索引').data;
+  validateHeader(data, '原生要素范围索引');
+  if (data.year !== year || data.level !== level || data.province !== province
+    || !Array.isArray(data.chunks) || data.chunks.length !== entry.chunks
+    || data.chunks.length > NATIVE_FEATURE_LIMITS.maxScopeChunks) {
+    fail(503, 'corrupt', '原生要素范围索引无效');
+  }
+  const chunks = data.chunks.map((raw, index) =>
+    parseChunkEntry(raw, year, level, province, index));
+  let totalBytes = 0;
+  let totalFeatures = 0;
+  let completeCounts = true;
+  for (const chunk of chunks) {
+    totalBytes += chunk.bytes;
+    if (chunk.features === null) completeCounts = false;
+    else totalFeatures += chunk.features;
+  }
+  if (totalBytes !== entry.bytes) fail(503, 'corrupt', '原生要素范围索引无效');
+  if (completeCounts && totalFeatures !== entry.features) {
+    fail(503, 'corrupt', '原生要素范围索引无效');
+  }
+  let featureChunks = null;
+  if (hasOwn(data, 'featureChunks')) {
+    if (!isObject(data.featureChunks)) fail(503, 'corrupt', '原生要素范围索引无效');
+    featureChunks = new Map();
+    for (const [featureId, index] of Object.entries(data.featureChunks)) {
+      if (typeof featureId !== 'string' || featureId.length === 0
+        || featureId.length > NATIVE_FEATURE_LIMITS.maxFeatureIdLength
+        || /[\x00-\x1f\x7f]/.test(featureId)
+        || !Number.isSafeInteger(index) || index < 0 || index >= chunks.length) {
+        fail(503, 'corrupt', '原生要素范围索引无效');
+      }
+      featureChunks.set(featureId, index);
+    }
+  }
+  const catalogueOnlyIds = hasOwn(data, 'catalogueOnlyIds')
+    ? normalizeCatalogueIds(data.catalogueOnlyIds)
+    : normalizeCatalogueIds(entry.catalogueOnlyIds);
+  return { chunks, featureChunks, totalBytes, totalFeatures, catalogueOnlyIds };
+}
+
+function featureIsPure(raw) {
+  if (!isObject(raw)) return false;
+  const topKeys = Object.keys(raw);
+  if (topKeys.length !== 3 || !hasOwn(raw, 'type') || !hasOwn(raw, 'properties')
+    || !hasOwn(raw, 'geometry')) return false;
+  if (raw.type !== 'Feature' || !isObject(raw.properties)) return false;
+  const propKeys = Object.keys(raw.properties);
+  if (propKeys.length !== PUBLIC_FIELDS.length) return false;
+  for (const field of PUBLIC_FIELDS) {
+    if (!hasOwn(raw.properties, field)) return false;
+  }
+  if (raw.geometry === null) return true;
+  if (!isObject(raw.geometry)) return false;
+  const geomKeys = Object.keys(raw.geometry);
+  if (geomKeys.length !== 2 || !hasOwn(raw.geometry, 'type')
+    || !hasOwn(raw.geometry, 'coordinates')) return false;
+  return true;
+}
+
+function pureFeature(raw, label) {
+  if (!isObject(raw) || raw.type !== 'Feature' || !isObject(raw.properties)) {
+    fail(503, 'corrupt', `${label}要素格式无效`);
+  }
+  if (!hasOwn(raw, 'geometry')) fail(503, 'corrupt', `${label}要素缺少几何字段`);
+  const source = raw.properties;
+  const featureId = source.featureId;
+  if (typeof featureId !== 'string' || featureId.length === 0
+    || featureId.length > NATIVE_FEATURE_LIMITS.maxFeatureIdLength
+    || /[\x00-\x1f\x7f]/.test(featureId)) {
+    fail(503, 'corrupt', `${label}要素标识无效`);
+  }
+  const properties = {};
+  for (const field of PUBLIC_FIELDS) {
+    if (hasOwn(source, field)) properties[field] = source[field];
+  }
+  let geometry = null;
+  if (raw.geometry !== null) {
+    const sourceGeometry = raw.geometry;
+    if (!isObject(sourceGeometry)
+      || (sourceGeometry.type !== 'Polygon' && sourceGeometry.type !== 'MultiPolygon')
+      || !Array.isArray(sourceGeometry.coordinates)) {
+      fail(503, 'corrupt', `${label}要素几何无效`);
+    }
+    geometry = { type: sourceGeometry.type, coordinates: sourceGeometry.coordinates };
+  }
+  return { type: 'Feature', properties, geometry };
+}
+
+function selectFeatures(data, options, year, level) {
+  const selected = [];
+  let pure = true;
+  for (const raw of data.features) {
+    if (!featureIsPure(raw)) pure = false;
+    const feature = pureFeature(raw, '原生要素分片');
+    if (options.featureId !== null && feature.properties.featureId !== options.featureId) continue;
+    if (options.filterProvince !== null
+      && feature.properties.provinceCode !== options.filterProvince) continue;
+    selected.push(feature);
+  }
+  return { selected, pure };
+}
+
+async function loadScopeEntry(bucket, year, level, entry, options) {
+  if (entry.kind === 'single') {
+    const parsed = await readShard(bucket, entry);
+    const { selected, pure } = selectFeatures(parsed.data, options, year, level);
+    const unfiltered = options.featureId === null && options.filterProvince === null;
+    return {
+      features: selected,
+      rawText: unfiltered && pure ? parsed.text : null,
+      catalogueOnlyIds: filterCatalogueIds(entry.catalogueOnlyIds, selected),
+    };
+  }
+  if (options.featureId === null
+    && (entry.bytes > NATIVE_FEATURE_LIMITS.maxStreamBytes
+      || entry.features > NATIVE_FEATURE_LIMITS.maxMergeFeatures)) {
+    fail(413, 'too_large', '原生要素范围体积过大');
+  }
+  const manifest = await readScopeManifest(bucket, year, level, entry.province, entry);
+  if (options.featureId !== null && manifest.featureChunks !== null) {
+    const index = manifest.featureChunks.get(options.featureId);
+    if (index === undefined) return { features: [], rawText: null, catalogueOnlyIds: [] };
+    const parsed = await readChunk(bucket, manifest.chunks[index]);
+    const { selected } = selectFeatures(parsed.data, options, year, level);
+    return {
+      features: selected, rawText: null,
+      catalogueOnlyIds: filterCatalogueIds(manifest.catalogueOnlyIds, selected),
+    };
+  }
+  if (entry.bytes > NATIVE_FEATURE_LIMITS.maxStreamBytes
+    || entry.features > NATIVE_FEATURE_LIMITS.maxMergeFeatures) {
+    fail(413, 'too_large', '原生要素范围体积过大');
+  }
+  const features = [];
+  for (const chunk of manifest.chunks) {
+    const parsed = await readChunk(bucket, chunk);
+    const { selected } = selectFeatures(parsed.data, options, year, level);
+    for (const feature of selected) {
+      features.push(feature);
+      if (features.length > NATIVE_FEATURE_LIMITS.maxMergeFeatures) {
+        fail(413, 'too_large', '原生要素范围数量过大');
+      }
+    }
+    if (options.featureId !== null && selected.length > 0) break;
+  }
+  return {
+    features, rawText: null,
+    catalogueOnlyIds: filterCatalogueIds(manifest.catalogueOnlyIds, features),
+  };
+}
+
+async function resolveNativeScope(env, year, level, province, contract = null) {
+  if (!contract) {
+    const loaded = await loadRootContract(env);
+    contract = loaded.contract;
+  }
+  ensureScopeAllowed(contract, year, level, province);
+  const { bucket, levels } = await loadYearIndex(env, year, contract);
+  const scope = selectScope(levels, year, level, province);
+  return { bucket, scope, contract };
+}
+
+async function loadResolvedCore(bucket, year, level, scope, featureId) {
+  const options = { featureId, filterProvince: scope.filterProvince };
+  if (scope.kind === 'single') {
+    return await loadScopeEntry(bucket, year, level, scope.entry, options);
+  }
+  const features = [];
+  const catalogueOnlyIds = [];
+  for (const entry of scope.entries) {
+    const part = await loadScopeEntry(bucket, year, level, entry, options);
+    for (const feature of part.features) {
+      features.push(feature);
+      if (features.length > NATIVE_FEATURE_LIMITS.maxMergeFeatures) {
+        fail(413, 'too_large', '原生要素合并数量过大');
+      }
+    }
+    if (Array.isArray(part.catalogueOnlyIds)) {
+      catalogueOnlyIds.push(...part.catalogueOnlyIds);
+    }
+  }
+  return { features, rawText: null, catalogueOnlyIds };
+}
+
+async function loadNativeCore(env, year, level, province, featureId, contract = null) {
+  if (!contract) {
+    const loaded = await loadRootContract(env);
+    contract = loaded.contract;
+  }
+  ensureScopeAllowed(contract, year, level, province);
+  const { bucket, scope, contract: active } = await resolveNativeScope(
+    env, year, level, province, contract,
+  );
+  const result = await loadResolvedCore(bucket, year, level, scope, featureId);
+  return { ...result, contract: active };
+}
+
+const STREAM_HEADER = new TextEncoder().encode('{"type":"FeatureCollection","features":[');
+const STREAM_SEPARATOR = new TextEncoder().encode(',');
+
+function contractJsonTail(contract) {
+  const payload = contractPayload(contract);
+  return Object.keys(payload).map((key) => `,${JSON.stringify(key)}:${JSON.stringify(payload[key])}`).join('');
+}
+
+async function* streamChunkedScope(bucket, year, level, manifest, filterProvince, contract) {
+  yield STREAM_HEADER;
+  let count = 0;
+  let first = true;
+  const catalogueSet = new Set(manifest.catalogueOnlyIds || []);
+  const matchedCatalogue = [];
+  for (const chunk of manifest.chunks) {
+    const parsed = await readChunk(bucket, chunk);
+    for (const raw of parsed.data.features) {
+      const feature = pureFeature(raw, '原生要素细块');
+      if (filterProvince !== null
+        && feature.properties.provinceCode !== filterProvince) continue;
+      count += 1;
+      if (count > NATIVE_FEATURE_LIMITS.maxMergeFeatures) {
+        fail(413, 'too_large', '原生要素范围数量过大');
+      }
+      if (!first) yield STREAM_SEPARATOR;
+      first = false;
+      const featureId = feature.properties.featureId;
+      if (catalogueSet.has(featureId)) matchedCatalogue.push(featureId);
+      yield new TextEncoder().encode(JSON.stringify(feature));
+    }
+  }
+  matchedCatalogue.sort();
+  yield new TextEncoder().encode(
+    `],"precision":"native","catalogueOnlyIds":${JSON.stringify(matchedCatalogue)}${contractJsonTail(contract)}}`,
+  );
+}
+
+async function streamedChunkedResponse(bucket, year, level, scope, contract) {
+  const entry = scope.entry;
+  // Validate all metadata (manifest presence, total size, every chunk's size)
+  // before any body bytes are sent; the generator then reads one <=8 MiB chunk
+  // at a time and enqueues its features incrementally.
+  if (entry.bytes > NATIVE_FEATURE_LIMITS.maxStreamBytes) {
+    fail(413, 'too_large', '原生要素范围体积过大');
+  }
+  if (entry.features > NATIVE_FEATURE_LIMITS.maxMergeFeatures) {
+    fail(413, 'too_large', '原生要素范围数量过大');
+  }
+  const manifest = await readScopeManifest(bucket, year, level, entry.province, entry);
+  for (const chunk of manifest.chunks) {
+    if (chunk.oversized) fail(413, 'too_large', '原生要素细块体积过大');
+  }
+  const iterator = streamChunkedScope(
+    bucket, year, level, manifest, scope.filterProvince, contract,
+  );
+  let done = false;
+  const source = new ReadableStream({
+    async pull(controller) {
+      if (done) return;
+      try {
+        const { value, done: finished } = await iterator.next();
+        if (finished) {
+          done = true;
+          controller.close();
+          return;
+        }
+        controller.enqueue(value);
+      } catch (error) {
+        done = true;
+        controller.error(error);
+      }
+    },
+    cancel() {
+      done = true;
+    },
+  });
+  return new Response(source, { status: 200, headers: JSON_HEADERS });
+}
+
+let topologyModulePromise = null;
+
+function loadTopologyModule() {
+  if (!topologyModulePromise) {
+    topologyModulePromise = import('./topology.mjs').catch((error) => {
+      topologyModulePromise = null;
+      throw error;
+    });
+  }
+  return topologyModulePromise;
+}
+
+async function topologyRows(db, year, level, province) {
+  const result = await db.prepare(
+    'SELECT feature_id, version FROM topology_features WHERE year=? AND level=? AND province=?',
+  ).bind(year, level, province).all();
+  const rows = Array.isArray(result?.results) ? result.results : [];
+  for (const row of rows) {
+    if (!isObject(row) || typeof row.feature_id !== 'string' || !row.feature_id
+      || !Number.isSafeInteger(row.version) || row.version < 1) {
+      fail(503, 'corrupt', '修订记录无效');
+    }
+  }
+  return rows;
+}
+
+async function topologyProvinces(db, year, level) {
+  const result = await db.prepare(
+    'SELECT DISTINCT province FROM topology_features WHERE year=? AND level=?',
+  ).bind(year, level).all();
+  const rows = Array.isArray(result?.results) ? result.results : [];
+  const codes = new Set();
+  for (const row of rows) {
+    if (isObject(row) && typeof row.province === 'string' && CODE_RE.test(row.province)) {
+      codes.add(row.province);
+    }
+  }
+  return codes;
+}
+
+async function overlayApplicable(env, year, level, province) {
+  const db = env?.DB;
+  if (!db || typeof db.prepare !== 'function') return false;
+  if (level === 'province') {
+    // Province-level topology revisions (including per-province filtered reads)
+    // are always keyed to the province='all' scope.
+    return (await topologyRows(db, year, level, 'all')).length > 0;
+  }
+  if (province === 'all') return (await topologyProvinces(db, year, level)).size > 0;
+  return (await topologyRows(db, year, level, province)).length > 0;
+}
+
+function cleanOverlayCollection(collection) {
+  if (!isObject(collection) || collection.type !== 'FeatureCollection'
+    || !Array.isArray(collection.features)) {
+    fail(503, 'corrupt', '修订叠加结果无效');
+  }
+  return collection.features.map((feature) => pureFeature(feature, '原生要素修订'));
+}
+
+async function overlayBaseMeta(db, scope) {
+  try {
+    return await db.prepare(
+      'SELECT precision, source, base_hash FROM topology_base_meta WHERE year=? AND level=? AND province=?',
+    ).bind(scope.year, scope.level, scope.province).first();
+  } catch {
+    // Legacy databases may predate topology_base_meta; the base lock hash check
+    // in topology.overlay still decides whether the native base matches.
+    return null;
+  }
+}
+
+async function overlayBaseLock(db, scope) {
+  try {
+    return await db.prepare(
+      'SELECT base_hash FROM topology_base_locks WHERE year=? AND level=? AND province=?',
+    ).bind(scope.year, scope.level, scope.province).first();
+  } catch {
+    return null;
+  }
+}
+
+// Never overlay revisions that were bound to a simplified (legacy) base onto
+// native geometry and label the result precision=native.
+async function validateNativeOverlaySource(db, scope) {
+  if (!db || typeof db.prepare !== 'function') return;
+  const meta = await overlayBaseMeta(db, scope);
+  if (meta === null || meta === undefined) return;
+  if (!isObject(meta) || meta.precision !== 'native' || meta.source !== 'native_features'
+    || typeof meta.base_hash !== 'string' || !SHA_RE.test(meta.base_hash)) {
+    fail(409, 'conflict', '修订底图来源摘要无效，不能把旧简化修订标记为原始精度');
+  }
+  const lock = await overlayBaseLock(db, scope);
+  if (!isObject(lock) || lock.base_hash !== meta.base_hash) {
+    fail(409, 'conflict', '修订底图摘要不匹配');
+  }
+}
+
+async function callOverlay(db, scope, features) {
+  await validateNativeOverlaySource(db, scope);
+  let topology;
+  try {
+    topology = await loadTopologyModule();
+  } catch {
+    fail(503, 'unavailable', '修订叠加暂不可用');
+  }
+  if (typeof topology?.overlay !== 'function') {
+    fail(503, 'unavailable', '修订叠加暂不可用');
+  }
+  let overlaid;
+  try {
+    overlaid = await topology.overlay(db, scope,
+      { type: 'FeatureCollection', features }, false);
+  } catch (error) {
+    if (error instanceof NativeFeaturesError) throw error;
+    const status = Number(error?.status);
+    if (status >= 400 && status < 500) {
+      fail(status, status === 409 ? 'conflict' : 'invalid_request',
+        error?.message || '修订叠加暂不可用');
+    }
+    fail(503, 'unavailable', error?.message || '修订叠加暂不可用');
+  }
+  return cleanOverlayCollection(overlaid);
+}
+
+async function applyReviewedOverlays(env, year, level, province, features) {
+  const db = env?.DB;
+  if (!db || typeof db.prepare !== 'function') return { features, reviewed: false, count: 0 };
+  if (level === 'province') {
+    const rows = await topologyRows(db, year, level, 'all');
+    if (!rows.length) return { features, reviewed: false, count: 0 };
+    const overlayed = await callOverlay(db, { year, level, province: 'all' }, features);
+    return { features: overlayed, reviewed: true, count: rows.length };
+  }
+  if (province === 'all') {
+    const codes = await topologyProvinces(db, year, level);
+    if (!codes.size) return { features, reviewed: false, count: 0 };
+    const groups = new Map();
+    for (let index = 0; index < features.length; index += 1) {
+      const code = features[index]?.properties?.provinceCode;
+      if (typeof code !== 'string' || !CODE_RE.test(code)) continue;
+      if (!groups.has(code)) groups.set(code, []);
+      groups.get(code).push(index);
+    }
+    if (!groups.size) return { features, reviewed: false, count: 0 };
+    let reviewed = false;
+    let count = 0;
+    const replaced = new Map();
+    const removed = new Set();
+    const extras = [];
+    for (const code of [...groups.keys()].sort()) {
+      if (!codes.has(code)) continue;
+      const rows = await topologyRows(db, year, level, code);
+      if (!rows.length) continue;
+      const indexes = groups.get(code);
+      const group = indexes.map((index) => features[index]);
+      const scoped = await callOverlay(db, { year, level, province: code }, group);
+      reviewed = true;
+      count += rows.length;
+      const byId = new Map();
+      for (const feature of scoped) {
+        const id = feature.properties.featureId;
+        if (!byId.has(id)) byId.set(id, feature);
+      }
+      for (const index of indexes) {
+        const id = features[index].properties.featureId;
+        if (byId.has(id)) {
+          replaced.set(index, byId.get(id));
+          byId.delete(id);
+        } else {
+          removed.add(index);
+        }
+      }
+      for (const feature of byId.values()) extras.push(feature);
+    }
+    if (!reviewed) return { features, reviewed: false, count: 0 };
+    const merged = [];
+    for (let index = 0; index < features.length; index += 1) {
+      if (removed.has(index)) continue;
+      merged.push(replaced.get(index) ?? features[index]);
+    }
+    merged.push(...extras);
+    return { features: merged, reviewed: true, count };
+  }
+  const rows = await topologyRows(db, year, level, province);
+  if (!rows.length) return { features, reviewed: false, count: 0 };
+  const overlayed = await callOverlay(db, { year, level, province }, features);
+  return { features: overlayed, reviewed: true, count: rows.length };
+}
+
+export async function loadNativeFeatures(env, year, level, province, featureId = null) {
+  const normalizedYear = normalizeYear(year);
+  const normalizedLevel = normalizeLevel(level);
+  const normalizedProvince = normalizeProvince(province);
+  const normalizedFeatureId = normalizeFeatureId(featureId);
+  const result = await loadNativeCore(env, normalizedYear, normalizedLevel,
+    normalizedProvince, normalizedFeatureId);
+  return result.features;
+}
+
+function normalizedApiPath(pathname) {
+  if (typeof pathname !== 'string') return '';
+  return pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+}
+
+export async function handleNativeFeatures(request, env) {
+  let activeContract = null;
+  try {
+    if (!request || typeof request.url !== 'string') {
+      fail(400, 'invalid_request', '请求无效');
+    }
+    let url;
+    try {
+      url = new URL(request.url);
+    } catch {
+      fail(400, 'invalid_request', '请求无效');
+    }
+    if (normalizedApiPath(url.pathname) !== '/api/native-features') {
+      fail(404, 'not_found', '接口不存在');
+    }
+    const method = String(request.method || 'GET').toUpperCase();
+    if (method !== 'GET') fail(405, 'method_not_allowed', '仅支持 GET 请求');
+    // Bound every R2 GET made for this request (Cloudflare subrequest budget).
+    const scopedEnv = budgetedEnv(env, NATIVE_FEATURE_LIMITS.maxR2Subrequests);
+    const params = url.searchParams;
+    const year = normalizeYear(oneQueryValue(params, 'year', true));
+    const level = normalizeLevel(oneQueryValue(params, 'level', true));
+    const province = normalizeProvince(oneQueryValue(params, 'province', true));
+    const featureId = normalizeFeatureId(oneQueryValue(params, 'featureId', false));
+    const loadedContract = await loadRootContract(scopedEnv);
+    activeContract = loadedContract.contract;
+    ensureScopeAllowed(activeContract, year, level, province);
+    let applicable = false;
+    try {
+      applicable = await overlayApplicable(scopedEnv, year, level, province);
+    } catch (error) {
+      if (error instanceof NativeFeaturesError) throw error;
+      fail(503, 'unavailable', '修订叠加暂不可用');
+    }
+    let features;
+    let reviewed = false;
+    let reviewedCount = 0;
+    let catalogueOnlyIds = [];
+    if (applicable) {
+      // Reviewed topology revisions require the complete base scope for base
+      // hash/version verification before any featureId filtering. Province
+      // topology is keyed to province='all', even for a single-province read.
+      const baseProvince = level === 'province' ? 'all' : province;
+      const base = await loadNativeCore(scopedEnv, year, level, baseProvince, null, activeContract);
+      const overlaid = await applyReviewedOverlays(
+        scopedEnv, year, level, baseProvince, base.features,
+      );
+      reviewed = overlaid.reviewed;
+      reviewedCount = overlaid.count;
+      features = overlaid.features;
+      if (level === 'province' && province !== 'all') {
+        features = features.filter(
+          (feature) => feature.properties.provinceCode === province,
+        );
+      }
+      if (featureId !== null) {
+        features = features.filter((feature) => feature.properties.featureId === featureId);
+      }
+      catalogueOnlyIds = filterCatalogueIds(base.catalogueOnlyIds, features);
+    } else {
+      // Large chunked scopes (nationwide province=all or a large single
+      // region) stream chunk-by-chunk instead of materialising every feature.
+      const { bucket, scope } = await resolveNativeScope(
+        scopedEnv, year, level, province, activeContract,
+      );
+      if (featureId === null && scope.kind === 'single' && scope.entry.kind === 'chunked') {
+        return withContractHeaders(
+          await streamedChunkedResponse(bucket, year, level, scope, activeContract),
+          activeContract,
+        );
+      }
+      const result = await loadResolvedCore(bucket, year, level, scope, featureId);
+      features = result.features;
+      catalogueOnlyIds = result.catalogueOnlyIds || [];
+    }
+    catalogueOnlyIds = [...new Set(catalogueOnlyIds)].sort();
+    const payload = {
+      type: 'FeatureCollection', features, precision: 'native', catalogueOnlyIds,
+      ...contractPayload(activeContract),
+    };
+    if (reviewed) {
+      payload.reviewedOverlay = true;
+      payload.reviewedOverlayFeatures = reviewedCount;
+    }
+    const body = JSON.stringify(payload);
+    if (new TextEncoder().encode(body).byteLength > NATIVE_FEATURE_LIMITS.maxResponseBytes) {
+      fail(413, 'too_large', '原生要素响应体积过大');
+    }
+    return new Response(body, {
+      status: 200,
+      headers: { ...JSON_HEADERS, ...contractHeaders(activeContract) },
+    });
+  } catch (error) {
+    if (error instanceof NativeFeaturesError) {
+      const errorContract = errorContractView(error.context || activeContract);
+      const extra = {
+        ...(error.status === 405 ? { Allow: 'GET' } : {}),
+        ...contractHeaders(errorContract),
+      };
+      return jsonResponse({
+        error: error.message, code: error.code, precision: 'native',
+        ...contractPayload(errorContract),
+      }, error.status, extra);
+    }
+    const errorContract = errorContractView(activeContract);
+    return jsonResponse({
+      error: '原生要素服务暂不可用', code: 'unavailable', precision: 'native',
+      ...contractPayload(errorContract),
+    }, 503, contractHeaders(errorContract));
+  }
+}
+
+export async function handleNativeFeaturesMeta(request, env) {
+  let activeContract = null;
+  try {
+    if (!request || typeof request.url !== 'string') {
+      fail(400, 'invalid_request', '请求无效');
+    }
+    let url;
+    try {
+      url = new URL(request.url);
+    } catch {
+      fail(400, 'invalid_request', '请求无效');
+    }
+    if (normalizedApiPath(url.pathname) !== '/api/native-features-meta') {
+      fail(404, 'not_found', '接口不存在');
+    }
+    const method = String(request.method || 'GET').toUpperCase();
+    if (method !== 'GET') fail(405, 'method_not_allowed', '仅支持 GET 请求');
+    const scopedEnv = budgetedEnv(env, NATIVE_FEATURE_LIMITS.maxR2Subrequests);
+    const loaded = await loadRootContract(scopedEnv);
+    activeContract = loaded.contract;
+    activeContract.nationwideForYear = false;
+    return jsonResponse({ ok: true, ...contractPayload(activeContract) }, 200,
+      contractHeaders(activeContract));
+  } catch (error) {
+    if (error instanceof NativeFeaturesError) {
+      const errorContract = errorContractView(error.context || activeContract);
+      const extra = {
+        ...(error.status === 405 ? { Allow: 'GET' } : {}),
+        ...contractHeaders(errorContract),
+      };
+      return jsonResponse({
+        ok: false, error: error.message, code: error.code, precision: 'native',
+        ...contractPayload(errorContract),
+      }, error.status, extra);
+    }
+    const errorContract = errorContractView(activeContract);
+    return jsonResponse({
+      ok: false, error: '原生要素服务暂不可用', code: 'unavailable', precision: 'native',
+      ...contractPayload(errorContract),
+    }, 503, contractHeaders(errorContract));
+  }
+}
+
+export default {
+  handleNativeFeatures, loadNativeFeatures, loadNativeRootContract,
+  handleNativeFeaturesMeta,
+};
