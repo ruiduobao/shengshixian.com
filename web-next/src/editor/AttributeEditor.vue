@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import EditorMap from '../editor/EditorMap.vue'
 import ProposalHistory from '../editor/ProposalHistory.vue'
+import { fetchNativeFeatures, setNativeRootVersion } from '../atlas/api.js'
 import {
   cloneGeometry,
   extractPolygons,
@@ -18,7 +19,9 @@ import {
  * 同时兼容本机与云端：
  *   GET  /api/session（云端返回 {authenticated, role}；本机 404 时保持原有本机模式）
  *   GET  /api/catalog?year=YYYY
- *   GET  /api/features?year=YYYY&level=province|prefecture|county&province=六位代码|all
+ *   GET  /api/native-features-meta（新合同：ok/rootVersion/fullCoverage/partial/coverage；先绑定根版本）
+ *   GET  /api/native-features?year=YYYY&level=province|prefecture|county&province=六位代码|all
+ *        （经共享 atlas/api.js 版本化读取；属性身份与只读地图几何来自同一次 native 范围响应；不读概览）
  *   GET  /api/proposals?year=YYYY&featureId=...
  *   POST /api/proposals
  * 提交仅生成待复核提案，不直接写回原始 GeoPackage / 目录；云端登录由 Access 管理。
@@ -53,6 +56,7 @@ const MAX_EDITABLE_POSITIONS = 20000
 const MAX_RING_HANDLES = 1500
 const DRAFT_PREFIX = 'ctamap:editor:draft:v1:'
 const CODE_RE = /^[0-9A-Za-z_-]{1,64}$/
+const NATIVE_FIELDS = ['featureId', 'code', 'name', 'level', 'provinceCode', 'provinceName', 'year', 'kind']
 
 const year = ref(2026)
 const level = ref('province')
@@ -66,6 +70,9 @@ const catalogError = ref('')
 const features = ref([])
 const featuresLoading = ref(false)
 const featuresError = ref('')
+const nativeWarnings = ref([])
+const catalogueOnlyIds = ref([])
+const nativeContract = ref(null)
 const featureListLoaded = ref(false)
 const searchTerm = ref('')
 
@@ -104,6 +111,9 @@ const sessionError = ref('')
 let catalogReq = 0
 let featuresReq = 0
 let historyReq = 0
+let catalogController = null
+let featuresController = null
+let historyController = null
 let initialFeatureId = ''
 let editorInitialized = false
 let savedFormSignature = ''
@@ -123,7 +133,11 @@ function beforeUnload(event) {
   event.returnValue = ''
 }
 window.addEventListener('beforeunload', beforeUnload)
-onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', beforeUnload)
+  cancelScopeRequests()
+  historyController?.abort()
+})
 
 const selectedId = computed(() => (selectedFeature.value ? featureIdOf(selectedFeature.value) : ''))
 
@@ -207,13 +221,17 @@ const selectedProperties = computed(() => {
 
 const mapGeometry = computed(() => {
   if (!selectedFeature.value) return null
-  if (activeField.value === 'geometry') return editableGeometry.value
+  if (isCatalogueOnlyId(selectedId.value)) return null
   return originalGeometry.value
 })
 
-const mapEditable = computed(
-  () => activeField.value === 'geometry' && !geometryPreview.value && geometryEditable.value
-)
+const mapFeature = computed(() => {
+  if (!selectedFeature.value || isCatalogueOnlyId(selectedId.value)) return null
+  return selectedFeature.value
+})
+
+// 属性页只读预览同一 native scope 返回的精确几何，不再绘概览简化几何。
+const mapEditable = computed(() => false)
 
 const originalStats = computed(() => geometryStructureStats(originalGeometry.value))
 
@@ -232,15 +250,38 @@ const geometryLimitIssue = computed(() => {
   return ''
 })
 
-const geometryEditable = computed(
-  () => !!originalGeometry.value && !!editableGeometry.value && !geometryLimitIssue.value
-)
+const geometryEditable = computed(() => false)
 
-const geometrySubmitBlocked = computed(
-  () =>
-    activeField.value === 'geometry' &&
-    (!!geometryLimitIssue.value || !originalGeometry.value || !editableGeometry.value)
-)
+const geometrySubmitBlocked = computed(() => activeField.value === 'geometry')
+
+const nativePartial = computed(() => {
+  const contract = nativeContract.value
+  return Boolean(contract && (contract.fullCoverage === false || contract.partial === true || contract.previewOnly === true))
+})
+
+const nativeScopeLabel = computed(() => {
+  const contract = nativeContract.value
+  if (!contract) return ''
+  return String(contract.scope || contract.coverage?.mode || '局部范围')
+})
+
+const nativeContractLabel = computed(() => {
+  const contract = nativeContract.value
+  if (!contract) return ''
+  if (!nativePartial.value) return '原始精度'
+  return contract.previewOnly ? '局部原始精度（预览）' : '局部原始精度'
+})
+
+const submissionProtection = computed(() => {
+  if (!selectedFeature.value) return ''
+  const contract = nativeContract.value
+  if (!contract) return '尚未加载原精度数据根版本，不能提交属性修订。'
+  if (contract.fullCoverage !== true || contract.partial === true || contract.previewOnly === true) {
+    return '当前原精度根为局部/预览覆盖（不宣称全国），已停用属性提交；请在完整覆盖同版根下核对后再提交。'
+  }
+  if (isCatalogueOnlyId(selectedId.value)) return '该要素为仅名录（分级参考）成员，不能提交属性修订。'
+  return ''
+})
 
 const polygonComponents = computed(() => {
   const geometry = editableGeometry.value || originalGeometry.value
@@ -360,10 +401,22 @@ const atlasHref = computed(() => {
 })
 
 const geometryEditorHint = computed(() => {
-  if (!originalGeometry.value) return '这个地区没有边界数据，无法修改边界。'
-  if (geometryLimitIssue.value) return geometryLimitIssue.value
-  const stats = originalStats.value
-  return `已保留原来的 ${stats.polygonCount} 个地块、${stats.holeCount} 个孔洞，只修改你选中的部分。提交后需审核通过才会生效。`
+  if (!originalGeometry.value) return '这个地区没有边界数据，无法预览边界。'
+  return '边界画布为原精度只读预览，边界修改请前往原精度拓扑编辑器。'
+})
+
+const boundaryEditHref = computed(() => {
+  if (!selectedFeature.value) return ''
+  const properties = selectedProperties.value
+  const prov = level.value === 'province'
+    ? String(properties.provinceCode || properties.code || province.value || '')
+    : String(province.value || properties.provinceCode || '')
+  const params = new URLSearchParams()
+  params.set('year', String(year.value))
+  params.set('level', level.value)
+  if (/^\d{6}$/.test(prov)) params.set('province', prov)
+  if (selectedId.value) params.set('featureId', selectedId.value)
+  return `/edit/?${params.toString()}`
 })
 
 function featureIdOf(feature) {
@@ -455,6 +508,262 @@ async function requestJson(url, options = {}) {
   return payload
 }
 
+function isCatalogueOnlyId(id) {
+  return catalogueOnlyIds.value.includes(String(id ?? ''))
+}
+
+function cancelScopeRequests() {
+  catalogController?.abort()
+  featuresController?.abort()
+  catalogReq += 1
+  featuresReq += 1
+  catalogLoading.value = false
+  featuresLoading.value = false
+}
+
+function nativeContractError(message, extra = {}) {
+  const detail = String(message || '原精度要素不可用')
+  const error = new Error(`${detail}；未使用概览简化数据。`)
+  error.status = extra.status || 0
+  error.code = extra.code || ''
+  return error
+}
+
+function sanitizeCoverage(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const coverage = {
+    mode: raw.mode == null ? '' : String(raw.mode),
+    complete: raw.complete === true,
+    fullCoverage: raw.fullCoverage === true,
+    notNationwide: raw.notNationwide === true,
+  }
+  for (const key of ['years', 'levels', 'provinces', 'scopeIds', 'unsupported']) {
+    if (Array.isArray(raw[key])) coverage[key] = raw[key].slice()
+  }
+  return coverage
+}
+
+function scopeLabelOf(contract) {
+  if (!contract) return '局部范围'
+  return String(contract.scope || contract.coverage?.mode || '局部范围')
+}
+
+async function fetchNativeRootMeta(signal) {
+  let response
+  try {
+    response = await fetch('/api/native-features-meta', {
+      method: 'GET',
+      cache: 'no-store',
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+      signal
+    })
+  } catch (error) {
+    if (error && error.name === 'AbortError') throw error
+    if (signal && signal.aborted) throw error
+    throw nativeContractError('原精度要素根元数据加载失败：无法连接数据服务，请稍后重试')
+  }
+  let payload = null
+  try { payload = await response.json() } catch { payload = null }
+  if (!response.ok) {
+    const detail = payload && typeof payload.error === 'string' && payload.error ? payload.error : `接口返回 ${response.status}`
+    const partialUnavailable = payload && payload.code === 'partial_coverage_nationwide_unavailable'
+    const message = partialUnavailable
+      ? `局部覆盖（全国不可用）：${detail}`
+      : `原精度要素根元数据加载失败：${detail}`
+    throw nativeContractError(message, { status: response.status, code: payload?.code || '' })
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload) || payload.ok !== true) {
+    throw nativeContractError('原精度要素根元数据无效：缺少 ok=true 或根版本锁')
+  }
+  const rootVersion = typeof payload.rootVersion === 'string' ? payload.rootVersion.trim() : ''
+  if (!rootVersion) throw nativeContractError('原精度要素根元数据无效：缺少 rootVersion')
+  if (typeof payload.fullCoverage !== 'boolean') {
+    throw nativeContractError('原精度要素根元数据无效：缺少完整覆盖标记')
+  }
+  const partial = payload.partial === true
+  if (payload.fullCoverage === true && partial) throw nativeContractError('原精度要素根元数据无效：完整与局部覆盖标记矛盾')
+  if (payload.fullCoverage === false && !partial) throw nativeContractError('原精度要素根元数据无效：局部覆盖缺少 partial 标记')
+  if (payload.previewOnly === true && payload.fullCoverage === true) throw nativeContractError('原精度要素根元数据无效：预览根不得声明完整覆盖')
+  const coverage = sanitizeCoverage(payload.coverage)
+  if (payload.fullCoverage === false) {
+    if (!coverage) throw nativeContractError('原精度要素根元数据无效：局部覆盖缺少 coverage')
+    if (coverage.complete === true || coverage.fullCoverage === true || coverage.notNationwide === false) {
+      throw nativeContractError('原精度要素根元数据无效：局部覆盖标记矛盾')
+    }
+  } else if (coverage && (coverage.complete === false || coverage.fullCoverage === false)) {
+    throw nativeContractError('原精度要素根元数据无效：完整覆盖与 coverage 标记矛盾')
+  }
+  // Sanitized meta only: never retain/display/forward baselineDependency (incl. baselineDependency.root).
+  return {
+    ok: true,
+    rootVersion,
+    scope: payload.scope == null ? '' : String(payload.scope),
+    fullCoverage: payload.fullCoverage,
+    partial,
+    previewOnly: payload.previewOnly === true,
+    coverage,
+    overlay: payload.overlay && typeof payload.overlay === 'object' && !Array.isArray(payload.overlay)
+      ? {
+          kind: payload.overlay.kind == null ? '' : String(payload.overlay.kind),
+          notNationwide: payload.overlay.notNationwide === true,
+          years: Array.isArray(payload.overlay.years) ? payload.overlay.years.slice() : undefined,
+          levels: Array.isArray(payload.overlay.levels) ? payload.overlay.levels.slice() : undefined,
+        }
+      : null
+  }
+}
+
+function ensurePartialScopeAllowed(meta, target) {
+  if (!meta || meta.fullCoverage === true) return
+  if (target.province === 'all') {
+    throw nativeContractError(`局部覆盖（全国不可用）：当前根仅声明有限局部覆盖（${scopeLabelOf(meta)}），province=all 不宣称全国，已拒绝`)
+  }
+  const coverage = meta.coverage || {}
+  const scopeId = `${target.year}/${target.level}/${target.province}`
+  if (Array.isArray(coverage.years) && !coverage.years.map(String).includes(String(target.year))) {
+    throw nativeContractError(`局部覆盖未声明范围 ${scopeId}，不宣称全国`)
+  }
+  if (Array.isArray(coverage.levels) && !coverage.levels.map(String).includes(String(target.level))) {
+    throw nativeContractError(`局部覆盖未声明范围 ${scopeId}，不宣称全国`)
+  }
+  if (Array.isArray(coverage.provinces) && target.province !== 'all' && !coverage.provinces.map(String).includes(String(target.province))) {
+    throw nativeContractError(`局部覆盖未声明范围 ${scopeId}，不宣称全国`)
+  }
+  if (Array.isArray(coverage.scopeIds) && !coverage.scopeIds.map(String).includes(scopeId)) {
+    throw nativeContractError(`局部覆盖未声明范围 ${scopeId}，不宣称全国`)
+  }
+}
+
+function validateNativeFeature(feature, target) {
+  if (!feature || !feature.properties || typeof feature.properties !== 'object' || Array.isArray(feature.properties)) {
+    return { error: '要素不是标准 Feature' }
+  }
+  const properties = feature.properties
+  const keys = Object.keys(properties)
+  if (keys.length !== NATIVE_FIELDS.length || keys.some((key) => !NATIVE_FIELDS.includes(key))) {
+    return { error: `要素字段不是规定的八字段（${keys.join(',') || '无'}）` }
+  }
+  const id = properties.featureId
+  if (typeof id !== 'string' || !/^[^\s\x00-\x1f\x7f]{1,256}$/.test(id)) {
+    return { error: '要素缺少有效 featureId' }
+  }
+  if (Number(properties.year) !== Number(target.year)) {
+    return { error: `要素 ${id} 年度 ${properties.year} 与请求 ${target.year} 不一致` }
+  }
+  if (String(properties.level) !== String(target.level)) {
+    return { error: `要素 ${id} 层级 ${properties.level} 与请求 ${target.level} 不一致` }
+  }
+  const provinceCode = String(properties.provinceCode ?? '')
+  if (target.province !== 'all' && provinceCode !== String(target.province)) {
+    return { error: `要素 ${id} 不在请求的省份范围 ${target.province} 内` }
+  }
+  if (String(target.level) === 'province' && !/^\d{6}$/.test(provinceCode)) {
+    return { error: `要素 ${id} 缺少有效省码` }
+  }
+  if (!Object.prototype.hasOwnProperty.call(feature, 'geometry')) {
+    return { error: `要素 ${id} 缺少几何成员` }
+  }
+  if (feature.geometry !== null) {
+    const geometry = feature.geometry
+    if (!geometry || typeof geometry !== 'object' || !['Polygon', 'MultiPolygon'].includes(geometry.type) || !Array.isArray(geometry.coordinates)) {
+      return { error: `要素 ${id} 几何类型或坐标不是原始面几何` }
+    }
+  }
+  const preserved = {}
+  for (const key of NATIVE_FIELDS) preserved[key] = properties[key]
+  return { feature: { type: 'Feature', properties: preserved, geometry: feature.geometry === null ? null : feature.geometry } }
+}
+
+function validateNativeResult(result, target, meta) {
+  if (!result || result.rejected) return { error: '原精度要素未就绪或参数无效' }
+  if (result.precision !== 'native') return { error: `原精度要素未就绪（precision=${result.precision || '未标明'}）` }
+  if (typeof result.rootVersion !== 'string' || !result.rootVersion) {
+    return { error: '原精度要素缺少 rootVersion 版本锁' }
+  }
+  if (result.rootVersion !== meta.rootVersion) {
+    return { error: '原始精度数据版本与当前根不一致' }
+  }
+  if (typeof result.fullCoverage !== 'boolean') {
+    return { error: '原精度要素缺少完整覆盖标记' }
+  }
+  const partial = result.partial === true
+  if (result.fullCoverage === true && partial) return { error: '原精度要素完整与局部覆盖标记矛盾' }
+  if (result.previewOnly === true && result.fullCoverage === true) return { error: '原精度要素预览根不得声明完整覆盖' }
+  const coverage = sanitizeCoverage(result.coverage)
+  if (result.fullCoverage === false) {
+    if (!partial) return { error: '局部覆盖响应缺少 partial 标记' }
+    if (!coverage) return { error: '局部覆盖响应缺少 coverage' }
+    if (coverage.complete === true || coverage.fullCoverage === true || coverage.notNationwide === false) {
+      return { error: '局部覆盖标记矛盾' }
+    }
+    if (!result.scope && !coverage.mode) return { error: '局部覆盖响应缺少 scope' }
+    if (target.province === 'all') {
+      return { error: `局部覆盖（全国不可用）：当前根仅声明有限局部覆盖（${result.scope || coverage.mode || '局部范围'}），province=all 不宣称全国，已拒绝` }
+    }
+    const scopeId = `${target.year}/${target.level}/${target.province}`
+    if (Array.isArray(coverage.years) && !coverage.years.map(String).includes(String(target.year))) {
+      return { error: `局部覆盖未声明范围 ${scopeId}，不宣称全国` }
+    }
+    if (Array.isArray(coverage.levels) && !coverage.levels.map(String).includes(String(target.level))) {
+      return { error: `局部覆盖未声明范围 ${scopeId}，不宣称全国` }
+    }
+    if (Array.isArray(coverage.provinces) && !coverage.provinces.map(String).includes(String(target.province))) {
+      return { error: `局部覆盖未声明范围 ${scopeId}，不宣称全国` }
+    }
+    if (Array.isArray(coverage.scopeIds) && !coverage.scopeIds.map(String).includes(scopeId)) {
+      return { error: `局部覆盖未声明范围 ${scopeId}，不宣称全国` }
+    }
+  } else if (coverage && (coverage.complete === false || coverage.fullCoverage === false)) {
+    return { error: '完整覆盖响应与 coverage 标记矛盾' }
+  }
+  const features = []
+  const ids = new Set()
+  const rawFeatures = Array.isArray(result.features) ? result.features : []
+  for (const raw of rawFeatures) {
+    const checked = validateNativeFeature(raw, target)
+    if (checked.error) return { error: `原始精度数据校验未通过：${checked.error}` }
+    const id = checked.feature.properties.featureId
+    if (ids.has(id)) return { error: `原始精度数据校验未通过：要素 featureId 重复冲突：${id}` }
+    ids.add(id)
+    features.push(checked.feature)
+  }
+  if (!features.length) return { error: '原始精度数据校验未通过：原始精度数据为空' }
+  const catalogueOnlyIds = Array.isArray(result.catalogueOnlyIds)
+    ? result.catalogueOnlyIds.filter((id) => typeof id === 'string' && id)
+    : []
+  const warnings = Array.isArray(result.warnings)
+    ? result.warnings.filter((item) => typeof item === 'string' && item.trim())
+    : []
+  return {
+    features,
+    contract: {
+      rootVersion: result.rootVersion,
+      scope: result.scope || (coverage && coverage.mode) || '',
+      fullCoverage: result.fullCoverage,
+      partial,
+      previewOnly: result.previewOnly === true,
+      coverage,
+      catalogueOnlyIds,
+      warnings
+    }
+  }
+}
+
+function formatNativeLoadError(error) {
+  let message = error && error.message ? String(error.message) : '原精度要素加载失败，请稍后重试。'
+  if (error && error.status === 409 && /不宣称全国|局部覆盖|province=all/.test(message) && !message.includes('局部覆盖（全国不可用）')) {
+    message = `局部覆盖（全国不可用）：${message}`
+  }
+  if (error && error.status === 503 && /暂不可用/.test(message) && !message.includes('原精度要素')) {
+    message = `原精度要素加载失败：${message}`
+  }
+  if (!message.includes('未使用概览简化数据')) message = `${message}；未使用概览简化数据。`
+  const status = error && error.status
+  if (status === 401 || status === 403) return describeError({ message, status }, message)
+  return message
+}
+
 function reconcileProvince() {
   const options = provinceOptions.value
   if (!options.length) return
@@ -493,6 +802,7 @@ function clearSelectionState() {
   proposals.value = []
   historyError.value = ''
   historyLoading.value = false
+  historyController?.abort()
   historyReq += 1
   savedFormSignature = ''
 }
@@ -520,7 +830,7 @@ function resetFormForFeature(feature) {
 }
 
 function setupGeometry(feature) {
-  const geometry = feature && feature.geometry ? feature.geometry : null
+  const geometry = feature && !isCatalogueOnlyId(featureIdOf(feature)) && feature.geometry ? feature.geometry : null
   componentIndex.value = 0
   ringIndex.value = 0
   focusSelectedComponent.value = false
@@ -591,6 +901,7 @@ function selectFeature(feature, options = {}) {
     savedFormSignature = formSignature()
     checkDraft()
     loadHistory()
+    if (isCatalogueOnlyId(id)) notice.value = '该要素为仅名录（分级参考）成员，不绘制参考边界。'
   }
 
   if (options.updateUrl !== false) syncUrl()
@@ -602,19 +913,22 @@ function clearSelection() {
 }
 
 async function loadCatalog(targetYear) {
+  catalogController?.abort()
+  catalogController = new AbortController()
+  const signal = catalogController.signal
   const reqId = ++catalogReq
   catalogLoading.value = true
   catalogError.value = ''
   try {
-    const payload = await requestJson(`/api/catalog?year=${encodeURIComponent(targetYear)}`)
+    const payload = await requestJson(`/api/catalog?year=${encodeURIComponent(targetYear)}`, { signal })
     if (!payload || typeof payload !== 'object' || !payload.levels || typeof payload.levels !== 'object') {
       throw new Error('年度目录接口返回格式不符合预期')
     }
-    if (reqId !== catalogReq) return null
+    if (reqId !== catalogReq || signal.aborted) return null
     catalog.value = payload
     return payload
   } catch (error) {
-    if (reqId !== catalogReq) return null
+    if (reqId !== catalogReq || signal.aborted || error?.name === 'AbortError') return null
     catalog.value = null
     catalogError.value = describeError(error, '加载年度目录失败')
     return null
@@ -624,6 +938,9 @@ async function loadCatalog(targetYear) {
 }
 
 async function loadFeatures(options = {}) {
+  featuresController?.abort()
+  featuresController = new AbortController()
+  const signal = featuresController.signal
   const reqId = ++featuresReq
   const targetYear = year.value
   const targetLevel = level.value
@@ -635,6 +952,9 @@ async function loadFeatures(options = {}) {
         ? ''
         : selectedFeatureId.value
 
+  nativeWarnings.value = []
+  catalogueOnlyIds.value = []
+  nativeContract.value = null
   let provinceParam = 'all'
   if (targetLevel !== 'province') {
     if (!/^\d{6}$/.test(targetProvince)) {
@@ -651,18 +971,26 @@ async function loadFeatures(options = {}) {
   featuresError.value = ''
   featureListLoaded.value = false
   try {
-    const query = new URLSearchParams({
-      year: String(targetYear),
-      level: targetLevel,
-      province: provinceParam
-    })
-    const payload = await requestJson(`/api/features?${query.toString()}`)
-    if (!payload || payload.type !== 'FeatureCollection' || !Array.isArray(payload.features)) {
-      throw new Error('要素接口返回格式不符合预期')
-    }
-    if (reqId !== featuresReq) return
-
-    const list = payload.features.map(normalizeFeature).filter(Boolean)
+    const target = { year: Number(targetYear), level: targetLevel, province: provinceParam }
+    // New 7777 contract: fetch meta root lock, bind it to the shared atlas/api.js
+    // versioned native helper before any read (Root A -> B cache isolation).
+    const meta = await fetchNativeRootMeta(signal)
+    if (reqId !== featuresReq || signal.aborted) return
+    setNativeRootVersion(meta.rootVersion)
+    ensurePartialScopeAllowed(meta, target)
+    // Single same-scope native read via shared helper (attributes + read-only geometry).
+    const result = await fetchNativeFeatures({
+      year: target.year,
+      level: target.level,
+      province: target.province
+    }, signal)
+    if (reqId !== featuresReq || signal.aborted) return
+    const checked = validateNativeResult(result, target, meta)
+    if (checked.error) throw nativeContractError(checked.error, { status: result?.responseStatus || 0 })
+    const list = checked.features
+    nativeContract.value = checked.contract
+    nativeWarnings.value = checked.contract.warnings
+    catalogueOnlyIds.value = checked.contract.catalogueOnlyIds
     features.value = list
     featureListLoaded.value = true
 
@@ -688,10 +1016,13 @@ async function loadFeatures(options = {}) {
     }
     syncUrl()
   } catch (error) {
-    if (reqId !== featuresReq) return
+    if (reqId !== featuresReq || signal.aborted || error?.name === 'AbortError') return
+    nativeContract.value = null
+    nativeWarnings.value = []
+    catalogueOnlyIds.value = []
     features.value = []
     featureListLoaded.value = false
-    featuresError.value = describeError(error, '加载要素列表失败')
+    featuresError.value = formatNativeLoadError(error)
     clearSelectionState()
   } finally {
     if (reqId === featuresReq) featuresLoading.value = false
@@ -721,6 +1052,7 @@ async function handleYearChange(event) {
     event.target.value = String(year.value)
     return
   }
+  cancelScopeRequests()
   year.value = parsed
   clearSelectionState()
   catalog.value = null
@@ -737,6 +1069,7 @@ async function handleYearChange(event) {
 
 async function handleLevelChange(nextLevel) {
   if (nextLevel === level.value || !confirmDiscard()) return
+  cancelScopeRequests()
   level.value = nextLevel
   clearSelectionState()
   features.value = []
@@ -755,8 +1088,8 @@ async function handleProvinceChange(event) {
   const nextProvince = event.target.value
   if (nextProvince === province.value) return
   if (!confirmDiscard()) { event.target.value = province.value; return }
+  cancelScopeRequests()
   province.value = nextProvince
-  if (featureListLoaded.value === false && featuresLoading.value) return
   if (level.value === 'province') {
     if (!province.value) {
       clearSelection()
@@ -823,32 +1156,16 @@ function restoreDraft() {
   source.value = data.source !== undefined && data.source !== null ? String(data.source) : ''
   reason.value = data.reason !== undefined && data.reason !== null ? String(data.reason) : ''
 
-  if (
-    originalGeometry.value &&
-    data.geometry &&
-    typeof data.geometry === 'object' &&
-    (data.geometry.type === 'Polygon' || data.geometry.type === 'MultiPolygon') &&
-    !validateGeometryForSubmit(data.geometry)
-  ) {
-    if (editableGeometry.value) {
-      undoStack.value.push(cloneGeometry(editableGeometry.value))
-      if (undoStack.value.length > MAX_UNDO) undoStack.value.shift()
-    }
-    editableGeometry.value = cloneGeometry(data.geometry)
-    redoStack.value = []
-    geometryDirty.value = isGeometryChanged(editableGeometry.value)
-    if (Number.isInteger(data.componentIndex)) componentIndex.value = data.componentIndex
-    if (Number.isInteger(data.ringIndex)) ringIndex.value = data.ringIndex
-    clampGeometrySelection()
-    geometryPreview.value = false
-  }
-
+  // 旧草稿可能含概览简化几何：只恢复属性/依据/理由，忽略旧边界几何。
+  const ignoredLegacyGeometry = Boolean(data.geometry)
   draftSavedAt.value = draft.savedAt
   savedFormSignature = formSignature()
   availableDraft.value = null
   formError.value = ''
   successProposal.value = null
-  notice.value = '已恢复本地草稿。'
+  notice.value = ignoredLegacyGeometry
+    ? '已恢复本地草稿中的属性内容；旧草稿中的边界几何已忽略，边界修改请前往原精度拓扑编辑器。'
+    : '已恢复本地草稿。'
 }
 
 function discardDraft() {
@@ -884,11 +1201,8 @@ function saveDraft() {
     reason: reason.value,
     componentIndex: componentIndex.value,
     ringIndex: ringIndex.value,
-    geometry:
-      !geometryLimitIssue.value && (geometryDirty.value || activeField.value === 'geometry')
-        ? cloneGeometry(editableGeometry.value)
-        : null,
-    geometryDirty: geometryDirty.value
+    geometry: null,
+    geometryDirty: false
   }
   try {
     window.localStorage.setItem(key, JSON.stringify(data))
@@ -1016,6 +1330,9 @@ function loadHistory(options = {}) {
     proposals.value = []
     return Promise.resolve()
   }
+  historyController?.abort()
+  historyController = new AbortController()
+  const signal = historyController.signal
   const reqId = ++historyReq
   historyLoading.value = true
   historyError.value = ''
@@ -1023,16 +1340,16 @@ function loadHistory(options = {}) {
     year: String(year.value),
     featureId: featureIdOf(feature)
   })
-  return requestJson(`/api/proposals?${params.toString()}`)
+  return requestJson(`/api/proposals?${params.toString()}`, { signal })
     .then((payload) => {
-      if (reqId !== historyReq) return
+      if (reqId !== historyReq || signal.aborted) return
       if (!payload || !Array.isArray(payload.proposals)) {
         throw new Error('提案历史接口返回格式不符合预期')
       }
       proposals.value = payload.proposals
     })
     .catch((error) => {
-      if (reqId !== historyReq) return
+      if (reqId !== historyReq || signal.aborted || error?.name === 'AbortError') return
       if (!options.silent) historyError.value = describeError(error, '加载提案历史失败')
     })
     .finally(() => {
@@ -1092,6 +1409,14 @@ async function submitProposal() {
     return
   }
   const field = activeField.value
+  if (field === 'geometry') {
+    formError.value = '边界修改请前往原精度拓扑编辑器（携带年份/层级/省份/要素标识并按版本提交）。'
+    return
+  }
+  if (submissionProtection.value) {
+    formError.value = submissionProtection.value
+    return
+  }
   const built = buildNewValueForSubmit()
   if (built.error) {
     formError.value = built.error
@@ -1144,6 +1469,17 @@ async function submitProposal() {
 
   submitting.value = true
   try {
+    // Submission protection: re-read current root meta and require exact loaded
+    // rootVersion + full coverage (not partial/preview) before any attribute POST.
+    const currentMeta = await fetchNativeRootMeta()
+    if (!nativeContract.value || currentMeta.rootVersion !== nativeContract.value.rootVersion) {
+      formError.value = '原精度数据版本已切换，当前选择已过期，请重新加载地区后再核对提交；本次未提交。'
+      return
+    }
+    if (currentMeta.fullCoverage !== true || currentMeta.partial === true || currentMeta.previewOnly === true) {
+      formError.value = '当前原精度根不再是完整覆盖，已停用属性提交；本次未提交。'
+      return
+    }
     const response = await requestJson('/api/proposals', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1161,7 +1497,8 @@ async function submitProposal() {
     await loadHistory({ silent: true })
     notice.value = `已提交修订提案 #${proposal.id}（${featureStatusLabel(proposal.status)}）。`
   } catch (error) {
-    formError.value = describeError(error, '提交修订提案失败')
+    if (error && /未使用概览简化数据/.test(String(error.message || ''))) formError.value = String(error.message)
+    else formError.value = describeError(error, '提交修订提案失败')
   } finally {
     submitting.value = false
   }
@@ -1374,7 +1711,7 @@ onMounted(async () => {
               id="editor-year"
               :value="year"
               class="input-select"
-              :disabled="catalogLoading || featuresLoading"
+              :disabled="submitting"
               @change="handleYearChange"
             >
               <option v-for="item in years" :key="item" :value="item">{{ item }} 年</option>
@@ -1401,7 +1738,7 @@ onMounted(async () => {
               class="segmented__btn"
               :class="{ 'is-active': level === item.key }"
               :aria-pressed="level === item.key"
-              :disabled="catalogLoading || featuresLoading"
+              :disabled="submitting || catalogLoading"
               @click="handleLevelChange(item.key)"
             >
               <span class="segmented__long">{{ item.label }}</span>
@@ -1417,7 +1754,7 @@ onMounted(async () => {
               id="editor-province"
               :value="province"
               class="input-select"
-              :disabled="catalogLoading || featuresLoading || !provinceOptions.length"
+              :disabled="submitting || catalogLoading || !provinceOptions.length"
               @change="handleProvinceChange"
             >
               <option v-if="level === 'province'" value="">全部省份（按列表选择）</option>
@@ -1533,6 +1870,7 @@ onMounted(async () => {
             </dl>
             <div class="feature-head__links">
               <a :href="atlasHref">在年度地图查看该区域 →</a>
+              <a v-if="boundaryEditHref" :href="boundaryEditHref" data-testid="boundary-editor-link">修改边界（原精度拓扑编辑器）→</a>
               <a href="/review/">审核入口 →</a>
             </div>
           </section>
@@ -1542,6 +1880,24 @@ onMounted(async () => {
               <p class="panel__kicker">02 · 修改内容</p>
               <h2 id="form-title">修改内容</h2>
             </div>
+
+            <div
+              v-if="selectedFeature"
+              class="form-alert"
+              role="status"
+              data-testid="native-baseline-notice"
+              :data-coverage="nativePartial ? 'partial' : (nativeContract ? 'full' : 'unknown')"
+              :data-root-version="nativeContract ? nativeContract.rootVersion : ''"
+            >
+              <strong v-if="nativePartial">属性身份：{{ nativeContractLabel }}（native partial；范围：{{ nativeScopeLabel }}，不宣称全国）；边界画布：原精度只读（native）。</strong>
+              <strong v-else>属性身份：原精度要素（native）；边界画布：原精度只读（native）。</strong>
+              <span v-if="nativeContract" data-testid="native-contract-meta">数据版本：{{ nativeContract.rootVersion }} · {{ nativePartial ? '局部覆盖（不宣称全国）' : '完整覆盖' }}</span>
+              <span v-if="nativePartial" data-testid="native-coverage-note">仅声明范围可用：{{ nativeScopeLabel }}（{{ nativeContract && nativeContract.previewOnly ? '预览，' : '' }}不宣称全国）</span>
+              <span v-for="(warning, index) in nativeWarnings" :key="`native-warning-${index}`">{{ warning }}</span>
+            </div>
+            <p v-if="selectedFeature && submissionProtection" class="form-alert form-alert--error" role="alert" data-testid="submission-protection">
+              {{ submissionProtection }}
+            </p>
 
             <div v-if="availableDraft" class="draft-banner" role="status">
               <div>
@@ -1571,28 +1927,25 @@ onMounted(async () => {
             <p class="field-note field-note--form" aria-live="polite">{{ activeFieldItem.hint }} 每次提交一项内容。</p>
 
           <details class="map-disclosure" :open="activeField === 'geometry'">
-            <summary>{{ activeField === 'geometry' ? '地图与边界（正在修改边界）' : '展开地图预览（可选）' }}</summary>
+            <summary>{{ activeField === 'geometry' ? '地图与边界（原精度只读；修改请前往拓扑编辑器）' : '展开原精度边界预览（可选）' }}</summary>
           <section class="map-panel panel map-panel--embedded" aria-labelledby="map-title">
             <div class="panel-head panel-head--row">
               <div>
-                <p class="panel__kicker">地图 · {{ activeField === 'geometry' ? '修改边界' : '查看边界' }}</p>
-                <h2 id="map-title">{{ activeField === 'geometry' ? '拖动边界点调整形状' : '当前边界' }}</h2>
+                <p class="panel__kicker">地图 · 查看原精度边界</p>
+                <h2 id="map-title">当前边界（原精度只读）</h2>
               </div>
               <div class="map-panel__mode" aria-live="polite">
-                <span v-if="activeField !== 'geometry'" class="mode-chip">原始边界</span>
-                <span v-else-if="geometryLimitIssue" class="mode-chip mode-chip--warn">仅可备注</span>
-                <span v-else-if="geometryPreview" class="mode-chip mode-chip--teal">效果预览</span>
-                <span v-else class="mode-chip mode-chip--teal">边界编辑中</span>
+                <span class="mode-chip mode-chip--teal">原精度只读</span>
               </div>
             </div>
 
             <EditorMap
-              :feature="selectedFeature"
+              :feature="mapFeature"
               :geometry="mapGeometry"
               :original-geometry="originalGeometry"
               :fit-geometry="mapFitGeometry"
               :editable="mapEditable"
-              :context-features="features"
+              :context-features="[]"
               :component-index="componentIndex"
               :ring-index="ringIndex"
               @drag-start="handleGeometryDragStart"
@@ -1600,79 +1953,18 @@ onMounted(async () => {
               @select-component="handleMapSelectComponent"
             />
 
-            <div v-if="activeField === 'geometry' && geometryLimitIssue" class="form-alert form-alert--error geometry-limit-alert" role="alert">
-              {{ geometryLimitIssue }} 请切换到「备注」。
-            </div>
-
-            <div v-if="activeField === 'geometry'" class="geometry-toolbar">
-              <details class="geometry-advanced">
-                <summary>选择局部区域（高级）</summary>
-              <div class="component-selectors">
-                <div class="component-selectors__item">
-                  <label class="field-label" for="editor-component">地块</label>
-                  <select
-                    id="editor-component"
-                    v-model.number="componentIndex"
-                    class="input-select"
-                    :disabled="!geometryEditable || polygonComponents.length <= 1"
-                    @change="handleComponentChange"
-                  >
-                    <option v-if="!polygonComponents.length" :value="0">无</option>
-                    <option v-for="item in polygonComponents" :key="item.index" :value="item.index">
-                      {{ item.label }}
-                    </option>
-                  </select>
-                </div>
-                <div class="component-selectors__item">
-                  <label class="field-label" for="editor-ring">轮廓</label>
-                  <select
-                    id="editor-ring"
-                    v-model.number="ringIndex"
-                    class="input-select"
-                    :disabled="!geometryEditable || selectedRingOptions.length <= 1"
-                    @change="handleRingChange"
-                  >
-                    <option v-if="!selectedRingOptions.length" :value="0">无</option>
-                    <option v-for="item in selectedRingOptions" :key="item.index" :value="item.index">
-                      {{ item.label }}
-                    </option>
-                  </select>
-                </div>
-              </div>
-              </details>
-              <div class="geometry-toolbar__actions">
-                <button type="button" class="btn btn--small" :disabled="!geometryEditable || !canUndo" @click="undoGeometry">撤销</button>
-                <button type="button" class="btn btn--small" :disabled="!geometryEditable || !canRedo" @click="redoGeometry">重做</button>
-                <button type="button" class="btn btn--small" :disabled="!geometryEditable || !originalGeometry" @click="resetGeometry">恢复原边界</button>
-                <button
-                  type="button"
-                  class="btn btn--small"
-                  :class="{ 'btn--accent': !geometryPreview }"
-                  :disabled="!geometryEditable || !editableGeometry"
-                  @click="geometryPreview = !geometryPreview"
->{{ geometryPreview ? '继续编辑' : '预览修改效果' }}</button>
-                <button
-                  type="button"
-                  class="btn btn--small"
-                  :class="{ 'btn--accent': focusSelectedComponent }"
-                  :disabled="!geometryEditable || !selectedComponentGeometry"
-                  @click="focusSelectedComponent = !focusSelectedComponent"
->{{ focusSelectedComponent ? '显示全部' : '只看所选区域' }}</button>
-              </div>
-              <details class="geometry-help">
-                <summary>怎么调整边界</summary>
-                <p class="geometry-toolbar__hint">
-                  拖动边界上的点即可调整形状；也可以增点、删点。每次操作都能撤销。{{ geometryDirty ? '当前已手动调整。' : '当前与原始一致。' }}
-                </p>
-              </details>
+            <div v-if="activeField === 'geometry'" class="form-alert" role="status" data-testid="geometry-rework-entry">
+              <strong>边界修改入口：</strong>属性身份来自原精度要素（native）；边界画布只读原精度（native），不绘制概览简化几何，也不在此提交无版本边界提案。
+              <a v-if="boundaryEditHref" :href="boundaryEditHref" data-testid="boundary-editor-link-field">前往原精度拓扑编辑器（{{ year }} / {{ level }} / {{ selectedId }}）→</a>
             </div>
 
             <div class="geometry-disclaimer" :class="{ 'is-strong': activeField === 'geometry' }">
               <template v-if="activeField === 'geometry'">
-                <strong>提示：</strong>{{ geometryEditorHint }}
+                <strong>只读预览：</strong>{{ geometryEditorHint }}
+                <a v-if="boundaryEditHref" :href="boundaryEditHref">修改边界请前往原精度拓扑编辑器 →</a>
               </template>
               <template v-else>
-                <strong>修改边界：</strong>切换到「边界」即可在地图上调整形状。
+                <strong>修改边界：</strong>边界修改请前往原精度拓扑编辑器。
               </template>
             </div>
           </section>
@@ -1741,7 +2033,7 @@ onMounted(async () => {
                 </div>
               </dl>
               <p v-if="!originalGeometry || !editableGeometry" class="geometry-field__warn">
-                缺少几何数据，无法提交边界修订。
+                缺少几何数据，无法预览边界。
               </p>
               <p v-else-if="geometryLimitIssue" class="geometry-field__warn">
                 {{ geometryLimitIssue }} 请切换到「备注」。
@@ -1813,10 +2105,10 @@ onMounted(async () => {
               <button
                 type="button"
                 class="btn btn--accent btn--submit"
-                :disabled="submitting || !selectedFeature || geometrySubmitBlocked || sessionBlocked"
+                :disabled="submitting || !selectedFeature || geometrySubmitBlocked || sessionBlocked || Boolean(submissionProtection)"
                 @click="submitProposal"
               >
-                {{ submitting ? '正在提交…' : geometrySubmitBlocked ? '请改用备注提交' : '提交审核' }}
+                {{ submitting ? '正在提交…' : geometrySubmitBlocked ? '边界请用拓扑编辑器' : submissionProtection ? '当前范围/成员禁止提交' : '提交审核' }}
               </button>
             </div>
             <p class="form-footnote">

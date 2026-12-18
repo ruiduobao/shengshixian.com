@@ -85,7 +85,9 @@ const SatelliteTile = defineComponent({
       try { url = tileProps.source.url(tile.z, tile.x, tile.y) } catch { fail(); return }
       if (typeof url !== 'string' || !url) { fail(); return }
       image = new Image()
-      image.referrerPolicy = 'no-referrer'
+      // 图源可声明自己的 referrer 策略；默认不外发 referrer。
+      // 画布只绘制不回读像素，因此无需强制 crossOrigin；所选图源服务端均支持 CORS *。
+      image.referrerPolicy = tileProps.source.referrerPolicy || 'no-referrer'
       image.onload = () => {
         if (current !== generation) return
         try {
@@ -103,7 +105,7 @@ const SatelliteTile = defineComponent({
       image.onerror = fail
       image.src = url
     }
-    watch([() => tileProps.source, () => tileProps.source.id, () => tileProps.source.url, () => tileProps.tile.z, () => tileProps.tile.x, () => tileProps.tile.y, canvas], load, { immediate: true })
+    watch([() => tileProps.source, () => tileProps.source.id, () => tileProps.source.url, () => tileProps.source.referrerPolicy, () => tileProps.tile.z, () => tileProps.tile.x, () => tileProps.tile.y, canvas], load, { immediate: true })
     onBeforeUnmount(() => { generation++; if (image) { image.onload = null; image.onerror = null } })
     return () => h('foreignObject', { x: tileProps.tile.left, y: tileProps.tile.top, width: tileProps.tile.width, height: tileProps.tile.height, 'pointer-events': 'none' }, [
       h('canvas', { ref: canvas, xmlns: 'http://www.w3.org/1999/xhtml', width: 256, height: 256, style: 'display:block;width:100%;height:100%;pointer-events:none' })

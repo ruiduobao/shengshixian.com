@@ -46,8 +46,26 @@ function polygonList(geometry) {
   return []
 }
 
-function scanBounds(features) {
-  let minLon = Infinity
+/**
+ * 判断要素是否带有可用几何（Polygon / MultiPolygon / GeometryCollection）。
+ * 用于区分「请求成功但无几何」与「请求失败」，避免把空几何误报成原图。
+ */
+export function hasRenderableGeometry(feature) {
+  if (!feature || typeof feature !== 'object') return false
+  return polygonList(feature.geometry).some((polygon) =>
+    Array.isArray(polygon) && polygon.some((ring) => Array.isArray(ring) && ring.length >= 3)
+  )
+}
+
+/** 统计集合中带可用几何的要素数量。 */
+export function countRenderableGeometry(features) {
+  if (!Array.isArray(features)) return 0
+  let count = 0
+  for (const feature of features) if (hasRenderableGeometry(feature)) count++
+  return count
+}
+
+function scanBounds(features) {  let minLon = Infinity
   let minLat = Infinity
   let maxLon = -Infinity
   let maxLat = -Infinity
@@ -204,25 +222,27 @@ function centroidOf(points) {
   return [cx / (3 * crossSum), cy / (3 * crossSum)]
 }
 
-function fmt(value) {
-  return Math.round(value * 100) / 100
+function fmt(value, digits = 3) {
+  const factor = 10 ** digits
+  const rounded = Math.round(value * factor) / factor
+  return Object.is(rounded, -0) ? '0' : String(rounded)
 }
 
-function ringToPath(coords, tolerance) {
+function ringToPath(coords, tolerance, digits = 3) {
   const points = projectRing(coords)
   if (points.length < 3) return null
-  let simplified = simplifyRing(points, tolerance)
-  if (simplified.length < 3) simplified = simplifyRing(points, tolerance * 0.12)
+  let simplified = tolerance > 0 ? simplifyRing(points, tolerance) : points
+  if (simplified.length < 3 && tolerance > 0) simplified = simplifyRing(points, tolerance * 0.12)
   if (simplified.length < 3) return null
   let minX = Infinity
   let minY = Infinity
   let maxX = -Infinity
   let maxY = -Infinity
-  let d = `M${fmt(simplified[0][0])} ${fmt(simplified[0][1])}`
+  let d = `M${fmt(simplified[0][0], digits)} ${fmt(simplified[0][1], digits)}`
   for (let i = 1; i < simplified.length; i++) {
     const x = simplified[i][0]
     const y = simplified[i][1]
-    d += `L${fmt(x)} ${fmt(y)}`
+    d += `L${fmt(x, digits)} ${fmt(y, digits)}`
   }
   for (const [x, y] of simplified) {
     if (x < minX) minX = x
@@ -253,17 +273,27 @@ export function shortLabel(name, level) {
  * 将规范化要素数组构建为可渲染场景。
  * @param {Array} features [{ featureId, code, name, level, geometry, ... }]
  */
-export function buildScene(features) {
+export function buildScene(features, options = {}) {
   const empty = { items: [], bbox: null, pointCount: 0 }
   if (!Array.isArray(features) || !features.length) return empty
+
+  const native = options.precision === 'native'
+  const explicitTolerance = Number.isFinite(options.tolerance) ? Math.max(0, options.tolerance) : null
+  const digits = Number.isFinite(options.digits) ? Math.max(0, Math.min(6, Math.trunc(options.digits))) : (native ? 4 : 3)
 
   const stats = scanBounds(features)
   if (!Number.isFinite(stats.minLon) || stats.pointCount === 0) return empty
 
   const bounds = projectedBounds(stats)
   const extent = Math.max(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY, 1)
+  // 概览默认沿用原有抽稀强度，保证播放/共享地图缩放节点数量稳定；native 模式不简化，保留采集坐标细节。
   const divisor = 700 + Math.sqrt(stats.pointCount) * 2.2
-  const tolerance = Math.max(extent / divisor, 0.05)
+  const overviewTolerance = Math.max(extent / divisor, 0.05)
+  // native 模式绝不二次抽稀：即便调用方显式传入 tolerance 也忽略，原样保留采集坐标。
+  const tolerance = native ? 0 : (explicitTolerance !== null ? explicitTolerance : overviewTolerance)
+  const holeMinArea = explicitTolerance === 0 || native
+    ? 1e-8
+    : Math.max(tolerance * tolerance * 2, 0.01)
 
   const items = []
   const seen = new Set()
@@ -291,7 +321,7 @@ export function buildScene(features) {
 
     for (const polygon of polygons) {
       if (!Array.isArray(polygon) || !polygon.length) continue
-      const outer = ringToPath(polygon[0], tolerance)
+      const outer = ringToPath(polygon[0], tolerance, digits)
       if (!outer) continue
       path += outer.d
       itemPoints += outer.pointCount
@@ -305,10 +335,10 @@ export function buildScene(features) {
       if (outer.bbox[3] > fMaxY) fMaxY = outer.bbox[3]
 
       for (let ringIndex = 1; ringIndex < polygon.length; ringIndex++) {
-        const hole = ringToPath(polygon[ringIndex], tolerance)
+        const hole = ringToPath(polygon[ringIndex], tolerance, digits)
         if (!hole) continue
         // 过滤简化后过小的空洞，避免噪声
-        if (hole.area < Math.max(tolerance * tolerance * 2, 0.01)) continue
+        if (hole.area < holeMinArea) continue
         path += hole.d
         itemPoints += hole.pointCount
       }
