@@ -5,7 +5,18 @@
 -- migrate those tables. No editor account migration is bundled here.
 -- Existing same-named collaboration objects must already have compatible
 -- definitions: IF NOT EXISTS preserves them and is not a schema upgrade.
+-- Apply cloud/migrations/001_upgrade_review_triggers.sql and
+-- cloud/migrations/002_upgrade_review_identity.sql to upgrade an existing D1
+-- database in place without losing rows.
 -- These names deliberately do not collide with the editor's proposal tables.
+-- Append-only mapping from provider-scoped account IDs (github:<sha256>) to
+-- verified email identity keys (email:<sha256>) for independent review.
+CREATE TABLE IF NOT EXISTS review_identity_keys (
+  account_id TEXT NOT NULL, identity_key TEXT NOT NULL,
+  PRIMARY KEY(account_id, identity_key)
+);
+CREATE TRIGGER IF NOT EXISTS review_identity_keys_no_update BEFORE UPDATE ON review_identity_keys BEGIN SELECT RAISE(ABORT,'immutable identity key'); END;
+CREATE TRIGGER IF NOT EXISTS review_identity_keys_no_delete BEFORE DELETE ON review_identity_keys BEGIN SELECT RAISE(ABORT,'immutable identity key'); END;
 CREATE TABLE IF NOT EXISTS web_proposals (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   owner TEXT NOT NULL, year INTEGER NOT NULL, level TEXT NOT NULL,
@@ -29,8 +40,19 @@ CREATE TABLE IF NOT EXISTS web_review_events (
   UNIQUE(actor,request_id)
 );
 CREATE TRIGGER IF NOT EXISTS web_review_check BEFORE INSERT ON web_review_events BEGIN
+  SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM web_proposals p WHERE p.id=NEW.proposal_id AND (
+      p.owner=NEW.actor
+      OR (p.owner LIKE 'github:%' AND NOT EXISTS (SELECT 1 FROM review_identity_keys k WHERE k.account_id=p.owner))
+      OR (NEW.actor LIKE 'github:%' AND NOT EXISTS (SELECT 1 FROM review_identity_keys k WHERE k.account_id=NEW.actor))
+      OR EXISTS (SELECT 1 FROM review_identity_keys a JOIN review_identity_keys b ON b.identity_key=a.identity_key
+                 WHERE a.account_id=p.owner AND b.account_id=NEW.actor)
+      OR (p.owner LIKE 'email:%' AND EXISTS (SELECT 1 FROM review_identity_keys b WHERE b.account_id=NEW.actor AND b.identity_key=p.owner))
+      OR (NEW.actor LIKE 'email:%' AND EXISTS (SELECT 1 FROM review_identity_keys a WHERE a.account_id=p.owner AND a.identity_key=NEW.actor))
+    )
+  ) THEN RAISE(ABORT,'review conflict') END;
   SELECT CASE WHEN NOT EXISTS (
-    SELECT 1 FROM web_proposals WHERE id=NEW.proposal_id AND version=NEW.expected_version
+    SELECT 1 FROM web_proposals WHERE id=NEW.proposal_id AND owner<>NEW.actor AND version=NEW.expected_version
       AND status=NEW.previous_status AND
       ((NEW.action='accept' AND status='pending' AND NEW.new_status='accepted') OR
        (NEW.action='reject' AND status='pending' AND NEW.new_status='rejected') OR
@@ -83,6 +105,17 @@ CREATE TABLE IF NOT EXISTS topology_review_events (
   expected_version INTEGER NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL
 );
 CREATE TRIGGER IF NOT EXISTS topology_review_check BEFORE INSERT ON topology_review_events BEGIN
+  SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM topology_proposals p WHERE p.id=NEW.proposal_id AND (
+      p.owner=NEW.actor
+      OR (p.owner LIKE 'github:%' AND NOT EXISTS (SELECT 1 FROM review_identity_keys k WHERE k.account_id=p.owner))
+      OR (NEW.actor LIKE 'github:%' AND NOT EXISTS (SELECT 1 FROM review_identity_keys k WHERE k.account_id=NEW.actor))
+      OR EXISTS (SELECT 1 FROM review_identity_keys a JOIN review_identity_keys b ON b.identity_key=a.identity_key
+                 WHERE a.account_id=p.owner AND b.account_id=NEW.actor)
+      OR (p.owner LIKE 'email:%' AND EXISTS (SELECT 1 FROM review_identity_keys b WHERE b.account_id=NEW.actor AND b.identity_key=p.owner))
+      OR (NEW.actor LIKE 'email:%' AND EXISTS (SELECT 1 FROM review_identity_keys a WHERE a.account_id=p.owner AND a.identity_key=NEW.actor))
+    )
+  ) THEN RAISE(ABORT,'review conflict') END;
   SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM topology_proposals p WHERE p.id=NEW.proposal_id
     AND p.owner<>NEW.actor AND p.version=NEW.expected_version AND
     ((NEW.action IN ('accept','reject') AND p.status='pending') OR

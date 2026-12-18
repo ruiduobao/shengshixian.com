@@ -2,6 +2,7 @@
 // DB stores the proposal tables; Access identities need no users/sessions tables.
 // A legacy editor ctamap_session cookie is still accepted through session.mjs.
 import { authenticate } from './session.mjs';
+import { independentReviewer } from './review-identity.mjs';
 
 const enc = new TextEncoder();
 // Reserve space for SQLite record headers, integer fields, and later review metadata.
@@ -176,6 +177,9 @@ async function review(request, env, db, account) {
   const row=await db.prepare('SELECT * FROM web_proposals WHERE id=?').bind(Number(d.id)).first();
   if (!row) fail(404, '提案不存在');
   if (row.owner === account.id) fail(403, '不能审阅自己的提案');
+  let independent = false;
+  try { independent = await independentReviewer(db, row.owner, account.id) === true; } catch { independent = false; }
+  if (!independent) fail(403, '不能审阅与自己身份关联的提案');
   const previous = async () => requestId ? db.prepare('SELECT proposal_id,request_hash FROM web_review_events WHERE actor=? AND request_id=?').bind(account.id,requestId).first() : null;
   const replay = async e => { if (e.request_hash !== rh || e.proposal_id !== Number(d.id)) fail(409, '请求标识已用于其他审阅'); const p=await db.prepare('SELECT * FROM web_proposals WHERE id=?').bind(d.id).first(); return json({proposal:result(p,true)}); };
   let old=await previous(); if (old) return replay(old);
