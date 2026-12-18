@@ -1,0 +1,45 @@
+{
+  "schema": "ctamap.disposition_aggregate.integration_candidate.v1",
+  "stage": "candidate_for_review",
+  "base_parent": "ad759bd6e5c18a3f77fe74891e2d38cea5b33f68",
+  "branch": "verify525/disposition-aggregate-v2-candidate",
+  "aggregate": {
+    "repo_path": "tools/web-next-integration/topology-findings-disposition-public-aggregate-20261218/aggregate_v2.json",
+    "sha256": "7acb6b1efd880c334d4034c1602ef7885d9eb8683ba7f5e351f89f196aa90398",
+    "bytes": 3638,
+    "schema": "ctamap.topology.public-aggregate.v2"
+  },
+  "scope": {
+    "main_1949_2025": {"years": 77, "findings": 1177},
+    "separate_2026": {"years": 1, "findings": 5},
+    "total": {"reports": 78, "findings": 1182},
+    "pending_total": 13,
+    "legitimate_null_count": 2,
+    "old_scanned_83_not_itemized_repaired": 83,
+    "separate_2026_compatibility_closed": 5
+  },
+  "identity_and_evidence_sha256": {
+    "independent_recheck_result": "b2a7ffcadf247b56a9de69f543b7c4df79d700df360b13b530bb980f8f2402b7",
+    "independent_receipt": "c294c5186b18d58f150a97decebfaf10d3ef2f262a8baf8858ce6594d995ec1b",
+    "readback_v2": "4b1471fe1d0e93f1dd2c2b3fad3cd3fc66da4a98926a1fa171c813dda8bf1bf5",
+    "previous_aggregate_v1": "fd81cdf1a86722e65957022c9e87261e6a661729cf239fcc04af1b4b1116a33b",
+    "locked_v2_json": "650bbcd7c455cc1e6bd6626efaa1547efcf7e1a362f2089dd4cbf596352ad3ae",
+    "locked_csv_supplement": "242c8b5c9e998e72a101c69885abe0bf4b574528b5ecf1643b737690ebdd008c"
+  },
+  "semantics": {
+    "effective_geometry": false,
+    "itemized_repair": false,
+    "new_data_manifest": false,
+    "web_next_data_whitelist_changed": false,
+    "coverage_fixture_used": false,
+    "candidate_status_is_data_version_only": true,
+    "note": "Desensitized public summary only; does not change native_category/current_eligibility/legitimate_null/item_correction_proof; not a publication or deployment input."
+  },
+  "rollback": {
+    "forward_revert": "git revert --no-edit <candidate commit>",
+    "remove_only_new_paths": true,
+    "previous_version": "previous aggregate v1 sha256 fd81cdf1a86722e65957022c9e87261e6a661729cf239fcc04af1b4b1116a33b remains the prior version; no existing manifest, geometry, index, or web-next/data file changed",
+    "no_manifest_rewrite": true
+  },
+  "constraints": "No local paths, no private identifiers, no coverage synthetic sample; separate from search test and compare candidates; no push or deploy."
+}

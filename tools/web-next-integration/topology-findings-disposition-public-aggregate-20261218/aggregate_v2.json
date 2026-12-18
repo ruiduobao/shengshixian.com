@@ -1,0 +1,136 @@
+{
+  "schema": "ctamap.topology.public-aggregate.v2",
+  "status": "candidate_for_review",
+  "scope": {
+    "main_years": 77,
+    "main_findings": 1177,
+    "separate_2026_findings": 5,
+    "total_findings": 1182
+  },
+  "counts": {
+    "main": {
+      "findings": 1177,
+      "native_category": {
+        "MACHINE_NOISE": 805,
+        "SAME_CODE_MULTIROW": 28,
+        "LEGITIMATE_DISPUTED": 173,
+        "ENCLAVE_OR_PARENT": 12,
+        "REVIEW_AGGREGATION": 89,
+        "ERROR": 8,
+        "PLACEHOLDER": 62
+      },
+      "current_eligibility": {
+        "scanned": 1162,
+        "pending_adjudication": 13,
+        "independently_attributed_unrepaired": 2
+      },
+      "source_version": {
+        "R1": 1081,
+        "R2": 21,
+        "R1+NLD": 75
+      },
+      "supplement_effective": {
+        "false": 1081,
+        "true": 96
+      },
+      "item_correction_proof": {
+        "false": 1177
+      },
+      "scan_status": {
+        "已扫": 1177
+      }
+    },
+    "separate_2026": {
+      "findings": 5,
+      "native_category": {
+        "PLACEHOLDER": 1,
+        "LEGITIMATE_DISPUTED": 4
+      },
+      "current_eligibility": {
+        "closed_scan_compatibility": 5
+      },
+      "source_version": {
+        "R1+NLD": 5
+      },
+      "supplement_effective": {
+        "true": 5
+      },
+      "item_correction_proof": {
+        "false": 5
+      },
+      "scan_status": {
+        "已扫": 5
+      }
+    },
+    "total": {
+      "findings": 1182,
+      "native_category": {
+        "MACHINE_NOISE": 805,
+        "SAME_CODE_MULTIROW": 28,
+        "LEGITIMATE_DISPUTED": 177,
+        "ENCLAVE_OR_PARENT": 12,
+        "REVIEW_AGGREGATION": 89,
+        "ERROR": 8,
+        "PLACEHOLDER": 63
+      },
+      "current_eligibility": {
+        "scanned": 1162,
+        "pending_adjudication": 13,
+        "independently_attributed_unrepaired": 2,
+        "closed_scan_compatibility": 5
+      },
+      "source_version": {
+        "R1": 1081,
+        "R2": 21,
+        "R1+NLD": 80
+      },
+      "supplement_effective": {
+        "false": 1081,
+        "true": 101
+      },
+      "item_correction_proof": {
+        "false": 1182
+      },
+      "scan_status": {
+        "已扫": 1182
+      }
+    }
+  },
+  "meaning": {
+    "old_scanned_83": "来源版本上的扫描，不代表逐项修复",
+    "pending_13": 13,
+    "attributed_unrepaired": [
+      "Y1999-prefecture-overlap-002",
+      "Y1999-prefecture-overlap-003"
+    ],
+    "2026_compatibility_closed": 5,
+    "closure_scope": "2026扫描与兼容；网站及年度包另验"
+  },
+  "legitimate_null": {
+    "count": 2,
+    "rows": [
+      {
+        "finding_id": "Y1954-county-null_geometry-025",
+        "legitimate_null": true,
+        "native_category": "ERROR",
+        "native_label_retained": "ERROR",
+        "current_eligibility": "pending_adjudication",
+        "repaired": false
+      },
+      {
+        "finding_id": "Y1954-county-null_geometry-026",
+        "legitimate_null": true,
+        "native_category": "ERROR",
+        "native_label_retained": "ERROR",
+        "current_eligibility": "pending_adjudication",
+        "repaired": false
+      }
+    ],
+    "meaning": "南京两行仅记录合法NULL类型及保留，未修复"
+  },
+  "evidence_sha256": {
+    "v2_json": "650bbcd7c455cc1e6bd6626efaa1547efcf7e1a362f2089dd4cbf596352ad3ae",
+    "csv_supplement": "242c8b5c9e998e72a101c69885abe0bf4b574528b5ecf1643b737690ebdd008c",
+    "first_aggregate": "fd81cdf1a86722e65957022c9e87261e6a661729cf239fcc04af1b4b1116a33b"
+  }
+}
