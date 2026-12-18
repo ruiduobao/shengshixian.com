@@ -2,7 +2,7 @@
 """Isolated acceptance for historical changes and adjacent-year snapshot diffs.
 
 Run against an isolated D-drive Vite output directory:
-    python -B qa/e2e/changes_browser.py --dist D:/path/to/isolated-build [--headed]
+    python -B qa/e2e/changes_browser.py --dist <isolated-build-dir> [--headed]
 Add --diff-hunnan to check the 2015 浑南区 snapshot difference.
 
 The script owns the loopback server and a throw-away proposal database. It

@@ -1,0 +1,122 @@
+{
+ "schema": "ctamap.change_index_correction_evidence.v1",
+ "version": "v1",
+ "items_total": 2447,
+ "items_changed": 2,
+ "unchanged_items": 2445,
+ "original": {
+  "label": "public/changes/index.json",
+  "sha256": "b43813458e7caf0e12a951857a13f61f8fb335daa9829557f864b88130b96df5",
+  "bytes": 2019342
+ },
+ "corrected": {
+  "label": "chain_corrected/index.json",
+  "sha256": "7e2d090f7a437b3b11ffac08bf2bca746597e36f59e8118f40a4447530713d86",
+  "bytes": 2019318
+ },
+ "unlocated": {
+  "label": "chain_corrected/unlocated.json",
+  "sha256": "e022fb5eb44c0a383910a6e1ddb89e1cb89710112c3174278f0dee6673c1b345",
+  "bytes": 46646
+ },
+ "input_hashes": {
+  "early.json": "dd61412cc98b240ffa09edab6db74da633c6e05a50f783dade034ef94a7aef63",
+  "modern.json": "54b0c363698a1758baf59242effa77f0adae9a9d6b58e9547a607be3483784bc",
+  "supplement.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+  "public_index.json": "b43813458e7caf0e12a951857a13f61f8fb335daa9829557f864b88130b96df5"
+ },
+ "caliber": {
+  "year_rule": "year = first annual snapshot after the change; before=year-1, after=year",
+  "1973": {
+   "id": "early-1973-a1ae321091",
+   "before_year": 1972,
+   "after_year": 1973,
+   "prefecture": "西安市 610100",
+   "province": "陕西省 610000",
+   "basis": [
+    "R1 roster_T1972: 610105 东红区 (西安市/陕西省)",
+    "R1 roster_T1973: 610105 阎良区 (西安市/陕西省)",
+    "1973 annual search: 610105 阎良区 unique"
+   ]
+  },
+  "1984": {
+   "id": "early-1984-a3a3a14a90",
+   "before_year": 1983,
+   "after_year": 1984,
+   "prefecture": "淮阴地区 322200",
+   "province": "江苏省 320000",
+   "basis": [
+    "R1 roster_T1983: 322201 清江市 (县级市, 淮阴地区/江苏省)",
+    "R1 1983 annual change doc: 清江市 322201 撤销",
+    "362223 in roster_T1983 = 清江县 (江西省)"
+   ]
+  }
+ },
+ "corrections": [
+  {
+   "id": "early-1973-a1ae321091",
+   "year": 1973,
+   "changed_fields": {
+    "after": {
+     "from": {
+      "featureId": "b280a115c932fe62bc7a08ae91da546a409895f4b0dfbbb4b8985de7e84f1cfd",
+      "code": "640103",
+      "name": "新城区",
+      "level": "county",
+      "provinceCode": "640000",
+      "provinceName": "宁夏回族自治区",
+      "year": 1973,
+      "kind": "市辖区"
+     },
+     "to": {
+      "featureId": "e7b1f1d809356661420b047e9fa280843f4839beed682203afb264fc0e5f30ac",
+      "code": "610105",
+      "name": "阎良区",
+      "level": "county",
+      "provinceCode": "610000",
+      "provinceName": "陕西省",
+      "year": 1973,
+      "kind": "市辖区"
+     }
+    },
+    "afterCode": {
+     "from": "640103",
+     "to": "610105"
+    },
+    "afterName": {
+     "from": "新城区",
+     "to": "阎良区"
+    },
+    "code": {
+     "from": "640103",
+     "to": "610105"
+    },
+    "name": {
+     "from": "新城区",
+     "to": "阎良区"
+    },
+    "province": {
+     "from": "宁夏回族自治区",
+     "to": "陕西省"
+    }
+   }
+  },
+  {
+   "id": "early-1984-a3a3a14a90",
+   "year": 1984,
+   "changed_fields": {
+    "beforeCode": {
+     "from": "362223",
+     "to": "322201"
+    }
+   }
+  }
+ ],
+ "source_refs": [
+  "R1 roster_T1972 (1972)",
+  "R1 roster_T1973 (1973)",
+  "R1 roster_T1983 (1983)",
+  "R1 1983 annual change document: 清江市 322201 撤销"
+ ],
+ "note": "脱敏版本证据；仅登记两条公开修正与索引版本哈希，不含原始数据、真实库或本机路径。"
+}

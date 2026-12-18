@@ -446,6 +446,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=project_root / "runtime" / "changes" / "unlocated.json",
         help="destination for events with neither side bound in --require-mapped mode",
     )
+    parser.add_argument(
+        "--apply-reviewed-corrections",
+        action="store_true",
+        help="apply the two reviewed raw-event corrections before linking (release build opt-in)",
+    )
     return parser.parse_args(argv)
 
 
@@ -468,9 +473,24 @@ def main(argv: list[str] | None = None) -> int:
         if optional_path.is_file():
             event_files.append(optional_path)
 
+    corrections = None
+    if args.apply_reviewed_corrections:
+        # Reuse the already reviewed r12b rules without importing on the generic CLI.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "link_changes_reviewed_corrections",
+            Path(__file__).with_name("change_index_corrections.py"),
+        )
+        if spec is None or spec.loader is None:
+            raise ValueError("cannot load reviewed change corrections")
+        corrections = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(corrections)
     events: list[dict[str, Any]] = []
     for path in event_files:
-        events.extend(load_events(path))
+        rows = load_events(path)
+        if corrections is not None and path.name == "early.json":
+            rows, _ = corrections.apply_raw_event_corrections(rows)
+        events.extend(rows)
 
     protected = {path.resolve() for path in event_files}
     if args.verified_links:
@@ -489,6 +509,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.require_mapped:
         unlocated = [event for event in linked_events if event["before"] is None and event["after"] is None]
         mapped = [event for event in linked_events if event["before"] is not None or event["after"] is not None]
+        if corrections is not None:
+            mapped_ids = [event.get("id") for event in mapped]
+            for target in (corrections.ID_1973, corrections.ID_1984):
+                if mapped_ids.count(target) != 1:
+                    raise ValueError(f"reviewed corrected event not uniquely mapped: {target}")
         write_json_atomic(args.unlocated_output, unlocated)
         write_json_atomic(output_path, mapped)
         stats["published"] = len(mapped)

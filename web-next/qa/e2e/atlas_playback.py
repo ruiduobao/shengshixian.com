@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measure atlas playback on an existing loopback server with real Chromium.
 
-Example: python -B qa/e2e/atlas_playback.py --output D:/atlas-baseline
+Example: python -B qa/e2e/atlas_playback.py --output <new-output-dir>
 The output directory must be new and on D:. Playwright and Edge (or Chromium)
 are required. Screenshots need visual inspection. Only GET/HEAD requests to
 loopback are allowed. No page scripts are injected or application state forced.
@@ -31,7 +31,7 @@ def main():
     parser.add_argument('--url', default='http://127.0.0.1:8912/atlas/?level=province&year=1954')
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--seconds', type=float, default=15)
-    parser.add_argument('--executable', default=r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe')
+    parser.add_argument('--executable', default=os.environ.get('CTAMAP_BROWSER_EXECUTABLE', '').strip() or None)
     parser.add_argument('--headed', action='store_true')
     args = parser.parse_args()
     target = urlsplit(args.url)
@@ -52,8 +52,10 @@ def main():
         return round((time.monotonic() - started) * 1000, 1)
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch(headless=not args.headed, executable_path=args.executable,
-                                        args=['--disable-background-networking'])
+            launch_kwargs = {'headless': not args.headed, 'args': ['--disable-background-networking']}
+            if args.executable:
+                launch_kwargs['executable_path'] = args.executable
+            browser = p.chromium.launch(**launch_kwargs)
             result['browser_version'] = browser.version
             context = browser.new_context(viewport={'width': 1440, 'height': 900}, locale='zh-CN', accept_downloads=False)
             def guard(route):
