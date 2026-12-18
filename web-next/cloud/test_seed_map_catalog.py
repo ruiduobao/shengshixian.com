@@ -129,12 +129,38 @@ class SeedMapCatalogTests(unittest.TestCase):
             self.assertEqual(summary["source_sha256"], EXPECTED_SHA)
             self.assertEqual(summary["source"]["sha256"], EXPECTED_SHA)
             self.assertEqual(summary["source"]["canonical_sha256"], EXPECTED_SHA)
-            self.assertEqual(summary["source"]["bytes"], 24601)
             self.assertEqual(summary["source"]["canonical_bytes"], 24601)
-            self.assertEqual(summary["source"]["original_sha256"], EXPECTED_SHA)
-            self.assertEqual(summary["source"]["original_bytes"], 24601)
-            self.assertEqual(summary["source"]["line_endings"], "lf")
-            self.assertFalse(summary["source"]["crlf_normalized"])
+            # Separate the raw checkout metadata (LF archive or strict Windows
+            # core.autocrlf=true CRLF) from the canonical pinned LF digest.
+            checkout = SOURCE.read_bytes()
+            checkout_lf = checkout.replace(b"\r\n", b"\n")
+            checkout_is_crlf = (
+                b"\r\n" in checkout
+                and b"\r" not in checkout_lf
+                and checkout == checkout_lf.replace(b"\n", b"\r\n")
+            )
+            self.assertEqual(hashlib.sha256(checkout_lf).hexdigest(), EXPECTED_SHA)
+            self.assertEqual(len(checkout_lf), 24601)
+            self.assertEqual(
+                summary["source"]["line_endings"],
+                "crlf" if checkout_is_crlf else "lf",
+            )
+            self.assertEqual(summary["source"]["crlf_normalized"], checkout_is_crlf)
+            self.assertEqual(
+                summary["source"]["original_sha256"],
+                hashlib.sha256(checkout).hexdigest(),
+            )
+            self.assertEqual(summary["source"]["original_bytes"], len(checkout))
+            self.assertEqual(summary["source"]["bytes"], len(checkout))
+            if checkout_is_crlf:
+                self.assertEqual(
+                    summary["source"]["original_sha256"],
+                    "e1628af8acb58731e2cfe43f73c9d3a002d82e608a53fb22e174841d401dc90b",
+                )
+                self.assertEqual(summary["source"]["bytes"], 25345)
+            else:
+                self.assertEqual(summary["source"]["original_sha256"], EXPECTED_SHA)
+                self.assertEqual(summary["source"]["bytes"], 24601)
             self.assertEqual(summary["source"]["schema"], "ctamap.published-zenodo-layers.v1")
             self.assertEqual(summary["layer_count"], 81)
             self.assertEqual(summary["total_bytes"], 2769149952)
@@ -173,6 +199,10 @@ class SeedMapCatalogTests(unittest.TestCase):
             self.assertEqual(
                 summary["seed_sql"]["d1_batch"]["sha256"],
                 hashlib.sha256(batch_bytes).hexdigest(),
+            )
+            self.assertEqual(
+                hashlib.sha256(batch_bytes).hexdigest(),
+                "fbb6686d93e0ebb500250323cd68d9a47e96b6eb84beec409288278e23a90dd5",
             )
             batch_info = summary["seed_sql"]["d1_batch"]
             self.assertEqual(batch_info["statements"], 4)
@@ -545,8 +575,12 @@ class SeedMapCatalogTests(unittest.TestCase):
             self.assertIn("only one output", result.stderr)
 
     def test_lf_and_strict_crlf_inputs_keep_seed_sql_and_record_original_sha(self):
-        canonical = SOURCE.read_bytes()
+        # Normalize whatever line endings this checkout has to the canonical LF
+        # control, then rebuild strict CRLF from it as the positive control.
+        checkout = SOURCE.read_bytes()
+        canonical = checkout.replace(b"\r\n", b"\n")
         crlf = canonical.replace(b"\n", b"\r\n")
+        self.assertIn(checkout, (canonical, crlf))
         self.assertEqual(hashlib.sha256(canonical).hexdigest(), EXPECTED_SHA)
         self.assertEqual(len(canonical), 24601)
         self.assertEqual(
@@ -554,6 +588,7 @@ class SeedMapCatalogTests(unittest.TestCase):
             "e1628af8acb58731e2cfe43f73c9d3a002d82e608a53fb22e174841d401dc90b",
         )
         self.assertEqual(len(crlf), 25345)
+        self.assertEqual(crlf.replace(b"\r\n", b"\n"), canonical)
         with tempfile.TemporaryDirectory(prefix="map-catalog-lines-") as tmp:
             tmp = Path(tmp)
             lf_dir = tmp / "lf"
