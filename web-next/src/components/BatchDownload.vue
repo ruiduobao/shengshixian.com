@@ -11,14 +11,36 @@ const dialog = ref(null)
 const trigger = ref(null)
 const cancelButton = ref(null)
 const downloadButton = ref(null)
-const files = computed(() => props.files.map(file => ({
-  ...file,
-  year: String(file.year),
-  format: activeFormat.value,
-  bytes: activeFormat.value === 'gpkg' ? file.bytes : file.formats[activeFormat.value]?.size ?? null,
-  version: file.version === '未标明' ? null : file.version,
-  url: `/api/download?year=${file.year}&format=${activeFormat.value}`
-})))
+const SHA256_RE = /^[0-9a-f]{64}$/
+const files = computed(() => props.files.map(file => {
+  const format = activeFormat.value
+  const bytes = format === 'gpkg' ? file.bytes : file.formats?.[format]?.size ?? null
+  const trustedNative = file.layer
+    ? (file.precision === 'native' && file.version !== 'public-simplified'
+      && SHA256_RE.test(file.sourceSha256 || '')
+      && typeof file.materialVersion === 'string' && file.materialVersion.length > 0
+      && (file.layer !== 'maritime'
+        || (file.shared === true && file.historicalUse === false
+          && file.temporal === 'shared-modern-reference')))
+    : (file.precision === 'native' && file.version !== 'public-simplified')
+  const layerFormatReady = !file.layer || (format === 'gpkg'
+    ? file.bytes !== null && SHA256_RE.test(file.sha256 || '')
+    : file.formats?.[format]?.size != null && SHA256_RE.test(file.formats?.[format]?.sha256 || ''))
+  const metaReady = trustedNative && layerFormatReady
+  return {
+    ...file,
+    year: String(file.year),
+    format,
+    bytes,
+    version: file.version === '未标明' ? null : file.version,
+    trustedNative,
+    metaReady,
+    linkBlockReason: metaReady ? '' : (!trustedNative ? 'untrusted' : 'format'),
+    // Layer rows keep their own layer in every batch URL; legacy rows (no
+    // layer) keep the exact `year&format` URL.
+    url: `/api/download?year=${file.year}&format=${format}${file.layer ? `&layer=${file.layer}` : ''}`
+  }
+}))
 const formatError = computed(() => supportedFormats.includes(activeFormat.value) ? '' : `不支持的下载格式：${activeFormat.value}`)
 const selected = ref([])
 const notice = ref('')
@@ -41,6 +63,10 @@ let unmounted = false
 
 const chosen = computed(() => files.value.filter(file => selected.value.includes(file.year)))
 const totalBytes = computed(() => chosen.value.some(file => file.bytes === null) ? null : chosen.value.reduce((sum, file) => sum + file.bytes, 0))
+// Layer rows only link/download when their own format metadata exists; legacy
+// rows keep the existing calculate-size behavior.
+const hasLayerRows = computed(() => files.value.some(file => file.layer))
+const allChosenReady = computed(() => chosen.value.every(file => file.metaReady))
 watch([requestedFormat, working], ([format, busy]) => {
   if (!busy) {
     if (activeFormat.value !== format) { notice.value = ''; results.value = []; retryQueue.value = []; batchDirectory.value = '' }
@@ -57,12 +83,33 @@ watch(working, async (busy) => {
 })
 const percent = computed(() => progressTotal.value ? Math.min(100, Math.round(transferred.value / progressTotal.value * 100)) : 0)
 const allPublicSimplified = computed(() => files.value.length > 0 && files.value.every(file => file.version === 'public-simplified'))
+const allNative = computed(() => files.value.length > 0 && files.value.every(file => file.precision === 'native'))
 
-function versionLabel(version) {
-  return version === 'public-simplified' ? '公开简化版' : (version ?? '未知')
+function batchVersionLabel(file) {
+  const version = typeof file === 'string' ? file : (file && file.version)
+  if (version === 'public-simplified') return '公开简化版'
+  const base = version || '未知'
+  if (file && typeof file === 'object') {
+    const source = typeof file.source === 'string' ? file.source.trim() : ''
+    const corrected = file.corrected === true || /-corrected$/i.test(source)
+    if (source) {
+      const sourceBase = source.replace(/-corrected$/i, '')
+      return sourceBase + ' · ' + (corrected ? '已审核修正版' : '原始研究包')
+    }
+    if (file.precision === 'native') return base + ' · 原始精度'
+  }
+  return base
 }
-const listText = computed(() => chosen.value.map(file => {
-  return `${file.year}\t${file.format.toUpperCase()}\t${file.bytes} bytes\t${versionLabel(file.version)}\t${location.origin}${file.url}`
+function versionLabel(file) {
+  const label = batchVersionLabel(file)
+  return file?.previewOnly === true ? `${label} · 本机研究预览（${file.previewName || ''}）` : label
+}
+const layerLabels = { maritime: '十段线', county: '县级', prefecture: '地级', province: '省级' }
+function layerName(file) {
+  return file && file.layer ? (layerLabels[file.layer] || file.layer) : ''
+}
+const listText = computed(() => chosen.value.filter(file => file.metaReady).map(file => {
+  return `${file.year}${file.layer ? ' ' + layerName(file) : ''}${file.whole === true ? ' 四层整包' : ''}\t${file.format.toUpperCase()}\t${file.bytes} bytes\t${versionLabel(file)}\t${location.origin}${file.url}`
 }).join('\n'))
 
 function size(bytes) {
@@ -84,7 +131,7 @@ function resolveSize(file) {
 }
 
 async function calculateChosenSizes() {
-  if (calculating.value || working.value || activeFormat.value === 'gpkg') return
+  if (calculating.value || working.value || activeFormat.value === 'gpkg' || hasLayerRows.value) return
   const format = activeFormat.value
   const years = chosen.value.filter(file => file.bytes === null).map(file => file.year)
   if (!years.length) return
@@ -162,12 +209,13 @@ function exportList() {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 function filename(file) {
-  if (file.format !== 'gpkg') return `CTAmap_${file.year}_${file.format.toUpperCase()}.zip`
+  const base = file.layer ? `CTAmap_${file.year}_${file.layer}` : `CTAmap_${file.year}`
+  if (file.format !== 'gpkg') return `${base}_${file.format.toUpperCase()}.zip`
   const version = file.version?.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 100)
-  return version ? `CTAmap_${file.year}_${version}.gpkg` : `CTAmap_${file.year}.gpkg`
+  return version ? `${base}_${version}.gpkg` : `${base}.gpkg`
 }
 async function startDownload(retry = false) {
-  const source = retry === true ? retryQueue.value : chosen.value
+  const source = (retry === true ? retryQueue.value : chosen.value).filter(file => file.metaReady)
   if (!source.length || working.value || !supportsDirectory || formatError.value) return
   const queue = source.map(file => ({ ...file }))
   working.value = true
@@ -234,6 +282,22 @@ async function startDownload(retry = false) {
         if (!response.ok) throw new Error(`下载请求失败（HTTP ${response.status}）`)
         const version = response.headers.get('X-CTAmap-Version')
         if (file.version !== null && version && version !== file.version) throw new Error('文件版本已变化，请重新读取清单')
+        const yearHeader = response.headers.get('X-CTAmap-Year')
+        if (yearHeader !== String(file.year)) throw new Error('响应年份与请求不一致，请重新读取清单')
+        const layerHeader = response.headers.get('X-CTAmap-Layer')
+        const formatHeader = response.headers.get('X-CTAmap-Format')
+        if (file.layer) {
+          if (layerHeader !== file.layer) throw new Error('响应图层与请求不一致，请重新读取清单')
+          if (formatHeader !== file.format) throw new Error('响应格式与请求不一致，请重新读取清单')
+          if (response.headers.get('X-CTAmap-Material-Version') !== (file.materialVersion || '')) {
+            throw new Error('响应物料版本与请求不一致，请重新读取清单')
+          }
+          if (response.headers.get('X-CTAmap-Source-SHA256') !== (file.sourceSha256 || '')) {
+            throw new Error('响应源摘要与请求不一致，请重新读取清单')
+          }
+        } else if (layerHeader !== null) {
+          throw new Error('整年下载响应不应包含图层标识，请重新读取清单')
+        }
         const length = response.headers.get('Content-Length')
         if (length !== null && (!/^\d+$/.test(length) || !Number.isSafeInteger(Number(length)))) throw new Error('响应大小无效')
         const expectedBytes = file.bytes ?? (length === null ? null : Number(length))
@@ -291,7 +355,8 @@ onBeforeUnmount(() => { unmounted = true; calculationId++; controller?.abort() }
           <button class="batch-close" type="button" aria-label="关闭" :disabled="working" @click="close">×</button>
         </header>
         <div class="batch-body">
-          <p v-if="allPublicSimplified" class="batch-version-note" role="note">当前为公开简化版，适合浏览与一般制图，不是原始高精度包。</p>
+          <p v-if="allNative" class="batch-version-note" role="note">当前为原始精度研究版本，几何保留原始顶点；来源见各年度标注。</p>
+          <p v-else-if="allPublicSimplified" class="batch-version-note" role="note">当前为公开简化版，适合浏览与一般制图，不是原始高精度包。</p>
           <p v-if="formatError" class="batch-state" role="alert">{{ formatError }}</p>
           <p v-else-if="!files.length" class="batch-state">当前没有可下载的年度文件。</p>
           <template v-else>
@@ -301,12 +366,12 @@ onBeforeUnmount(() => { unmounted = true; calculationId++; controller?.abort() }
               <div class="batch-range"><label>从 <select v-model="rangeStart" :disabled="working"><option v-for="file in files" :key="file.year" :value="file.year">{{ file.year }}</option></select></label><label>至 <select v-model="rangeEnd" :disabled="working"><option v-for="file in files" :key="file.year" :value="file.year">{{ file.year }}</option></select></label><button type="button" :disabled="working" @click="addRange">添加区间</button></div>
               <button class="batch-text-button" type="button" :disabled="working || !selected.length" @click="selected = []">清空选择</button>
             </div>
-            <div class="batch-years" aria-label="选择下载年份"><label v-for="file in files" :key="file.year" class="batch-year" :class="{ active: selected.includes(file.year) }" :title="versionLabel(file.version)"><input v-model="selected" type="checkbox" :value="file.year" :disabled="working" :aria-label="`${file.year} 年`"><span>{{ file.year }}</span></label></div>
+            <div class="batch-years" aria-label="选择下载年份"><label v-for="file in files" :key="file.year" class="batch-year" :class="{ active: selected.includes(file.year) }" :title="versionLabel(file)"><input v-model="selected" type="checkbox" :value="file.year" :disabled="working" :aria-label="`${file.year} 年`"><span>{{ file.year }}</span></label></div>
             <div class="batch-summary"><strong>已选 {{ chosen.length }} 年 · {{ activeFormat.toUpperCase() }}</strong><span>合计 {{ totalBytes === null ? '待补齐所选年份大小' : size(totalBytes) }}</span></div>
             <div v-if="chosen.length" class="batch-list" aria-label="已选文件信息">
-              <div v-for="file in chosen" :key="file.year" class="batch-file"><div><strong>{{ file.year }}</strong><span>{{ file.format.toUpperCase() }} · {{ file.bytes === null ? missingSizeText(file) : size(file.bytes) }}<template v-if="file.bytes !== null"> · {{ file.bytes.toLocaleString() }} 字节</template> · {{ versionLabel(file.version) }}</span> <button v-if="file.bytes === null && file.sizeStates[activeFormat] !== 'loading' && activeFormat !== 'gpkg'" type="button" :disabled="working || calculating" @click="resolveSize(file)">{{ file.sizeStates[activeFormat] === 'error' && file.year === String(props.year) ? '重试' : '计算大小' }}</button></div><a v-if="!working" :href="file.url" :download="filename(file)">下载链接 ↗</a><small>{{ file.url }}</small></div>
+              <div v-for="file in chosen" :key="file.year" class="batch-file"><div><strong>{{ file.year }}</strong><span>{{ file.format.toUpperCase() }} · {{ file.bytes === null ? missingSizeText(file) : size(file.bytes) }}<template v-if="file.bytes !== null"> · {{ file.bytes.toLocaleString() }} 字节</template> · {{ versionLabel(file) }}<template v-if="file.layer"> · {{ layerName(file) }}</template><template v-if="file.whole === true"> · 真实四层整包</template></span> <button v-if="!file.layer && file.bytes === null && file.sizeStates[activeFormat] !== 'loading' && activeFormat !== 'gpkg'" type="button" :disabled="working || calculating" @click="resolveSize(file)">{{ file.sizeStates[activeFormat] === 'error' && file.year === String(props.year) ? '重试' : '计算大小' }}</button></div><a v-if="!working && file.metaReady" :href="file.url" :download="filename(file)">下载链接 ↗</a><span v-if="!working && !file.metaReady" class="batch-missing">{{ file.linkBlockReason === 'untrusted' ? '非可信原精度，不提供链接' : '该格式元数据未提供' }}</span><small v-if="file.metaReady">{{ file.url }}</small></div>
             </div>
-            <div class="batch-actions"><button v-if="activeFormat !== 'gpkg' && totalBytes === null && !calculating" type="button" :disabled="!chosen.length || working" @click="calculateChosenSizes">计算所选大小</button><button v-if="calculating" type="button" @click="cancelCalculation">取消计算</button><button type="button" :disabled="!chosen.length || working || totalBytes === null" @click="copyList">复制列表</button><button type="button" :disabled="!chosen.length || working || totalBytes === null" @click="exportList">导出列表</button><button v-if="supportsDirectory" ref="downloadButton" class="batch-primary" type="button" :disabled="!chosen.length || working || calculating" @click="startDownload">选择目录并逐年下载</button><button v-if="supportsDirectory && retryQueue.length && !working" type="button" :disabled="calculating" @click="startDownload(true)">重试未完成的年份</button><button v-if="working" ref="cancelButton" class="batch-cancel" type="button" @click="cancelDownload">取消下载</button></div>
+            <div class="batch-actions"><button v-if="!hasLayerRows && activeFormat !== 'gpkg' && totalBytes === null && !calculating" type="button" :disabled="!chosen.length || working" @click="calculateChosenSizes">计算所选大小</button><button v-if="calculating" type="button" @click="cancelCalculation">取消计算</button><button type="button" :disabled="!chosen.length || working || totalBytes === null || !allChosenReady" @click="copyList">复制列表</button><button type="button" :disabled="!chosen.length || working || totalBytes === null || !allChosenReady" @click="exportList">导出列表</button><button v-if="supportsDirectory" ref="downloadButton" class="batch-primary" type="button" :disabled="!chosen.length || working || calculating || !allChosenReady" @click="startDownload">选择目录并逐年下载</button><button v-if="supportsDirectory && retryQueue.length && !working" type="button" :disabled="calculating" @click="startDownload(true)">重试未完成的年份</button><button v-if="working" ref="cancelButton" class="batch-cancel" type="button" @click="cancelDownload">取消下载</button></div>
             <p class="batch-hint">{{ supportsDirectory ? '每次下载或重试会在所选目录下创建随机子目录；已有同名文件会跳过。' : '当前浏览器不支持目录下载，请使用逐年下载链接或导出下载列表。' }}</p>
             <p v-if="batchDirectory" class="batch-hint">本次子目录：{{ batchDirectory }}</p>
             <button type="button" :disabled="working || calculating" @click="emit('refresh-files')">重新读取文件清单</button>

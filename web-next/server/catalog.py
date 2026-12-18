@@ -6,6 +6,7 @@
   /api/features?year=YYYY&level=province|prefecture|county&province=六位代码|all
   /api/download?year=YYYY
   /api/files
+  /api/files?year=YYYY
 
 数据源（只读，不复制全库、不改源件；路径由项目根 local_paths.get_path 解析，
 优先环境变量，其次本机 runtime/paths.json）：
@@ -14,12 +15,19 @@
   - R2 GPKG 目录：CTAMAP_R2_GPKG_DIR（1995-1999 优先 T{year}_R2.gpkg）
   - 分级参考目录：CTAMAP_GRADED_DIR
 
+精度与来源标注（本机）：本服务提供年度原始精度研究包（R1，1995–1999 为 R2），
+2011–2026 年经审核的内伶仃岛归属修正已生效并改变实际交付文件。因此本机
+/api/files 与下载响应明确标注 precision='native'（几何取自 GPKG，未简化）、
+source_version（R1/R2）以及修正包标识；derived 格式（shp/kml/geojson）为同精度
+格式转换，不简化几何。云端简化包仍沿用旧的简化标签，二者不可混淆。
+
 错误响应统一为 {"error": "中文说明"}；不发送任何跨域响应头。
 """
 
 from __future__ import annotations
 
 import datetime
+import collections
 import functools
 import hashlib
 import importlib.metadata
@@ -113,12 +121,14 @@ def _is_local(handler):
         return False
 
 
-def _send_json(handler, status, payload):
+def _send_json(handler, status, payload, extra_headers=None):
     data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     handler.send_response(status)
     handler.send_header("Content-Type", "application/json; charset=utf-8")
     handler.send_header("Content-Length", str(len(data)))
     handler.send_header("Cache-Control", "no-store")
+    for name, value in (extra_headers or {}).items():
+        handler.send_header(name, value)
     handler.end_headers()
     if getattr(handler, "command", "GET") != "HEAD":
         try:
@@ -515,6 +525,44 @@ _ARCHIVE_LOCK = threading.Lock()
 _VALID_ARCHIVES = {}
 _DOWNLOAD_FORMATS = frozenset(("gpkg", "shp", "kml", "geojson"))
 
+# 本机年度下载是原始精度研究包（不是云端的公开简化版）。精度标注只描述几何保真，
+# 不代表法定测绘精度；岛屿修正只改归属、不改变解析度。
+NATIVE_PRECISION = "native"
+
+# 图层候选合同：十段线/县级/地级/省级；无 layer 参数保持旧整年整包语义。
+LAYER_CODES = ("maritime", "county", "prefecture", "province")
+LAYER_MESSAGE = "layer 必须是 maritime、county、prefecture 或 province"
+LAYER_FORMATS = ("gpkg", "shp", "kml", "geojson")
+# 共享十段线现代参考锁定物料版本；对象键必须包含该固定版本与格式。
+LOCKED_MARITIME_MATERIAL_VERSION = "maritime-v1-df79084baadc"
+LAYER_MATERIAL_VERSION_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+LAYER_SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+LAYERS_MANIFEST_PATH = os.environ.get(
+    "CTAMAP_LAYERS_MANIFEST",
+    str(_PROJECT_ROOT / "runtime" / "layers-manifest.json"),
+)
+# 本地图层对象根：清单只写规范 key，路径一律由已配置对象根 + 规范 key 解析；
+# 绝不接受清单/请求参数直接拼任意文件路径。
+LAYERS_OBJECTS_ROOT = os.environ.get(
+    "CTAMAP_LAYERS_OBJECTS_ROOT",
+    str(_PROJECT_ROOT / "runtime" / "layer-objects"),
+)
+# 可选的登记阶段全字节验证记录（只读配置，按规范 key 绑定已验字节/文件身份，
+# 不包含对象路径；冷 /api/files 命中登记身份时无需重新读取大件）。
+LAYERS_VERIFICATION_RECORD_PATH = os.environ.get(
+    "CTAMAP_LAYERS_VERIFICATION_RECORD", ""
+)
+
+
+def _source_label(path, version, overlay):
+    """返回下载来源标识，不含内部修正代号或路径，避免暴露研究内部元数据。
+
+    - 未修正：R1 / R2（实际 GPKG 版次）。
+    - 经审核岛屿修正生效：R1-corrected / R2-corrected（仅表明已含修正）。
+    """
+    version = version or "unknown"
+    return f"{version}-corrected" if overlay is not None else version
+
 
 @contextmanager
 def _archive_process_lock():
@@ -769,6 +817,656 @@ def _annual_archive(source, year, fmt):
         return archive
 
 
+_LAYER_FORMATS = ("gpkg", "shp", "kml", "geojson")
+
+
+def _layer_format_ext(fmt):
+    return "gpkg" if fmt == "gpkg" else f"{fmt}.zip"
+
+
+def _expected_layer_object_key(code, year, fmt, material_version):
+    """规范唯一对象键：行政层绑定真实年/层/格式；共享十段线绑定固定物料版本/层/格式。"""
+    ext = _layer_format_ext(fmt)
+    if code == "maritime":
+        return f"layers/maritime/{material_version}/{fmt}/maritime.{ext}"
+    return f"layers/{code}/{year}/{fmt}/T{year}.{ext}"
+
+
+WHOLE_PACKAGE_LAYERS_HEADER = "province,prefecture,county,maritime"
+_PREVIEW_HASH_CACHE = collections.OrderedDict()
+_PREVIEW_HASH_CACHE_LIMIT = 64
+_PREVIEW_HASH_LOCK = threading.Lock()
+
+
+def _expected_whole_object_key(year, fmt):
+    return f"whole/{year}/{fmt}/T{year}.{_layer_format_ext(fmt)}"
+
+
+def _stat_identity(st):
+    return (
+        getattr(st, "st_dev", 0),
+        getattr(st, "st_ino", 0),
+        st.st_size,
+        st.st_mtime_ns,
+        st.st_ctime_ns,
+    )
+
+
+def _hash_stream_sha256(handle):
+    return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def _preview_cache_get(path_key, identity):
+    with _PREVIEW_HASH_LOCK:
+        entry = _PREVIEW_HASH_CACHE.get(path_key)
+        if entry is None or entry[0] != identity:
+            return None
+        _PREVIEW_HASH_CACHE.move_to_end(path_key)
+        return entry[1]
+
+
+def _preview_cache_put(path_key, identity, digest):
+    with _PREVIEW_HASH_LOCK:
+        _PREVIEW_HASH_CACHE[path_key] = (identity, digest)
+        _PREVIEW_HASH_CACHE.move_to_end(path_key)
+        while len(_PREVIEW_HASH_CACHE) > _PREVIEW_HASH_CACHE_LIMIT:
+            _PREVIEW_HASH_CACHE.popitem(last=False)
+
+
+_VERIFICATION_RECORD_CACHE = {"stamp": None, "data": None}
+_VERIFICATION_RECORD_LOCK = threading.Lock()
+_VERIFICATION_IDENTITY_KEYS = ("dev", "ino", "size", "mtime_ns", "ctime_ns")
+
+
+def _verification_record_configured():
+    return bool(str(LAYERS_VERIFICATION_RECORD_PATH or "").strip())
+
+
+def _parse_verification_identity(raw_identity):
+    if not isinstance(raw_identity, dict) or set(raw_identity.keys()) != set(_VERIFICATION_IDENTITY_KEYS):
+        raise ValueError("对象验证登记记录文件身份无效")
+    values = {}
+    for name in _VERIFICATION_IDENTITY_KEYS:
+        value = raw_identity.get(name)
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            raise ValueError("对象验证登记记录文件身份无效")
+        values[name] = value
+    return (values["dev"], values["ino"], values["size"], values["mtime_ns"], values["ctime_ns"])
+
+
+def _load_verification_record():
+    raw_path = str(LAYERS_VERIFICATION_RECORD_PATH or "").strip()
+    if not raw_path:
+        return None
+    path = Path(raw_path)
+    try:
+        st = path.stat()
+    except OSError as exc:
+        raise ValueError("对象验证登记记录不可读") from exc
+    stamp = (str(path.resolve()), st.st_size, st.st_mtime_ns)
+    with _VERIFICATION_RECORD_LOCK:
+        if _VERIFICATION_RECORD_CACHE["stamp"] == stamp:
+            return _VERIFICATION_RECORD_CACHE["data"]
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError("对象验证登记记录不可读") from exc
+    if (not isinstance(data, dict) or data.get("schemaVersion") != 2
+            or data.get("kind") != "ctamap-layer-object-verification-record"
+            or not isinstance(data.get("objects"), dict)):
+        raise ValueError("对象验证登记记录无效")
+    with _VERIFICATION_RECORD_LOCK:
+        _VERIFICATION_RECORD_CACHE["stamp"] = stamp
+        _VERIFICATION_RECORD_CACHE["data"] = data
+    return data
+
+
+def _registered_verification_identity(registry_key, expected_sha, expected_bytes):
+    """Return registered identity only if the record is well-formed and its
+    verified bytes/SHA exactly match the canonical manifest expectations.
+    Missing record/key returns None -> caller must verify actual bytes itself.
+    Any mismatch/corruption raises (fail-closed 503)."""
+    data = _load_verification_record()
+    if data is None or not registry_key:
+        return None
+    entry = data["objects"].get(registry_key)
+    if entry is None:
+        return None
+    if not isinstance(entry, dict) or set(entry.keys()) != {"bytes", "sha256", "identity", "verification"}:
+        raise ValueError("对象验证登记条目无效")
+    if entry.get("verification") != "same-fd-full-byte-sha256":
+        raise ValueError("对象验证登记方式无效")
+    if entry.get("bytes") != expected_bytes or entry.get("sha256") != expected_sha:
+        raise ValueError("对象验证登记记录与清单不一致")
+    return _parse_verification_identity(entry.get("identity"))
+
+
+def _verify_preview_handle(handle, path, expected_sha, expected_bytes=None, registry_key=None):
+    """Verify explicitly registered local preview file from the live handle.
+    Trust order: (1) previously full-hashed identity cache, (2) registration -
+    stage full-byte verified identity record bound to canonical key (identity
+    still checked on this live descriptor), else (3) full-byte SHA-256 of the
+    actual descriptor. Same-size replacement / mount drift changes identity =>
+    neither trusted cache nor registered identity applies => full re-hash of
+    actual bytes => mismatch fail. Self-reported manifest SHA alone is never
+    accepted as proof."""
+    st = os.fstat(handle.fileno())
+    if expected_bytes is not None and st.st_size != expected_bytes:
+        raise ValueError("研究预览对象大小与清单不一致")
+    identity = _stat_identity(st)
+    path_key = str(Path(path).resolve())
+    cached = _preview_cache_get(path_key, identity)
+    if cached is not None:
+        if cached != expected_sha:
+            raise ValueError("研究预览对象摘要不匹配")
+        handle.seek(0)
+        return
+    registered_identity = _registered_verification_identity(registry_key, expected_sha, st.st_size)
+    if registered_identity is not None and registered_identity == identity:
+        _preview_cache_put(path_key, identity, expected_sha)
+        handle.seek(0)
+        return
+    handle.seek(0)
+    digest = _hash_stream_sha256(handle)
+    after = _stat_identity(os.fstat(handle.fileno()))
+    handle.seek(0)
+    if after != identity:
+        raise OSError("研究预览对象在读取期间发生变化")
+    if digest != expected_sha:
+        raise ValueError("研究预览对象摘要不匹配")
+    _preview_cache_put(path_key, identity, digest)
+
+
+def _verify_preview_path(path, expected_sha, expected_bytes=None, registry_key=None):
+    try:
+        with Path(path).open("rb") as handle:
+            _verify_preview_handle(
+                handle, path, expected_sha, expected_bytes, registry_key=registry_key
+            )
+    except OSError as exc:
+        raise OSError("研究预览对象文件不可读") from exc
+
+
+def _layers_manifest():
+    """读取可选图层清单（schemaVersion 2）；缺失时返回空清单（旧整年兼容）。"""
+    path = Path(LAYERS_MANIFEST_PATH)
+    if not path.is_file():
+        return {"schemaVersion": 2, "years": {}}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise ValueError("图层清单不可读")
+    if (not isinstance(data, dict) or data.get("schemaVersion") != 2
+            or not isinstance(data.get("years"), dict)):
+        raise ValueError("图层清单无效")
+    maritime_ref = None
+    for entry in data.get("years", {}).values():
+        if not isinstance(entry, dict):
+            continue
+        layers = entry.get("layers")
+        if not isinstance(layers, dict) or "maritime" not in layers:
+            continue
+        layer = layers.get("maritime")
+        if not isinstance(layer, dict):
+            raise ValueError("图层条目无效")
+        ref = json.dumps(
+            [layer.get("materialVersion"), layer.get("sourceSha256"), layer.get("objects")],
+            sort_keys=True, ensure_ascii=False,
+        )
+        if maritime_ref is None:
+            maritime_ref = ref
+        elif maritime_ref != ref:
+            raise ValueError("共享十段线对象不一致")
+    for key, entry in data["years"].items():
+        if not isinstance(entry, dict):
+            raise ValueError("图层年度条目无效")
+        if "previewOnly" in entry:
+            if entry["previewOnly"] is not True or not re.fullmatch(r"[0-9]{4}", str(key)) or not FIRST_YEAR <= int(key) <= LAST_YEAR:
+                raise ValueError("研究预览注册无效")
+            name = entry.get("previewName")
+            if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", name):
+                raise ValueError("研究预览名称无效")
+    return data
+
+
+def _layer_objects_root():
+    return Path(LAYERS_OBJECTS_ROOT).resolve()
+
+
+def _layer_object_path(root, key):
+    """由已配置只读对象根 + 规范 key 解析对象路径；词法检查越界，
+    允许对象根下预注册的只读符号链接挂载（不跟随链接越界判断）。"""
+    if not isinstance(key, str) or not key or Path(key).is_absolute():
+        raise ValueError("图层对象路径越界")
+    if any(part in ("", ".", "..") for part in key.replace("\\", "/").split("/")):
+        raise ValueError("图层对象路径越界")
+    root = Path(root).resolve()
+    target = Path(os.path.normpath(str(root / key)))
+    try:
+        target.relative_to(root)
+    except ValueError as exc:
+        raise ValueError("图层对象路径越界") from exc
+    return target
+
+
+def _layer_object_checked(meta, expected_key, root):
+    if not isinstance(meta, dict) or set(meta.keys()) != {"key", "bytes", "sha256"}:
+        raise ValueError("图层对象元数据无效")
+    if meta.get("key") != expected_key:
+        raise ValueError("图层对象键与年/层/格式或物料版本不匹配")
+    declared = meta.get("bytes")
+    if not isinstance(declared, int) or isinstance(declared, bool) or declared <= 0:
+        raise ValueError("图层对象大小无效")
+    sha = meta.get("sha256")
+    if not isinstance(sha, str) or not LAYER_SHA_RE.match(sha):
+        raise ValueError("图层对象 SHA-256 无效")
+    path = _layer_object_path(root, expected_key)
+    try:
+        actual = path.stat().st_size
+    except OSError as exc:
+        raise OSError("图层对象文件不可读") from exc
+    if declared != actual:
+        raise ValueError("图层对象大小与清单不一致")
+    # 运行时策略：仅核对规范键、声明大小与实际大小，不做全量字节哈希；
+    # 全字节 SHA-256 由发布校验工具 verify_layer_release.py 在部署前执行。
+    return {"path": path, "key": expected_key, "bytes": actual, "sha256": sha}
+
+
+def _validate_layer_entry(code, year, raw_layer, preview=False):
+    if not isinstance(raw_layer, dict):
+        raise ValueError("图层条目无效")
+    allowed = {"objects", "label", "geometryType", "sourceSha256", "sourceVersion",
+               "materialVersion", "shared", "temporal", "historicalUse"}
+    if set(raw_layer.keys()) - allowed:
+        raise ValueError("图层条目无效")
+    for required in ("objects", "sourceSha256", "materialVersion"):
+        if required not in raw_layer:
+            raise ValueError("图层元数据缺失")
+    source_sha = raw_layer.get("sourceSha256")
+    if not isinstance(source_sha, str) or not LAYER_SHA_RE.match(source_sha):
+        raise ValueError("图层来源校验无效")
+    material_version = raw_layer.get("materialVersion")
+    if not isinstance(material_version, str) or not LAYER_MATERIAL_VERSION_RE.match(material_version):
+        raise ValueError("图层物料版本无效")
+    if code == "maritime":
+        if material_version != LOCKED_MARITIME_MATERIAL_VERSION:
+            raise ValueError("共享十段线物料版本不受支持")
+        if raw_layer.get("shared") is not True:
+            raise ValueError("共享十段线必须标记 shared")
+        if raw_layer.get("historicalUse") is not False:
+            raise ValueError("共享十段线不得作为逐年历史界")
+        if raw_layer.get("temporal") != "shared-modern-reference":
+            raise ValueError("共享十段线时间语义无效")
+    else:
+        if raw_layer.get("shared") is True:
+            raise ValueError("行政图层不得标记 shared")
+        if raw_layer.get("historicalUse") is True:
+            raise ValueError("行政图层不得标记历史共享参考")
+    for key in ("label", "geometryType", "sourceVersion", "temporal"):
+        if key in raw_layer and not isinstance(raw_layer[key], str):
+            raise ValueError("图层元数据无效")
+    for key in ("shared", "historicalUse"):
+        if key in raw_layer and not isinstance(raw_layer[key], bool):
+            raise ValueError("图层元数据无效")
+    objects = raw_layer.get("objects")
+    if not isinstance(objects, dict) or set(objects.keys()) != set(_LAYER_FORMATS):
+        raise ValueError("图层对象无效")
+    root = _layer_objects_root()
+    checked = {}
+    for fmt in _LAYER_FORMATS:
+        checked[fmt] = _layer_object_checked(
+            objects[fmt], _expected_layer_object_key(code, year, fmt, material_version), root)
+        if preview:
+            _verify_preview_path(
+                checked[fmt]["path"], checked[fmt]["sha256"], checked[fmt]["bytes"],
+                registry_key=checked[fmt]["key"],
+            )
+    return {
+        "objects": checked,
+        "label": raw_layer.get("label") if isinstance(raw_layer.get("label"), str) else None,
+        "geometryType": raw_layer.get("geometryType") if isinstance(raw_layer.get("geometryType"), str) else None,
+        "sourceSha256": source_sha,
+        "sourceVersion": raw_layer.get("sourceVersion") if isinstance(raw_layer.get("sourceVersion"), str) else None,
+        "materialVersion": material_version,
+        "shared": raw_layer.get("shared") is True,
+        "temporal": raw_layer.get("temporal") if isinstance(raw_layer.get("temporal"), str) else None,
+        "historicalUse": raw_layer.get("historicalUse") if isinstance(raw_layer.get("historicalUse"), bool) else None,
+    }
+
+
+def _layer_entries_for_year(year):
+    """该年各层公共规范化元数据；无清单条目返回 None。"""
+    manifest = _layers_manifest()
+    years = manifest.get("years", {})
+    year_entry = years.get(str(year))
+    if not isinstance(year_entry, dict):
+        return None
+    if "layers" not in year_entry:
+        return None
+    raw_layers = year_entry.get("layers")
+    if not isinstance(raw_layers, dict):
+        raise ValueError("图层条目无效")
+    version = manifest.get("version")
+    version = version.strip() if isinstance(version, str) and version.strip() else "layer-native-v1"
+    layers = {}
+    for code in LAYER_CODES:
+        if code not in raw_layers:
+            continue
+        preview = year_entry.get("previewOnly") is True
+        entry = _validate_layer_entry(code, year, raw_layers[code], preview=preview)
+        objects = entry["objects"]
+        payload = {
+            "bytes": objects["gpkg"]["bytes"],
+            "sha256": objects["gpkg"]["sha256"],
+            "version": version,
+            "precision": NATIVE_PRECISION,
+            "sourceSha256": entry["sourceSha256"],
+            "materialVersion": entry["materialVersion"],
+            "url": f"/api/download?year={year}&format=gpkg&layer={code}",
+            "formats": {
+                fmt: {
+                    "size": objects[fmt]["bytes"],
+                    "sha256": objects[fmt]["sha256"],
+                    "url": f"/api/download?year={year}&format={fmt}&layer={code}",
+                }
+                for fmt in _LAYER_FORMATS
+            },
+        }
+        for key in ("label", "geometryType", "sourceVersion", "temporal", "historicalUse"):
+            if entry[key] is not None:
+                payload[key] = entry[key]
+        if entry["shared"]:
+            payload["shared"] = True
+        if preview:
+            payload["previewOnly"] = True
+            payload["previewName"] = year_entry["previewName"]
+        layers[code] = payload
+    return layers or None
+
+
+def _layer_download_target(year, code, fmt):
+    manifest = _layers_manifest()
+    year_entry = manifest.get("years", {}).get(str(year))
+    if not isinstance(year_entry, dict):
+        return None
+    if "layers" not in year_entry:
+        return None
+    raw_layers = year_entry.get("layers")
+    if not isinstance(raw_layers, dict):
+        raise ValueError("图层条目无效")
+    if code not in raw_layers:
+        return None
+    preview = year_entry.get("previewOnly") is True
+    entry = _validate_layer_entry(code, year, raw_layers[code], preview=preview)
+    obj = entry["objects"][fmt]
+    version = manifest.get("version")
+    version = version.strip() if isinstance(version, str) and version.strip() else "layer-native-v1"
+    source = entry["sourceVersion"] or version
+    return {
+        "path": obj["path"],
+        "key": obj["key"],
+        "version": version,
+        "source": source,
+        "sourceSha256": entry["sourceSha256"],
+        "materialVersion": entry["materialVersion"],
+        "previewOnly": preview,
+        "objectSha256": obj["sha256"],
+        "objectBytes": obj["bytes"],
+    }
+
+
+def _serve_layer_download(handler, year, layer, fmt):
+    try:
+        target = _layer_download_target(year, layer, fmt)
+    except (OSError, ValueError):
+        _send_json(handler, 503, {"error": "图层下载文件暂不可用"})
+        return
+    if target is None:
+        _send_json(handler, 404, {"error": f"未找到 {year} 年的 {layer} 图层文件"})
+        return
+    try:
+        handle = target["path"].open("rb")
+        size = os.fstat(handle.fileno()).st_size
+        if target["previewOnly"]:
+            try:
+                _verify_preview_handle(
+                    handle, target["path"], target["objectSha256"], target["objectBytes"],
+                    registry_key=target.get("key"),
+                )
+            except Exception:
+                handle.close()
+                raise
+    except (OSError, ValueError):
+        _send_json(handler, 503, {"error": "图层下载文件暂不可读"})
+        return
+    content_type = "application/geopackage+sqlite3" if fmt == "gpkg" else "application/zip"
+    if fmt == "gpkg":
+        filename = f"CTAmap_{year}_{layer}_{target['version']}.gpkg"
+    else:
+        filename = f"CTAmap_{year}_{layer}_{fmt.upper()}.zip"
+    with handle:
+        handler.send_response(200)
+        handler.send_header("Content-Type", content_type)
+        handler.send_header("Content-Length", str(size))
+        handler.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        handler.send_header("X-CTAmap-Version", target["version"])
+        handler.send_header("X-CTAmap-Source", target["source"])
+        handler.send_header("X-CTAmap-Precision", NATIVE_PRECISION)
+        handler.send_header("X-CTAmap-Year", str(year))
+        handler.send_header("X-CTAmap-Layer", layer)
+        handler.send_header("X-CTAmap-Format", fmt)
+        handler.send_header("X-CTAmap-Source-SHA256", target["sourceSha256"])
+        handler.send_header("X-CTAmap-Material-Version", target["materialVersion"])
+        if target["previewOnly"]:
+            handler.send_header("X-CTAmap-Preview-Only", "true")
+        handler.send_header("Cache-Control", "no-store")
+        handler.end_headers()
+        if getattr(handler, "command", "GET") != "HEAD":
+            try:
+                shutil.copyfileobj(handle, handler.wfile, 256 * 1024)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+
+def _four_layer_index_digest(layer_entries):
+    canonical = {}
+    for code in sorted(LAYER_CODES):
+        entry = layer_entries.get(code)
+        if entry is None:
+            continue
+        objects = entry["objects"]
+        canonical[code] = {
+            "objects": {
+                fmt: {
+                    "key": objects[fmt]["key"],
+                    "bytes": objects[fmt]["bytes"],
+                    "sha256": objects[fmt]["sha256"],
+                }
+                for fmt in _LAYER_FORMATS
+            },
+            "sourceSha256": entry["sourceSha256"],
+            "sourceVersion": entry["sourceVersion"],
+            "materialVersion": entry["materialVersion"],
+        }
+    payload = json.dumps(canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _validate_whole_entry(year, raw_whole, year_entry):
+    if not isinstance(raw_whole, dict):
+        raise ValueError("whole 配置无效")
+    allowed = {"version", "layers", "indexSha256", "formats"}
+    if set(raw_whole.keys()) - allowed:
+        raise ValueError("whole 配置无效")
+    version = raw_whole.get("version")
+    if not isinstance(version, str) or not LAYER_MATERIAL_VERSION_RE.match(version):
+        raise ValueError("whole 版本无效")
+    declared_layers = raw_whole.get("layers")
+    if (not isinstance(declared_layers, list) or len(declared_layers) != len(LAYER_CODES)
+            or set(declared_layers) != set(LAYER_CODES)):
+        raise ValueError("whole 四层绑定无效")
+    index_sha = raw_whole.get("indexSha256")
+    if not isinstance(index_sha, str) or not LAYER_SHA_RE.match(index_sha):
+        raise ValueError("whole 索引摘要无效")
+    raw_formats = raw_whole.get("formats")
+    if not isinstance(raw_formats, dict) or not raw_formats or set(raw_formats) - set(_LAYER_FORMATS):
+        raise ValueError("whole 格式配置无效")
+    root = _layer_objects_root()
+    whole_formats = {}
+    for fmt, meta in raw_formats.items():
+        expected_key = _expected_whole_object_key(year, fmt)
+        if not isinstance(meta, dict) or set(meta.keys()) != {"key", "bytes", "sha256"}:
+            raise ValueError("whole 对象元数据无效")
+        if meta.get("key") != expected_key:
+            raise ValueError("whole 对象键与年/格式不匹配")
+        if not isinstance(meta.get("bytes"), int) or isinstance(meta.get("bytes"), bool) or meta["bytes"] <= 0:
+            raise ValueError("whole 对象大小无效")
+        if not isinstance(meta.get("sha256"), str) or not LAYER_SHA_RE.match(meta["sha256"]):
+            raise ValueError("whole 对象 SHA-256 无效")
+        path = _layer_object_path(root, expected_key)
+        whole_formats[fmt] = {
+            "path": path,
+            "key": expected_key,
+            "bytes": meta["bytes"],
+            "sha256": meta["sha256"],
+        }
+    preview = year_entry.get("previewOnly") is True
+    raw_layers = year_entry.get("layers")
+    if not isinstance(raw_layers, dict) or any(code not in raw_layers for code in LAYER_CODES):
+        return {"mode": "legacy-fallback", "reason": "incomplete-layers"}
+    validated = {}
+    for code in LAYER_CODES:
+        validated[code] = _validate_layer_entry(code, year, raw_layers[code], preview=False)
+    digest = _four_layer_index_digest(validated)
+    if digest != index_sha:
+        raise ValueError("whole 与四层索引绑定不一致")
+    source_versions = {e["sourceVersion"] for e in validated.values() if e["sourceVersion"]}
+    source = next(iter(source_versions)) if len(source_versions) == 1 else version
+    return {
+        "mode": "whole",
+        "version": version,
+        "previewOnly": preview,
+        "previewName": year_entry.get("previewName") if preview else None,
+        "formats": whole_formats,
+        "declaredLayers": list(declared_layers),
+        "indexSha256": index_sha,
+        "source": source,
+        "year": year,
+    }
+
+
+def _whole_request_plan(year, fmt):
+    manifest = _layers_manifest()
+    year_entry = manifest.get("years", {}).get(str(year))
+    if not isinstance(year_entry, dict) or year_entry.get("whole") is None:
+        return {"mode": "legacy", "reason": None}
+    plan = _validate_whole_entry(year, year_entry["whole"], year_entry)
+    if plan["mode"] != "whole":
+        return plan
+    if fmt not in plan["formats"]:
+        return {"mode": "legacy-fallback", "reason": "missing-format"}
+    meta = plan["formats"][fmt]
+    try:
+        actual = meta["path"].stat().st_size
+    except OSError:
+        return {"mode": "legacy-fallback", "reason": "missing-format-object"}
+    if actual != meta["bytes"]:
+        raise ValueError("whole 对象大小与清单不一致")
+    plan["target"] = meta
+    return plan
+
+
+def _serve_whole_download(handler, year, fmt, plan):
+    target = plan["target"]
+    handle = None
+    try:
+        handle = target["path"].open("rb")
+        size = os.fstat(handle.fileno()).st_size
+        if size != target["bytes"]:
+            handle.close()
+            raise ValueError("whole 对象大小与清单不一致")
+        _verify_preview_handle(
+            handle, target["path"], target["sha256"], target["bytes"],
+            registry_key=target.get("key"),
+        )
+    except (OSError, ValueError):
+        if handle is not None:
+            handle.close()
+        _send_json(handler, 503, {"error": "研究预览整包对象不可用"})
+        return
+    content_type = "application/geopackage+sqlite3" if fmt == "gpkg" else "application/zip"
+    if fmt == "gpkg":
+        filename = f"CTAmap_{year}_{plan['version']}.gpkg"
+    else:
+        filename = f"CTAmap_{year}_{fmt.upper()}.zip"
+    with handle:
+        handler.send_response(200)
+        handler.send_header("Content-Type", content_type)
+        handler.send_header("Content-Length", str(size))
+        handler.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        handler.send_header("X-CTAmap-Version", plan["version"])
+        handler.send_header("X-CTAmap-Source", plan["source"])
+        handler.send_header("X-CTAmap-Precision", NATIVE_PRECISION)
+        handler.send_header("X-CTAmap-Year", str(year))
+        handler.send_header("X-CTAmap-Format", fmt)
+        handler.send_header("X-CTAmap-Layers", WHOLE_PACKAGE_LAYERS_HEADER)
+        handler.send_header("X-CTAmap-Whole-Package", "four-layer")
+        handler.send_header("X-CTAmap-Whole-SHA256", target["sha256"])
+        if plan["previewOnly"]:
+            handler.send_header("X-CTAmap-Preview-Only", "true")
+        handler.send_header("Cache-Control", "no-store")
+        handler.end_headers()
+        if getattr(handler, "command", "GET") != "HEAD":
+            try:
+                shutil.copyfileobj(handle, handler.wfile, 256 * 1024)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+
+def _whole_public_entry(year):
+    """Optional /api/files same-year whole metadata for a valid complete
+    four-layer registration; old years without whole keep their old payload."""
+    manifest = _layers_manifest()
+    year_entry = manifest.get("years", {}).get(str(year))
+    if not isinstance(year_entry, dict) or year_entry.get("whole") is None:
+        return None
+    plan = _validate_whole_entry(year, year_entry["whole"], year_entry)
+    if plan["mode"] != "whole":
+        return None
+    formats = {}
+    for fmt, meta in plan["formats"].items():
+        try:
+            actual = meta["path"].stat().st_size
+        except OSError:
+            continue
+        if actual != meta["bytes"]:
+            raise ValueError("whole 对象大小与清单不一致")
+        _verify_preview_path(
+            meta["path"], meta["sha256"], meta["bytes"], registry_key=meta["key"]
+        )
+        formats[fmt] = {
+            "size": meta["bytes"],
+            "sha256": meta["sha256"],
+            "url": f"/api/download?year={year}&format={fmt}",
+        }
+    if not formats:
+        return None
+    payload = {
+        "version": plan["version"],
+        "layers": plan["declaredLayers"],
+        "indexSha256": plan["indexSha256"],
+        "source": plan["source"],
+        "precision": NATIVE_PRECISION,
+        "formats": formats,
+        "url": f"/api/download?year={year}",
+    }
+    if plan["previewOnly"]:
+        payload["previewOnly"] = True
+        if isinstance(plan.get("previewName"), str) and plan["previewName"]:
+            payload["previewName"] = plan["previewName"]
+    return payload
+
+
 def _handle_download(handler, query):
     year = _parse_year(query)
     if year is None:
@@ -778,14 +1476,34 @@ def _handle_download(handler, query):
     if fmt not in _DOWNLOAD_FORMATS:
         _send_json(handler, 400, {"error": "format 必须是 gpkg、shp、kml 或 geojson"})
         return
+    if "layer" in query:
+        layer = _q(query, "layer")
+        if layer not in LAYER_CODES:
+            _send_json(handler, 400, {"error": LAYER_MESSAGE})
+            return
+        # 显式 layer 只服务工作图层；缺失/失败绝不回落到整年整包或旧数据。
+        _serve_layer_download(handler, year, layer, fmt)
+        return
+    fallback_reason = None
     try:
-        path, version, _overlay = _delivery(year)
+        whole_plan = _whole_request_plan(year, fmt)
+    except (OSError, ValueError):
+        _send_json(handler, 503, {"error": "整包图层文件暂不可用"})
+        return
+    if whole_plan["mode"] == "whole":
+        _serve_whole_download(handler, year, fmt, whole_plan)
+        return
+    if whole_plan["mode"] == "legacy-fallback":
+        fallback_reason = whole_plan.get("reason")
+    try:
+        path, version, overlay = _delivery(year)
     except (OSError, ValueError, sqlite3.Error, RuntimeError):
         _send_json(handler, 503, {"error": "岛屿修正数据暂不可用"})
         return
     if path is None:
         _send_json(handler, 404, {"error": f"未找到 {year} 年的 GPKG 文件"})
         return
+    source_label = _source_label(path, version, overlay)
     if fmt == "gpkg":
         try:
             handle = path.open("rb")
@@ -794,6 +1512,8 @@ def _handle_download(handler, query):
             _send_json(handler, 503, {"error": "GPKG 文件暂不可读"})
             return
         content_type = "application/geopackage+sqlite3"
+        # 文件名保持既有约定，兼容已有下载链接与校验脚本；来源/精度的如实标注
+        # 通过 X-CTAmap-Source / X-CTAmap-Precision 响应头与 /api/files 字段提供。
         filename = f"CTAmap_{year}_{version}.gpkg"
     else:
         try:
@@ -814,8 +1534,12 @@ def _handle_download(handler, query):
             f'attachment; filename="{filename}"',
         )
         handler.send_header("X-CTAmap-Version", version)
+        handler.send_header("X-CTAmap-Source", source_label)
+        handler.send_header("X-CTAmap-Precision", NATIVE_PRECISION)
         handler.send_header("X-CTAmap-Year", str(year))
         handler.send_header("X-CTAmap-Layers", "province,prefecture,county")
+        if fallback_reason is not None:
+            handler.send_header("X-CTAmap-Whole-Fallback", fallback_reason)
         handler.send_header("Cache-Control", "no-store")
         handler.end_headers()
         if getattr(handler, "command", "GET") != "HEAD":
@@ -825,31 +1549,74 @@ def _handle_download(handler, query):
                 pass
 
 
-def _handle_files(handler):
+def _files_entry(year):
+    """构建单一年度的 /api/files 条目；无可下载文件时返回 None。
+
+    字段与旧的 78 年完整清单逐项一致（同一构建代码），仅按年裁剪范围；
+    异常交给调用方映射为 503，与旧行为一致。
+    """
+    path, version, overlay = _delivery(year)
+    if path is None:
+        return None
+    size = path.stat().st_size
+    formats = {}
+    for fmt in ("kml", "shp", "geojson"):
+        known = _files_archive_size(path, year, fmt)
+        if known is not None:
+            formats[fmt] = {"size": known}
+    item = {
+        "year": year,
+        "bytes": size,
+        "version": version,
+        "source": _source_label(path, version, overlay),
+        "precision": NATIVE_PRECISION,
+        "url": f"/api/download?year={year}",
+        "formats": formats,
+    }
+    # 可选图层元数据：只有存在图层清单时才附加，旧整年条目逐字节不变。
+    layers = _layer_entries_for_year(year)
+    if layers:
+        item["layers"] = layers
+    whole = _whole_public_entry(year)
+    if whole:
+        item["whole"] = whole
+    return item
+
+
+def _handle_files(handler, query=None):
+    # 旧行为保持：不带 year 的请求仍然构建全部 78 年清单。
+    # 带 year 时只构建该年条目，使按 URL/控件选单年不必等待其余年度；
+    # year 非法沿用 /api/catalog 的 400 口径，正常/错误/旧请求三种入口
+    # 返回的信封结构一致（{"precision": "native", "files": [...]}）。
+    for name in ("year", "format", "layer"):
+        if isinstance(query, dict) and name in query and _q(query, name) in (None, ""):
+            _send_json(handler, 400, {"error": f"{name} 参数无效或重复"})
+            return
+    raw_year = _q(query, "year")
+    if raw_year is None:
+        wanted_years = YEARS
+    else:
+        year = _parse_year(query)
+        if year is None:
+            _send_json(handler, 400, {"error": "year 必须是 1949 至 2026 的四位年份"})
+            return
+        wanted_years = (year,)
     files = []
-    for year in YEARS:
+    for year in wanted_years:
         try:
-            path, version, _overlay = _delivery(year)
-            if path is None:
-                continue
-            size = path.stat().st_size
-            formats = {}
-            for fmt in ("kml", "shp", "geojson"):
-                known = _files_archive_size(path, year, fmt)
-                if known is not None:
-                    formats[fmt] = {"size": known}
+            item = _files_entry(year)
         except (OSError, ValueError, sqlite3.Error, RuntimeError):
             _send_json(handler, 503, {"error": "下载文件或岛屿修正数据暂不可用"})
             return
-        item = {
-            "year": year,
-            "bytes": size,
-            "version": version,
-            "url": f"/api/download?year={year}",
-            "formats": formats,
-        }
+        if item is None:
+            continue
         files.append(item)
-    _send_json(handler, 200, {"files": files})
+    _send_json(
+        handler,
+        200,
+        {"precision": NATIVE_PRECISION, "files": files},
+        extra_headers={"X-CTAmap-Precision": NATIVE_PRECISION},
+    )
 
 
 _ROUTES = {
@@ -876,7 +1643,7 @@ def handle(handler, path, query):
     if method != "GET" and not (route == "/api/download" and method == "HEAD"):
         _send_json(handler, 405, {"error": "仅支持 GET 请求"})
         return True
-    if route in ("/api/catalog", "/api/features", "/api/download"):
+    if route in ("/api/catalog", "/api/features", "/api/download", "/api/files"):
         route_handler(handler, query if isinstance(query, dict) else {})
     else:
         route_handler(handler)

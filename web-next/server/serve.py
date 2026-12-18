@@ -943,7 +943,8 @@ class PreviewHandler(BaseHTTPRequestHandler):
         result: dict[str, str] = {}
         for key, values in pairs.items():
             # 年度下载的 year/format 必须唯一；空值交给 catalog 统一报错。
-            if path.rstrip("/") == "/api/download" and key in ("year", "format") and len(values) > 1:
+            if ((path.rstrip("/") == "/api/download" and key in ("year", "format", "layer"))
+                    or (path.rstrip("/") == "/api/files" and key in ("year", "format", "layer"))) and len(values) > 1:
                 result[key] = ""
             else:
                 # 其余路由保留重复参数取第一个值的约定。
