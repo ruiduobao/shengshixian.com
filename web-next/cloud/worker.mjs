@@ -891,10 +891,14 @@ async function fetchAsset(request, env, url, assetPath, method) {
   }
 }
 
+function staticAssetOk(response) {
+  return response.ok || response.status === 304;
+}
+
 function withHeaders(response, extra) {
   const headers = new Headers(response.headers);
   for (const [name, value] of Object.entries(extra)) headers.set(name, value);
-  return new Response(response.body, {
+  return new Response(response.status === 304 ? null : response.body, {
     status: response.status,
     statusText: response.statusText,
     headers,
@@ -911,7 +915,7 @@ async function handleNewPage(request, env, url, path, method) {
   // Cloudflare Pages redirects /index.html to /; fetch the root path so the
   // SPA shell is returned without redirecting the browser away from /atlas/ etc.
   const response = await fetchAsset(request, env, url, '/', method);
-  if (!response.ok) return notFound(path);
+  if (!staticAssetOk(response)) return notFound(path);
   const privatePage = PRIVATE_NEW_PAGES.has(info.page);
   return withHeaders(response, {
     'X-CTAmap-Site': 'next',
@@ -923,7 +927,7 @@ async function handleNewPage(request, env, url, path, method) {
 async function handleChangesAsset(request, env, url, path, method) {
   if (path === '/changes/index.json') {
     const response = await fetchAsset(request, env, url, path, method);
-    if (!response.ok) return notFound(path);
+    if (!staticAssetOk(response)) return notFound(path);
     return withHeaders(response, { 'X-CTAmap-Site': 'next' });
   }
   if (path.startsWith('/changes/')) {
@@ -932,7 +936,7 @@ async function handleChangesAsset(request, env, url, path, method) {
       const year = Number(match[1]);
       if (year >= CHANGES_DIFF_FIRST_YEAR && year <= CHANGES_DIFF_LAST_YEAR) {
         const response = await fetchAsset(request, env, url, path, method);
-        if (!response.ok) return notFound(path);
+        if (!staticAssetOk(response)) return notFound(path);
         return withHeaders(response, { 'X-CTAmap-Site': 'next' });
       }
     }
@@ -946,12 +950,12 @@ async function handleSpecial(request, env, url, path, method) {
   if (changesResponse) return changesResponse;
   if (ROOT_FILES.has(path)) {
     const response = await fetchAsset(request, env, url, path, method);
-    if (!response.ok) return notFound(path);
+    if (!staticAssetOk(response)) return notFound(path);
     return withHeaders(response, { 'X-CTAmap-Site': 'next' });
   }
   if (path === '/years' || path === '/years/') {
     const response = await fetchAsset(request, env, url, '/years/', method);
-    if (!response.ok) return notFound(path);
+    if (!staticAssetOk(response)) return notFound(path);
     return withHeaders(response, { 'X-CTAmap-Site': 'next' });
   }
   const match = /^\/years\/(\d{4})(?:\/(.*))?$/.exec(path);
@@ -970,14 +974,14 @@ async function handleSpecial(request, env, url, path, method) {
     ref = `/years/${year}/${rest}`;
   }
   const response = await fetchAsset(request, env, url, ref, method);
-  if (!response.ok) return notFound(path);
+  if (!staticAssetOk(response)) return notFound(path);
   return withHeaders(response, { 'X-CTAmap-Site': 'next', 'X-CTAmap-Year': year });
 }
 
 async function probeDirectoryAsset(request, env, url, path) {
   try {
     const response = await fetchAsset(request, env, url, `${path}/`, 'HEAD');
-    return response.ok;
+    return staticAssetOk(response);
   } catch {
     return false;
   }
@@ -992,7 +996,7 @@ async function handleStatic(request, env, url, path, method) {
   }
   if (!STATIC_PREFIXES.some((prefix) => path.startsWith(prefix))) return notFound(path);
   const response = await fetchAsset(request, env, url, path, method);
-  if (!response.ok) return notFound(path);
+  if (!staticAssetOk(response)) return notFound(path);
   return response;
 }
 
