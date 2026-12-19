@@ -859,6 +859,97 @@ function immutableGenerationFixture() {
   };
 }
 
+test('two successive successor generations build from frozen bytes while old legacy index stays legal', async () => {
+  // Generation 1 is the older legal product shape: legacy index without the
+  // optional successor field, pinned under the default index key.
+  const legacy = makeFixture({ years: [1999], withLayers: true });
+  const legacyKey = `${PREFIX}index.json`;
+  const legacyBytes = legacy.objects.get(legacyKey);
+  const legacyFrozen = Uint8Array.from(legacyBytes);
+  const legacyDoc = JSON.parse(expectedText(legacyFrozen));
+  assert.equal(Object.hasOwn(legacyDoc.years[0].layers.maritime, 'downloadZipSuccessor'), false);
+  const objects = new Map(legacy.objects);
+
+  // Generation 2 is the first successor index (1999+2000, real successor v2
+  // shape), reusing the shared immutable object refs and freezing its bytes.
+  const gen2Base = addRealSuccessor(makeFixture({ years: [1999, 2000], withLayers: true }));
+  for (const [key, bytes] of gen2Base.objects) {
+    if (key === legacyKey) continue;
+    const existing = objects.get(key);
+    if (existing !== undefined) assert.deepEqual(existing, bytes, `shared object drifted: ${key}`);
+    else objects.set(key, bytes);
+  }
+  const gen2Key = `${PREFIX}indexes/gen2-1999-2000.json`;
+  const gen2Bytes = bytesOf(JSON.stringify(gen2Base.doc));
+  objects.set(gen2Key, gen2Bytes);
+  const gen2Frozen = Uint8Array.from(gen2Bytes);
+  const gen2Parsed = JSON.parse(expectedText(gen2Frozen));
+  assert.equal(Object.hasOwn(gen2Parsed.years[0].layers.maritime, 'downloadZipSuccessor'), true);
+
+  // Generation 3 is the second successive successor release derived from the
+  // exact frozen generation-2 bytes: prior entries verbatim, add only 2001.
+  const gen2001 = addRealSuccessor(makeFixture({ years: [2001], withLayers: true }));
+  for (const [key, bytes] of gen2001.objects) {
+    if (key === legacyKey) continue;
+    const existing = objects.get(key);
+    if (existing !== undefined) assert.deepEqual(existing, bytes, `shared object drifted: ${key}`);
+    else objects.set(key, bytes);
+  }
+  const gen3Key = `${PREFIX}indexes/gen3-2001.json`;
+  const gen3Doc = { ...gen2Parsed, years: [...gen2Parsed.years, gen2001.doc.years[0]] };
+  assert.deepEqual(gen3Doc.years.slice(0, 2), gen2Parsed.years);
+  const gen3Bytes = bytesOf(JSON.stringify(gen3Doc));
+  objects.set(gen3Key, gen3Bytes);
+  const gen3Sha = sha256(gen3Bytes);
+  const bucket = new MockR2(objects);
+  const legacyEnv = { ANNUAL_DOWNLOADS: bucket, ANNUAL_DOWNLOADS_INDEX_SHA256: sha256(legacyFrozen) };
+  const gen2Env = { ANNUAL_DOWNLOADS: bucket, ANNUAL_DOWNLOADS_INDEX_SHA256: sha256(gen2Frozen), ANNUAL_DOWNLOADS_INDEX_KEY: gen2Key };
+  const gen3Env = { ANNUAL_DOWNLOADS: bucket, ANNUAL_DOWNLOADS_INDEX_SHA256: gen3Sha, ANNUAL_DOWNLOADS_INDEX_KEY: gen3Key };
+
+  let res = await call(gen3Env, '/api/files');
+  assert.equal(res.response.status, 200);
+  assert.deepEqual(res.data.files.map((file) => file.year), [1999, 2000, 2001]);
+  assert.equal(res.data.files[0].layers.maritime.materialVersion, LOCKED_MARITIME);
+  assert.equal(res.data.files[0].layers.maritime.formats.gpkg.sha256, REAL_MARITIME_SUCCESSOR.sourceGpkgSha256);
+  assert.deepEqual(bucket.calls, [gen3Key]);
+  bucket.calls.length = 0;
+  res = await call(gen3Env, '/api/download?year=2001');
+  assert.equal(res.response.status, 200);
+  assert.equal(expectedText(new Uint8Array(await res.response.arrayBuffer())), wholeGpkgText(2001));
+  assert.deepEqual(bucket.calls, [gen3Key, `${PREFIX}${gen2001.entries[0].gpkg.key}`]);
+
+  // Old legal products keep their own exact years: gen-2 serves only 1999/2000,
+  // legacy serves only 1999, both from their old immutable key/pin.
+  bucket.calls.length = 0;
+  res = await call(gen2Env, '/api/files');
+  assert.equal(res.response.status, 200);
+  assert.deepEqual(res.data.files.map((file) => file.year), [1999, 2000]);
+  assert.deepEqual(bucket.calls, [gen2Key]);
+  bucket.calls.length = 0;
+  res = await call(gen2Env, '/api/download?year=2001');
+  assert.equal(res.response.status, 404);
+  assert.deepEqual(bucket.calls, [gen2Key]);
+  bucket.calls.length = 0;
+  res = await call(legacyEnv, '/api/files');
+  assert.equal(res.response.status, 200);
+  assert.deepEqual(res.data.files.map((file) => file.year), [1999]);
+  assert.deepEqual(bucket.calls, [legacyKey]);
+  bucket.calls.length = 0;
+  res = await call(legacyEnv, '/api/download?year=2000');
+  assert.equal(res.response.status, 404);
+  assert.deepEqual(bucket.calls, [legacyKey]);
+
+  // Wrong pin for the second successor release fails closed; frozen bytes stay unchanged.
+  bucket.calls.length = 0;
+  const bad = await call({ ...gen3Env, ANNUAL_DOWNLOADS_INDEX_SHA256: '0'.repeat(64) }, '/api/files');
+  assert.equal(bad.response.status, 503);
+  assert.equal(bad.data.code, 'index_pin_mismatch');
+  assert.deepEqual(bucket.calls, [gen3Key]);
+  assert.deepEqual(bucket.entries.get(legacyKey), legacyFrozen);
+  assert.deepEqual(bucket.entries.get(gen2Key), gen2Frozen);
+  assert.deepEqual(bucket.entries.get(gen3Key), gen3Bytes);
+});
+
 test('default index key keeps 1999 pin path and explicit default is equivalent', async () => {
   const fx = immutableGenerationFixture();
   for (const extra of [{}, { ANNUAL_DOWNLOADS_INDEX_KEY: `${PREFIX}index.json` }]) {
