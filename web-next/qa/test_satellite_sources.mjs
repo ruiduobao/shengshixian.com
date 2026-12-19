@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // 编辑页卫星图源与显示层基准单元测试（不联网、不需要凭据）：
 //   node qa/test_satellite_sources.mjs
-// 覆盖：Esri/Google/高德直接 XYZ 源与归属、Esri 默认、Atlas 行为不变、
+// 覆盖：Esri/Google/高德直接 XYZ 源与归属、Esri 默认、Atlas 既有行为与六源菜单/模板、
 //      GCJ-02 仅在瓦片显示采样层对齐 WGS84（Google/Esri 不偏移）及坐标反解精度。
 import assert from 'node:assert/strict'
-import { createSatelliteSources, createEditorSatelliteSources } from '../src/editor/satelliteSources.js'
+import { createSatelliteSources, createAtlasSatelliteSources, createEditorSatelliteSources, bingQuadkey } from '../src/editor/satelliteSources.js'
 import { wgs84ToGcj02, yFromLat } from '../src/editor/satelliteDatum.js'
 
 const MAX_LAT = 85.0511287798066
@@ -131,6 +131,44 @@ console.log('[Display] GCJ-02 仅在瓦片显示采样层对齐 WGS84')
   check(outsideSample.tileX === outsidePlain.tileX && outsideSample.tileY === outsidePlain.tileY &&
     Math.abs(outsideSample.u - outsidePlain.u) < 1e-9, 'GCJ 图源在中国范围外采样与 WGS84 一致')
   check(Math.abs(yFromLat(0)) === 0.5, 'Web Mercator 赤道 y 归一化正确')
+}
+
+console.log('[Atlas /atlas/] 既有默认保留 + 六源指定模板（无密钥/代理）')
+{
+  const prod = createAtlasSatelliteSources({ hostname: 'ctamap.example', env: {} })
+  const local = createAtlasSatelliteSources({ hostname: '127.0.0.1', env: {} })
+  const prodIds = ids(prod)
+  check(prod[0].id === 'osm-de' && prod[1].id === 'osm-standard', 'Atlas 线上默认仍沿用既有 OSM 首项顺序')
+  check(local[0].id === 'eox-s2cloudless-2024', 'Atlas 本机默认仍沿用既有 EOX 2024')
+  check(prodIds.slice(0, 4).join(',') === 'osm-de,osm-standard,nasa-modis-terra,nasa-modis-aqua', '既有 OSM/NASA 源原样保留')
+  check(local.some(source => source.id === 'eox-s2cloudless-2018'), '本机既有 EOX 2018 保留')
+  for (const id of ['google-satellite', 'esri-world-imagery', 'bing-satellite', 'amap-satellite', 'geovis-satellite', 'jilin-satellite']) {
+    check(prodIds.includes(id), `Atlas 菜单含指定源 ${id}`)
+    const source = prod.find(item => item.id === id)
+    check(source && typeof source.url === 'function' && source.available !== false, `${id} 无需密钥即可点击`)
+    check(!/token|mk=|tk=|key=|secret/i.test(source.url(5, 10, 20)), `${id} URL 不含鉴权参数/密钥`)
+  }
+  const google = prod.find(source => source.id === 'google-satellite')
+  check(google.url(3, 4, 5) === 'https://mt0.google.com/vt/lyrs=s&hl=en&x=4&y=5&z=3', 'Atlas Google 使用 mt0 HTTPS 与 hl=en 模板')
+  const esri = prod.find(source => source.id === 'esri-world-imagery')
+  check(esri.url(5, 10, 20) === 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/5/20/10', 'Atlas Esri 使用 /tile/{z}/{y}/{x}')
+  const bing = prod.find(source => source.id === 'bing-satellite')
+  check(bingQuadkey(0, 0, 1) === '0' && bingQuadkey(1, 0, 1) === '1' && bingQuadkey(0, 1, 1) === '2' && bingQuadkey(1, 1, 1) === '3', 'Bing quadkey 基础象限正确')
+  check(bingQuadkey(3, 5, 3) === '213', 'Bing quadkey z=3 已知编号正确')
+  check(bing.url(3, 4, 5) === 'https://ecn.t3.tiles.virtualearth.net/tiles/a302.jpeg?g=1', 'Atlas Bing 使用 quadkey q 模板')
+  const amap = prod.find(source => source.id === 'amap-satellite')
+  check(amap.url(3, 4, 5) === 'https://webst01.is.autonavi.com/appmaptile?style=6&x=4&y=5&z=3', 'Atlas 高德沿用 style=6 原地址')
+  check(amap.datum === 'gcj02', 'Atlas 高德标记 gcj02 仅在显示采样层对齐')
+  const geovis = prod.find(source => source.id === 'geovis-satellite')
+  const jilin = prod.find(source => source.id === 'jilin-satellite')
+  check(geovis.url(6, 7, 8) === '/api/basemap/geovis/6/7/8', 'Atlas 星图走同站 /api/basemap/geovis/{z}/{x}/{y}')
+  check(jilin.url(6, 7, 8) === '/api/basemap/jilin/6/7/8', 'Atlas 吉林走同站 /api/basemap/jilin/{z}/{x}/{y}')
+  const withEsri = createAtlasSatelliteSources({ hostname: 'ctamap.example', env: { VITE_ENABLE_ESRI_BASEMAPS: 'true' } })
+  check(ids(withEsri).filter(id => id === 'esri-world-imagery').length === 1, 'Esri 按 id 去重不重复')
+  const editor = createEditorSatelliteSources({ hostname: 'ctamap.example', env: {} })
+  check(ids(editor).slice(0, 3).join(',') === 'esri-world-imagery,google-satellite,amap-satellite' &&
+    editor.find(source => source.id === 'google-satellite').url(3, 4, 5) === 'https://mt1.google.com/vt/lyrs=s&x=4&y=5&z=3',
+    '编辑页既有图源/默认模板未被影响')
 }
 
 console.log(`ALL PASS (${count} checks)`)
