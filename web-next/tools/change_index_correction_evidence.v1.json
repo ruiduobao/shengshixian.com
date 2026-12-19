@@ -1,9 +1,9 @@
 {
  "schema": "ctamap.change_index_correction_evidence.v1",
- "version": "v3-a01-a07-2000",
+ "version": "v4-a09-2001-02-02",
  "items_total": 2447,
- "items_changed": 11,
- "unchanged_items": 2436,
+ "items_changed": 12,
+ "unchanged_items": 2435,
  "original": {
   "label": "public/changes/index.json",
   "sha256": "b43813458e7caf0e12a951857a13f61f8fb335daa9829557f864b88130b96df5",
@@ -11,8 +11,8 @@
  },
  "corrected": {
   "label": "chain_corrected/index.json",
-  "sha256": "522cea4608b5db72f0cb8eb89c0760d26b5f25729cc91cd63a798e03630f2994",
-  "bytes": 2020761
+  "sha256": "cb71a84311776c7a356d523bc38cbcef575876ed01a142b2ae3f5b675dabeba5",
+  "bytes": 2020821
  },
  "unlocated": {
   "label": "chain_corrected/unlocated.json",
@@ -158,6 +158,26 @@
    ],
    "same_name_guard": "T1999 郊区 peers disambiguated by code+parent+FID: 150207=包头市 150200; 330411=嘉兴市 330400",
    "guards": "modern-EVT-2005-011=52号 and modern-EVT-2005-010=41号 preserved; only 7 delta records change vs 8d70"
+  },
+  "2002": {
+   "id": "modern-EVT-2001-010",
+   "before_year": 2001,
+   "after_year": 2002,
+   "snapshot": "T2001 年初前像 余杭市 330184 -> T2002 年初快照后像 余杭区 330110; event.year 保持 2002",
+   "event_year_unchanged": 2002,
+   "approval_kind": "国务院行政区划批复",
+   "approval": "国函〔2001〕13号 2001-02-02",
+   "gazette": "国务院公报2001年第12号",
+   "evidence_cutoff_utc": "2026-12-19T18:23:00Z",
+   "urls": [
+    "https://www.gov.cn/gongbao/content/2001/content_60695.htm",
+    "http://xzqh.mca.gov.cn/description?dcpid=2001"
+   ],
+   "basis": [
+    "国务院公报2001年第12号：《国务院关于同意浙江省撤销萧山市余杭市设立杭州市萧山区余杭区的批复》（国函〔2001〕13号，2001-02-02）明确撤销县级余杭市、设立杭州市余杭区；展示快照年 year=2002 不变。",
+    "民政部县级以上行政区划变更情况（2001）载有同一余杭市→余杭区正文；原 valid 民政部引用保留。",
+    "仅更正 source 文号年份 2021→2001 并新增国务院公报直达 URL；title/year/type/province/name/code/level/before*/after* 全部不变。"
+   ]
   }
  },
  "corrections": [
@@ -495,6 +515,16 @@
      "to": "民行批〔1999〕16号；1999-02-28"
     }
    }
+  },
+  {
+   "id": "modern-EVT-2001-010",
+   "year": 2002,
+   "changed_fields": {
+    "source": {
+     "from": "国函〔2021〕29号（国务院）；http://xzqh.mca.gov.cn/description?dcpid=2001",
+     "to": "国函〔2001〕13号（国务院）；https://www.gov.cn/gongbao/content/2001/content_60695.htm；http://xzqh.mca.gov.cn/description?dcpid=2001"
+    }
+   }
   }
  ],
  "stacking": {
@@ -513,7 +543,7 @@
    "modern-EVT-2005-010": "国函〔2005〕41号（国务院）；http://xzqh.mca.gov.cn/description?dcpid=2005"
   }
  },
- "version_note": "v3 在 v2 的 1973、1984、modern-EVT-2005-010=41、modern-EVT-2005-011=52 四条之上，仅新增 2000 年 A01–A07 七条已核后继：补 name/code/afterName/afterCode/after，source 仅去尾部“后继名称待核”，批准日/快照日不改；相对已验 8d70 仅改 7 条、其余 2440 条不变；公开出处见 caliber[\"2000\"]。",
+ "version_note": "v4 在 v3（已上线 A01–A07 七条，相对 8d70 改 7 条/其余 2440 条不变）之上仅新增 A09/T2002 modern-EVT-2001-010 单字段 source 文号更正：国函〔2021〕29号→国函〔2001〕13号，补国务院公报2001年第12号直达 URL 并保留原民政部2001引用；批准日 2001-02-02，展示快照 year=2002 不变。相对真实 522c 基线仅改 1 条、其余 2446 条不变；原 v3 stacking 计数 7/2440 保持不变。",
  "source_refs": [
   "R1 roster_T1972 (1972)",
   "R1 roster_T1973 (1973)",
@@ -523,5 +553,38 @@
   "公开转载国函〔2005〕52号正文：https://www.055110.com/law/1/27636.html（第一条自流井区与七乡镇）",
   "D:/地理所/论文/CTAmap/CTAmap_1949_2026_R1/qa/modern/errata_zigong4_peryear.json（R1 已核 52号；excluded 320302/320323 41号属徐州）"
  ],
- "note": "脱敏版本证据；原三条公开修正（early 1973、early 1984、modern-EVT-2005-010 单字段 source 44号→41号）保持不变，仅新增第四条 modern-EVT-2005-011 单字段 source 41号→52号；不含原始数据、真实库或本机路径。"
+ "note": "脱敏版本证据；保留 v3 A01–A07 与既有全部修正；v4 仅新增 A09/T2002 modern-EVT-2001-010 单字段 source 更正（国函〔2021〕29号→国函〔2001〕13号，补国务院公报直达 URL，保留民政部2001引用），批准日 2001-02-02，展示快照 year=2002 不变；相对真实 522c 仅 1 条变化、2446 条不变；不含原始数据、真实库或新增本机路径。",
+ "stacking_r2": {
+  "base_candidate_sha256": "522cea4608b5db72f0cb8eb89c0760d26b5f25729cc91cd63a798e03630f2994",
+  "base_candidate_bytes": 2020761,
+  "base_items_changed": 11,
+  "base_unchanged_items": 2436,
+  "delta_changed_records": 1,
+  "delta_unchanged_records": 2446,
+  "result_sha256": "cb71a84311776c7a356d523bc38cbcef575876ed01a142b2ae3f5b675dabeba5",
+  "result_bytes": 2020821,
+  "items_changed_vs_original": 12,
+  "unchanged_vs_original": 2435,
+  "preserved_stage_v3": {
+   "base_candidate_sha256": "8d70caf843d971d3e3a105da62c441190147e4655089d8a86d863acb55868ffa",
+   "base_candidate_bytes": 2019318,
+   "base_items_changed": 4,
+   "base_unchanged_items": 2443,
+   "delta_changed_records": 7,
+   "delta_unchanged_records": 2440,
+   "result_sha256": "522cea4608b5db72f0cb8eb89c0760d26b5f25729cc91cd63a798e03630f2994",
+   "result_bytes": 2020761,
+   "items_changed_vs_original": 11,
+   "unchanged_vs_original": 2436
+  },
+  "delta_vs_8d70": {
+   "changed": 8,
+   "unchanged": 2439
+  },
+  "guards": {
+   "modern-EVT-2001-010": "国函〔2001〕13号（国务院）；https://www.gov.cn/gongbao/content/2001/content_60695.htm；http://xzqh.mca.gov.cn/description?dcpid=2001",
+   "modern-EVT-2005-011": "国函〔2005〕52号（国务院）；http://xzqh.mca.gov.cn/description?dcpid=2005",
+   "modern-EVT-2005-010": "国函〔2005〕41号（国务院）；http://xzqh.mca.gov.cn/description?dcpid=2005"
+  }
+ }
 }

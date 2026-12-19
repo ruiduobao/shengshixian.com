@@ -29,8 +29,14 @@ Corrections (strict pre-state checked, only these raw events change):
      A05 early-2000-59c446a31a 郊区 330411 -> 秀洲区 330411 (嘉兴市郊区)
      A06 early-2000-0a45003348 南山矿区 650107 -> 南泉区 650107
      A07 early-2000-0677476c00 盘县特区 520202 -> 盘县 520222
+  12. modern-EVT-2001-010: source only for T2002 余杭区 330110 (before T2001
+     余杭市 330184; State Council approval 国函〔2001〕13号 2001-02-02;
+     snapshot/event year remains 2002): 国函〔2021〕29号 -> 国函〔2001〕13号,
+     adding the official State Council Gazette URL while keeping the valid MCA
+     2001 citation. Retryable: exact new source is a no-op; any other source or
+     protected field is refused.
 
-Everything else (2436 index rows, supplement input) must stay unchanged.
+Everything else (2435 index rows, supplement input) must stay unchanged.
 Original inputs are read-only; output goes only to --out-dir.
 """
 
@@ -114,6 +120,27 @@ EXPECTED_RAW_ZIGONG = {
 }
 ZIGONG_SOURCE_OLD = "国函〔2005〕41号（国务院）；http://xzqh.mca.gov.cn/description?dcpid=2005"
 ZIGONG_SOURCE_NEW = "国函〔2005〕52号（国务院）；http://xzqh.mca.gov.cn/description?dcpid=2005"
+
+ID_YUHANG_2002 = "modern-EVT-2001-010"
+YUHANG_SOURCE_OLD = "国函〔2021〕29号（国务院）；http://xzqh.mca.gov.cn/description?dcpid=2001"
+YUHANG_SOURCE_NEW = (
+    "国函〔2001〕13号（国务院）；"
+    "https://www.gov.cn/gongbao/content/2001/content_60695.htm；"
+    "http://xzqh.mca.gov.cn/description?dcpid=2001"
+)
+EXPECTED_RAW_YUHANG = {
+    "year": 2002,
+    "title": "撤销县级余杭市，设立杭州市余杭区",
+    "type": "撤销设立",
+    "province": "浙江省",
+    "name": "余杭区",
+    "code": "330110",
+    "level": "county",
+    "beforeName": "余杭市",
+    "beforeCode": "330184",
+    "afterName": "余杭区",
+    "afterCode": "330110",
+}
 
 EARLY_2000_SPECS = (
     ('early-2000-cc0a92dccb', {
@@ -249,13 +276,14 @@ RAW_SPECS = (
     (ID_1984, EXPECTED_RAW_1984, FIX_1984),
     *EARLY_2000_SPECS,
 )
-EXPECTED_CORRECTED_IDS = {ID_1973, ID_1984, ID_MODERN, ID_ZIGONG, *(spec[0] for spec in EARLY_2000_SPECS)}
+EXPECTED_CORRECTED_IDS = {ID_1973, ID_1984, ID_MODERN, ID_ZIGONG, ID_YUHANG_2002, *(spec[0] for spec in EARLY_2000_SPECS)}
 
 ALLOWED_FIELDS = {
     ID_1973: {"province", "name", "code", "afterName", "afterCode", "after"},
     ID_1984: {"beforeCode"},
     ID_MODERN: {"source"},
     ID_ZIGONG: {"source"},
+    ID_YUHANG_2002: {"source"},
     **{
         spec[0]: {"name", "code", "afterName", "afterCode", "after", "source"}
         for spec in EARLY_2000_SPECS
@@ -327,10 +355,12 @@ def apply_raw_event_corrections(early: list) -> tuple[list, list]:
 def apply_modern_event_corrections(modern: list) -> tuple[list, list]:
     """Return (corrected_events, changed_report) for the reviewed modern sources.
 
-    Only modern-EVT-2005-010 (Xuzhou 44号->41号) and modern-EVT-2005-011
-    (Zigong 41号->52号) may change, and only their ``source`` field. Retryable:
-    the exact already-corrected source is a no-op; every other source value,
-    duplicate/missing id, or protected-field mismatch is rejected.
+    Only modern-EVT-2005-010 (Xuzhou 44号->41号), modern-EVT-2005-011
+    (Zigong 41号->52号), and modern-EVT-2001-010 (T2002 余杭区 source
+    2021号->2001号 + official Gazette URL) may change, and only their
+    ``source`` field. Retryable: the exact already-corrected source is a no-op;
+    every other source value, duplicate/missing id, or protected-field mismatch
+    is rejected.
     """
     _require(isinstance(modern, list), "modern events must be a JSON array")
     for i, event in enumerate(modern):
@@ -339,6 +369,7 @@ def apply_modern_event_corrections(modern: list) -> tuple[list, list]:
     specs = (
         (ID_MODERN, EXPECTED_RAW_MODERN, MODERN_SOURCE_OLD, MODERN_SOURCE_NEW),
         (ID_ZIGONG, EXPECTED_RAW_ZIGONG, ZIGONG_SOURCE_OLD, ZIGONG_SOURCE_NEW),
+        (ID_YUHANG_2002, EXPECTED_RAW_YUHANG, YUHANG_SOURCE_OLD, YUHANG_SOURCE_NEW),
     )
     corrected = [dict(event) for event in modern]
     changed = []
@@ -375,7 +406,7 @@ def prepare_corrected_changes(changes_dir: Path, out_dir: Path) -> dict:
     corrected_early, changed = apply_raw_event_corrections(early)
     modern = load_json(modern_path)
     has_modern_target = isinstance(modern, list) and any(
-        isinstance(event, dict) and event.get("id") in (ID_MODERN, ID_ZIGONG)
+        isinstance(event, dict) and event.get("id") in (ID_MODERN, ID_ZIGONG, ID_YUHANG_2002)
         for event in modern
     )
 
