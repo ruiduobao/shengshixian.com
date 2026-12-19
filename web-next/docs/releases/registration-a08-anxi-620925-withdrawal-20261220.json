@@ -1,0 +1,75 @@
+{
+  "schema": "ctamap.research-registration.a08-withdrawal.v1",
+  "registration_id": "a08-anxi-620925-withdrawal-20261220",
+  "createdLocal": "2026-12-20",
+  "revision": 1,
+  "status": "research_registration_withdrawn_rule_not_applied_not_promoted",
+  "classification": "research-registration/public-safe",
+  "recordScope": "Public-safe research registration recording withdrawal of A08 2003-2005 620925->620922 proposal after 2002/2003 MCA official tables checked; no data change, T2003 sample keeps 620925; no website release or redeploy requested.",
+  "containsLocalAbsolutePaths": false,
+  "containsPrivateItems": false,
+  "containsPersonalDataOrCredentials": false,
+  "privacyPolicy": "Public-safe registration fields only: public administrative geography facts, official titles/URLs, sample year, verdict/status, relative/summary reference to the withdrawn rule, and explicit boundaries. Contains no local paths, no dataset-file paths, no private archive paths, no per-row private identifiers, and no credentials.",
+  "verificationSummary": {
+    "mca_2002_table_checked": true,
+    "mca_2003_table_checked": true,
+    "official_tables_include_620925_anxi": true,
+    "official_tables_include_620922_anxi": false,
+    "t2003_sample_rule": "keep_620925_unchanged",
+    "rule_status": "WITHDRAWN_NOT_APPLIED",
+    "data_change": "none",
+    "public_diff_generated": false
+  },
+  "entries": [
+    {
+      "acceptance_item": "a08-anxi-620925-withdrawal",
+      "sample_year": 2003,
+      "layer": "county",
+      "sample_fact": {
+        "name": "安西县",
+        "code": "620925",
+        "province": "甘肃省",
+        "level": "县"
+      },
+      "verification_verdict": "CURRENT_620925_CONSISTENT_WITH_OFFICIAL_2002_AND_2003_MCA_TABLES",
+      "rule_status": "WITHDRAWN_NOT_APPLIED_NOT_FOR_ONBOARDING",
+      "old_rule_reference": "A08 prior proposal to mechanically change 620925 -> 620922 for 2003-2005 安西县; withdrawn/not applied",
+      "data_change_status": "no data change; no dataset/source write; no public diff generated",
+      "official_references": [
+        {
+          "title": "2002年中华人民共和国行政区划代码（截至2002年12月31日）",
+          "publisher": "中华人民共和国民政部门户网站",
+          "url": "https://www.mca.gov.cn/mzsj/tjbz/a/201713/201708220927.html",
+          "verified_fact": "lists 620900 酒泉市 ... 620925 安西县; does not list 620922 安西县"
+        },
+        {
+          "title": "2003年中华人民共和国行政区划代码（截至2003年12月31日）",
+          "publisher": "中华人民共和国民政部门户网站",
+          "url": "https://www.mca.gov.cn/mzsj/tjbz/a/201713/201708220928.html",
+          "verified_fact": "lists 620900 酒泉市 ... 620925 安西县; does not list 620922 安西县"
+        }
+      ],
+      "precise_boundaries": [
+        "Only the 2003 county sample row 安西县 620925 is covered; this is not a full 2003 audit.",
+        "2004/2005 A08 rows remain held/not onboarded; they are not separately verified here.",
+        "No change is proposed or applied to the current sample row; T2003 keeps 620925.",
+        "Post-2006 瓜州县/620922 is not used as evidence for the 2003 sample; no HTTP-412 source is cited as original text.",
+        "No website release or data redeploy is requested: e74 and A08 have no new data to resend."
+      ],
+      "independent_verification": {
+        "verified": true,
+        "note": "Independently verified before registration (2002/2003 MCA official tables list 620925 安西县 and no 620922 安西县; T2003 sample keeps 620925). Candidate research registration only; no data change."
+      }
+    }
+  ],
+  "boundaries": {
+    "sourceModified": false,
+    "geometryModified": false,
+    "dataChanged": false,
+    "websiteReleaseOrRedeployRequested": false,
+    "ruleApplied": false,
+    "containsLocalAbsolutePaths": false,
+    "containsPrivateItems": false,
+    "containsPersonalDataOrCredentials": false
+  }
+}
