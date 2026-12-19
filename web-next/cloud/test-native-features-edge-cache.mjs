@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { handleNativeFeatures } from './native-features.mjs';
+import { handleNativeFeatures, handleNativeFeaturesMeta } from './native-features.mjs';
+import { featureSha256 } from './native-feature-updates.mjs';
 
 const BASE = 'https://example.test';
 const encoder = new TextEncoder();
@@ -289,7 +290,15 @@ function buildPreviewFixture() {
   r2.put('native-features/index.json', rootText);
   r2.put(yearIndexKey, yearIndexText);
   r2.put(shardKey, shardText);
-  return { r2, feature, year, level, province };
+  return {
+    r2, feature, year, level, province,
+    keys: {
+      root: 'native-features/index.json',
+      manifest: '.native-features-manifest.json',
+      year: yearIndexKey,
+      shard: shardKey,
+    },
+  };
 }
 
 function buildLegacyLocalFixture() {
@@ -333,7 +342,15 @@ function buildLegacyLocalFixture() {
   r2.put('native-features/index.json', JSON.stringify(root));
   r2.put(yearIndexKey, yearIndexText);
   r2.put(shardKey, shardText);
-  return { r2, feature, year, level, province, shardText };
+  return {
+    r2, feature, year, level, province, shardText,
+    keys: {
+      root: 'native-features/index.json',
+      manifest: '.native-features-manifest.json',
+      year: yearIndexKey,
+      shard: shardKey,
+    },
+  };
 }
 
 function buildChunkedFixture() {
@@ -435,7 +452,16 @@ function buildChunkedFixture() {
   r2.put(yearIndexKey, yearIndexText);
   r2.put(scopeKey, scopeManifestText);
   r2.put(chunkKey, chunkText);
-  return { r2, feature, year, level, province };
+  return {
+    r2, feature, year, level, province,
+    keys: {
+      root: rootKey,
+      manifest: '.native-features-manifest.json',
+      year: yearIndexKey,
+      scope: scopeKey,
+      chunk: chunkKey,
+    },
+  };
 }
 
 function makeOverlayDb(baseFeature, mode = 'reviewed') {
@@ -504,6 +530,103 @@ async function callHandler(env, ctx, query, headers = {}) {
 }
 
 const QUERY = 'year=2020&level=county&province=110000';
+const UPDATE_CURRENT_KEY = 'native-features/updates/current.json';
+
+// The incremental read layer probes current.json once per logical request so
+// a publish or rollback takes effect on the very next request. It must never
+// add duplicate probes inside one request, and it must not cache a pointer
+// across requests.
+function assertCurrentProbeCount(reads, expected) {
+  assert.equal(
+    reads.filter((key) => key === UPDATE_CURRENT_KEY).length,
+    expected,
+    `expected ${expected} current.json probe(s), got reads ${JSON.stringify(reads)}`,
+  );
+}
+
+function assertExactReads(reads, expected) {
+  assert.deepEqual([...reads].sort(), [...expected].sort());
+}
+
+// Add one immutable update version that renames the single base feature.
+async function addUpdateVersion(fx, name) {
+  const nextFeature = publicFeature({
+    name, level: fx.level, province: fx.province, year: fx.year,
+  });
+  const bbox = [0, 0, 1, 1];
+  const featureId = fx.feature.properties.featureId;
+  const baseSha = await featureSha256(fx.feature);
+  const nextSha = await featureSha256(nextFeature);
+  const patch = {
+    schema: 'ctamap-native-feature-patch-v1',
+    sourceTable: `T${fx.year}_${fx.level}`,
+    year: fx.year,
+    level: fx.level,
+    featureId,
+    sourceFid: { base: 1, next: 1 },
+    baseFeatureSha256: baseSha,
+    from: { provinceCode: fx.province, bbox, featureSha256: baseSha },
+    to: { provinceCode: fx.province, bbox, featureSha256: nextSha, feature: nextFeature },
+  };
+  const patchText = JSON.stringify(patch);
+  const patchSha = sha(patchText);
+  const patchKey = `native-features/patches/${fx.year}/${fx.level}/${patchSha}.json`;
+  const item = {
+    patchId: patchSha,
+    key: patchKey,
+    bytes: bytesOf(patchText),
+    sha256: patchSha,
+    featureId,
+    sourceTable: patch.sourceTable,
+    sourceFid: patch.sourceFid,
+    fromProvince: fx.province,
+    toProvince: fx.province,
+    oldBBox: bbox,
+    newBBox: bbox,
+    op: 'update',
+    baseFeatureSha256: baseSha,
+    review: { fixture: true },
+  };
+  const manifest = {
+    schema: 'ctamap-native-feature-update-manifest-v1',
+    year: fx.year,
+    level: fx.level,
+    base: {
+      baseVersion: fx.versionId,
+      rootIndexSha256: fx.rootSha,
+      manifestSha256: fx.manifestSha,
+    },
+    patches: [item],
+  };
+  const manifestText = JSON.stringify(manifest);
+  const updateManifestSha = sha(manifestText);
+  const manifestKey = `native-features/updates/manifests/${fx.year}/${fx.level}/${updateManifestSha}.json`;
+  const version = {
+    schema: 'ctamap-native-feature-updates-v1',
+    baseVersion: fx.versionId,
+    parentVersion: null,
+    scopes: {
+      [`${fx.year}/${fx.level}`]: {
+        key: manifestKey,
+        bytes: bytesOf(manifestText),
+        sha256: updateManifestSha,
+      },
+    },
+  };
+  const versionText = JSON.stringify(version);
+  const versionSha = sha(versionText);
+  const versionKey = `native-features/updates/versions/${versionSha}.json`;
+  fx.r2.put(patchKey, patchText);
+  fx.r2.put(manifestKey, manifestText);
+  fx.r2.put(versionKey, versionText);
+  return {
+    versionSha,
+    versionKey,
+    manifestKey,
+    patchKey,
+    rootVersion: sha(`updates:${versionSha}:manifest:${fx.manifestSha}:root:${fx.rootSha}`),
+  };
+}
 
 test('edge cache: cold/warm R2 read difference, verified key pins, header separation', async (t) => {
   const fx = buildOverlayFixture();
@@ -516,16 +639,18 @@ test('edge cache: cold/warm R2 read difference, verified key pins, header separa
   assert.equal(cold.status, 200);
   const coldText = await cold.text();
   const coldReads = [...fx.r2.reads];
-  assert.equal(coldReads.length, 4);
-  assert.deepEqual(new Set(coldReads), new Set(Object.values(fx.keys)));
+  assertExactReads(coldReads, [...Object.values(fx.keys), UPDATE_CURRENT_KEY]);
+  assert.equal(coldReads.length, 5);
+  assertCurrentProbeCount(coldReads, 1);
 
   fx.r2.reset();
   const warm = await callHandler(env, ctx, QUERY);
   assert.equal(warm.status, 200);
   const warmText = await warm.text();
   const warmReads = [...fx.r2.reads];
-  assert.equal(warmReads.length, 3);
-  assert.deepEqual(new Set(warmReads), new Set([fx.keys.root, fx.keys.manifest, fx.keys.year]));
+  assertExactReads(warmReads, [fx.keys.root, fx.keys.manifest, fx.keys.year, UPDATE_CURRENT_KEY]);
+  assert.equal(warmReads.length, 4);
+  assertCurrentProbeCount(warmReads, 1);
   assert.equal(warmReads.includes(fx.keys.shard), false);
   assert.equal(warmText, coldText);
   assert.deepEqual(
@@ -594,12 +719,16 @@ test('edge cache: same scope and self-reported version string with different roo
   const a1Data = await a1.json();
   assert.equal(a1Data.features[0].properties.name, 'root-A');
   assert.equal(a1Data.rootVersion, fxA.versionId);
-  assert.equal(fxA.r2.reads.length, 4);
+  assertExactReads(fxA.r2.reads, [...Object.values(fxA.keys), UPDATE_CURRENT_KEY]);
+  assert.equal(fxA.r2.reads.length, 5);
+  assertCurrentProbeCount(fxA.r2.reads, 1);
 
   fxA.r2.reset();
   const a2 = await callHandler(envA, ctx, QUERY);
   assert.equal(a2.status, 200);
-  assert.equal(fxA.r2.reads.length, 3);
+  assertExactReads(fxA.r2.reads, [fxA.keys.root, fxA.keys.manifest, fxA.keys.year, UPDATE_CURRENT_KEY]);
+  assert.equal(fxA.r2.reads.length, 4);
+  assertCurrentProbeCount(fxA.r2.reads, 1);
 
   const b1 = await callHandler(envB, ctx, QUERY);
   assert.equal(b1.status, 200);
@@ -607,7 +736,9 @@ test('edge cache: same scope and self-reported version string with different roo
   assert.equal(b1Data.features[0].properties.name, 'root-B');
   assert.equal(b1Data.rootVersion, fxB.versionId);
   assert.notEqual(b1Data.rootVersion, fxA.versionId);
-  assert.equal(fxB.r2.reads.length, 4);
+  assertExactReads(fxB.r2.reads, [...Object.values(fxB.keys), UPDATE_CURRENT_KEY]);
+  assert.equal(fxB.r2.reads.length, 5);
+  assertCurrentProbeCount(fxB.r2.reads, 1);
 
   assert.equal(cache.puts.length, 2);
   assert.notEqual(cache.puts[0], cache.puts[1]);
@@ -618,7 +749,9 @@ test('edge cache: same scope and self-reported version string with different roo
   fxB.r2.reset();
   const b2 = await callHandler(envB, ctx, QUERY);
   assert.equal(b2.status, 200);
-  assert.equal(fxB.r2.reads.length, 3);
+  assertExactReads(fxB.r2.reads, [fxB.keys.root, fxB.keys.manifest, fxB.keys.year, UPDATE_CURRENT_KEY]);
+  assert.equal(fxB.r2.reads.length, 4);
+  assertCurrentProbeCount(fxB.r2.reads, 1);
   assert.equal((await b2.json()).features[0].properties.name, 'root-B');
 });
 
@@ -692,7 +825,9 @@ test('edge cache: partial nationwide, preview draft, credential, featureId and b
   preview.r2.reset();
   const p2 = await callHandler(previewEnv, previewCtx, QUERY);
   assert.equal(p2.status, 200);
-  assert.equal(preview.r2.reads.length, 4);
+  assertExactReads(preview.r2.reads, [...Object.values(preview.keys), UPDATE_CURRENT_KEY]);
+  assert.equal(preview.r2.reads.length, 5);
+  assertCurrentProbeCount(preview.r2.reads, 1);
   assert.equal(previewCache.matches.length, 0);
   assert.equal(previewCache.puts.length, 0);
 
@@ -704,13 +839,17 @@ test('edge cache: partial nationwide, preview draft, credential, featureId and b
   fx.r2.reset();
   const authed = await callHandler(env, ctx, QUERY, { Authorization: 'Bearer secret' });
   assert.equal(authed.status, 200);
-  assert.equal(fx.r2.reads.length, 4);
+  assertExactReads(fx.r2.reads, [...Object.values(fx.keys), UPDATE_CURRENT_KEY]);
+  assert.equal(fx.r2.reads.length, 5);
+  assertCurrentProbeCount(fx.r2.reads, 1);
   assert.equal(cache.matches.length, 1);
   assert.equal(cache.puts.length, 1);
   fx.r2.reset();
   const cookie = await callHandler(env, ctx, QUERY, { Cookie: 'sid=private' });
   assert.equal(cookie.status, 200);
-  assert.equal(fx.r2.reads.length, 4);
+  assertExactReads(fx.r2.reads, [...Object.values(fx.keys), UPDATE_CURRENT_KEY]);
+  assert.equal(fx.r2.reads.length, 5);
+  assertCurrentProbeCount(fx.r2.reads, 1);
   assert.equal(cache.matches.length, 1);
 
   // Single featureId request: no match against broad entry and no cache write.
@@ -734,7 +873,9 @@ test('edge cache: partial nationwide, preview draft, credential, featureId and b
   fx.r2.reset();
   const b2 = await callHandler(bboxEnv, bboxCtx, `${QUERY}&bbox=0,0,1,1`);
   assert.equal(b2.status, 200);
-  assert.equal(fx.r2.reads.length, 4);
+  assertExactReads(fx.r2.reads, [...Object.values(fx.keys), UPDATE_CURRENT_KEY]);
+  assert.equal(fx.r2.reads.length, 5);
+  assertCurrentProbeCount(fx.r2.reads, 1);
   assert.equal(bboxCache.matches.length, 0);
   assert.equal(bboxCache.puts.length, 0);
 });
@@ -751,7 +892,12 @@ test('edge cache: disabled flag, unavailable cache fallback, and errors are neve
   await callHandler(offEnv, offCtx, QUERY);
   assert.equal(offCache.matches.length, 0);
   assert.equal(offCache.puts.length, 0);
-  assert.equal(fx.r2.reads.length, 8);
+  assert.equal(fx.r2.reads.length, 10);
+  assertCurrentProbeCount(fx.r2.reads, 2);
+  assertExactReads(fx.r2.reads, [
+    ...Object.values(fx.keys), UPDATE_CURRENT_KEY,
+    ...Object.values(fx.keys), UPDATE_CURRENT_KEY,
+  ]);
 
   // Cache API throws on both match and put: normal fetch still succeeds.
   const brokenCache = new FakeCache();
@@ -832,7 +978,9 @@ test('edge cache: key uses the request origin and internal path, not a fixed cro
   const baseKey = cache.puts[1];
   assert.notEqual(baseKey, previewKey);
   assert.equal(new URL(baseKey).origin, BASE);
-  assert.equal(fx.r2.reads.length, 4);
+  assertExactReads(fx.r2.reads, [...Object.values(fx.keys), UPDATE_CURRENT_KEY]);
+  assert.equal(fx.r2.reads.length, 5);
+  assertCurrentProbeCount(fx.r2.reads, 1);
   assert.equal(cache.matches.length, 2);
 });
 
@@ -858,7 +1006,9 @@ test('edge cache: unpublished legacy-local old root is never cached', async (t) 
   const second = await callHandler(env, ctx, QUERY);
   assert.equal(second.status, 200);
   await second.text();
-  assert.equal(fx.r2.reads.length, 4);
+  assertExactReads(fx.r2.reads, [...Object.values(fx.keys), UPDATE_CURRENT_KEY]);
+  assert.equal(fx.r2.reads.length, 5);
+  assertCurrentProbeCount(fx.r2.reads, 1);
   assert.equal(cache.matches.length, 0);
   assert.equal(cache.puts.length, 0);
 });
@@ -886,7 +1036,9 @@ test('edge cache: 2MiB cache-specific limit rejects oversized writes and cache h
   const fallback = await callHandler(smallEnv, ctx, QUERY);
   assert.equal(fallback.status, 200);
   assert.equal(await fallback.text(), warmText);
-  assert.equal(fx.r2.reads.length, 4);
+  assertExactReads(fx.r2.reads, [...Object.values(fx.keys), UPDATE_CURRENT_KEY]);
+  assert.equal(fx.r2.reads.length, 5);
+  assertCurrentProbeCount(fx.r2.reads, 1);
   assert.equal(smallCache.matches.length, 2);
 
   // Verified entry bytes over the cache limit: skip cache lookup/store entirely.
@@ -907,7 +1059,9 @@ test('edge cache: 2MiB cache-specific limit rejects oversized writes and cache h
   const bigAgain = await callHandler(bigEnv, entryCtx, QUERY);
   assert.equal(bigAgain.status, 200);
   await bigAgain.text();
-  assert.equal(bigFx.r2.reads.length, 4);
+  assertExactReads(bigFx.r2.reads, [...Object.values(bigFx.keys), UPDATE_CURRENT_KEY]);
+  assert.equal(bigFx.r2.reads.length, 5);
+  assertCurrentProbeCount(bigFx.r2.reads, 1);
   assert.equal(entryCache.matches.length, 0);
   assert.equal(entryCache.puts.length, 0);
 
@@ -934,7 +1088,9 @@ test('edge cache: 2MiB cache-specific limit rejects oversized writes and cache h
   const edgeAgain = await callHandler(edgeEnv, edgeCtx, QUERY);
   assert.equal(edgeAgain.status, 200);
   await edgeAgain.text();
-  assert.equal(edgeFx.r2.reads.length, 4);
+  assertExactReads(edgeFx.r2.reads, [...Object.values(edgeFx.keys), UPDATE_CURRENT_KEY]);
+  assert.equal(edgeFx.r2.reads.length, 5);
+  assertCurrentProbeCount(edgeFx.r2.reads, 1);
   assert.equal(edgeCache.matches.length, 2);
   assert.equal(edgeCache.puts.length, 0);
 });
@@ -951,7 +1107,9 @@ test('edge cache: streaming chunked scope is never buffered, matched, or stored'
   assert.equal(first.status, 200);
   const firstText = await first.text();
   const firstReads = fx.r2.reads.length;
-  assert.equal(firstReads, 5);
+  assert.equal(firstReads, 6);
+  assertExactReads(fx.r2.reads, [...Object.values(fx.keys), UPDATE_CURRENT_KEY]);
+  assertCurrentProbeCount(fx.r2.reads, 1);
   assert.equal(JSON.parse(firstText).precision, 'native');
   assert.equal(JSON.parse(firstText).features[0].properties.name, 'streamed');
   assert.equal(cache.matches.length, 0);
@@ -962,7 +1120,171 @@ test('edge cache: streaming chunked scope is never buffered, matched, or stored'
   assert.equal(second.status, 200);
   const secondText = await second.text();
   assert.equal(JSON.parse(secondText).features[0].properties.name, 'streamed');
-  assert.equal(fx.r2.reads.length, 5);
+  assertExactReads(fx.r2.reads, [...Object.values(fx.keys), UPDATE_CURRENT_KEY]);
+  assert.equal(fx.r2.reads.length, 6);
+  assertCurrentProbeCount(fx.r2.reads, 1);
   assert.equal(cache.matches.length, 0);
   assert.equal(cache.puts.length, 0);
+});
+
+
+test('edge cache: one update current probe per logical request across feature, warm hit, overlay and meta', async (t) => {
+  const fx = buildOverlayFixture();
+  const cache = new FakeCache();
+  installCache(t, cache);
+  const ctx = makeCtx();
+  const env = { DATA: fx.r2, NATIVE_FEATURE_EDGE_CACHE: 'true' };
+
+  fx.r2.reset();
+  const cold = await callHandler(env, ctx, QUERY);
+  assert.equal(cold.status, 200);
+  await cold.text();
+  assertCurrentProbeCount(fx.r2.reads, 1);
+  assert.equal(fx.r2.reads.includes(fx.keys.shard), true);
+
+  fx.r2.reset();
+  const warm = await callHandler(env, ctx, QUERY);
+  assert.equal(warm.status, 200);
+  await warm.text();
+  assertCurrentProbeCount(fx.r2.reads, 1);
+  assert.equal(fx.r2.reads.includes(fx.keys.shard), false);
+
+  const db = makeOverlayDb(fx.feature, 'reviewed');
+  fx.r2.reset();
+  const reviewed = await callHandler(
+    { DATA: fx.r2, NATIVE_FEATURE_EDGE_CACHE: 'true', DB: db }, ctx, QUERY,
+  );
+  assert.equal(reviewed.status, 200);
+  await reviewed.text();
+  assertCurrentProbeCount(fx.r2.reads, 1);
+
+  fx.r2.reset();
+  const metaResp = await handleNativeFeaturesMeta(
+    new Request(`${BASE}/api/native-features-meta?year=2020&level=county`, { method: 'GET' }),
+    { DATA: fx.r2 },
+    ctx,
+  );
+  assert.equal(metaResp.status, 200);
+  await metaResp.text();
+  assertCurrentProbeCount(fx.r2.reads, 1);
+
+  // Two logical requests in a row keep probing once each; there is no
+  // cross-request pointer cache delaying a publish or rollback.
+  fx.r2.reset();
+  await (await callHandler(env, ctx, QUERY)).text();
+  await (await callHandler(env, ctx, QUERY)).text();
+  assertCurrentProbeCount(fx.r2.reads, 2);
+});
+
+test('edge cache: updates publish, rollback and explicit history keep new graphs isolated from old cache entries', async (t) => {
+  const fx = buildOverlayFixture();
+  const v1 = await addUpdateVersion(fx, 'update-one');
+  const v2 = await addUpdateVersion(fx, 'update-two');
+  assert.notEqual(v1.versionSha, v2.versionSha);
+  assert.notEqual(v1.rootVersion, v2.rootVersion);
+
+  const setCurrent = (version, generation, activatedVersions) => {
+    const current = {
+      schema: 'ctamap-native-feature-updates-v1',
+      generation,
+      version,
+    };
+    if (activatedVersions !== undefined) current.activatedVersions = activatedVersions;
+    fx.r2.put(UPDATE_CURRENT_KEY, JSON.stringify(current));
+  };
+
+  const cache = new FakeCache();
+  installCache(t, cache);
+  const ctx = makeCtx();
+  const env = { DATA: fx.r2, NATIVE_FEATURE_EDGE_CACHE: 'true' };
+
+  // Publish v1: cold request serves the patched graph and caches it under the
+  // update-derived rootVersion.
+  setCurrent(v1.versionSha, 1, undefined);
+  fx.r2.reset();
+  const r1 = await callHandler(env, ctx, QUERY);
+  assert.equal(r1.status, 200);
+  const d1 = await r1.json();
+  assert.equal(d1.features[0].properties.name, 'update-one');
+  assert.equal(d1.rootVersion, v1.rootVersion);
+  assert.notEqual(d1.rootVersion, fx.versionId);
+  assertCurrentProbeCount(fx.r2.reads, 1);
+  assert.equal(fx.r2.reads.includes(v1.versionKey), true);
+  assert.equal(fx.r2.reads.includes(v1.patchKey), true);
+  assert.equal(cache.puts.length, 1);
+  const key1 = cache.puts[0];
+  assert.equal(key1.includes(v1.rootVersion), true);
+
+  // Warm hit re-probes current/version once, performs no shard/patch read and
+  // returns the same patched body.
+  fx.r2.reset();
+  const r1b = await callHandler(env, ctx, QUERY);
+  assert.equal(r1b.status, 200);
+  const r1bText = await r1b.text();
+  assert.equal(JSON.parse(r1bText).features[0].properties.name, 'update-one');
+  assert.equal(JSON.parse(r1bText).rootVersion, v1.rootVersion);
+  assertCurrentProbeCount(fx.r2.reads, 1);
+  assert.equal(fx.r2.reads.includes(v1.versionKey), true);
+  assert.equal(fx.r2.reads.some((key) => key.includes('/shards/')), false);
+  assert.equal(fx.r2.reads.some((key) => key.includes('/patches/')), false);
+  assert.equal(cache.matches.length, 2);
+  assert.equal(cache.puts.length, 1);
+
+  // Publish v2: the very next request sees the new graph; old cache entry is
+  // not reused because the version-derived key changed.
+  setCurrent(v2.versionSha, 2, [v1.versionSha]);
+  fx.r2.reset();
+  const r2 = await callHandler(env, ctx, QUERY);
+  assert.equal(r2.status, 200);
+  const d2 = await r2.json();
+  assert.equal(d2.features[0].properties.name, 'update-two');
+  assert.equal(d2.rootVersion, v2.rootVersion);
+  assertCurrentProbeCount(fx.r2.reads, 1);
+  assert.equal(fx.r2.reads.includes(v2.versionKey), true);
+  assert.equal(fx.r2.reads.includes(v2.patchKey), true);
+  assert.equal(cache.puts.length, 2);
+  assert.notEqual(cache.puts[1], key1);
+  assert.equal(cache.puts[1].includes(v2.rootVersion), true);
+  assert.equal(cache.store.has(key1), true);
+  assert.equal(cache.store.has(cache.puts[1]), true);
+
+  // Rollback to v1 takes effect on the next request without waiting for any TTL.
+  // It resolves the v1 key (never the v2 body), and can reuse the correct v1
+  // cached entry without reading a shard or patch.
+  setCurrent(v1.versionSha, 3, [v2.versionSha]);
+  fx.r2.reset();
+  const rollback = await callHandler(env, ctx, QUERY);
+  assert.equal(rollback.status, 200);
+  const rollbackData = await rollback.json();
+  assert.equal(rollbackData.features[0].properties.name, 'update-one');
+  assert.equal(rollbackData.rootVersion, v1.rootVersion);
+  assertCurrentProbeCount(fx.r2.reads, 1);
+  assert.equal(fx.r2.reads.includes(v1.versionKey), true);
+  assert.equal(fx.r2.reads.some((key) => key.includes('/shards/')), false);
+  assert.equal(cache.puts.length, 2);
+  assert.equal(cache.matches.length, 4);
+
+  // Explicit activated history remains independent of the current version and
+  // bypasses the shared edge cache (version query parameter is not cacheable).
+  setCurrent(v2.versionSha, 4, [v1.versionSha]);
+  const matchesBefore = cache.matches.length;
+  const putsBefore = cache.puts.length;
+  fx.r2.reset();
+  const historic = await callHandler(env, ctx, `${QUERY}&version=${v1.versionSha}`);
+  assert.equal(historic.status, 200);
+  const historicData = await historic.json();
+  assert.equal(historicData.features[0].properties.name, 'update-one');
+  assert.equal(historicData.rootVersion, v1.rootVersion);
+  assert.notEqual(historicData.rootVersion, v2.rootVersion);
+  assertCurrentProbeCount(fx.r2.reads, 1);
+  assert.equal(fx.r2.reads.includes(v1.versionKey), true);
+  assert.equal(cache.matches.length, matchesBefore);
+  assert.equal(cache.puts.length, putsBefore);
+
+  // Latest still serves v2 after the explicit historical read.
+  const latest = await callHandler(env, ctx, QUERY);
+  assert.equal(latest.status, 200);
+  const latestData = await latest.json();
+  assert.equal(latestData.features[0].properties.name, 'update-two');
+  assert.equal(latestData.rootVersion, v2.rootVersion);
 });

@@ -2,6 +2,15 @@
 // explicit native-features/ whitelist tree produced by tools/build_native_features.py.
 // This module never falls back to packages/ (which may contain simplified
 // geometry) and has no static dependency on topology/collaboration modules.
+import {
+  loadActivation as loadNativeUpdateActivation,
+  loadScopeUpdates as loadNativeScopeUpdates,
+  loadPatchObject as loadNativePatchObject,
+  loadScopePatches as loadNativeScopePatches,
+  createScopePatchApplier as createNativeScopePatchApplier,
+  patchRelevantToProvince as updatePatchRelevantToProvince,
+  selectPatchFeatureForProvince as updateSelectPatchFeatureForProvince,
+} from './native-feature-updates.mjs';
 const FIRST_YEAR = 1949;
 const LAST_YEAR = 2026;
 const LEVELS = Object.freeze(['province', 'prefecture', 'county']);
@@ -126,6 +135,14 @@ function normalizeFeatureId(value) {
     || value.length > NATIVE_FEATURE_LIMITS.maxFeatureIdLength
     || /[\x00-\x1f\x7f]/.test(value)) {
     fail(400, 'invalid_request', 'featureId 须为 1 至 256 个有效字符');
+  }
+  return value;
+}
+
+function normalizeUpdateVersion(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string' || !SHA_RE.test(value)) {
+    fail(400, 'invalid_request', 'version 必须是 64 位小写十六进制更新版本');
   }
   return value;
 }
@@ -908,7 +925,7 @@ function verifyYearIndexAgainstScopeRegistry(contract, year, yearIndex) {
   contract.nationwideForYear = true;
 }
 
-async function loadRootContract(env) {
+async function loadBaseRootContract(env) {
   const bucket = bucketOf(env);
   const rootBytes = await readBytes(bucket, `${PREFIX}index.json`,
     NATIVE_FEATURE_LIMITS.maxIndexBytes, '原生要素索引');
@@ -1073,6 +1090,30 @@ async function loadRootContract(env) {
   return { contract: context, root };
 }
 
+async function loadRootContract(env, options = {}) {
+  const loaded = await loadBaseRootContract(env);
+  const contract = loaded.contract;
+  const baseVersion = contract.versionId;
+  contract.baseVersion = baseVersion;
+  contract.updateState = null;
+  const activation = await loadNativeUpdateActivation({
+    bucket: bucketOf(env),
+    baseVersion,
+    explicitVersion: options.version ?? null,
+    fail,
+  });
+  if (activation !== null) {
+    contract.updateState = activation;
+    const baseText = contract.manifestSha256 !== null
+      ? `manifest:${contract.manifestSha256}:root:${contract.rootIndexSha256}`
+      : `root:${contract.rootIndexSha256}`;
+    contract.versionId = await sha256Hex(new TextEncoder().encode(
+      `updates:${activation.activeVersion}:${baseText}`,
+    ));
+  }
+  return loaded;
+}
+
 export async function loadNativeRootContract(env) {
   const scopedEnv = budgetedEnv(env, NATIVE_FEATURE_LIMITS.maxR2Subrequests);
   const { contract } = await loadRootContract(scopedEnv);
@@ -1097,7 +1138,11 @@ async function loadYearIndex(env, year, contract = null) {
     || typeof entry.sha256 !== 'string' || !SHA_RE.test(entry.sha256)) {
     fail(503, 'corrupt', '原生要素索引无效', contract);
   }
-  const bucket = makeVersionedBucket(bucketOf(env), contract.versionId,
+  const rawBucket = bucketOf(env);
+  const baseVersion = contract.baseVersion || contract.versionId;
+  const bucket = makeVersionedBucket(rawBucket, baseVersion,
+    env && env.NATIVE_OBJECT_CACHE);
+  const updateBucket = makeVersionedBucket(rawBucket, contract.versionId,
     env && env.NATIVE_OBJECT_CACHE);
   const yearBytes = await readBytes(bucket, expectedKey,
     NATIVE_FEATURE_LIMITS.maxYearIndexBytes, '原生要素索引');
@@ -1118,6 +1163,7 @@ async function loadYearIndex(env, year, contract = null) {
   }
   return {
     bucket,
+    updateBucket,
     levels: yearIndex.levels,
     contract,
     yearIndexPin: { key: expectedKey, bytes: yearBytes.byteLength, sha256: yearSha },
@@ -1485,43 +1531,162 @@ async function resolveNativeScope(env, year, level, province, contract = null) {
     contract = loaded.contract;
   }
   ensureScopeAllowed(contract, year, level, province);
-  const { bucket, levels, yearIndexPin } = await loadYearIndex(env, year, contract);
+  const { bucket, updateBucket, levels, yearIndexPin } = await loadYearIndex(env, year, contract);
   const scope = selectScope(levels, year, level, province);
-  return { bucket, scope, contract, yearIndexPin };
+  return { bucket, updateBucket, scope, contract, yearIndexPin };
 }
 
-async function loadResolvedCore(bucket, year, level, scope, featureId) {
-  const options = { featureId, filterProvince: scope.filterProvince };
+function makeUpdateContext(contract, updateBucket) {
+  if (!contract?.updateState) return null;
+  return {
+    activation: contract.updateState,
+    updateBucket,
+    baseVersion: contract.baseVersion,
+    basePins: {
+      rootIndexSha256: contract.rootIndexSha256,
+      manifestSha256: contract.manifestSha256,
+    },
+    scopeCache: new Map(),
+  };
+}
+
+async function getScopeUpdates(updateContext, year, level) {
+  if (!updateContext) return null;
+  const key = `${year}/${level}`;
+  if (updateContext.scopeCache.has(key)) return updateContext.scopeCache.get(key);
+  const value = await loadNativeScopeUpdates({
+    bucket: updateContext.updateBucket,
+    activation: updateContext.activation,
+    year,
+    level,
+    baseVersion: updateContext.baseVersion,
+    basePins: updateContext.basePins,
+    fail,
+  });
+  updateContext.scopeCache.set(key, value);
+  return value;
+}
+
+function scopeEffectiveProvince(scope) {
   if (scope.kind === 'single') {
-    return await loadScopeEntry(bucket, year, level, scope.entry, options);
+    if (scope.filterProvince !== null) return scope.filterProvince;
+    if (scope.entry && scope.entry.province !== 'all') return scope.entry.province;
+    return null;
   }
+  return null;
+}
+
+function applyPatchesToFeatureList(features, patches, provinceFilter, catalogueOnlyIds) {
+  if (!patches.length) {
+    return {
+      features,
+      rawText: null,
+      catalogueOnlyIds: filterCatalogueIds(catalogueOnlyIds || [], features),
+    };
+  }
+  const applier = createNativeScopePatchApplier(patches, {
+    provinceFilter,
+    baseCatalogueOnlyIds: catalogueOnlyIds || [],
+    fail,
+  });
+  const applied = [];
+  for (const feature of features) {
+    const next = applier.applyBaseFeature(feature);
+    if (next) applied.push(next);
+  }
+  applied.push(...applier.finish());
+  const ids = [...new Set(applier.catalogueOnlyIds())];
+  return {
+    features: applied,
+    rawText: null,
+    catalogueOnlyIds: filterCatalogueIds(ids, applied),
+  };
+}
+
+function applyPatchesToBaseResult(base, patches, provinceFilter) {
+  if (!patches.length) return base;
+  return applyPatchesToFeatureList(
+    base.features, patches, provinceFilter, base.catalogueOnlyIds || [],
+  );
+}
+
+async function loadResolvedCore(bucket, year, level, scope, featureId, updateContext = null) {
+  const options = { featureId, filterProvince: scope.filterProvince };
+  const scopeUpdates = updateContext ? await getScopeUpdates(updateContext, year, level) : null;
+  const queryProvince = scopeEffectiveProvince(scope);
+  if (featureId !== null && scopeUpdates) {
+    const entry = scopeUpdates.byFeature.get(featureId);
+    if (entry) {
+      const patch = await loadNativePatchObject({
+        bucket: updateContext.updateBucket,
+        entry,
+        year,
+        level,
+        fail,
+      });
+      const selected = updateSelectPatchFeatureForProvince(patch, queryProvince);
+      const selectedFeatures = selected.feature ? [selected.feature] : [];
+      return {
+        features: selectedFeatures,
+        rawText: null,
+        catalogueOnlyIds: selected.feature && patch.catalogueOnly === true ? [featureId] : [],
+      };
+    }
+  }
+  if (scope.kind === 'single') {
+    const base = await loadScopeEntry(bucket, year, level, scope.entry, options);
+    if (!scopeUpdates || featureId !== null) return base;
+    const patches = await loadNativeScopePatches({
+      bucket: updateContext.updateBucket,
+      scopeUpdates,
+      provinceFilter: queryProvince,
+      fail,
+    });
+    return applyPatchesToBaseResult(base, patches, queryProvince);
+  }
+  const allPatches = scopeUpdates
+    ? await loadNativeScopePatches({
+      bucket: updateContext.updateBucket,
+      scopeUpdates,
+      provinceFilter: null,
+      fail,
+    })
+    : [];
   const features = [];
   const catalogueOnlyIds = [];
   for (const entry of scope.entries) {
     const part = await loadScopeEntry(bucket, year, level, entry, options);
-    for (const feature of part.features) {
+    let applied = part;
+    if (allPatches.length) {
+      const entryFilter = entry.province;
+      const relevant = allPatches.filter((patch) =>
+        updatePatchRelevantToProvince(patch, entryFilter));
+      if (relevant.length) applied = applyPatchesToBaseResult(part, relevant, entryFilter);
+    }
+    for (const feature of applied.features) {
       features.push(feature);
       if (features.length > NATIVE_FEATURE_LIMITS.maxMergeFeatures) {
         fail(413, 'too_large', '原生要素合并数量过大');
       }
     }
-    if (Array.isArray(part.catalogueOnlyIds)) {
-      catalogueOnlyIds.push(...part.catalogueOnlyIds);
+    if (Array.isArray(applied.catalogueOnlyIds)) {
+      catalogueOnlyIds.push(...applied.catalogueOnlyIds);
     }
   }
   return { features, rawText: null, catalogueOnlyIds };
 }
 
-async function loadNativeCore(env, year, level, province, featureId, contract = null) {
+async function loadNativeCore(env, year, level, province, featureId, contract = null, options = {}) {
   if (!contract) {
     const loaded = await loadRootContract(env);
     contract = loaded.contract;
   }
   ensureScopeAllowed(contract, year, level, province);
-  const { bucket, scope, contract: active } = await resolveNativeScope(
+  const { bucket, updateBucket, scope, contract: active } = await resolveNativeScope(
     env, year, level, province, contract,
   );
-  const result = await loadResolvedCore(bucket, year, level, scope, featureId);
+  const updateContext = options.skipUpdates ? null : makeUpdateContext(active, updateBucket);
+  const result = await loadResolvedCore(bucket, year, level, scope, featureId, updateContext);
   return { ...result, contract: active };
 }
 
@@ -1533,7 +1698,7 @@ function contractJsonTail(contract) {
   return Object.keys(payload).map((key) => `,${JSON.stringify(key)}:${JSON.stringify(payload[key])}`).join('');
 }
 
-async function* streamChunkedScope(bucket, year, level, manifest, filterProvince, contract) {
+async function* streamChunkedScope(bucket, year, level, manifest, filterProvince, contract, patchApplier = null) {
   yield STREAM_HEADER;
   let count = 0;
   let first = true;
@@ -1542,9 +1707,18 @@ async function* streamChunkedScope(bucket, year, level, manifest, filterProvince
   for (const chunk of manifest.chunks) {
     const parsed = await readChunk(bucket, chunk);
     for (const raw of parsed.data.features) {
-      const feature = pureFeature(raw, '原生要素细块');
-      if (filterProvince !== null
-        && feature.properties.provinceCode !== filterProvince) continue;
+      let feature = pureFeature(raw, '原生要素细块');
+      let isCatalogue;
+      if (patchApplier) {
+        const next = patchApplier.applyBaseFeature(feature);
+        if (!next) continue;
+        feature = next;
+        isCatalogue = patchApplier.isCatalogueOnly(feature.properties.featureId);
+      } else {
+        if (filterProvince !== null
+          && feature.properties.provinceCode !== filterProvince) continue;
+        isCatalogue = catalogueSet.has(feature.properties.featureId);
+      }
       count += 1;
       if (count > NATIVE_FEATURE_LIMITS.maxMergeFeatures) {
         fail(413, 'too_large', '原生要素范围数量过大');
@@ -1552,7 +1726,20 @@ async function* streamChunkedScope(bucket, year, level, manifest, filterProvince
       if (!first) yield STREAM_SEPARATOR;
       first = false;
       const featureId = feature.properties.featureId;
-      if (catalogueSet.has(featureId)) matchedCatalogue.push(featureId);
+      if (isCatalogue) matchedCatalogue.push(featureId);
+      yield new TextEncoder().encode(JSON.stringify(feature));
+    }
+  }
+  if (patchApplier) {
+    for (const feature of patchApplier.finish()) {
+      count += 1;
+      if (count > NATIVE_FEATURE_LIMITS.maxMergeFeatures) {
+        fail(413, 'too_large', '原生要素范围数量过大');
+      }
+      if (!first) yield STREAM_SEPARATOR;
+      first = false;
+      const featureId = feature.properties.featureId;
+      if (patchApplier.isCatalogueOnly(featureId)) matchedCatalogue.push(featureId);
       yield new TextEncoder().encode(JSON.stringify(feature));
     }
   }
@@ -1562,7 +1749,8 @@ async function* streamChunkedScope(bucket, year, level, manifest, filterProvince
   );
 }
 
-async function streamedChunkedResponse(bucket, year, level, scope, contract) {
+async function streamedChunkedResponse(bucket, year, level, scope, contract,
+  updateContext = null, scopeUpdates = null) {
   const entry = scope.entry;
   // Validate all metadata (manifest presence, total size, every chunk's size)
   // before any body bytes are sent; the generator then reads one <=8 MiB chunk
@@ -1577,8 +1765,30 @@ async function streamedChunkedResponse(bucket, year, level, scope, contract) {
   for (const chunk of manifest.chunks) {
     if (chunk.oversized) fail(413, 'too_large', '原生要素细块体积过大');
   }
+  let patchApplier = null;
+  if (updateContext && scopeUpdates) {
+    const filter = scopeEffectiveProvince(scope);
+    const patches = await loadNativeScopePatches({
+      bucket: updateContext.updateBucket,
+      scopeUpdates,
+      provinceFilter: filter,
+      fail,
+    });
+    if (patches.length) {
+      const patchBytes = patches.reduce((sum, patch) =>
+        sum + (Number.isSafeInteger(patch.bytes) ? patch.bytes : 0), 0);
+      if (entry.bytes + patchBytes > NATIVE_FEATURE_LIMITS.maxStreamBytes) {
+        fail(413, 'too_large', '原生要素范围体积过大');
+      }
+      patchApplier = createNativeScopePatchApplier(patches, {
+        provinceFilter: filter,
+        baseCatalogueOnlyIds: manifest.catalogueOnlyIds || [],
+        fail,
+      });
+    }
+  }
   const iterator = streamChunkedScope(
-    bucket, year, level, manifest, scope.filterProvince, contract,
+    bucket, year, level, manifest, scope.filterProvince, contract, patchApplier,
   );
   let done = false;
   const source = new ReadableStream({
@@ -1628,6 +1838,26 @@ async function topologyRows(db, year, level, province) {
     }
   }
   return rows;
+}
+
+async function reviewedFeatureIds(db, year, level) {
+  if (!db || typeof db.prepare !== 'function') return new Set();
+  let result;
+  try {
+    result = await db.prepare(
+      'SELECT DISTINCT feature_id FROM topology_features WHERE year=? AND level=?',
+    ).bind(year, level).all();
+  } catch {
+    fail(503, 'unavailable', '已审修订记录暂不可用');
+  }
+  const rows = Array.isArray(result?.results) ? result.results : [];
+  const ids = new Set();
+  for (const row of rows) {
+    if (isObject(row) && typeof row.feature_id === 'string' && row.feature_id) {
+      ids.add(row.feature_id);
+    }
+  }
+  return ids;
 }
 
 async function topologyProvinces(db, year, level) {
@@ -2081,7 +2311,8 @@ export async function handleNativeFeatures(request, env, ctx) {
     const level = normalizeLevel(oneQueryValue(params, 'level', true));
     const province = normalizeProvince(oneQueryValue(params, 'province', true));
     const featureId = normalizeFeatureId(oneQueryValue(params, 'featureId', false));
-    const loadedContract = await loadRootContract(scopedEnv);
+    const explicitVersion = normalizeUpdateVersion(oneQueryValue(params, 'version', false));
+    const loadedContract = await loadRootContract(scopedEnv, { version: explicitVersion });
     activeContract = loadedContract.contract;
     ensureScopeAllowed(activeContract, year, level, province);
     let applicable = false;
@@ -2101,13 +2332,46 @@ export async function handleNativeFeatures(request, env, ctx) {
       // hash/version verification before any featureId filtering. Province
       // topology is keyed to province='all', even for a single-province read.
       const baseProvince = level === 'province' ? 'all' : province;
-      const base = await loadNativeCore(scopedEnv, year, level, baseProvince, null, activeContract);
+      const base = await loadNativeCore(
+        scopedEnv, year, level, baseProvince, null, activeContract, { skipUpdates: true },
+      );
       const overlaid = await applyReviewedOverlays(
         scopedEnv, year, level, baseProvince, base.features,
       );
       reviewed = overlaid.reviewed;
       reviewedCount = overlaid.count;
       features = overlaid.features;
+      let baseCatalogueOnlyIds = base.catalogueOnlyIds || [];
+      if (activeContract.updateState) {
+        const updateBucket = makeVersionedBucket(
+          bucketOf(scopedEnv), activeContract.versionId,
+          scopedEnv && scopedEnv.NATIVE_OBJECT_CACHE,
+        );
+        const updateContext = makeUpdateContext(activeContract, updateBucket);
+        const scopeUpdates = await getScopeUpdates(updateContext, year, level);
+        if (scopeUpdates) {
+          const filter = province === 'all' ? null : province;
+          const patches = await loadNativeScopePatches({
+            bucket: updateBucket,
+            scopeUpdates,
+            provinceFilter: filter,
+            fail,
+          });
+          if (patches.length) {
+            const reviewedIds = await reviewedFeatureIds(scopedEnv.DB, year, level);
+            for (const patch of patches) {
+              if (reviewedIds.has(patch.featureId)) {
+                fail(409, 'review_conflict', '本地要素补丁与已审修订冲突，已拒绝本地覆盖');
+              }
+            }
+            const applied = applyPatchesToFeatureList(
+              features, patches, filter, baseCatalogueOnlyIds,
+            );
+            features = applied.features;
+            baseCatalogueOnlyIds = applied.catalogueOnlyIds;
+          }
+        }
+      }
       if (level === 'province' && province !== 'all') {
         features = features.filter(
           (feature) => feature.properties.provinceCode === province,
@@ -2116,16 +2380,20 @@ export async function handleNativeFeatures(request, env, ctx) {
       if (featureId !== null) {
         features = features.filter((feature) => feature.properties.featureId === featureId);
       }
-      catalogueOnlyIds = filterCatalogueIds(base.catalogueOnlyIds, features);
+      catalogueOnlyIds = filterCatalogueIds(baseCatalogueOnlyIds, features);
     } else {
       // Large chunked scopes (nationwide province=all or a large single
       // region) stream chunk-by-chunk instead of materialising every feature.
-      const { bucket, scope, yearIndexPin } = await resolveNativeScope(
+      const { bucket, updateBucket, scope, yearIndexPin } = await resolveNativeScope(
         scopedEnv, year, level, province, activeContract,
       );
+      const updateContext = makeUpdateContext(activeContract, updateBucket);
+      const scopeUpdates = await getScopeUpdates(updateContext, year, level);
       if (featureId === null && scope.kind === 'single' && scope.entry.kind === 'chunked') {
         return withContractHeaders(
-          await streamedChunkedResponse(bucket, year, level, scope, activeContract),
+          await streamedChunkedResponse(
+            bucket, year, level, scope, activeContract, updateContext, scopeUpdates,
+          ),
           activeContract,
         );
       }
@@ -2147,7 +2415,9 @@ export async function handleNativeFeatures(request, env, ctx) {
           edgeCacheStore = { cache, keyUrl };
         }
       }
-      const result = await loadResolvedCore(bucket, year, level, scope, featureId);
+      const result = await loadResolvedCore(
+        bucket, year, level, scope, featureId, updateContext,
+      );
       features = result.features;
       catalogueOnlyIds = result.catalogueOnlyIds || [];
     }
@@ -2194,6 +2464,83 @@ export async function handleNativeFeatures(request, env, ctx) {
   }
 }
 
+// --- Meta bboxScopes: per-province WGS84 envelopes from the locked year index ---
+// Contract (97a): GET /api/native-features-meta?year=YYYY&level=county|prefecture|province
+// adds a top-level bboxScopes:{year,level,state,provinces} next to the existing
+// contractPayload fields.
+// * provinces lists only six-digit province codes actually present in the
+//   root/year-locked year index and allowed by ensureScopeAllowed (fail-closed:
+//   never 'all', never a scope the contract does not declare). Sorted by code.
+// * bbox comes from levels[level][code].bbox: null = truly empty envelope,
+//   a missing key = the old index never generated one, malformed = 503 corrupt.
+// * state: 'complete' = every allowed indexed scope carries a bbox field,
+//   'partial' = only some do, 'no-bbox' = none does. Only scopes with a bbox
+//   field appear in provinces. On a partial root 'complete' only
+//   describes the registered subset; fullCoverage/nationwide semantics are
+//   unchanged and no nationwide claim is ever made.
+// * Shard/chunk geometry bytes are never read and packages/ is never touched;
+//   only the already root+year version-locked index is consulted.
+
+const SCOPE_BBOX_LON_MIN = -180;
+const SCOPE_BBOX_LON_MAX = 180;
+const SCOPE_BBOX_LAT_MIN = -90;
+const SCOPE_BBOX_LAT_MAX = 90;
+
+function validScopeBbox(bbox) {
+  if (bbox === null) return true;
+  if (!Array.isArray(bbox) || bbox.length !== 4) return false;
+  for (const value of bbox) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return false;
+  }
+  const [minLon, minLat, maxLon, maxLat] = bbox;
+  return minLon >= SCOPE_BBOX_LON_MIN && maxLon <= SCOPE_BBOX_LON_MAX
+    && minLat >= SCOPE_BBOX_LAT_MIN && maxLat <= SCOPE_BBOX_LAT_MAX
+    && minLon <= maxLon && minLat <= maxLat;
+}
+
+function scopeBboxesPayload(contract, levels, year, level) {
+  const entries = isObject(levels[level]) ? levels[level] : null;
+  if (!entries) fail(404, 'not_found', '未找到对应原生要素数据', contract);
+  const provinces = [];
+  let withBbox = 0;
+  let withoutBbox = 0;
+  for (const code of Object.keys(entries).sort()) {
+    if (!CODE_RE.test(code)) continue; // 'all' and non-province keys are never listed
+    try {
+      ensureScopeAllowed(contract, year, level, code);
+    } catch (error) {
+      // Undeclared scope on a partial root: fail-closed, simply not listed.
+      if (!(error instanceof NativeFeaturesError) || error.status !== 404) throw error;
+      continue;
+    }
+    // Partial contracts need an explicit scope declaration; the general
+    // feature handler permits older contracts with incomplete coverage lists.
+    if (contract.fullCoverage !== true) {
+      const cov = isObject(contract.coverage) ? contract.coverage : {};
+      const explicitScope = Array.isArray(cov.scopeIds)
+        && cov.scopeIds.includes(`${year}/${level}/${code}`);
+      const explicitProduct = Array.isArray(cov.years) && cov.years.map(String).includes(String(year))
+        && Array.isArray(cov.levels) && cov.levels.includes(level)
+        && Array.isArray(cov.provinces) && cov.provinces.includes(code);
+      if (!explicitScope && !explicitProduct) continue;
+    }
+    const raw = entries[code];
+    if (!isObject(raw)) fail(503, 'corrupt', '原生要素分片索引无效', contract);
+    parseEntry(raw, year, level, code);
+    if (hasOwn(raw, 'bbox')) {
+      if (!validScopeBbox(raw.bbox)) {
+        fail(503, 'corrupt', '原生要素范围 bbox 无效', contract);
+      }
+      provinces.push(raw.bbox === null ? { code, bbox: null } : { code, bbox: [...raw.bbox] });
+      withBbox += 1;
+    } else {
+      withoutBbox += 1;
+    }
+  }
+  const state = withBbox === 0 ? 'no-bbox' : (withoutBbox === 0 ? 'complete' : 'partial');
+  return { year, level, state, provinces };
+}
+
 export async function handleNativeFeaturesMeta(request, env) {
   let activeContract = null;
   try {
@@ -2211,11 +2558,33 @@ export async function handleNativeFeaturesMeta(request, env) {
     }
     const method = String(request.method || 'GET').toUpperCase();
     if (method !== 'GET') fail(405, 'method_not_allowed', '仅支持 GET 请求');
+    const params = url.searchParams;
+    // Only a request mentioning year/level switches to the bboxScopes shape;
+    // everything else keeps the legacy byte-identical response.
+    const mentionsScope = params.getAll('year').length > 0
+      || params.getAll('level').length > 0;
+    let year;
+    let level;
+    if (mentionsScope) {
+      year = normalizeYear(oneQueryValue(params, 'year', true));
+      level = normalizeLevel(oneQueryValue(params, 'level', true));
+      for (const key of params.keys()) {
+        if (key !== 'year' && key !== 'level') {
+          fail(400, 'invalid_request', `未知参数 ${key}`);
+        }
+      }
+    }
     const scopedEnv = budgetedEnv(env, NATIVE_FEATURE_LIMITS.maxR2Subrequests);
     const loaded = await loadRootContract(scopedEnv);
     activeContract = loaded.contract;
-    activeContract.nationwideForYear = false;
-    return jsonResponse({ ok: true, ...contractPayload(activeContract) }, 200,
+    if (!mentionsScope) {
+      activeContract.nationwideForYear = false;
+      return jsonResponse({ ok: true, ...contractPayload(activeContract) }, 200,
+        contractHeaders(activeContract));
+    }
+    const { levels } = await loadYearIndex(scopedEnv, year, activeContract);
+    const bboxScopes = scopeBboxesPayload(activeContract, levels, year, level);
+    return jsonResponse({ ok: true, ...contractPayload(activeContract), bboxScopes }, 200,
       contractHeaders(activeContract));
   } catch (error) {
     if (error instanceof NativeFeaturesError) {
