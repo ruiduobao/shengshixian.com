@@ -543,7 +543,7 @@ class YearPagesTest(unittest.TestCase):
         ):
             self.assertNotIn(token, source)
 
-    # ---- 云端公开简化版（--public-root） ----
+    # ---- 云端公开目录版（--public-root） ----
 
     @staticmethod
     def _write_json(path: Path, obj):
@@ -674,7 +674,7 @@ class YearPagesTest(unittest.TestCase):
             self.assertIn("1949 年公开范围状态（按实际 map/files 合同）", text1949)
             self.assertIn("1949 年省级目录", text1949)
             self.assertIn("分区建国初期名义快照", text1949)
-            self.assertNotIn("公开简化版说明", text1949)
+            self.assertNotIn("公开简化", text1949)
             self.assertNotIn("/atlas/?year=1949", page1949)
             self.assertNotIn("/download/?year=1949", page1949)
             self.assertNotIn("/api/download?year=1949", page1949)
@@ -693,6 +693,9 @@ class YearPagesTest(unittest.TestCase):
             self.assertIn('data-map-available="false"', page1950)
             self.assertIn('data-files-available="false"', page1950)
             self.assertIn("源年份为 1949 年", _text_of(page1950))
+            self.assertIn("团队修订公开版", page1950)
+            self.assertIn("公开目录说明", _text_of(page1950))
+            self.assertNotIn("公开简化", page1950)
 
             # 明确合同含 1949 时自动输出当年入口与公开下载条目
             contract_path = Path(tmp) / "contract-1949.json"
@@ -725,7 +728,7 @@ class YearPagesTest(unittest.TestCase):
             )
 
             # 公开页不包含本地私有内容/标记；1949 允许正文保留快照/参考/源注，
-            # 1950 公开简化页继续不出现内部研究词。
+            # 1950 团队修订公开版页面继续不出现内部研究词。
             for page in (page1949, page1950):
                 for secret in (
                     "SECRET_SHA",
@@ -1233,6 +1236,58 @@ class PublicGenericAvailabilityTest(unittest.TestCase):
         self.assertIn('id="downloads"', pub_files)
         self.assertIn('class="annual-downloads"', local_files)
 
+
+
+class PublicProductWordingTest(unittest.TestCase):
+    """公开年度页的当前产品称谓统一为团队修订公开版，不再自称公开简化版。"""
+
+    @staticmethod
+    def _public_data(year):
+        return {
+            "year": year, "sourceYear": year, "inherited": False,
+            "display": {"province": 1, "prefecture": 1, "county": 1},
+            "provinces": [{"code": "110000", "name": "北京市", "link": True,
+                           "prefecture": 1, "county": 1}],
+            "others": [],
+            "downloads": [{"year": year, "name": f"ctamap_{year}_public.gpkg",
+                           "url": f"/downloads/ctamap_{year}_public.gpkg",
+                           "bytes": 2048, "version": "R1"}],
+        }
+
+    def test_public_pages_use_unified_product_label_in_metadata_and_body(self):
+        years = (1950, 2006, 2010)
+        all_data = [self._public_data(year) for year in years]
+        contract = {
+            "schema": "ctamap.public-availability-contract.v1",
+            "map": {"years": list(years)},
+            "files": {"availableYears": list(years), "downloadsEnabled": True},
+        }
+        for year in years:
+            page = byp.render_public_year_html(
+                self._public_data(year), all_data, contract
+            )
+            for old in ("公开简化版", "公开简化页", "简化版", "简化页", "公开简化"):
+                self.assertNotIn(old, page)
+            title = re.search(r"<title>(.*?)</title>", page, re.S).group(1)
+            desc = re.search(r'<meta name="description" content="(.*?)">', page, re.S).group(1)
+            h1 = re.search(r"<h1>(.*?)</h1>", page, re.S).group(1)
+            ld = json.loads(
+                re.search(r'<script type="application/ld\+json">(.*?)</script>', page, re.S).group(1)
+            )
+            for text in (title, desc, h1, ld["name"], ld["description"]):
+                self.assertIn("团队修订公开版", text)
+                self.assertNotIn("公开简化", text)
+            self.assertIn("CTAmap 团队修订公开版（1949–2026）", page)
+            self.assertIn(f"{year} 年团队修订公开版页面", page)
+            self.assertIn("团队修订公开版 · 研究参考", page)
+            self.assertIn("公开目录说明", _text_of(page))
+
+    def test_public_1949_special_copy_has_no_obsolete_product_label(self):
+        data = self._public_data(1949)
+        page = byp.render_public_year_html(data, [data], None)
+        self.assertIn("分区名义快照·参考级", page)
+        for old in ("公开简化版", "公开简化页", "简化版", "简化页", "公开简化"):
+            self.assertNotIn(old, page)
 
 
 if __name__ == "__main__":
