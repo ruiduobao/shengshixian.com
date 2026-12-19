@@ -1559,12 +1559,12 @@ async function loadFeatures({ force = false } = {}) {
   }
 }
 
-function loadCatalog(y) {
-  currentCatalogLoad = runLoadCatalog(y)
+function loadCatalog(y, { forceFeatures = false } = {}) {
+  currentCatalogLoad = runLoadCatalog(y, { forceFeatures })
   return currentCatalogLoad
 }
 
-async function runLoadCatalog(y) {
+async function runLoadCatalog(y, { forceFeatures = false } = {}) {
   if (!y) return
   const seq = ++catalogSeq
   catalogCtrl?.abort()
@@ -1583,7 +1583,7 @@ async function runLoadCatalog(y) {
     catalog.value = data
     repairProvince()
     syncUrl()
-    await loadFeatures()
+    await loadFeatures({ force: forceFeatures })
   } catch (error) {
     if (isAbortError(error) || seq !== catalogSeq) return
     logLoadFailure('地图目录加载失败', error)
@@ -1633,7 +1633,7 @@ async function boot() {
 
 function retry() {
   if (catalogError.value || !catalog.value) {
-    loadCatalog(year.value)
+    loadCatalog(year.value, { forceFeatures: true })
     return
   }
   loadFeatures({ force: true })
