@@ -2767,13 +2767,14 @@ def materialize_shared_maritime(maritime, shared_root, shared_manifest=None):
 def compose_four_layer(legacy_index_path, year, derived_root, maritime_metadata_path,
                        whole_root, work_dir, maritime_root=None, shared_root=None,
                        shared_manifest_path=None, shared_manifest_sha256=None,
-                       trusted_manifest_path=None, trusted_manifest_sha256=None):
+                       trusted_manifest_path=None, trusted_manifest_sha256=None,
+                       legacy_root=None):
     """Compose four-layer GPKG/archives 与 ecb canonical keys and verified bindings."""
     if bool(trusted_manifest_path) != bool(trusted_manifest_sha256):
         raise ValueError("trusted manifest path and sha256 must be supplied together")
     if trusted_manifest_sha256 is not None and not HASH.fullmatch(str(trusted_manifest_sha256)):
         raise ValueError("trusted manifest sha256 invalid")
-    locked = resolve_locked_legacy(legacy_index_path, year)
+    locked = resolve_locked_legacy(legacy_index_path, year, legacy_root=legacy_root)
     admin_gpkg = Path(locked["gpkg"]["path"])
     if sha256(admin_gpkg) != locked["gpkg"]["sha256"]:
         raise ValueError("legacy GPKG changed before compose")
@@ -3206,6 +3207,7 @@ def main(argv=None):
     compose.add_argument("--legacy-index", required=True)
     compose.add_argument("--year", type=int, required=True)
     compose.add_argument("--derived-root", required=True)
+    compose.add_argument("--legacy-root")
     compose.add_argument("--maritime-metadata", required=True)
     compose.add_argument("--maritime-root")
     compose.add_argument("--shared-root")
@@ -3250,7 +3252,8 @@ def main(argv=None):
                                         shared_manifest_path=args.shared_manifest,
                                         shared_manifest_sha256=args.shared_manifest_sha256,
                                         trusted_manifest_path=args.trusted_manifest,
-                                        trusted_manifest_sha256=args.trusted_manifest_sha256)
+                                        trusted_manifest_sha256=args.trusted_manifest_sha256,
+                                        legacy_root=args.legacy_root)
             print(json.dumps({"layers": result["wholeMeta"]["layers"],
                               "publicManifest": str(Path(args.output) / "public-manifest.json")}, ensure_ascii=False))
             return 0
