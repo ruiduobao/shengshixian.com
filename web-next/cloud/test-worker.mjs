@@ -700,21 +700,43 @@ function nativeAnnualFixture() {
     bytesMap['native-annual/' + key] = bytes;
     return md(key, bytes.length, createHash('sha256').update(bytes).digest('hex'));
   };
+  // Reuse the real locked v1 maritime identity contract from test-native-annual:
+  // source pin, four wire-object pins, and canonical shared object keys.
+  const MARITIME_VERSION = 'maritime-v1-df79084baadc';
+  const MARITIME_SOURCE = 'df79084baadcca17b61d5424b3b69f0d98c7182b2f3976f90b264fdcb20ab084';
+  const MARITIME_PINS = {
+    gpkg: { bytes: 106496, sha256: 'bea2930ef9e37b2485b213fa60375c30290d9d7c86bede4944fce917bd745ec5' },
+    shp: { bytes: 8122, sha256: '8e43d7b71977d0889b0577ac5545adc9802c35e953b41c1eb575a6021bc308f8' },
+    kml: { bytes: 9164, sha256: 'ac983640213caaf8db590cf927fc7743e70398b3f9e7dfb4ba7b50e59b08d766' },
+    geojson: { bytes: 9444, sha256: '04b74fc2d3fe2771df0e6e9e07568dbc070b6f1306c05067d617a039d52bd5a5' },
+  };
+  const addMaritimeObj = (format, text) => {
+    const pin = MARITIME_PINS[format];
+    const key = `layers/maritime/${MARITIME_VERSION}/${format}/maritime.${format === 'gpkg' ? 'gpkg' : `${format}.zip`}`;
+    const prefix = encoder.encode(text);
+    if (prefix.length > pin.bytes) throw new Error(`maritime fixture prefix too long: ${format}`);
+    // Size-faithful small fixture bytes only; Worker validates real pinned hashes.
+    const bytes = new Uint8Array(pin.bytes);
+    bytes.set(prefix, 0);
+    bytes.fill(0x78, prefix.length);
+    bytesMap['native-annual/' + key] = bytes;
+    return md(key, pin.bytes, pin.sha256);
+  };
   const layerObjects = {
-    gpkg: addObj('layers/maritime/maritime-v1-df79084baadc/gpkg/maritime.gpkg', 'SQLite format 3\0maritime-native-gpkg'),
-    shp: addObj('layers/maritime/maritime-v1-df79084baadc/shp/maritime.shp.zip', 'maritime-native-shp'),
-    kml: addObj('layers/maritime/maritime-v1-df79084baadc/kml/maritime.kml.zip', 'maritime-native-kml'),
-    geojson: addObj('layers/maritime/maritime-v1-df79084baadc/geojson/maritime.geojson.zip', 'maritime-native-geojson'),
+    gpkg: addMaritimeObj('gpkg', 'SQLite format 3\0maritime-native-gpkg'),
+    shp: addMaritimeObj('shp', 'maritime-native-shp'),
+    kml: addMaritimeObj('kml', 'maritime-native-kml'),
+    geojson: addMaritimeObj('geojson', 'maritime-native-geojson'),
   };
   const layer = {
-    materialVersion: 'maritime-v1-df79084baadc',
-    sourceSha256: 'c'.repeat(64),
+    materialVersion: MARITIME_VERSION,
+    sourceSha256: MARITIME_SOURCE,
     sourceVersion: 'R1',
     shared: true,
     temporal: 'shared-modern-reference',
     historicalUse: false,
     label: '十段线',
-    geometryType: 'MultiLineString',
+    geometryType: 'LineString',
     objects: layerObjects,
   };
   const yearsEntries = [];
