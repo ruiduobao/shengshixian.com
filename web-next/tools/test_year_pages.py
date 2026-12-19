@@ -77,6 +77,11 @@ def _resolve_sources():
 
 class AnnualDownloadLinksTest(unittest.TestCase):
     def test_local_and_public_pages_offer_all_direct_formats(self):
+        available_1949 = {
+            "schema": "ctamap.public-availability-contract.v1",
+            "map": {"years": [1949]},
+            "files": {"availableYears": [1949], "downloadsEnabled": True},
+        }
         for year in (1949, 1995, 2026):
             base = {
                 "year": year, "display": dict.fromkeys(LEVELS, 0),
@@ -85,7 +90,9 @@ class AnnualDownloadLinksTest(unittest.TestCase):
             local = dict(base, native=dict.fromkeys(LEVELS, 0), snapshot="",
                          edition="", quality="", evidence_status="", basis="",
                          notes="", annex_events=0, annex_verified=0, annex_pending=0)
-            for page in (byp.render_year_html(local), byp.render_public_year_html(base)):
+            contract = available_1949 if year == 1949 else None
+            local_page = byp.render_year_html(local, availability_contract=contract)
+            for page in (local_page, byp.render_public_year_html(base, availability_contract=contract)):
                 parser = _LinkCollector()
                 parser.feed(page)
                 expected = [f"/api/download?year={year}&format={fmt}"
@@ -93,6 +100,31 @@ class AnnualDownloadLinksTest(unittest.TestCase):
                 self.assertEqual([url for url in parser.hrefs if url.startswith('/api/download?')], expected)
                 self.assertIn('class="btn btn-primary" href="' + html.escape(expected[0], quote=True), page)
                 self.assertIn("省、地、县三级 ZIP", page)
+
+    def test_1949_default_contract_is_conservative_and_has_png_figure(self):
+        base = {
+            "year": 1949, "display": dict.fromkeys(LEVELS, 0),
+            "provinces": [], "others": [],
+        }
+        local = dict(base, native=dict.fromkeys(LEVELS, 0), snapshot="1949 分区建国初期（日期分区待核）",
+                     edition="earlymerge R6 frozen R5 reference", quality="reference",
+                     evidence_status="reference", basis="partitioned_not_unified_jan1",
+                     notes="", annex_events=0, annex_verified=0, annex_pending=0)
+        page = byp.render_year_html(local)
+        self.assertNotIn("/api/download?year=1949", page)
+        self.assertNotIn("/download/?year=1949", page)
+        self.assertNotIn("/atlas/?year=1949", page)
+        self.assertIn('href="/atlas/"', page)
+        self.assertIn('href="/download/"', page)
+        self.assertIn('data-map-available="false"', page)
+        self.assertIn('data-files-available="false"', page)
+        self.assertIn("fig-1949-partition-timeline.png", page)
+        self.assertNotIn("fig-1949-partition-timeline.svg", page)
+        self.assertNotIn("<svg", page)
+        self.assertIn("1949 年公开范围状态（按实际 map/files 合同）", _text_of(page))
+        self.assertIn("不是全国统一元旦状态", _text_of(page))
+        self.assertIn("不把县面当法定界线", _text_of(page))
+        self.assertIn("同团队 1949–2026", _text_of(page))
 
 
 class YearPagesTest(unittest.TestCase):
@@ -124,7 +156,12 @@ class YearPagesTest(unittest.TestCase):
             graded_dir=cls.graded_dir,
             r2_dir=cls.r2_dir,
         )
-        cls.result = byp.write_outputs(cls.all_data, cls.dist)
+        fixture_contract = {
+            "schema": "ctamap.public-availability-contract.v1",
+            "map": {"years": list(YEARS)},
+            "files": {"availableYears": list(YEARS), "downloadsEnabled": True},
+        }
+        cls.result = byp.write_outputs(cls.all_data, cls.dist, fixture_contract)
         cls.pages = {
             year: (cls.dist / "years" / str(year) / "index.html").read_text(
                 encoding="utf-8"
@@ -628,25 +665,56 @@ class YearPagesTest(unittest.TestCase):
             self.assertIn('id="stat-county" data-count="130"', page1950)
             self.assertNotIn("data-native=", page1949)
 
-            # 公开页说明、省级目录与下载
+            # 1949 未提供合同时保守呈现并导到动态总页；1950 保持原公开简化页
             text1949 = _text_of(page1949)
-            self.assertIn("公开简化版说明", text1949)
-            self.assertIn("packages/1949/catalog.json", text1949)
-            self.assertIn("downloads/index.json", text1949)
+            self.assertIn("1949 年公开范围状态（按实际 map/files 合同）", text1949)
             self.assertIn("1949 年省级目录", text1949)
-            self.assertIn(
-                'href="/atlas/?year=1949&amp;province=110000&amp;level=county">北京市</a>',
-                page1949,
-            )
-            self.assertIn("ctamap_1949_public.gpkg", page1949)
-            self.assertIn("2.0 KB", page1949)
-            self.assertIn('href="/downloads/ctamap_1949_public.gpkg"', page1949)
+            self.assertIn("分区建国初期名义快照", text1949)
+            self.assertNotIn("公开简化版说明", text1949)
+            self.assertNotIn("/atlas/?year=1949", page1949)
+            self.assertNotIn("/download/?year=1949", page1949)
+            self.assertNotIn("/api/download?year=1949", page1949)
+            self.assertIn('href="/atlas/"', page1949)
+            self.assertIn('href="/download/"', page1949)
+            self.assertIn("fig-1949-partition-timeline.png", page1949)
+            self.assertNotIn("ctamap_1949_public.gpkg", page1949)
             self.assertIn("ctamap_1950_public.zip", page1950)
             self.assertIn("2.0 MB", page1950)
             self.assertIn('href="/downloads/ctamap_1950_public.zip"', page1950)
             self.assertIn("源年份为 1949 年", _text_of(page1950))
 
-            # 公开页不包含本地私有内容/标记
+            # 明确合同含 1949 时自动输出当年入口与公开下载条目
+            contract_path = Path(tmp) / "contract-1949.json"
+            contract_path.write_text(json.dumps({
+                "schema": "ctamap.public-availability-contract.v1",
+                "map": {"years": [1949]},
+                "files": {"availableYears": [1949], "downloadsEnabled": True},
+            }), encoding="utf-8")
+            out_avail = Path(tmp) / "dist-available"
+            with mock.patch.object(
+                byp,
+                "get_config_path",
+                side_effect=AssertionError("public mode must not read local config"),
+            ):
+                rc_avail = byp.main([
+                    "--public-root", str(root), "--dist", str(out_avail),
+                    "--availability-contract", str(contract_path),
+                ])
+            self.assertEqual(rc_avail, 0)
+            page1949_avail = (out_avail / "years" / "1949" / "index.html").read_text(encoding="utf-8")
+            self.assertIn('href="/atlas/?year=1949"', page1949_avail)
+            self.assertIn('href="/download/?year=1949"', page1949_avail)
+            self.assertIn("/api/download?year=1949&amp;format=gpkg", page1949_avail)
+            self.assertIn("ctamap_1949_public.gpkg", page1949_avail)
+            self.assertIn("2.0 KB", page1949_avail)
+            self.assertIn('href="/downloads/ctamap_1949_public.gpkg"', page1949_avail)
+            self.assertIn(
+                'href="/atlas/?year=1949&amp;province=110000&amp;level=county">北京市</a>',
+                page1949_avail,
+            )
+
+            # 公开页不包含本地私有内容/标记；1949 允许正文保留快照/参考/源注，
+            # 1950 公开简化页继续不出现内部研究词。
             for page in (page1949, page1950):
                 for secret in (
                     "SECRET_SHA",
@@ -657,12 +725,7 @@ class YearPagesTest(unittest.TestCase):
                     "file:///",
                     "javascript:",
                     "../secret.zip",
-                    "earlymerge",
                     "年度研究交付",
-                    "分级参考",
-                    "证据等级",
-                    "原生记录",
-                    "快照",
                     "内伶仃",
                     "island",
                     "neilingding-island",
@@ -676,6 +739,8 @@ class YearPagesTest(unittest.TestCase):
                 self.assertIn("#faf9f5", page)
                 self.assertIn("#142f40", page)
                 self.assertIn("#087f78", page)
+            for secret in ("earlymerge", "分级参考", "证据等级", "原生记录", "快照"):
+                self.assertNotIn(secret, page1950)
 
             # 翻年只链接公开年份
             self.assertIn('href="/years/1950/"', page1949)
