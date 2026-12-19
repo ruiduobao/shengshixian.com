@@ -1,0 +1,693 @@
+{
+ "schema": "ctamap.public-release-record.v1",
+ "record_id": "ctamap-release-da69aaf5-20261220",
+ "record_version": "2026-12-20-r3",
+ "revision": 3,
+ "generated_at": "2026-12-20T06:42:03+0800",
+ "draft_status": "FINAL_REGISTERED_INDEPENDENT_HTTP_ACCEPTED",
+ "website_activation_status": "production_deployed_verified",
+ "deployment_status": "production_live",
+ "record_scope_note": "Public release registration for canonical production deployment da69aaf5 / frozen release 3b9f915: source commit 3b9f915, preview 4fc96a9e, production promotion da69aaf5, direct rollback be7ddde6. Includes the 2010 Luxi/Mangshi page and figure, generic year-navigation four-state generator under the actual 1999-only contract, and changes index 7aee1de3 (2447 records; only modern-EVT-2021-004 三元区 changed year 2021->2022 with before/after relink). Public map/download scope remains 1999-only; 2026 is not opened. Author promotion receipt raw 6c7b4256 provides canonical/rollback/package/config facts; the read-only 304c workstation session report (06:16:14-06:18:41 local time, two real production domains) provides the independent HTTP online readback acceptance. No original independent report file or raw file SHA-256 pin exists; the session report is the evidence and the D-leaf transcription is only a secondary copy. e9 production browser/light acceptance is recorded bounded from raw file sha256 e4ff4d225c547d3f1cc555be888f79c1921904ed5da1225861b69163f13436bd (10954 B): Beijing/Macau single-province entries on apex/www, national cached 304 metadata reuse and 35 units, real Beijing geometry click, drilldown/return and keyboard scope, and 2010 figure availability. The 2010 page still shows legacy \"公开简化版\" wording and is explicitly pending successor c3 correction. The 304c independent HTTP report covers the window 2026-12-19T22:16:14Z-22:18:41Z and sampled online only generic year page 2026; other generic pages rely on exact package pins. The e9 raw internal generated_utc label is unreliable and the trusted e9 evidence window is the local filesystem artifact window 2026-12-20 06:26:41.566-06:33:47.788 +08:00. This e9 block does not replace 304c raw HTTP acceptance and does not cover real login/email/comment/admin/cloud writes. Does not claim real OTP delivery, full nationwide body/cache hash, or end-to-end browser timing. Contains no local paths, deployment config values, credentials or internal manifests.",
+ "contains_local_absolute_paths": false,
+ "contains_personal_data_or_credentials": false,
+ "components": {
+  "website_release": {
+   "version": "3b9f915",
+   "commit": "3b9f9154a2101296654d5feadb5415b815b8f11d",
+   "tree": "61349d7d9cde4de7c0e4f2a1611bb22161f52654",
+   "changes_index_sha256": "7aee1de3d453e13e9315012bd34aec7fa821f2315a57c20999562515b5693afe",
+   "sha256": {
+    "manifest": "8feab630e41a5e5e1662e33dc1f256ae1707bd62d712b0559b68af396d0c1465",
+    "worker": "8faa750bac88c56204772aeb7ae85a6969ffaa0b2deaf037e8b9905c03d7217a",
+    "build_receipt": "e9b9f63a1c3fc8f4f9b35e8e8200be645975950b8a1d58c63ccb05d33f281c58",
+    "source_build_manifest": "43839b6dc1c2e0b408505cbc68447225d9f6c166441e4f7a96bfb3a844bcff76"
+   },
+   "package": {
+    "files": 1078,
+    "total_bytes": 317423742,
+    "build_receipt_sha256": "e9b9f63a1c3fc8f4f9b35e8e8200be645975950b8a1d58c63ccb05d33f281c58",
+    "frozen_freezes_unchanged": true
+   },
+   "window_utc": {
+    "preview_started": "2026-12-19T21:47:12.530397+00:00",
+    "preview_created": "2026-12-19T21:47:48.153536Z",
+    "preview_finished": "2026-12-19T21:49:01.677894+00:00",
+    "production_started": "2026-12-19T22:13:01.235215+00:00",
+    "production_created": "2026-12-19T22:13:34.513057Z",
+    "production_finished": "2026-12-19T22:13:35.135644+00:00",
+    "receipt_reconciled": "2026-12-19T22:13:52.146927+00:00"
+   },
+   "preview": {
+    "deployment_id": "4fc96a9e-4d3f-4f15-8154-793bda6aec2b",
+    "short_id": "4fc96a9e",
+    "environment": "preview",
+    "branch": "preview-3b9f915-20261220",
+    "stage_status": "success",
+    "created_on": "2026-12-19T21:47:48.153536Z",
+    "author_receipt_sha256": "bbaef71e011a82ebb75a5728aaa3a10c6b17a1e37db88f03c7a18e94d22c79e3",
+    "independent_checks": null,
+    "independent_receipt_sha256": null,
+    "retained_live_preview_success": true
+   },
+   "production": {
+    "deployment_id": "da69aaf5-257c-4876-bd51-f2ef04afafcc",
+    "short_id": "da69aaf5",
+    "environment": "production",
+    "aliases": [
+     "https://shengshixian.com",
+     "https://www.shengshixian.com"
+    ],
+    "branch": "master",
+    "stage_status": "success",
+    "created_on": "2026-12-19T22:13:34.513057Z",
+    "canonical": true,
+    "upload_attempt_count": 1,
+    "no_retry_no_redeploy": true
+   },
+   "direct_rollback": {
+    "deployment_id": "be7ddde6-337c-409d-93fe-15f070c28a96",
+    "short_id": "be7ddde6",
+    "environment": "production",
+    "version": "1dfa59b",
+    "commit": "1dfa59b5b83edb030a2525b21c6a59ff6f2fa2da",
+    "manifest_sha256": "156d24d937e44e551b13543f39e1176bd1fa3f1dfe6a7c841b483be6124e5075",
+    "worker_sha256": "8faa750bac88c56204772aeb7ae85a6969ffaa0b2deaf037e8b9905c03d7217a",
+    "retained": true,
+    "role": "direct_production_rollback_target",
+    "config_snapshot_preserved": true,
+    "author_promotion_receipt_sha256": "f6206bd4b7ddfa1a0e99e02e09333a0b4b00d6ffe58403c95ac022d3508d212a"
+   },
+   "config_patch": {
+    "performed": false,
+    "production_masked_sha256_before": "060839aa3ee8dab954efe4512943840f6a41a01f831fbbbf1dda9c4412d40a84",
+    "production_masked_sha256_after": "060839aa3ee8dab954efe4512943840f6a41a01f831fbbbf1dda9c4412d40a84",
+    "preview_masked_sha256_before": "3340197fa4039f28bf943f34b93556e2acf31717c9618f404c414a237439c75e",
+    "preview_masked_sha256_after": "3340197fa4039f28bf943f34b93556e2acf31717c9618f404c414a237439c75e",
+    "production_and_preview_config_preserved": true
+   },
+   "public_pages_and_assets": {
+    "domains": [
+     "shengshixian.com",
+     "www.shengshixian.com"
+    ],
+    "2010": {
+     "built_page_bytes": 30594,
+     "built_page_sha256": "a268b15ee5bd9f4974878d27c3d0afc1fd1fbd33e031a28e9034287a981038eb",
+     "author_promotion_live_apex": {
+      "status": 200,
+      "body_bytes_read": 30594,
+      "body_sha256": "a268b15ee5bd9f4974878d27c3d0afc1fd1fbd33e031a28e9034287a981038eb",
+      "sha256_matches_frozen_pin": true
+     },
+     "author_promotion_live_www": {
+      "status": 200,
+      "body_bytes_read": 30594,
+      "body_sha256": "a268b15ee5bd9f4974878d27c3d0afc1fd1fbd33e031a28e9034287a981038eb",
+      "sha256_matches_frozen_pin": true
+     },
+     "author_apex_www_equal": true,
+     "author_matches_frozen_pin": true,
+     "content_note": "2010 Luxi/Mangshi 533103 timeline page and original figure; approval date 2010-07-12, early-year snapshot background, implementation/plaque dates pending; not a map; does not switch 2010 data scope or claim cloud data activation.",
+     "figure": {
+      "public_path": "/img/years/2010/annual-2010-luxi-mangshi-533103-timeline.png",
+      "frozen_bytes": 369475,
+      "frozen_sha256": "62336c765c3ef8617722ea0439e39ca7b36e793b993eb4919af84da886bc6412",
+      "author_promotion_live_apex": {
+       "status": 200,
+       "content_length": "369475",
+       "body_bytes_read": 369475,
+       "body_sha256": "62336c765c3ef8617722ea0439e39ca7b36e793b993eb4919af84da886bc6412",
+       "sha256_matches_frozen_pin": true
+      },
+      "author_promotion_live_www": {
+       "status": 200,
+       "content_length": "369475",
+       "body_bytes_read": 369475,
+       "body_sha256": "62336c765c3ef8617722ea0439e39ca7b36e793b993eb4919af84da886bc6412",
+       "sha256_matches_frozen_pin": true
+      },
+      "author_apex_www_equal": true,
+      "author_matches_frozen_pin": true
+     }
+    },
+    "1949": {
+     "built_page_bytes": 34830,
+     "built_page_sha256": "eb9cec9c5d6da2871d4139567cfc9bc8b32da3b21064d6de6d5e7848fa93298b",
+     "author_promotion_live_apex": {
+      "status": 200,
+      "body_bytes_read": 34830,
+      "body_sha256": "eb9cec9c5d6da2871d4139567cfc9bc8b32da3b21064d6de6d5e7848fa93298b",
+      "sha256_matches_frozen_pin": true
+     },
+     "author_promotion_live_www": {
+      "status": 200,
+      "body_bytes_read": 34830,
+      "body_sha256": "eb9cec9c5d6da2871d4139567cfc9bc8b32da3b21064d6de6d5e7848fa93298b",
+      "sha256_matches_frozen_pin": true
+     },
+     "author_apex_www_equal": true,
+     "author_matches_frozen_pin": true,
+     "figure": {
+      "public_path": "/img/years/1949/fig-1949-partition-timeline.png",
+      "frozen_bytes": 80094,
+      "frozen_sha256": "49bc44aa94d7fe549af1e400b889359f61fd4b8f951a487966d903f3187d725d",
+      "author_promotion_live_apex": {
+       "status": 200,
+       "content_length": "80094",
+       "body_bytes_read": 80094,
+       "body_sha256": "49bc44aa94d7fe549af1e400b889359f61fd4b8f951a487966d903f3187d725d",
+       "sha256_matches_frozen_pin": true
+      },
+      "author_promotion_live_www": {
+       "status": 200,
+       "content_length": "80094",
+       "body_bytes_read": 80094,
+       "body_sha256": "49bc44aa94d7fe549af1e400b889359f61fd4b8f951a487966d903f3187d725d",
+       "sha256_matches_frozen_pin": true
+      },
+      "author_apex_www_equal": true,
+      "author_matches_frozen_pin": true
+     }
+    },
+    "2006": {
+     "built_page_bytes": 30875,
+     "built_page_sha256": "3184ae830ebda06bfb3aef28b7abdfa1a1b41bf13c63a29ddbdaeef16a8204b2",
+     "author_promotion_live_apex": {
+      "status": 200,
+      "body_bytes_read": 30875,
+      "body_sha256": "3184ae830ebda06bfb3aef28b7abdfa1a1b41bf13c63a29ddbdaeef16a8204b2",
+      "sha256_matches_frozen_pin": true
+     },
+     "author_promotion_live_www": {
+      "status": 200,
+      "body_bytes_read": 30875,
+      "body_sha256": "3184ae830ebda06bfb3aef28b7abdfa1a1b41bf13c63a29ddbdaeef16a8204b2",
+      "sha256_matches_frozen_pin": true
+     },
+     "author_apex_www_equal": true,
+     "author_matches_frozen_pin": true,
+     "figure": {
+      "public_path": "/img/years/2006/annual-2006-jiangyuan-220625-timeline.png",
+      "frozen_bytes": 312405,
+      "frozen_sha256": "075aa5d60090adcdf27cd79b7c3653f3de91ef1f5b984430f4a6c57610c83060",
+      "author_promotion_live_apex": {
+       "status": 200,
+       "content_length": "312405",
+       "body_bytes_read": 312405,
+       "body_sha256": "075aa5d60090adcdf27cd79b7c3653f3de91ef1f5b984430f4a6c57610c83060",
+       "sha256_matches_frozen_pin": true
+      },
+      "author_promotion_live_www": {
+       "status": 200,
+       "content_length": "312405",
+       "body_bytes_read": 312405,
+       "body_sha256": "075aa5d60090adcdf27cd79b7c3653f3de91ef1f5b984430f4a6c57610c83060",
+       "sha256_matches_frozen_pin": true
+      },
+      "author_apex_www_equal": true,
+      "author_matches_frozen_pin": true
+     }
+    },
+    "1999": {
+     "built_page_bytes": 5787,
+     "built_page_sha256": "bff39ac7c54abbfe5b771b206dc9b4cad5e5f16272f2680ebb2d255575bb3986",
+     "author_promotion_live_apex": {
+      "status": 200,
+      "body_bytes_read": 5787,
+      "body_sha256": "bff39ac7c54abbfe5b771b206dc9b4cad5e5f16272f2680ebb2d255575bb3986",
+      "sha256_matches_frozen_pin": true
+     },
+     "author_promotion_live_www": {
+      "status": 200,
+      "body_bytes_read": 5787,
+      "body_sha256": "bff39ac7c54abbfe5b771b206dc9b4cad5e5f16272f2680ebb2d255575bb3986",
+      "sha256_matches_frozen_pin": true
+     },
+     "author_apex_www_equal": true,
+     "author_matches_frozen_pin": true,
+     "figure": {
+      "public_path": "/img/years/1999/annual-1999-macau-820000-prefecture.png",
+      "frozen_bytes": 320145,
+      "frozen_sha256": "1b9ad3c411187dbbdf657d5bceb93d6c19656bea11c412037ebe4ad9f1389e33",
+      "author_promotion_live_apex": {
+       "status": 200,
+       "content_length": "320145",
+       "body_bytes_read": 320145,
+       "body_sha256": "1b9ad3c411187dbbdf657d5bceb93d6c19656bea11c412037ebe4ad9f1389e33",
+       "sha256_matches_frozen_pin": true
+      },
+      "author_promotion_live_www": {
+       "status": 200,
+       "content_length": "320145",
+       "body_bytes_read": 320145,
+       "body_sha256": "1b9ad3c411187dbbdf657d5bceb93d6c19656bea11c412037ebe4ad9f1389e33",
+       "sha256_matches_frozen_pin": true
+      },
+      "author_apex_www_equal": true,
+      "author_matches_frozen_pin": true
+     }
+    },
+    "2026": {
+     "built_page_bytes": 1509,
+     "built_page_sha256": "e373719c72a2a1fdacf9f1eea7ee5e7f6495dfe75c5113ca7e87fad924354a30",
+     "author_promotion_live_apex": {
+      "status": 200,
+      "body_bytes_read": 1509,
+      "body_sha256": "e373719c72a2a1fdacf9f1eea7ee5e7f6495dfe75c5113ca7e87fad924354a30",
+      "sha256_matches_frozen_pin": true
+     },
+     "author_promotion_live_www": {
+      "status": 200,
+      "body_bytes_read": 1509,
+      "body_sha256": "e373719c72a2a1fdacf9f1eea7ee5e7f6495dfe75c5113ca7e87fad924354a30",
+      "sha256_matches_frozen_pin": true
+     },
+     "author_apex_www_equal": true,
+     "author_matches_frozen_pin": true
+    },
+    "images_independent_scope_transcription": {
+     "2010_full_get_both_domains_pin_match": true,
+     "other_three_head_or_conditional_get_only": true,
+     "other_three_full_body_verified_by_304c": false,
+     "raw_report_on_disk": false,
+     "note": "Transcribed summary only; HEAD/conditional GET for 1949/1999/2006 is not full-body image acceptance and does not replace author full GET pins or an original independent raw report."
+    },
+    "generic_nav_contract": {
+     "schema": "ctamap.generic_year_navigation_transform.v1",
+     "supported_states": [
+      "both",
+      "map-only",
+      "files-only",
+      "none"
+     ],
+     "contract_sha256": "b680cfd09560a05bf7d0d0a930482eb2885db652ec7bc5fbdd5d0b0e78d3e977",
+     "contract_map_years": [
+      1999
+     ],
+     "contract_files_available_years": [
+      1999
+     ],
+     "builder_sha256": "60f6ec0117923a8baf43208587d56749768a44e7e3e6e8d1afa6474932b4ea14",
+     "generator_sha256": "efd17d800b69f867cefc79a4241cb13ff4b91ffc9a23e9d65fa949b3c4ff56c3",
+     "side_module_sha256": "bd9f4797840a16a71db322089d0973e1e08414c76be5d6c34797d39df0620457",
+     "detail_years": [
+      1949,
+      2006,
+      2010
+     ],
+     "source_state_counts": {
+      "both": 74,
+      "map-only": 0,
+      "files-only": 0,
+      "none": 0
+     },
+     "target_state_counts": {
+      "none": 74
+     },
+     "changed_count": 74,
+     "unchanged_count": 0,
+     "skipped_protected_years": [
+      1949,
+      1999,
+      2006,
+      2010
+     ],
+     "skipped_not_template_years": [],
+     "note": "Generator supports all four contract navigation states; under actual 1999-only contract the 74 generic pages moved from both to none, while detail pages 1949/1999/2006/2010 remained protected/preserved."
+    },
+    "changes_index": {
+     "bytes": 2021031,
+     "sha256": "7aee1de3d453e13e9315012bd34aec7fa821f2315a57c20999562515b5693afe",
+     "records": 2447,
+     "previous_bytes": 2020821,
+     "previous_sha256": "bfd6dfdbdc893af30d1eaa0c564c5958d9acbc3437f3185daa7dbf94739b86d8",
+     "previous_records": 2447,
+     "changed_records_vs_previous": 1,
+     "unchanged_records": 2446,
+     "changed_ids": [
+      "modern-EVT-2021-004"
+     ],
+     "author_promotion_live_apex": {
+      "status": 200,
+      "body_bytes_read": 2021031,
+      "body_sha256": "7aee1de3d453e13e9315012bd34aec7fa821f2315a57c20999562515b5693afe",
+      "record_count": 2447
+     },
+     "author_promotion_live_www": {
+      "status": 200,
+      "body_bytes_read": 2021031,
+      "body_sha256": "7aee1de3d453e13e9315012bd34aec7fa821f2315a57c20999562515b5693afe",
+      "record_count": 2447
+     },
+     "author_apex_www_equal": true,
+     "independent_304c_reported_records": 2447,
+     "independent_304c_reported_sha256": "7aee1de3d453e13e9315012bd34aec7fa821f2315a57c20999562515b5693afe",
+     "independent_304c_raw_report_on_disk": false
+    },
+    "changes_index_before_after": {
+     "changed_record_id": "modern-EVT-2021-004",
+     "changed_fields": [
+      "after",
+      "before",
+      "year"
+     ],
+     "before_image": {
+      "id": "modern-EVT-2021-004",
+      "year": 2021,
+      "title": "三元区 撤销；设立 三元区",
+      "type": "撤销设立",
+      "province": "福建省",
+      "name": "三元区",
+      "code": "350404",
+      "level": "county",
+      "source": "国函〔2021〕9号（国务院，2021）；http://xzqh.mca.gov.cn/description?dcpid=2021",
+      "beforeName": "三元区",
+      "beforeCode": "350403",
+      "afterName": "三元区",
+      "afterCode": "350404",
+      "before": {
+       "featureId": "29733dbca7192d6367c3fa92efe06676864ede285cc8176799b33279866e7a62",
+       "code": "350403",
+       "name": "三元区",
+       "level": "county",
+       "provinceCode": "350000",
+       "provinceName": "福建省",
+       "year": 2020,
+       "kind": "市辖区"
+      },
+      "after": null
+     },
+     "after_image": {
+      "id": "modern-EVT-2021-004",
+      "year": 2022,
+      "title": "三元区 撤销；设立 三元区",
+      "type": "撤销设立",
+      "province": "福建省",
+      "name": "三元区",
+      "code": "350404",
+      "level": "county",
+      "source": "国函〔2021〕9号（国务院，2021）；http://xzqh.mca.gov.cn/description?dcpid=2021",
+      "beforeName": "三元区",
+      "beforeCode": "350403",
+      "afterName": "三元区",
+      "afterCode": "350404",
+      "before": {
+       "featureId": "bcb9d43bad3123db45690f2b1037ca337f4257d9b0345824a5c4d54cdce4bfcc",
+       "code": "350403",
+       "name": "三元区",
+       "level": "county",
+       "provinceCode": "350000",
+       "provinceName": "福建省",
+       "year": 2021,
+       "kind": "市辖区"
+      },
+      "after": {
+       "featureId": "236ccecf9318d4dfa381ca2f69a735228aa883ecd0b82d598c78eb49a8f7aadc",
+       "code": "350404",
+       "name": "三元区",
+       "level": "county",
+       "provinceCode": "350000",
+       "provinceName": "福建省",
+       "year": 2022,
+       "kind": "市辖区"
+      }
+     },
+     "summary_note": "Only 三元区 modern-EVT-2021-004 metadata/relink changed: year 2021->2022; before T2020->T2021 三元区 350403; after null->T2022 三元区 350404. Other 2446 records unchanged; changes diffs re-used, no vector/geometry/source switch."
+    },
+    "scope": {
+     "available_years": [
+      1999
+     ],
+     "year_2026_opened": false,
+     "2010_content_page_and_figure_in_release": true,
+     "2010_map_or_download_scope_opened": false,
+     "generic_pages_actual_target_state": "none (74 under 1999-only map/files contract)",
+     "independent_304c_reported_available_years_only_1999": true
+    }
+   },
+   "authentication_and_clues": {
+    "www_login_302_to_apex_preserves_returnTo": true,
+    "apex_login_target_status": 200,
+    "www_github_start_302_to_apex_preserves_returnTo": true,
+    "www_external_returnTo_rejected_status": 400,
+    "anonymous_session_providers_apex": {
+     "email": true,
+     "github": true
+    },
+    "anonymous_session_providers_www": {
+     "email": true,
+     "github": true
+    },
+    "dual_domain_anonymous_session_body_equal": true,
+    "anonymous_private_clues_status_apex": 401,
+    "anonymous_private_clues_status_www": 401,
+    "otp_real_send_performed": false,
+    "otp_real_delivery_claimed": false,
+    "owner_notifications_in_this_release_record": false,
+    "owner_notifications_note": "No owner-notification admin/config change is part of this freeze/deployment record; no owner mail send is claimed."
+   },
+   "map_gate_e9": {
+    "year": 1999,
+    "data_scope": "native-1999-preview",
+    "author_promotion_checks": {
+     "api_years": {
+      "status": 200,
+      "body_bytes_read": 16,
+      "body_sha256": "05ae1eb38301b1d49634b1ed1a4ffc9b0eb4821e2de960c1857b873f8af8a1bb",
+      "json_ok": true,
+      "apex_www_equal": true
+     },
+     "api_files_year_1999": {
+      "status": 200,
+      "body_bytes_read": 4664,
+      "body_sha256": "cd550feed094257d891b21bd54ca8af0249c870fee9726496736c3fe0b3a8832",
+      "available_years_is_1999": true,
+      "files_count": 1,
+      "gpkg_bytes": 107094016,
+      "apex_www_equal": true
+     },
+     "api_native_features_meta": {
+      "status": 200,
+      "body_bytes_read": 3361,
+      "body_sha256": "4c6446393cbd94e386e4c5933168f2f8d144fa45ed4f766d9895daa68435cd4e",
+      "scope": "native-1999-preview",
+      "root_index_sha_matches": true,
+      "apex_www_equal": true
+     },
+     "head_download_1999_gpkg": {
+      "status": 200,
+      "content_length": 107094016,
+      "content_length_matches": true,
+      "www_equal": true
+     },
+     "range_0_15_1999_gpkg": {
+      "status": 206,
+      "content_range": "bytes 0-15/107094016",
+      "body_bytes_read": 16,
+      "range_ok": true,
+      "www_equal": true
+     }
+    },
+    "independent_304c_reported_transcription": {
+     "available_years_only": [
+      1999
+     ],
+     "if_range_matching_returns_206": true,
+     "if_range_nonmatching_returns_200_probe_64B": true,
+     "anonymous_private_clues_status": 401,
+     "www_login_redirect_preserves_returnTo": true,
+     "raw_report_on_disk": false
+    },
+    "verdict": "author_promotion_checks_pass_independent_304c_transcribed_pending_raw_receipt"
+   },
+   "build_execution_and_corrections": {
+    "actual_chain": "Split incremental chain: gate preflight, real npm run test:annual-contract, real Vite build:web, real esbuild Worker bundle, real two-year page generator (builder 60f6ec01, generator efd17d80, module bd9f4797) and frozen-base hardlink overlay.",
+    "executed": {
+     "npm_test_annual_contract": {
+      "rc": 0,
+      "tests": 23,
+      "pass": 23,
+      "fail": 0
+     },
+     "npm_build_web_vite": {
+      "rc": 0
+     },
+     "esbuild_worker_bundle": {
+      "rc": 0,
+      "bytes": 1302877,
+      "sha256": "8faa750bac88c56204772aeb7ae85a6969ffaa0b2deaf037e8b9905c03d7217a"
+     },
+     "two_year_generator_builder_60f6ec01": {
+      "rc": 0
+     },
+     "post_build_checks": {
+      "link_changes_rc": 0,
+      "link_changes_index_sha256": "7aee1de3d453e13e9315012bd34aec7fa821f2315a57c20999562515b5693afe",
+      "check_changes_rc": 0,
+      "check_changes_valid_items": 2447,
+      "check_changes_invalid_items": 0,
+      "release_guard_rc": 0
+     }
+    },
+    "not_executed_or_not_claimed": {
+     "full_npm_run_build_release_wrapper": false,
+     "full_package_site_build_run": false
+    },
+    "worker_identical_to_base_1dfa": true,
+    "manifest_delta_counts_vs_1dfa": {
+     "changed": 86,
+     "added": 17,
+     "removed": 16,
+     "same": 975
+    },
+    "year_pages": {
+     "total": 78,
+     "changed_count": 75,
+     "hardlinked_count": 3,
+     "hardlinked_years": [
+      1949,
+      1999,
+      2006
+     ],
+     "new_2010_detail_page": true
+    },
+    "frozen_receipt_files_unchanged": true
+   }
+  }
+ },
+ "verification_summary": {
+  "author_promotion_receipt": "ok (sha256 6c7b42563bb20c1a4b775b9ae181e5922fd5b8fad2a570a3646a2dd36db45029)",
+  "author_failures": [],
+  "author_promotion_package_checks_all_true": true,
+  "preview_4fc96a9e": "author preview receipt bbaef71e... stage success; preview retained live success confirmed in author promotion receipt; no separate original independent preview raw receipt included",
+  "independent_304c_online_report": {
+   "status": "HTTP_ONLINE_ACCEPTANCE_COMPLETED_BY_SESSION_REPORT",
+   "raw_report_on_disk": false,
+   "raw_report_path_or_sha256": null,
+   "reported_window_local": "2026-12-20 06:16:14-06:18:41",
+   "reported_window_timezone_note": "local +0800 report window; UTC equivalent 2026-12-19T22:16:14Z-2026-12-19T22:18:41Z; reported HTTP check range unchanged",
+   "domains": [
+    "shengshixian.com",
+    "www.shengshixian.com"
+   ],
+   "transcription_file_name": "304c-report-transcription.json",
+   "transcription_file_sha256": "44cb9eb4ab806faa92e4908aca79534be6b8f8946c089541001f9638f151dce0",
+   "transcription_is_not_original_independent_proof": true,
+   "reported_checks": {
+    "five_pages_exact_after_stripping_single_367B_analytics_block": true,
+    "2010_image_full_get_both_domains_pin_match": true,
+    "other_three_images_head_or_conditional_get_only_not_full_body_acceptance": true,
+    "changes_index_records": 2447,
+    "changes_index_sha256": "7aee1de3d453e13e9315012bd34aec7fa821f2315a57c20999562515b5693afe",
+    "modern_evt_2021_004_sanyuan_year": 2022,
+    "available_years_only": [
+     1999
+    ],
+    "if_range_matching_returns_206": true,
+    "if_range_nonmatching_returns_200_probe_64B": true,
+    "anonymous_private_clues_status": 401,
+    "www_login_redirect_preserves_returnTo": true
+   },
+   "no_original_independent_file_pin": true,
+   "evidence_basis": "read-only 304c workstation session report relayed via coordinator (06:16:14-06:18:41 local time, two production domains); session report is accepted evidence; no original file or raw SHA-256 pin exists",
+   "reported_window_utc": "2026-12-19T22:16:14Z-2026-12-19T22:18:41Z",
+   "generic_year_pages_online_sampling_boundary": "Only generic year page 2026 was sampled online by the 304c HTTP report; the other 73 changed generic pages are covered by exact package/build/manifest pins, not by individual online GETs. Do not generalize the 2026 online sample to all 74 generic year pages."
+  },
+  "independent_groups_complete": true,
+  "author_receipt_scope": "canonical before/after da69aaf5, direct rollback be7ddde6 retained, package/manifest/worker/config facts and author HTTP checks",
+  "independent_http_acceptance_complete": true,
+  "e9_production_browser_acceptance_completed": true,
+  "e9_production_browser_acceptance_note": "Recorded bounded from preserved raw file prod-3b9-raw.json (10954 B, sha256 e4ff4d22...); raw internal generated_utc label 2026-12-20T06:38:00Z is marked unreliable/not used; trusted evidence window is the local filesystem artifact window 2026-12-20 06:26:41.566-06:33:47.788 +08:00; includes known 2010 legacy \"公开简化版\" wording pending successor c3 correction; does not cover real login/email/comment/admin/cloud write or full cached-body rehash.",
+  "author_receipt_vs_304c_scope": {
+   "author_promotion_receipt_6c7b4256": "canonical before/after (be7ddde6 -> da69aaf5), direct rollback be7ddde6 retained, no config PATCH, package/manifest/worker/raw pins, author HTTP checks",
+   "304c_session_report_0616_0618": "independent HTTP online acceptance on shengshixian.com and www.shengshixian.com: 5 pages exact after stripping one 367B analytics block, 2010 image full GET dual-domain pin, other three images HEAD/conditional only, changes index 2447 / 7aee1de3 and 三元 year 2022, map/download range only 1999, matching If-Range 206, nonmatching 200 probe 64B, private clues 401, returnTo; does not separately prove canonical/rollback fields"
+  },
+  "e9_production_browser_acceptance": {
+   "status": "PRODUCTION_BROWSER_AND_LIGHT_ACCEPTANCE_BOUNDED_WITH_KNOWN_2010_COPY_DEFECT",
+   "raw_file_bytes": 10954,
+   "raw_file_sha256": "e4ff4d225c547d3f1cc555be888f79c1921904ed5da1225861b69163f13436bd",
+   "raw_verdict_status": "PASS",
+   "scope_note": "Production canonical da69aaf5 / source 3b9f9154 light checks on apex+www, plus cached-body formal-browser supplement on apex (geometry click, level drilldown/return, keyboard, same-revision 304). No email/login/comment/cloud write; no full-body re-download.",
+   "domains": [
+    "shengshixian.com",
+    "www.shengshixian.com"
+   ],
+   "checks": {
+    "beijing_and_macau_single_province_entries_1999_apex_www": true,
+    "single_province_entries_no_all_request": true,
+    "single_province_entries_native_meta_200_decoded_3361": true,
+    "beijing_province_feature_200_decoded_185983": true,
+    "macau_prefecture_feature_200_decoded_11775": true,
+    "national_cached_load_304_metadata_reuse": true,
+    "national_cached_load_stage_units_35": true,
+    "national_cached_load_no_full_body_transfer": true,
+    "geometry_click_beijing_pass": true,
+    "geometry_click_detail_beijing_110000_no_extra_native_request": true,
+    "level_drilldown_and_return_pass": true,
+    "drilldown_prefecture_request_200_decoded_271213": true,
+    "return_stage_units_35_no_body_redownload": true,
+    "keyboard_scope_pass": true,
+    "keyboard_tab_steps_8_focus_visible_panel_enter_space": true,
+    "2010_page_available_apex_and_www": true,
+    "2010_luxi_section_and_approval_date_visible": true,
+    "2010_figure_rendered_both_domains_2000x1248": true,
+    "2010_apex_figure_response_200_decoded_369475_transfer_369775": true,
+    "2010_figure_src_path_expected": true
+   },
+   "bounded_facts": {
+    "single_province_1999": "www_beijing/apex_beijing province 110000 with 1 unit and all_request_count=0; www_macau/apex_macau prefecture 820000 with 1 unit and all_request_count=0; native meta decoded 3361 B each; no all request.",
+    "national_cached_load": "existing CacheStorage entry metadata contentLength 27729244; cachedRoot matches prior revision; browser GET /api/native-features?year=1999&level=province&province=all returned 304 with encoded/decoded body 0, stage_units 35, native-1999-preview; full body not re-read or re-hashed.",
+    "geometry_click_and_drilldown": "real click on visible Beijing geometry label produced featureId detail 北京市 110000 with additional_native_requests=0; prefecture drilldown returned 200 decoded 271213 B; return to province used 304 0 B and stage_units 35; no body redownload.",
+    "keyboard": "8 Tab steps to basemap toggle; visible solid 2px focus outline; Enter opens panel, Space closes, Enter reopens, Tab enters panel active input.",
+    "2010_figure": "Luxi/Mangshi 533103 section and 2010-07-12 approval date visible on both domains; figure rendered complete 2000x1248 on both; apex resource response 200, decoded 369475 B, transfer 369775 B."
+   },
+   "known_limitation_2010_copy": {
+    "observed_on": [
+     "shengshixian.com",
+     "www.shengshixian.com"
+    ],
+    "title_and_h1_contain": "2010 年中国省市县行政区划数据（公开简化版）",
+    "title_h1_contain_public_simplified_label": true,
+    "description": "The 2010 page title, H1 and body still show legacy \"公开简化版\" wording. This is a known copy defect explicitly pending successor c3 correction; this bounded PASS must not be used to hide or waive it.",
+    "requires_successor_c3": true,
+    "waived_or_masked_by_pass": false
+   },
+   "tool_boundaries": [
+    "One earlier IAB tab had screenshot/input failures; a fresh tab in the same IAB instance captured and interacted without extra nationwide body downloads; no separate browser instance was launched.",
+    "The cached 27,729,244 B full body was not re-read or re-hashed; only cache metadata, browser 304 0 B reuse and 35-unit rendering were observed."
+   ],
+   "untested_boundaries": [
+    "No real login, email send, comment, admin flow, or cloud write was exercised.",
+    "Apex/www 2010 and single-province checks were light DOM/network checks; raw HTTP remains the separate 304c scope."
+   ],
+   "raw_file_name": "prod-3b9-raw.json",
+   "raw_file_preserved_unchanged": true,
+   "raw_source_provenance": "Author browser-acceptance output artifact (raw JSON) with 10954 B / SHA-256 e4ff4d22...; absolute local paths and screenshot/browser-detail paths are not embedded in this public record.",
+   "raw_time_provenance": {
+    "raw_field_generated_utc_quoted": "2026-12-20T06:38:00Z",
+    "raw_field_status": "QUOTED_LABEL_TIME_UNRELIABLE_NOT_USED",
+    "reason": "The raw file internal generated_utc label 2026-12-20T06:38:00Z is inconsistent with the raw file filesystem mtime 2026-12-20T06:33:47.787771+08:00 and with the earlier registration time; the original raw receipt is preserved unchanged. No timezone offset was guessed for that label and it is not used as an authoritative UTC timestamp.",
+    "trusted_evidence_window_source": "filesystem mtimes (+08:00) of the raw JSON and its five production screenshot artifacts in the same author output directory; author-verifiable local filesystem evidence, not a guessed UTC conversion",
+    "trusted_artifact_window_local": "2026-12-20 06:26:41.566 - 06:33:47.788 +08:00",
+    "trusted_artifact_window_scope": "artifact creation window; not asserted as exact browser session start/end",
+    "raw_file_mtime_local": "2026-12-20T06:33:47.787771+08:00",
+    "raw_screenshot_mtime_range_local": "2026-12-20 06:26:41.566 - 06:32:44.122 +08:00",
+    "raw_file_sha256": "e4ff4d225c547d3f1cc555be888f79c1921904ed5da1225861b69163f13436bd",
+    "raw_file_bytes": 10954
+   }
+  }
+ },
+ "limitations": {
+  "image_probe_scope": "Independent 304c coverage is full GET two-domain pin for the 2010 PNG only; 1949/1999/2006 PNG checks were HEAD/conditional GET only and are not full-body independent acceptance. Author promotion receipt full GET pins exist for all four images but do not replace the independent raw report.",
+  "release_scope": "Available map/download years remain [1999] only; 2026 is not opened. The 2010 page/figure and generic navigation changes do not open 2010 map/download scope or activate national data.",
+  "changes_index_scope": "Only modern-EVT-2021-004 (三元区) changed: year 2021->2022 and before/after relink; the other 2446 records are unchanged and diffs are reused, with no geometry/vector/source switch.",
+  "generic_nav_scope": "Generator supports both/map-only/files-only/none states; actual release under the 1999-only contract moved 74 generic pages from both to none while preserving protected detail pages 1949/1999/2006/2010.",
+  "email_otp": "No real email/OTP send or delivery was performed or claimed; OTP provider configuration is retained; no new cloud writer or config PATCH occurred.",
+  "build_chain": "Split incremental chain executed; literal full npm run build:release wrapper and full package_site build were not run; the frozen 3b9f915 release package is unchanged.",
+  "cloud_config": "No config PATCH; production and preview masked config hashes are identical before and after.",
+  "independent_304c_evidence": "304c HTTP online acceptance is recorded from the read-only 304c workstation session report (06:16:14-06:18:41 local time) on the two production domains; no independent original report file or raw SHA-256 pin exists (the session report is the evidence; the D-leaf transcription is a secondary copy). Author promotion receipt 6c7b4256 separately provides canonical/rollback/config facts.",
+  "e9_production_browser": "e9 production browser/light acceptance is recorded bounded from raw file sha256 e4ff4d225c547d3f1cc555be888f79c1921904ed5da1225861b69163f13436bd (10954 B). It covers Beijing/Macau single-province entries on both domains, national cached metadata reuse with 35 units, real Beijing geometry click, drilldown/return, keyboard scope and 2010 figure rendering. Known defect: the 2010 page title, H1 and body still contain legacy \"公开简化版\" wording on both domains; it remains pending successor c3 correction and is not waived or masked by this bounded PASS. No real login/email/comment/admin/cloud write or full cached-body re-hash was performed; raw HTTP remains the separate 304c scope.",
+  "e9_time_source": "The e9 raw file internal generated_utc label 2026-12-20T06:38:00Z is unreliable/inconsistent with its filesystem mtime and earlier record time; it is retained only as a quoted label in raw_time_provenance and not used as an authoritative UTC timestamp. The trusted evidence window is the author-verifiable local filesystem artifact window 2026-12-20 06:26:41.566-06:33:47.788 +08:00 (raw JSON and five screenshot artifacts; original raw file preserved unchanged).",
+  "generic_year_pages_online_sampling": "304c HTTP online acceptance sampled only generic year page 2026; the other 73 changed generic pages rely on exact package/build pins, not individual online fetches. Do not extend the 2026 online sample to all 74 generic pages."
+ }
+}

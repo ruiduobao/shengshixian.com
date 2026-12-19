@@ -1,0 +1,15 @@
+{
+ "schema": "ctamap.public-release-record.pin.v1",
+ "record_file": "public-release-record.json",
+ "record_version": "2026-12-20-r3",
+ "record_sha256": "b988147598905b2d83305cec4724b86ad63c82c32c77804ecb100bc8eaf6ce4a",
+ "generated_at": "2026-12-20T06:42:03+0800",
+ "note": "Final public release record pin (r3) for canonical production deployment da69aaf5 / frozen release 3b9f915: preview 4fc96a9e, manifest 8feab630, Worker 8faa750b, build receipt e9b9f63a, changes index 7aee1de3, direct rollback be7ddde6. Author promotion receipt 6c7b4256 and read-only 304c HTTP report window 2026-12-19T22:16:14Z-22:18:41Z are recorded; no independent original report file or raw SHA-256 pin exists; 304c sampled online only generic year page 2026. e9 raw e4ff4d22... (10954 B) is preserved unchanged; its internal generated_utc label 2026-12-20T06:38:00Z is marked unreliable and not used, trusted evidence window is local fs artifact window 2026-12-20 06:26:41.566-06:33:47.788 +08:00; known 2010 legacy \"公开简化版\" wording pending successor c3. No local paths, deployment config values, credentials, or internal manifests.",
+ "contains_local_absolute_paths": false,
+ "no_original_independent_report_file_pin": true,
+ "e9_production_browser_acceptance_completed": true,
+ "known_2010_copy_defect_pending_c3": true,
+ "e9_raw_generated_utc_label_unreliable": true,
+ "trusted_e9_artifact_window_local": "2026-12-20 06:26:41.566 - 06:33:47.788 +08:00",
+ "generic_year_pages_online_sampled_only_2026": true
+}
