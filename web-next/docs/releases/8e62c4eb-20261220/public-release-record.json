@@ -3,7 +3,7 @@
   "record_id": "ctamap-release-8e62c4eb-20261220",
   "record_version": "2026-12-20-r1",
   "revision": 1,
-  "generated_at": "2026-12-20T03:05:00+0800",
+  "generated_at": "2026-12-20T03:25:00+0800",
   "website_activation_status": "production_deployed_verified",
   "deployment_status": "production_live",
   "record_scope_note": "Public release registration for canonical package 8e62c4eb: source 04fcd7e, exact preview 266431c5, exact production promotion 8e62c4eb, annual 1999 downloads enabled, dual-domain verification, and direct rollback point 42647496. Contains no local paths, account identifiers, database identifiers, credentials, or internal receipts.",
@@ -107,7 +107,15 @@
             "if_range_stale_head_returns_200": true,
             "range_out_of_bounds_status": 416,
             "year_2000_download_status": 404,
-            "year_2000_files_empty_scope_1999": true
+            "year_2000_files_empty_scope_1999": true,
+            "layers": [
+              "province",
+              "prefecture",
+              "county",
+              "maritime"
+            ],
+            "whole_year_download_available": true,
+            "layer_formats_independently_downloadable": true
           },
           "email_and_notifications": {
             "otp_enabled": true,
@@ -115,10 +123,40 @@
             "otp_real_send_performed": false,
             "owner_notifications_enabled": false,
             "owner_notifications_delivered": false,
-            "owner_notifications_schema_007_applied": false
+            "owner_notifications_schema_007_applied": false,
+            "otp_delivered": false,
+            "email_delivery_verified": false
           },
           "basemap_status": {
-            "jilin_trusted_key_present": false
+            "jilin_trusted_key_present": false,
+            "geovis_no_trusted_key_503": true,
+            "jilin_no_trusted_key_503": true,
+            "geovis_503": true,
+            "jilin_503": true,
+            "google_menu_present": true,
+            "google_tile_availability": "unverified_no_third_party_tile_probe",
+            "unverified_third_party_sources": [
+              "esri-world-imagery",
+              "google-satellite",
+              "bing-satellite",
+              "amap-satellite"
+            ]
+          },
+          "clues_anonymous_private": {
+            "legacy_items_expected": 308,
+            "legacy_present": 308,
+            "legacy_roots": 164,
+            "legacy_replies": 144,
+            "legacy_parent_chain_sha256": "1fce5da63ae6012c92b2870ad0beffeedb717504a5dd725051c870a9d8e09545",
+            "sourceUrl_non_null": 0,
+            "private_anonymous_status": 401
+          },
+          "static_asset_conditional_304": {
+            "entry_asset": "assets/index-r-vr3RQ4.js",
+            "entry_sha256": "35c3b2230ed44a3cad3c905ce2acd794cf0027d4895486c799ac8cee5bbc4a23",
+            "entry_bytes": 130662,
+            "conditional_status": 304,
+            "body_bytes": 0
           }
         }
       },
@@ -143,6 +181,22 @@
     "independent_profile_checks": "22/22 PASS",
     "independent_profile_receipt_sha256": "f99bf6c4e26af78401c93fc0889f7a75fcecf80d7a02327f5843d1d67990f97d",
     "author_receipt_sha256": "68186a00b9a83a7ef594cdc32a74f405b7f2a2b62cb370eee0c6fca8f8c4edd9",
-    "direct_rollback_retained": "42647496-5abe-4b79-a988-a6248616365e"
+    "direct_rollback_retained": "42647496-5abe-4b79-a988-a6248616365e",
+    "independent_formal_acceptance": "PASS 16/16 (exact pages.dev + shengshixian.com + www; 5 remote checks per origin + 1 local preflight; 57 anonymous GETs)",
+    "independent_formal_acceptance_receipt_sha256": "e6e6987f9a2630dd9314d1650cb6ad299601b15fb336daf5e1c3e281578a6a9d",
+    "independent_formal_checks": {
+      "passed": 16,
+      "total": 16,
+      "origins": [
+        "exact_pages_dev",
+        "shengshixian.com",
+        "www.shengshixian.com"
+      ],
+      "remote_checks_per_origin": 5,
+      "local_preflight_checks": 1,
+      "http_get_requests_actual": 57
+    },
+    "bundle_index_sha256": "535d11ae3b2234809ae59a715a6669ef3c18ff59a20158588758052149091faa",
+    "bundle_index_status": "FINAL_PASS"
   }
 }
