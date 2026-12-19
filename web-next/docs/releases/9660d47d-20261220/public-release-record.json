@@ -1,0 +1,124 @@
+{
+  "schema": "ctamap.public-release-record.v1",
+  "record_id": "ctamap-release-9660d47d-20261220",
+  "record_version": "2026-12-20-r1",
+  "revision": 1,
+  "generated_at": "2026-12-20T03:45:00+0800",
+  "draft_status": "FINAL_REGISTERED_INDEPENDENT_CONFIRMATIONS_RECEIVED",
+  "website_activation_status": "production_deployed_verified",
+  "deployment_status": "production_live",
+  "record_scope_note": "Public release registration draft for canonical package 9660d47d: source 47be52d, exact preview a6c2d27a, exact production promotion 9660d47d, direct rollback 8e62c4eb. A09 2002 Yuhang source correction is in this release; Taiyuan correction and 1949/2006 figures remain later candidates; 2026 is not claimed open. Contains no local paths, config secrets, credentials, or internal receipts.",
+  "contains_local_absolute_paths": false,
+  "contains_personal_data_or_credentials": false,
+  "components": {
+    "website_release": {
+      "version": "47be52d",
+      "commit": "47be52d52266ed10570789426ad82e44abc36663",
+      "tree": "f021ca67d4421216b4ede88126834500af89147c",
+      "changes_index_sha256": "cb71a84311776c7a356d523bc38cbcef575876ed01a142b2ae3f5b675dabeba5",
+      "sha256": {
+        "manifest": "a4bc33f41a1e2d577303e6cd6877190683f29ece65284b9dd07dd1b89d15b28d",
+        "worker": "4e35eb12970a90d9472ea5ad5990f00f6d41969794ff02f7c4db73c7f718d6c1"
+      },
+      "package": {
+        "files": 1075,
+        "total_bytes": 316564747,
+        "build_receipt_sha256": "9eb3651f5fd1bbed730c5bb3c4ffaccf63d3015a3f7451c02ebf68c2e74dd366"
+      },
+      "window_utc": {
+        "preview_created": "2026-12-19T19:15:34.313992Z",
+        "production_created": "2026-12-19T19:23:48.914372Z",
+        "receipt_finished": "2026-12-19T19:24:18.196631+00:00"
+      },
+      "preview": {
+        "deployment_id": "a6c2d27a-200a-4569-a6c0-7f0644cee7c3",
+        "short_id": "a6c2d27a",
+        "environment": "preview",
+        "url": "https://a6c2d27a.shengshixian-v2.pages.dev",
+        "branch": "preview-47be52d-20261220",
+        "stage_status": "success",
+        "created_on": "2026-12-19T19:15:34.313992Z"
+      },
+      "production": {
+        "deployment_id": "9660d47d-3fe1-4f57-92b8-fcc024a05ff0",
+        "short_id": "9660d47d",
+        "environment": "production",
+        "url": "https://9660d47d.shengshixian-v2.pages.dev",
+        "aliases": [
+          "https://shengshixian.com",
+          "https://www.shengshixian.com"
+        ],
+        "stage_status": "success",
+        "created_on": "2026-12-19T19:23:48.914372Z",
+        "canonical": true
+      },
+      "dual_domain_cases": {
+        "domains": [
+          "shengshixian.com",
+          "www.shengshixian.com"
+        ],
+        "status": "verified",
+        "map_phase": {
+          "years": [
+            1999
+          ],
+          "year_2026_opened": false
+        },
+        "source_notes": {
+          "a09_2002_yuhang_online_in_this_release": true,
+          "taiyuan_1997_1998_correction": "later_candidate_not_in_this_release",
+          "new_1949_2006_figures": "later_candidates_not_in_this_release"
+        },
+        "independent_evidence": {
+          "d091_map_receipt_sha256": "81c740a9bafb875d28c3239265f0504e8d27df7da68b20a948573d34cc7fb4cb",
+          "d091_verdict": "PASS",
+          "d091_scope": "1999/province/all",
+          "d091_cold_probe": {
+            "elapsed_ms": 9953,
+            "body_bytes_received_before_cap": 12648448,
+            "cap_note": "stopped at configured 12MiB probe cap without completion check; no repeat cold full read"
+          },
+          "d091_warm_304": {
+            "elapsed_ms": 469,
+            "body_bytes": 0
+          },
+          "d091_apex_watermark": 0,
+          "d091_no_whole_body_or_real_browser_cache_hit_evidence": true,
+          "year_package_71f_receipt_sha256": "da2a9befb92e892b74475676e57412eefa0dd29caa3c97365bec3ed11e7a1905",
+          "year_package_71f_checks": "8/8",
+          "year_package_71f_scope": "dual api/files 1999 scope, HEAD 107094016, 16-byte If-Range 206, 2000 404; no full 775MB download",
+          "portal_b0_receipt_sha256": "3c4a94a28767ebedc0a04fe4a6b4195031524963ae4353fa9e92ccda5a9b9d45",
+          "portal_b0_checks": "59/59 PASS",
+          "portal_b0_boundaries": "anonymous read-only; no login/oauth/email/comment/private data/third-party requests"
+        }
+      },
+      "direct_rollback": {
+        "deployment_id": "8e62c4eb-2b64-40de-a8e9-ac7fe031f495",
+        "short_id": "8e62c4eb",
+        "environment": "production",
+        "version": "04fcd7e",
+        "commit": "04fcd7e9062b86adb576c1c5d9d2ed521fbee67a",
+        "retained": true,
+        "role": "direct_production_rollback_target",
+        "config_preserved": true
+      }
+    }
+  },
+  "verification_summary": {
+    "author_promotion_receipt": "ok (sha256 7e893e61c52f64312ca577bc3b57fda4ec6b161f9cfe785b703844a4de397845)",
+    "config_patch": "not_performed_existing_production_config_exactly_preserved",
+    "preview_a6c2d27a": "success",
+    "independent_confirmations_pending": [],
+    "independent47_groups_complete": true,
+    "d091_map_receipt_sha256": "81c740a9bafb875d28c3239265f0504e8d27df7da68b20a948573d34cc7fb4cb",
+    "year_package_71f_receipt_sha256": "da2a9befb92e892b74475676e57412eefa0dd29caa3c97365bec3ed11e7a1905",
+    "portal_b0_receipt_sha256": "3c4a94a28767ebedc0a04fe4a6b4195031524963ae4353fa9e92ccda5a9b9d45"
+  },
+  "limitations": {
+    "probe_cap": "9953ms cold probe stopped at 12,648,448 B (12MiB cap) without completion check; no complete body or real browser cache-hit evidence",
+    "warm_conditional": "469ms warm conditional 304 with 0 body bytes on 1999/province/all",
+    "browser_acceptance": "first-screen all ~11MB observed; 390px scale bar covered by explanation; existing complete user chain is not claimed",
+    "email": "OTP www real gap confirmed only synthetically; apex providers.email enabled without real send; no real email sent",
+    "scope": "1999 only; 2026 not opened; A09 correction online in this release; Taiyuan/1949-2006 figures are later candidates"
+  }
+}
