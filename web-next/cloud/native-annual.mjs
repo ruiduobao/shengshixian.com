@@ -313,18 +313,21 @@ function validateIndex(data) {
     fail(503, 'corrupt', '原生年度索引无效');
   }
   const entries = data.years.map(validateEntry);
-  if (entries.length !== YEAR_COUNT) {
-    // The native build must be complete. A partial index is not a reason to
-    // serve overview files, it is a reason to fail.
-    fail(503, 'incomplete', '原生年度数据必须包含 1949 至 2026 全部 78 个年度');
+  if (entries.length === 0) {
+    // A scoped release may contain only the verified first batch, but it must
+    // still contain at least one validated year; no year is ever invented.
+    fail(503, 'incomplete', '原生年度索引至少需要包含一个年度');
   }
   const byYear = new Map();
-  for (let position = 0; position < entries.length; position += 1) {
-    const entry = entries[position];
-    const expectedYear = FIRST_YEAR + position;
-    if (entry.year !== expectedYear || byYear.has(entry.year)) {
-      fail(503, 'corrupt', '原生年度索引年份缺失、重复或未排序');
+  let previousYear = FIRST_YEAR - 1;
+  for (const entry of entries) {
+    // Verified scoped releases may omit not-yet-released years. Ordering,
+    // uniqueness and range stay strict so a corrupt index cannot silently
+    // mislabel or duplicate a year.
+    if (entry.year <= previousYear || byYear.has(entry.year)) {
+      fail(503, 'corrupt', '原生年度索引年份重复或未排序');
     }
+    previousYear = entry.year;
     byYear.set(entry.year, entry);
   }
   let maritimeRef = null;
@@ -335,7 +338,17 @@ function validateIndex(data) {
     if (maritimeRef === null) maritimeRef = ref;
     else if (maritimeRef !== ref) fail(503, 'corrupt', '原生年度索引共享十段线对象不一致');
   }
-  return { version: data.version, precision: data.precision, byYear };
+  const availableYears = entries.map((entry) => entry.year);
+  const complete = availableYears.length === YEAR_COUNT
+    && availableYears[0] === FIRST_YEAR
+    && availableYears[availableYears.length - 1] === LAST_YEAR;
+  return {
+    version: data.version,
+    precision: data.precision,
+    byYear,
+    availableYears,
+    complete,
+  };
 }
 
 // The index is the only small JSON document; reading it with arrayBuffer() is
@@ -560,10 +573,23 @@ async function handleFilesRequest(env, method, params) {
     'X-CTAmap-Precision': PRECISION,
     'X-CTAmap-Version': index.version,
   };
+  const body = { files, precision: PRECISION };
+  // Partial verified-year releases expose their exact scope without changing
+  // the full 78-year legacy response shape.
+  if (!index.complete) {
+    extra['X-CTAmap-Release-Scope'] = 'partial';
+    extra['X-CTAmap-Available-Years'] = index.availableYears.join(',');
+    body.scope = {
+      kind: 'verified-years',
+      complete: false,
+      availableYears: index.availableYears,
+      yearCount: index.availableYears.length,
+    };
+  }
   if (method === 'HEAD') {
     return new Response(null, { status: 200, headers: { ...JSON_HEADERS, ...extra } });
   }
-  return jsonResponse({ files, precision: PRECISION }, 200, extra);
+  return jsonResponse(body, 200, extra);
 }
 
 async function handleHeadDownload(request, env, key, meta, format, year, version, range, layer = null, layerInfo = null) {
@@ -641,7 +667,13 @@ async function handleDownloadRequest(request, env, params, method) {
   }
   const index = await loadIndex(env);
   const entry = index.byYear.get(year);
-  if (!entry) fail(404, 'not_found', `未找到 ${year} 年的原生年度数据`);
+  if (!entry) {
+    const extra = index.complete ? null : {
+      'X-CTAmap-Release-Scope': 'partial',
+      'X-CTAmap-Available-Years': index.availableYears.join(','),
+    };
+    fail(404, 'not_found', `未找到 ${year} 年的原生年度数据`, extra);
+  }
   // No layer keeps the legacy whole-year package; an explicit layer never
   // falls back to the whole-year package when that layer entry is missing.
   const meta = layer === null ? fileMeta(entry, format) : layerMeta(entry, layer, format);
