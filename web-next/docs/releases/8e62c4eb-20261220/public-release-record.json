@@ -1,0 +1,148 @@
+{
+  "schema": "ctamap.public-release-record.v1",
+  "record_id": "ctamap-release-8e62c4eb-20261220",
+  "record_version": "2026-12-20-r1",
+  "revision": 1,
+  "generated_at": "2026-12-20T03:05:00+0800",
+  "website_activation_status": "production_deployed_verified",
+  "deployment_status": "production_live",
+  "record_scope_note": "Public release registration for canonical package 8e62c4eb: source 04fcd7e, exact preview 266431c5, exact production promotion 8e62c4eb, annual 1999 downloads enabled, dual-domain verification, and direct rollback point 42647496. Contains no local paths, account identifiers, database identifiers, credentials, or internal receipts.",
+  "contains_local_absolute_paths": false,
+  "contains_personal_data_or_credentials": false,
+  "components": {
+    "website_release": {
+      "version": "04fcd7e",
+      "commit": "04fcd7e9062b86adb576c1c5d9d2ed521fbee67a",
+      "tree": "875e50095eb3e9f37819899786d13f31e54c4f48",
+      "sha256": {
+        "manifest": "5bf48d2b5b6c1358bcaf7ddddbf748e46164d3ceab77edcdbe2874620abb54a1",
+        "worker": "39dea08b89f7a532228061c09cba504bf7ddfb8d8e2ece4a66809f16306e4427"
+      },
+      "package": {
+        "files": 1074,
+        "total_bytes": 316553720,
+        "build_receipt_sha256": "a4769c796f1c631b2b18fdb5e36c5bcee831b95f67a8b78e03806cc8964bcc2f"
+      },
+      "window_utc": {
+        "preview_created": "2026-12-19T18:44:29.500288Z",
+        "production_created": "2026-12-19T18:53:14.649807Z",
+        "receipt_reconciled": "2026-12-19T18:57:14.012704+00:00"
+      },
+      "preview": {
+        "deployment_id": "266431c5-4627-4bfa-ae8e-dee998712dc3",
+        "short_id": "266431c5",
+        "environment": "preview",
+        "url": "https://266431c5.shengshixian-v2.pages.dev",
+        "branch": "preview-04fcd7e-20261220",
+        "stage_status": "success",
+        "created_on": "2026-12-19T18:44:29.500288Z"
+      },
+      "production": {
+        "deployment_id": "8e62c4eb-2b64-40de-a8e9-ac7fe031f495",
+        "short_id": "8e62c4eb",
+        "environment": "production",
+        "url": "https://8e62c4eb.shengshixian-v2.pages.dev",
+        "aliases": [
+          "https://shengshixian.com",
+          "https://www.shengshixian.com"
+        ],
+        "stage_status": "success",
+        "created_on": "2026-12-19T18:53:14.649807Z",
+        "canonical": true
+      },
+      "dual_domain_cases": {
+        "domains": [
+          "shengshixian.com",
+          "www.shengshixian.com"
+        ],
+        "all_passed": true,
+        "cases": {
+          "independent_http_dual_domain": {
+            "passed": 42,
+            "total": 42,
+            "failed": 0,
+            "targets": [
+              {
+                "label": "primary",
+                "passed": 21,
+                "total": 21,
+                "ok": true
+              },
+              {
+                "label": "alias",
+                "passed": 21,
+                "total": 21,
+                "ok": true
+              }
+            ]
+          },
+          "independent_profile_checks": {
+            "passed": 22,
+            "total": 22,
+            "ok": true
+          },
+          "map_phase": {
+            "years": [
+              1999
+            ],
+            "meta_partial": true,
+            "meta_full_coverage": false,
+            "scoped_1999_status": 200,
+            "scoped_1999_precision": "native",
+            "scoped_1999_features": 1,
+            "scoped_2000_status": 404
+          },
+          "annual_downloads": {
+            "scope_years": [
+              1999
+            ],
+            "index_sha256": "65d278ac1e90b679b6156b5dabbfba0cd3e4903970edbb8af42ca2e65779d165",
+            "index_objects": 20,
+            "files_count_1999": 1,
+            "download_1999_status": 200,
+            "download_1999_content_length": 107094016,
+            "head_entries_20_exact": true,
+            "range_16b_entries_20_exact": true,
+            "range_206_ok": true,
+            "if_range_stale_head_returns_200": true,
+            "range_out_of_bounds_status": 416,
+            "year_2000_download_status": 404,
+            "year_2000_files_empty_scope_1999": true
+          },
+          "email_and_notifications": {
+            "otp_enabled": true,
+            "providers_email_dual_domain": true,
+            "otp_real_send_performed": false,
+            "owner_notifications_enabled": false,
+            "owner_notifications_delivered": false,
+            "owner_notifications_schema_007_applied": false
+          },
+          "basemap_status": {
+            "jilin_trusted_key_present": false
+          }
+        }
+      },
+      "direct_rollback": {
+        "deployment_id": "42647496-5abe-4b79-a988-a6248616365e",
+        "short_id": "42647496",
+        "environment": "production",
+        "version": "8944019-t2000-0b6d044",
+        "commit": "8944019846a3d54fccc50af84b3f5bc6cc4e2b73",
+        "manifest_sha256": "aff1e5d098478cb88d2c62ac79b940c5c4343a5d85aef35b39c9c467a7e4811f",
+        "retained": true,
+        "role": "direct_production_rollback_target",
+        "config_snapshot_preserved": true
+      }
+    }
+  },
+  "verification_summary": {
+    "preview_deployment": "success (266431c5)",
+    "production_promotion": "passed_single_same_bytes_master_deploy_plus_config_patch",
+    "independent_http_dual_domain": "42/42 PASS",
+    "independent_http_receipt_sha256": "8298df72cb3bf73274ba5a2882d28df4e78638edbce15eea69ee71025b88a07a",
+    "independent_profile_checks": "22/22 PASS",
+    "independent_profile_receipt_sha256": "f99bf6c4e26af78401c93fc0889f7a75fcecf80d7a02327f5843d1d67990f97d",
+    "author_receipt_sha256": "68186a00b9a83a7ef594cdc32a74f405b7f2a2b62cb370eee0c6fca8f8c4edd9",
+    "direct_rollback_retained": "42647496-5abe-4b79-a988-a6248616365e"
+  }
+}
