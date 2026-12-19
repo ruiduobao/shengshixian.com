@@ -2,7 +2,7 @@
 
 本文描述当前已交付的逐要素原生更新链：生产者小事务 `check/plan` → 运维 CLI `init-base / dry-run / publish / rollback` → Worker 两域按 featureId 读回。基线提交为 `13d7848ec9e1a4a64c2007f64ff57142748f860b`。
 
-> **迁移说明**：永久 D 处理归口已改为 `/path/to/ctamap`。当前仍在跑的 checkout、assembler 与本次数据路径实际仍位于 `/path/to/ctamap-work-legacy`，以下称“迁移前已验证入口”（尚未物理移动，不假称已迁移）。新任务的 `CTA_WORK` 与测试工作目录统一放 `/path/to/ctamap-work` 下；命令改用 `$REPO_CHECKOUT`/`$CTA_WORK`/`$ASSEMBLER` 变量，物理迁移完成后只改变量值即可同样执行。文中其余仍出现的 `/path/to/legacy-work/...` 示例均属旧路径依赖，新任务不要新建到旧根。F 代码/文档、Z 冷档、E 旧档规则不变。
+> **迁移说明**：永久 D 处理归口已改为 `/path/to/ctamap`。assembler 新根同 SHA 副本已位于 `/path/to/ctamap-work/successor-kit/assemble_successor.py`（旧根保留兼容路径，待消费者切换完成），以下称“迁移前已验证入口”（尚未物理移动，不假称已迁移）。新任务的 `CTA_WORK` 与测试工作目录统一放 `/path/to/ctamap-work` 下；命令改用 `$REPO_CHECKOUT`/`$CTA_WORK`/`$ASSEMBLER` 变量，物理迁移完成后只改变量值即可同样执行。文中其余仍出现的 `/path/to/legacy-work/...` 示例均属旧路径依赖，新任务不要新建到旧根。F 代码/文档、Z 冷档、E 旧档规则不变。
 
 本文中的工具、说明和测试路径均为 **repo 内相对路径**，命令默认在 repo 工作树根执行；临时目录放 D 盘，代码与文档只在 F 盘，不写死任何候选目录、账号派生信息或 token。最新盘规：**F 代码/文档，D 临时，Z 冷档，E 旧档，其他盘不碰**。本候选不修改 producer、Worker/consumer、D1 或 Cloudflare 配置，也不新增公网或匿名 HTTP 写入口。
 
@@ -10,7 +10,7 @@
 
 ```bash
 export REPO_CHECKOUT="/path/to/git-work"   # 迁移前已验证入口（当前实际仍在 /path/to/ctamap-work-legacy）；迁后改变量
-export ASSEMBLER="/path/to/successor-kit/assemble_successor.py"   # 迁移前已验证入口；迁后改变量
+export ASSEMBLER="/path/to/ctamap-work/successor-kit/assemble_successor.py"   # 新根同 SHA 副本；物理迁移后切换变量
 export CTA_WORK="/path/to/ctamap-work/<job-id>"        # 新任务统一在 /path/to/ctamap-work 下
 export CTAMAP_PATHS_FILE="<既有受保护路径配置>"   # 真实 producer 运行显式给；值只放私有配置，不写入 repo/文档
 cd "$REPO_CHECKOUT"                             # 或任一含 web-next/ 的 checkout；/path/to/bare-repo 是 bare 库
@@ -238,7 +238,7 @@ python -B web-next/tools/test_ctamap_native_publish_ops.py
 
 ## 7. 代码改动最短已存在命令链（单 master → 有锁构建 → 同包预览 → 正式回执）
 
-本节只列当前环境已验证存在的入口，面向站点/Worker 代码改动，不是逐要素数据发布链。repo 的通用打包入口是 `web-next/cloud/package_site.py`（`--public-pages`，依赖 repo `npm ci`、`npm run build` 与 `web-next/README.md` 流程，本文不复制其逻辑）；本环境真实页面预览所用的是 **D 工位的轻量复用工具** `$ASSEMBLER`（迁移前已验证入口 `/path/to/successor-kit/assemble_successor.py`，当前实际仍在该旧路径，物理迁移后更新 `$ASSEMBLER`，并在下方两条命令显式传 `--work-parent`/`--changes-source`/`--public-years-source`；不在 repo 中，不要假设 repo 有同名命令）。该工具只读导出单个 master 提交的 `web-next`、按硬链接复用 D 依赖及锁定旧包 13d7848 未变字节，不写 Git、不部署、不扫描 270MB legacy/42MB changes 内容；锁定的旧包与旧回执保持不变。以下步骤仅由代码/部署工位执行，本次文档工位不执行云写/Git 写：
+本节只列当前环境已验证存在的入口，面向站点/Worker 代码改动，不是逐要素数据发布链。repo 的通用打包入口是 `web-next/cloud/package_site.py`（`--public-pages`，依赖 repo `npm ci`、`npm run build` 与 `web-next/README.md` 流程，本文不复制其逻辑）；本环境真实页面预览所用的是 **D 工位的轻量复用工具** `$ASSEMBLER`（新根同 SHA 副本 `/path/to/ctamap-work/successor-kit/assemble_successor.py` 已就绪，旧根暂留兼容；切换完成后更新 `$ASSEMBLER`，并在下方两条命令显式传 `--work-parent`/`--changes-source`/`--public-years-source`；不在 repo 中，不要假设 repo 有同名命令）。该工具只读导出单个 master 提交的 `web-next`、按硬链接复用 D 依赖及锁定旧包 13d7848 未变字节，不写 Git、不部署、不扫描 270MB legacy/42MB changes 内容；锁定的旧包与旧回执保持不变。以下步骤仅由代码/部署工位执行，本次文档工位不执行云写/Git 写：
 
 1. **单一 master 全提交**：以共享裸库 master 的完整提交及树为准，不做脏工作树拼装：
 

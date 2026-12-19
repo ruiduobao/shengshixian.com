@@ -711,6 +711,271 @@ test('range requests on a layer object are forwarded to R2 and only expose the s
   assert.equal(data, null);
 });
 
+// ---------------------------------------------------------------------------
+// Immutable index generations (single index key + raw SHA pin)
+// ---------------------------------------------------------------------------
+
+function immutableGenerationFixture() {
+  const gen1 = makeFixture({ years: [1999], withLayers: true });
+  const gen2000 = makeFixture({ years: [2000], withLayers: true });
+  const oldIndexKey = `${PREFIX}index.json`;
+  const newIndexKey = `${PREFIX}indexes/gen2-2000.json`;
+  const oldIndexBytes = gen1.objects.get(oldIndexKey);
+  const objects = new Map(gen1.objects);
+  for (const [key, bytes] of gen2000.objects) {
+    if (key === oldIndexKey) continue;
+    const existing = objects.get(key);
+    if (existing !== undefined) assert.deepEqual(existing, bytes, `shared immutable object drifted: ${key}`);
+    else objects.set(key, bytes);
+  }
+  // Generation 2 index reuses generation 1's existing 1999 entry object refs
+  // verbatim ({key, bytes, sha256}) and adds only the new 2000 entry.
+  const gen2IndexDoc = {
+    ...gen1.doc,
+    years: [gen1.doc.years[0], gen2000.doc.years[0]],
+  };
+  const newIndexBytes = bytesOf(JSON.stringify(gen2IndexDoc));
+  objects.set(newIndexKey, newIndexBytes);
+  return {
+    objects,
+    oldIndexKey,
+    newIndexKey,
+    oldIndexBytes,
+    newIndexBytes,
+    oldSha: sha256(oldIndexBytes),
+    newSha: sha256(newIndexBytes),
+    gen1,
+    gen2000,
+    gen2IndexDoc,
+  };
+}
+
+test('default index key keeps 1999 pin path and explicit default is equivalent', async () => {
+  const fx = immutableGenerationFixture();
+  for (const extra of [{}, { ANNUAL_DOWNLOADS_INDEX_KEY: `${PREFIX}index.json` }]) {
+    const bucket = new MockR2(fx.objects);
+    const env = { ANNUAL_DOWNLOADS: bucket, ANNUAL_DOWNLOADS_INDEX_SHA256: fx.oldSha, ...extra };
+    const { response, data } = await call(env, '/api/files');
+    assert.equal(response.status, 200);
+    assert.deepEqual(data.files.map((file) => file.year), [1999]);
+    assert.deepEqual(bucket.calls, [fx.oldIndexKey]);
+  }
+});
+
+test('second-generation immutable index switches and coexists with old config using only added objects', async () => {
+  const fx = immutableGenerationFixture();
+  const bucket = new MockR2(fx.objects);
+  const oldEnv = { ANNUAL_DOWNLOADS: bucket, ANNUAL_DOWNLOADS_INDEX_SHA256: fx.oldSha };
+  const newEnv = {
+    ANNUAL_DOWNLOADS: bucket,
+    ANNUAL_DOWNLOADS_INDEX_SHA256: fx.newSha,
+    ANNUAL_DOWNLOADS_INDEX_KEY: fx.newIndexKey,
+  };
+
+  // Real object-reference example: gen-2 1999 refs are the exact immutable
+  // {key, bytes, sha256} objects already served by gen-1, not rewritten refs.
+  const gen1Entry = fx.gen1.doc.years[0];
+  const gen2Entry1999 = fx.gen2IndexDoc.years[0];
+  assert.deepEqual(gen2Entry1999, gen1Entry);
+  const objectRefs = [
+    gen1Entry.gpkg,
+    ...Object.values(gen1Entry.formats),
+    ...Object.values(gen1Entry.layers).flatMap((layer) => Object.values(layer.objects)),
+  ];
+  for (const ref of objectRefs) {
+    assert.deepEqual(Object.keys(ref).sort(), ['bytes', 'key', 'sha256']);
+    assert.equal(ref.bytes, bucket.entries.get(`${PREFIX}${ref.key}`).byteLength);
+    assert.equal(ref.sha256, sha256(bucket.entries.get(`${PREFIX}${ref.key}`)));
+  }
+
+  const oldBefore = await call(oldEnv, '/api/files');
+  assert.equal(oldBefore.response.status, 200);
+  assert.deepEqual(oldBefore.data.files.map((file) => file.year), [1999]);
+  assert.deepEqual(bucket.calls, [fx.oldIndexKey]);
+
+  bucket.calls.length = 0;
+  const next = await call(newEnv, '/api/files');
+  assert.equal(next.response.status, 200);
+  assert.deepEqual(next.data.files.map((file) => file.year), [1999, 2000]);
+  assert.deepEqual(bucket.calls, [fx.newIndexKey]);
+
+  bucket.calls.length = 0;
+  const newYear = await call(newEnv, '/api/download?year=2000');
+  assert.equal(newYear.response.status, 200);
+  assert.equal(
+    expectedText(new Uint8Array(await newYear.response.arrayBuffer())),
+    wholeGpkgText(2000),
+  );
+  assert.deepEqual(bucket.calls, [fx.newIndexKey, `${PREFIX}downloads/T2000.gpkg`]);
+
+  bucket.calls.length = 0;
+  const oldStillServes = await call(oldEnv, '/api/download?year=2000');
+  assert.equal(oldStillServes.response.status, 404);
+  assert.equal(oldStillServes.data.code, 'not_found');
+  assert.deepEqual(bucket.calls, [fx.oldIndexKey]);
+
+  assert.deepEqual(bucket.entries.get(fx.oldIndexKey), fx.oldIndexBytes);
+  assert.deepEqual(bucket.entries.get(fx.newIndexKey), fx.newIndexBytes);
+  for (const [key, bytes] of fx.gen1.objects) {
+    assert.deepEqual(bucket.entries.get(key), bytes, `generation-1 object changed: ${key}`);
+  }
+});
+
+test('bad new-generation pin fails closed and config rollback restores generation one', async () => {
+  const fx = immutableGenerationFixture();
+  const bucket = new MockR2(fx.objects);
+  const beforeKeys = [...bucket.entries.keys()].sort();
+  const badPin = {
+    ANNUAL_DOWNLOADS: bucket,
+    ANNUAL_DOWNLOADS_INDEX_SHA256: '0'.repeat(64),
+    ANNUAL_DOWNLOADS_INDEX_KEY: fx.newIndexKey,
+  };
+  const bad = await call(badPin, '/api/files');
+  assert.equal(bad.response.status, 503);
+  assert.equal(bad.data.code, 'index_pin_mismatch');
+  assert.deepEqual(bucket.calls, [fx.newIndexKey]);
+
+  bucket.calls.length = 0;
+  const rollback = { ANNUAL_DOWNLOADS: bucket, ANNUAL_DOWNLOADS_INDEX_SHA256: fx.oldSha };
+  const restored = await call(rollback, '/api/files');
+  assert.equal(restored.response.status, 200);
+  assert.deepEqual(restored.data.files.map((file) => file.year), [1999]);
+  assert.deepEqual(bucket.calls, [fx.oldIndexKey]);
+
+  assert.deepEqual([...bucket.entries.keys()].sort(), beforeKeys);
+  assert.deepEqual(bucket.entries.get(fx.oldIndexKey), fx.oldIndexBytes);
+  assert.deepEqual(bucket.entries.get(fx.newIndexKey), fx.newIndexBytes);
+});
+
+test('missing selected index with explicit pin is 503 bad version; unbuilt legacy and absent year stay 404', async () => {
+  const fx = immutableGenerationFixture();
+  const missingKey = `${PREFIX}indexes/missing.json`;
+  const dedicatedMissing = {
+    ANNUAL_DOWNLOADS: new MockR2(new Map()),
+    ANNUAL_DOWNLOADS_INDEX_SHA256: fx.oldSha,
+    ANNUAL_DOWNLOADS_INDEX_KEY: missingKey,
+  };
+  for (const path of ['/api/files', '/api/download?year=1999', '/api/download?year=2000']) {
+    const bucket = new MockR2(new Map());
+    const env = { ...dedicatedMissing, ANNUAL_DOWNLOADS: bucket };
+    const { response, data } = await call(env, path);
+    assert.equal(response.status, 503, path);
+    assert.equal(data.code, 'index_missing', path);
+    assert.deepEqual(bucket.calls, [missingKey], path);
+  }
+
+  const defaultMissingBucket = new MockR2(new Map());
+  const defaultMissing = await call({
+    ANNUAL_DOWNLOADS: defaultMissingBucket,
+    ANNUAL_DOWNLOADS_INDEX_SHA256: fx.oldSha,
+  }, '/api/files?year=1999');
+  assert.equal(defaultMissing.response.status, 503);
+  assert.equal(defaultMissing.data.code, 'index_missing');
+  assert.deepEqual(defaultMissingBucket.calls, [fx.oldIndexKey]);
+
+  const legacyMissing = await call({ DATA: new MockR2(new Map()) }, '/api/files');
+  assert.equal(legacyMissing.response.status, 404);
+  assert.equal(legacyMissing.data.code, 'not_built');
+
+  const bucket = new MockR2(fx.objects);
+  const oldEnv = { ANNUAL_DOWNLOADS: bucket, ANNUAL_DOWNLOADS_INDEX_SHA256: fx.oldSha };
+  const absentYear = await call(oldEnv, '/api/download?year=2000');
+  assert.equal(absentYear.response.status, 404);
+  assert.equal(absentYear.data.code, 'not_found');
+  assert.deepEqual(bucket.calls, [fx.oldIndexKey]);
+});
+
+test('index key is fixed-prefix local config, rejected before R2 reads and never request-controlled', async () => {
+  const fx = immutableGenerationFixture();
+  const invalidKeys = [
+    '',
+    `${PREFIX}indexes/`,
+    `${PREFIX}indexes/../index.json`,
+    `${PREFIX}indexes/a/b.json`,
+    `${PREFIX}other.json`,
+    `/${PREFIX}indexes/a.json`,
+    `${PREFIX}indexes/a.txt`,
+    `${PREFIX}indexes/.json`,
+    `${PREFIX}indexes/a.json?x=1`,
+    `${PREFIX}indexes/a b.json`,
+    123,
+  ];
+  for (const key of invalidKeys) {
+    const bucket = new MockR2(fx.objects);
+    const env = {
+      ANNUAL_DOWNLOADS: bucket,
+      ANNUAL_DOWNLOADS_INDEX_SHA256: fx.oldSha,
+      ANNUAL_DOWNLOADS_INDEX_KEY: key,
+    };
+    const { response, data } = await call(env, '/api/files');
+    assert.equal(response.status, 503, String(key));
+    assert.equal(data.code, 'index_key_invalid', String(key));
+    assert.deepEqual(bucket.calls, [], String(key));
+  }
+
+  const decoyData = new MockR2(fx.objects);
+  const orphan = { DATA: decoyData, ANNUAL_DOWNLOADS_INDEX_KEY: fx.newIndexKey };
+  const orphanRes = await call(orphan, '/api/files');
+  assert.equal(orphanRes.response.status, 503);
+  assert.equal(orphanRes.data.code, 'annual_binding_required');
+  assert.deepEqual(decoyData.calls, []);
+
+  const missingPinBucket = new MockR2(fx.objects);
+  const missingPin = { ANNUAL_DOWNLOADS: missingPinBucket, ANNUAL_DOWNLOADS_INDEX_KEY: fx.newIndexKey };
+  const missingPinRes = await call(missingPin, '/api/files');
+  assert.equal(missingPinRes.response.status, 503);
+  assert.equal(missingPinRes.data.code, 'index_pin_required');
+  assert.deepEqual(missingPinBucket.calls, []);
+
+  const bucket = new MockR2(fx.objects);
+  const env = { ANNUAL_DOWNLOADS: bucket, ANNUAL_DOWNLOADS_INDEX_SHA256: fx.oldSha };
+  const query = `/api/files?indexKey=${encodeURIComponent(fx.newIndexKey)}`
+    + `&index=${encodeURIComponent(fx.newIndexKey)}&key=${encodeURIComponent(fx.newIndexKey)}`;
+  const res = await call(env, query);
+  assert.equal(res.response.status, 200);
+  assert.deepEqual(res.data.files.map((file) => file.year), [1999]);
+  assert.deepEqual(bucket.calls, [fx.oldIndexKey]);
+});
+
+test('immutable generation reads are read-only across all built-in keys and bytes', async () => {
+  const fx = immutableGenerationFixture();
+  const bucket = new MockR2(fx.objects);
+  const snapshot = [...bucket.entries.entries()].map(([key, bytes]) => [key, Uint8Array.from(bytes)]);
+  const env = {
+    ANNUAL_DOWNLOADS: bucket,
+    ANNUAL_DOWNLOADS_INDEX_SHA256: fx.newSha,
+    ANNUAL_DOWNLOADS_INDEX_KEY: fx.newIndexKey,
+  };
+  for (const year of [1999, 2000]) {
+    const files = await call(env, `/api/files?year=${year}`);
+    assert.equal(files.response.status, 200, `files ${year}`);
+    for (const format of PUBLIC_FORMATS) {
+      const whole = await call(env, `/api/download?year=${year}&format=${format}`);
+      assert.equal(whole.response.status, 200, `whole ${year} ${format}`);
+      await whole.response.arrayBuffer();
+      for (const layer of LAYERS) {
+        const path = `/api/download?year=${year}&format=${format}&layer=${layer}`;
+        const layerRes = await call(env, path);
+        assert.equal(layerRes.response.status, 200, path);
+        await layerRes.response.arrayBuffer();
+      }
+    }
+  }
+  const head = await call(env, '/api/download?year=2000', { method: 'HEAD' });
+  assert.equal(head.response.status, 200);
+  const ranged = await call(env, '/api/download?year=1999&format=shp&layer=province', {
+    headers: { range: 'bytes=0-7' },
+  });
+  assert.equal(ranged.response.status, 206);
+  await ranged.response.arrayBuffer();
+
+  const after = [...bucket.entries.entries()].map(([key, bytes]) => [key, Uint8Array.from(bytes)]);
+  assert.deepEqual(after, snapshot);
+  assert.equal(bucket.calls.every((key) => fx.objects.has(key)), true);
+  assert.equal(bucket.calls.some((key) => key.includes('/packages/')), false);
+  assert.equal(bucket.calls.some((key) => key.includes('downloads/index.json')), false);
+});
+
 test('NativeAnnualError and limits stay exported for consumers', () => {
   assert.equal(typeof NativeAnnualError, 'function');
   const err = new NativeAnnualError(400, 'invalid_request', 'bad');

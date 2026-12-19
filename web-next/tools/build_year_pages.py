@@ -1347,7 +1347,7 @@ def render_year_html(data: dict, all_data: list[dict] | None = None, availabilit
     canonical = f"{SITE_ORIGIN}/years/{year}/"
     prev_year = year - 1 if year > FIRST_YEAR else None
     next_year = year + 1 if year < LAST_YEAR else None
-    availability = _availability_for_year(year, availability_contract) if year == FIRST_YEAR else None
+    availability = _availability_for_year(year, availability_contract) if year in (FIRST_YEAR, 2006) else None
     title = (
         f"{year} 年中国省市县行政区划数据｜{LEVEL_CN['province']} {display['province']} · "
         f"{LEVEL_CN['prefecture']} {display['prefecture']} · {LEVEL_CN['county']} {display['county']}｜CTAmap"
@@ -1370,11 +1370,20 @@ def render_year_html(data: dict, all_data: list[dict] | None = None, availabilit
             + " 同团队 1949–2026 年度产品序列保持不变。"
         )
     else:
-        description = (
-            f"{year} 年中国省市县行政区划数据（CTAmap）：地图集要素 省级 {display['province']} 条、"
-            f"地级 {display['prefecture']} 条、县级 {display['county']} 条，原生记录县级 {native['county']} 条。"
-            "含数据版本、分级参考、R2 说明、省级目录与地图集/下载/修订入口。"
-        )
+        if year == 2006:
+            map_text = "地图入口按公开合同提供" if availability["map_available"] else "当前公开地图合同未包含 2006 年专属地图入口"
+            files_text = "下载入口按公开合同提供" if availability["files_available"] else "当前公开下载合同未包含 2006 年专属下载入口"
+            description = (
+                f"{year} 年中国省市县行政区划数据（CTAmap）：地图集要素 省级 {display['province']} 条、"
+                f"地级 {display['prefecture']} 条、县级 {display['county']} 条，原生记录县级 {native['county']} 条。"
+                f"含数据版本、分级参考、R2 说明、省级目录与江源县批复说明；{map_text}；{files_text}。"
+            )
+        else:
+            description = (
+                f"{year} 年中国省市县行政区划数据（CTAmap）：地图集要素 省级 {display['province']} 条、"
+                f"地级 {display['prefecture']} 条、县级 {display['county']} 条，原生记录县级 {native['county']} 条。"
+                "含数据版本、分级参考、R2 说明、省级目录与地图集/下载/修订入口。"
+            )
     keywords = (
         f"{year}年行政区划,{year}年省市县,{year}年中国行政区划,CTAmap,"
         f"{year}年省级目录,{year}年县级行政区划"
@@ -1445,29 +1454,55 @@ def render_year_html(data: dict, all_data: list[dict] | None = None, availabilit
         actions_html = '<div class="actions">' + ''.join(action_items) + '</div>'
         downloads_html = _render_annual_downloads(year) if availability["files_available"] else ""
     else:
-        availability_section = ""
-        figure_section = ""
-        actions_html = (
-            '<div class="actions">\n'
-            f'    <a class="btn btn-primary" href="{esc(_atlas_link(year))}">在地图集中查看 {year} 年</a>\n'
-            f'    <a class="btn" href="/download/?year={year}">下载 {year} 年数据</a>\n'
-            f'    <a class="btn" href="/edit/?year={year}">参与修订 {year} 年</a>\n'
-            '    <a class="btn" href="/guide/">使用指南</a>\n'
-            '  </div>'
-        )
-        downloads_html = _render_annual_downloads(year)
+        if year == 2006:
+            availability_section = _render_2006_availability(year, availability)
+            figure_section = _render_public_2006_update()
+            action_items = []
+            if availability["map_available"]:
+                action_items.append(
+                    f'<a class="btn btn-primary" href="{esc(_atlas_link(year))}">在地图集中查看 {year} 年</a>'
+                )
+            else:
+                action_items.append('<a class="btn btn-primary" href="/atlas/">查看动态地图总页</a>')
+            if availability["files_available"]:
+                action_items.append(
+                    f'<a class="btn" href="/download/?year={year}">下载 {year} 年数据</a>'
+                )
+            else:
+                action_items.append('<a class="btn" href="/download/">查看下载总页</a>')
+            action_items.append(
+                f'<a class="btn" href="/edit/?year={year}">参与修订 {year} 年</a>'
+            )
+            action_items.append('<a class="btn" href="/guide/">使用指南</a>')
+            actions_html = '<div class="actions">' + ''.join(action_items) + '</div>'
+            downloads_html = _render_annual_downloads(year) if availability["files_available"] else ""
+        else:
+            availability_section = ""
+            figure_section = ""
+            actions_html = (
+                '<div class="actions">\n'
+                f'    <a class="btn btn-primary" href="{esc(_atlas_link(year))}">在地图集中查看 {year} 年</a>\n'
+                f'    <a class="btn" href="/download/?year={year}">下载 {year} 年数据</a>\n'
+                f'    <a class="btn" href="/edit/?year={year}">参与修订 {year} 年</a>\n'
+                '    <a class="btn" href="/guide/">使用指南</a>\n'
+                '  </div>'
+            )
+            downloads_html = _render_annual_downloads(year)
 
     quality = data["quality"]
     snapshot = data["snapshot"]
     edition = data["edition"]
     jsonld = _jsonld(data, canonical, description)
     map_available_for_links = True if availability is None else availability["map_available"]
+    r2_section = _render_r2_section(data)
+    if year == 2006 and availability is not None and not availability["files_available"]:
+        r2_section = ""
     main_sections = (
         _render_version_section(data)
         + early_callout
         + figure_section
         + _render_grade_section(data)
-        + _render_r2_section(data)
+        + r2_section
         + _render_province_section(data, map_available=map_available_for_links)
     )
 
@@ -1574,6 +1609,39 @@ FIG_2006_DOC_NUMBER = "国函〔2006〕44号"
 FIG_2006_INDEX_NUMBER = "000014349/2006-00104"
 
 
+def _render_2006_availability(year: int, availability: dict) -> str:
+    map_text = (
+        f"{year} 年地图已按当前公开合同纳入，可使用 {year} 年地图入口。"
+        if availability["map_available"]
+        else f"{year} 年当前未纳入公开地图合同，本页不提供 {year} 年专属地图入口。"
+    )
+    files_text = (
+        f"{year} 年下载已按当前公开合同纳入，可使用 {year} 年下载入口。"
+        if availability["files_available"]
+        else f"{year} 年当前未纳入公开下载合同，本页不提供 {year} 年专属下载入口。"
+    )
+    hub_items = []
+    if not availability["map_available"]:
+        hub_items.append('<a href="/atlas/">前往动态地图总页</a>')
+    if not availability["files_available"]:
+        hub_items.append('<a href="/download/">前往下载总页</a>')
+    hub_html = (
+        f'<p class="note">请通过动态总页查看当前实际可用年份：{" · ".join(hub_items)}。</p>'
+        if hub_items else ""
+    )
+    return f"""
+<section class="card" id="public-availability" aria-labelledby="public-availability-title"
+  data-page-year="{year}" data-map-available="{'true' if availability['map_available'] else 'false'}"
+  data-files-available="{'true' if availability['files_available'] else 'false'}"
+  data-contract-present="{'true' if availability['contract_present'] else 'false'}">
+  <h2 id="public-availability-title">{year} 年公开范围状态（按实际 map/files 合同）</h2>
+  <p data-status="map">{esc(map_text)}</p>
+  <p data-status="files">{esc(files_text)}</p>
+  {hub_html}
+  <p class="note">本页 2006 年专属地图/下载入口只依据构建时的实际公开 map/files 合同生成；当前未纳入时保留保守呈现并指向动态总页，江源县批复日期与图件说明不受影响。</p>
+</section>"""
+
+
 def _render_public_2006_update() -> str:
     """Render the minimal 2006 amendment/figure section on the public /years/2006/ page."""
     return f"""
@@ -1597,15 +1665,19 @@ def _render_public_2006_update() -> str:
 </section>"""
 
 
-def _render_public_note(data: dict) -> str:
+def _render_public_note(data: dict, downloads_available: bool = True) -> str:
     year = data["year"]
     inherit = ""
     if data.get("inherited") or data.get("sourceYear", year) != year:
         inherit = f" 本年度目录为继承目录，源年份为 {data.get('sourceYear', year)} 年。"
+    if downloads_available:
+        source_html = f"  <p>本页由云端公开目录 <code>packages/{year}/catalog.json</code> 与公开下载索引 <code>downloads/index.json</code> 直接生成，仅展示公开的省地县统计、省级目录与公开下载条目。</p>"
+    else:
+        source_html = f"  <p>本页由云端公开目录 <code>packages/{year}/catalog.json</code> 直接生成，仅展示公开的省地县统计、省级目录与江源县批复说明。</p>"
     return f"""
 <section class="card" id="public-note" aria-labelledby="public-title">
   <h2 id="public-title">公开简化版说明</h2>
-  <p>本页由云端公开目录 <code>packages/{year}/catalog.json</code> 与公开下载索引 <code>downloads/index.json</code> 直接生成，仅展示公开的省地县统计、省级目录与公开下载条目。</p>
+{source_html}
   <p>目录年份 {year}。{esc(inherit.strip())}</p>
 </section>"""
 
@@ -1649,7 +1721,7 @@ def render_public_year_html(data: dict, all_data: list[dict] | None = None, avai
     display = data["display"]
     years = sorted(int(item["year"]) for item in all_data) if all_data else [year]
     canonical = f"{SITE_ORIGIN}/years/{year}/"
-    availability = _availability_for_year(year, availability_contract) if year == FIRST_YEAR else None
+    availability = _availability_for_year(year, availability_contract) if year in (FIRST_YEAR, 2006) else None
     title = (
         f"{year} 年中国省市县行政区划数据（公开简化版）｜{LEVEL_CN['province']} {display['province']} · "
         f"{LEVEL_CN['prefecture']} {display['prefecture']} · {LEVEL_CN['county']} {display['county']}｜CTAmap"
@@ -1667,10 +1739,19 @@ def render_public_year_html(data: dict, all_data: list[dict] | None = None, avai
             + " 同团队 1949–2026 年度产品序列保持不变。"
         )
     else:
-        description = (
-            f"{year} 年中国省市县行政区划数据公开简化页（CTAmap）：公开目录省级 {display['province']} 条、"
-            f"地级 {display['prefecture']} 条、县级 {display['county']} 条。含公开省级目录与公开下载条目。"
-        )
+        if year == 2006:
+            map_text = "地图入口按公开合同提供" if availability["map_available"] else "当前公开地图合同未包含 2006 年专属地图入口"
+            files_text = "下载条目按公开合同提供" if availability["files_available"] else "当前公开下载合同未包含 2006 年专属下载条目"
+            description = (
+                f"{year} 年中国省市县行政区划数据公开简化页（CTAmap）：公开目录省级 {display['province']} 条、"
+                f"地级 {display['prefecture']} 条、县级 {display['county']} 条。"
+                f"含公开省级目录与江源县批复说明；{map_text}；{files_text}。"
+            )
+        else:
+            description = (
+                f"{year} 年中国省市县行政区划数据公开简化页（CTAmap）：公开目录省级 {display['province']} 条、"
+                f"地级 {display['prefecture']} 条、县级 {display['county']} 条。含公开省级目录与公开下载条目。"
+            )
     keywords = (
         f"{year}年行政区划,{year}年省市县,{year}年中国行政区划,CTAmap,{year}年公开数据"
     )
@@ -1723,25 +1804,64 @@ def render_public_year_html(data: dict, all_data: list[dict] | None = None, avai
         note_text = "数字为公开目录记录数，记录数描述目录内容，不等同法定行政单位数。"
         footer_note = "研究参考，不替代法定界线或行政区划文件；数据以对应版本为准。"
     else:
-        availability_section = ""
+        map_available_2006 = True
+        files_available_2006 = True
+        if year == 2006:
+            map_available_2006 = availability["map_available"]
+            files_available_2006 = availability["files_available"]
+            availability_section = _render_2006_availability(year, availability)
+        else:
+            availability_section = ""
         sections = (
-            _render_public_note(data)
-            + _render_public_downloads(data)
-            + _render_province_section(data)
+            _render_public_note(data, downloads_available=(year != 2006 or files_available_2006))
+            + (_render_public_downloads(data) if files_available_2006 else "")
+            + _render_province_section(data, map_available=map_available_2006)
         )
-        actions_html = (
-            '<div class="actions">\n'
-            f'    <a class="btn btn-primary" href="{esc(_atlas_link(year))}">在地图集中查看 {year} 年</a>\n'
-            f'    <a class="btn" href="/download/?year={year}">前往 {year} 年下载页</a>\n'
-            f'    <a class="btn" href="/edit/?year={year}">参与修订 {year} 年</a>\n'
-            '    <a class="btn" href="/guide/">使用指南</a>\n'
-            '  </div>'
-        )
-        downloads_html = _render_annual_downloads(year)
+        if year == 2006:
+            action_items = []
+            if map_available_2006:
+                action_items.append(
+                    f'<a class="btn btn-primary" href="{esc(_atlas_link(year))}">在地图集中查看 {year} 年</a>'
+                )
+            else:
+                action_items.append('<a class="btn btn-primary" href="/atlas/">查看动态地图总页</a>')
+            if files_available_2006:
+                action_items.append(
+                    f'<a class="btn" href="/download/?year={year}">前往 {year} 年下载页</a>'
+                )
+            else:
+                action_items.append('<a class="btn" href="/download/">查看下载总页</a>')
+            action_items.append(
+                f'<a class="btn" href="/edit/?year={year}">参与修订 {year} 年</a>'
+            )
+            action_items.append('<a class="btn" href="/guide/">使用指南</a>')
+            actions_html = '<div class="actions">' + ''.join(action_items) + '</div>'
+        else:
+            actions_html = (
+                '<div class="actions">\n'
+                f'    <a class="btn btn-primary" href="{esc(_atlas_link(year))}">在地图集中查看 {year} 年</a>\n'
+                f'    <a class="btn" href="/download/?year={year}">前往 {year} 年下载页</a>\n'
+                f'    <a class="btn" href="/edit/?year={year}">参与修订 {year} 年</a>\n'
+                '    <a class="btn" href="/guide/">使用指南</a>\n'
+                '  </div>'
+            )
+        downloads_html = _render_annual_downloads(year) if files_available_2006 else ""
         crumbs_label = f"{year} 年（公开简化版）"
         eyebrow = f"公开数据页 · {year}"
         h1_text = f"{year} 年中国省市县行政区划数据（公开简化版）"
-        lead_text = f"{year} 年公开简化页；公开目录记录数量见下方统计，来源为公开目录与公开下载索引。"
+        if year == 2006:
+            if not map_available_2006 and not files_available_2006:
+                lead_text = f"{year} 年公开简化页；公开目录记录数量见下方统计；当前公开地图/下载合同未包含 {year} 年专属入口，本页仅保留年度说明与图件。"
+            elif not map_available_2006:
+                lead_text = f"{year} 年公开简化页；公开目录记录数量见下方统计；当前公开地图合同未包含 {year} 年专属入口。"
+            elif not files_available_2006:
+                lead_text = f"{year} 年公开简化页；公开目录记录数量见下方统计；当前公开下载合同未包含 {year} 年专属入口。"
+            else:
+                lead_text = f"{year} 年公开简化页；公开目录记录数量见下方统计，来源为公开目录与公开下载索引。"
+            footer_note = "公开简化页 · 研究参考，不替代法定界线或行政区划文件。年度专属入口以实际公开 map/files 合同为准。"
+        else:
+            lead_text = f"{year} 年公开简化页；公开目录记录数量见下方统计，来源为公开目录与公开下载索引。"
+            footer_note = "公开简化页 · 研究参考，不替代法定界线或行政区划文件。数据以公开目录与公开下载索引为准。"
         chips_html = (
             '<ul class="chips">'
             '<li>公开简化版</li>'
@@ -1750,7 +1870,6 @@ def render_public_year_html(data: dict, all_data: list[dict] | None = None, avai
             '</ul>'
         )
         note_text = "数字为公开目录要素记录数，记录数描述目录内容，不等同法定行政单位数。"
-        footer_note = "公开简化页 · 研究参考，不替代法定界线或行政区划文件。数据以公开目录与公开下载索引为准。"
     update_2006 = _render_public_2006_update() if year == 2006 else ""
     return f"""<!DOCTYPE html>
 <html lang="zh-CN">

@@ -1,0 +1,9 @@
+{
+  "schema": "ctamap.public-release-record.pin.v1",
+  "record_file": "public-release-record.json",
+  "record_version": "2026-12-20-r1",
+  "record_sha256": "144cd1e6541bea8252db758c8c60219c68d9234e657a621f7c4056e6ae1319cf",
+  "generated_at": "2026-12-20T03:45:00+0800",
+  "note": "Final public release record pin for canonical 9660d47d / source 47be52d: preview a6c2d27a, manifest a4bc33f4, Worker 4e35eb12, A09 changes index cb71a843, direct rollback 8e62c4eb. Independent d091 map, 71f year-package and b0 portal 59/59 confirmations recorded with probe/OTP/browser limitations. No local paths, config secrets, or credentials.",
+  "contains_local_absolute_paths": false
+}
