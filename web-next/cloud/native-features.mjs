@@ -2768,6 +2768,707 @@ export async function handleNativeFeaturesMeta(request, env) {
   }
 }
 
+// ---- Thin public search visibility projection ------------------------------
+// Projects the active incremental update chain onto the yearly public search
+// index without copying whole years/layers and without any second pointer. It
+// reuses the single verified current->version->manifest->patch snapshot that
+// /api/native-features reads via loadRootContract + native-feature-updates, and
+// only projects the eight public search fields. Geometry never enters search.
+// Phase mode returns only the phase baseline years and never touches the full
+// update chain.
+function searchContractActiveVersion(contract) {
+  if (isObject(contract?.updateState)
+    && typeof contract.updateState.activeVersion === 'string'
+    && contract.updateState.activeVersion) {
+    return contract.updateState.activeVersion;
+  }
+  if (typeof contract?.baseVersion === 'string' && contract.baseVersion) return contract.baseVersion;
+  return typeof contract?.versionId === 'string' ? contract.versionId : '';
+}
+
+const SEARCH_DEFAULT_YEAR = 1999;
+export async function loadNativeSearchVisibility(env, year) {
+  const requestedYear = year === null || year === undefined ? null : normalizeYear(year);
+  const explicitYear = requestedYear === null ? SEARCH_DEFAULT_YEAR : requestedYear;
+  const scopedEnv = budgetedEnv(env, NATIVE_FEATURE_LIMITS.maxR2Subrequests);
+  let loaded;
+  try {
+    loaded = await loadRootContract(scopedEnv);
+  } catch (error) {
+    // A not-yet-built native full root keeps the legacy public-only search
+    // contract working from packages/YYYY/search.json. Every other failure
+    // (corrupt/inconsistent chain, unavailable bucket) fails closed.
+    if (error instanceof NativeFeaturesError && error.code === 'not_built') {
+      return { phase: false, years: null, changes: null, year: explicitYear };
+    }
+    throw error;
+  }
+  const contract = loaded.contract;
+  if (contract.mode === 'phase') {
+    const years = Array.isArray(contract?.coverage?.years)
+      ? [...new Set(contract.coverage.years.map(Number).filter((value) =>
+        Number.isInteger(value) && value >= FIRST_YEAR && value <= LAST_YEAR))].sort((a, b) => a - b)
+      : [];
+    if (!years.length) fail(503, 'unavailable', '目录暂不可用');
+    const effectiveYear = requestedYear === null
+      ? (years.length === 1 ? years[0] : SEARCH_DEFAULT_YEAR)
+      : requestedYear;
+    return { phase: true, years, year: effectiveYear, changes: null };
+  }
+  const normalizedYear = explicitYear;
+  const rootVersion = contract.versionId;
+  const activeVersion = contract.updateState ? searchContractActiveVersion(contract) : null;
+  const changes = new Map();
+  if (contract.updateState) {
+    const activation = contract.updateState;
+    const updateBucket = makeVersionedBucket(bucketOf(scopedEnv), rootVersion,
+      scopedEnv && scopedEnv.NATIVE_OBJECT_CACHE);
+    for (const level of LEVELS) {
+      const scopeKey = `${normalizedYear}/${level}`;
+      if (!isObject(activation.scopes) || !hasOwn(activation.scopes, scopeKey)) continue;
+      const scopeUpdates = await loadNativeScopeUpdates({
+        bucket: updateBucket,
+        activation,
+        year: normalizedYear,
+        level,
+        baseVersion: contract.baseVersion,
+        basePins: {
+          rootIndexSha256: contract.rootIndexSha256,
+          manifestSha256: contract.manifestSha256,
+        },
+        fail,
+      });
+      if (!scopeUpdates) continue;
+      const scopePatches = await loadNativeScopePatches({
+        bucket: updateBucket,
+        scopeUpdates,
+        provinceFilter: null,
+        fail,
+      });
+      if (!scopePatches.length) continue;
+      for (const patch of scopePatches) {
+        if (patch.to === null || patch.to === undefined) {
+          changes.set(patch.featureId, { featureId: patch.featureId, delete: true });
+        } else {
+          const props = patch.to.feature?.properties;
+          if (!isObject(props)) fail(503, 'corrupt', '原生要素补丁要素属性无效');
+          const row = {};
+          for (const field of PUBLIC_FIELDS) row[field] = props[field];
+          changes.set(patch.featureId, { featureId: patch.featureId, fields: row });
+        }
+      }
+    }
+  }
+
+  if (!changes.size) {
+    return { phase: false, years: null, changes: null, year: normalizedYear, rootVersion, activeVersion };
+  }
+  return {
+    phase: false,
+    years: null,
+    changes: [...changes.values()],
+    year: normalizedYear,
+    rootVersion,
+    activeVersion,
+  };
+}
+
+
+// ---- Full-history omitted-year public search projection --------------------
+// Non-phase /api/search?q=... (no year) projects the compact pinned history
+// index under search-history/v1/<baseRootIndexSha256>/ from ONE verified root
+// snapshot. Manifest ABI:
+//   manifest.json (pins root/version, layout.directory + layout.shards keyed
+//   objects/<sha256>.json) -> directory object -> needed shard objects ->
+//   optional immutable overlays/<activeVersion>.json (suppressIdentities+rows).
+// It never fans out across per-year packages and never returns geometry.
+const HISTORY_KEY_PREFIX = 'search-history/v1/';
+const HISTORY_ASSET_PREFIX = '/search-history/';
+const HISTORY_MANIFEST_SCHEMA = 'ctamap.search-history-index-manifest.v1';
+// Exact release binding keyed by the verified aggregate root pin. The
+// expected source-manifest SHA and data version are not shape-only: they
+// must equal the verified full release tied to this root.
+const HISTORY_EXPECTED_RELEASE_BY_ROOT = Object.freeze({
+  'c475f8d3313c5c4e759b133d1ad8e6e48e1b1fb490bf5e78e6be09309a6d0f5c': Object.freeze({
+    version: 'full-1949-2026-macau-composed-v1',
+    sourceManifestSha256: '6b237566265a666fb61a779185c14d5bef7ee3fcc6431e5cc46329a8d382fa68',
+  }),
+});
+const HISTORY_INDEX_SCHEMA = 'ctamap.search-history-index.v1';
+const HISTORY_OVERLAY_SCHEMA = 'ctamap.search-history-overlay.v1';
+const HISTORY_MAX_MANIFEST_BYTES = 1024 * 1024;
+const HISTORY_MAX_DIRECTORY_BYTES = 4 * 1024 * 1024;
+const HISTORY_MAX_SHARD_BYTES = 4 * 1024 * 1024;
+const HISTORY_MAX_OVERLAY_BYTES = 16 * 1024 * 1024;
+const HISTORY_MAX_SHARDS = 8;
+const HISTORY_MAX_RESULTS = 50;
+const HISTORY_MAX_OVERLAY_ROWS = 200000;
+const HISTORY_MAX_SUPPRESSED = 200000;
+const HISTORY_UNAVAILABLE_MESSAGE = '全历史搜索索引暂不可用，请稍后重试';
+
+function historyUnavailable() {
+  fail(503, 'history_index_unavailable', HISTORY_UNAVAILABLE_MESSAGE);
+}
+
+function historyCompareBinary(a, b) {
+  const left = typeof a === 'string' ? a : '';
+  const right = typeof b === 'string' ? b : '';
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function historyBase64Bytes(text) {
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+function decodeHistoryFeatureId(value) {
+  if (typeof value !== 'string' || !value || value.length > 256) historyUnavailable();
+  if (value.length === 44) {
+    try {
+      const bytes = historyBase64Bytes(value);
+      if (bytes.length === 32) {
+        let hex = '';
+        for (const byte of bytes) hex += byte.toString(16).padStart(2, '0');
+        return hex;
+      }
+    } catch { /* raw featureId fallback */ }
+  }
+  return value;
+}
+
+function historyIdentityKey(row) {
+  // Fixed order shared with f8 search_history_core.IDENTITY_FIELDS.
+  return JSON.stringify([
+    row.name ?? '', row.level ?? '', row.provinceCode ?? '',
+    row.code ?? '', row.provinceName ?? '', row.kind ?? '',
+  ]);
+}
+
+function historyRowMatches(row, term) {
+  return row.code === term || (typeof row.name === 'string' && row.name.includes(term));
+}
+
+function historyValidatePublicRow(row, year, label) {
+  if (!isObject(row)) historyUnavailable();
+  const keys = Object.keys(row);
+  if (keys.length !== PUBLIC_FIELDS.length) historyUnavailable();
+  for (const field of PUBLIC_FIELDS) if (!hasOwn(row, field)) historyUnavailable();
+  if (row.year !== undefined && row.year !== year) historyUnavailable();
+  if (typeof row.featureId !== 'string' || !row.featureId || row.featureId.length > 256) historyUnavailable();
+  if (typeof row.level !== 'string' || !LEVELS.includes(row.level)) historyUnavailable();
+  for (const field of ['code', 'name', 'provinceCode', 'provinceName', 'kind']) {
+    const value = row[field];
+    if (typeof value !== 'string' || value.length > 256 || /[\x00-\x1f\x7f]/.test(value)) {
+      historyUnavailable();
+    }
+  }
+  return row;
+}
+
+function historyObjectKey(prefix, relativeKey, sha256) {
+  if (typeof relativeKey !== 'string' || typeof sha256 !== 'string' || !SHA_RE.test(sha256)) {
+    historyUnavailable();
+  }
+  if (relativeKey !== `objects/${sha256}.json`) historyUnavailable();
+  return `${prefix}${relativeKey}`;
+}
+
+function parseHistoryManifest(raw, rootIndexSha, expectedManifestSha) {
+  if (!isObject(raw) || raw.schema !== HISTORY_MANIFEST_SCHEMA) historyUnavailable();
+  const pins = raw.pins;
+  if (!isObject(pins)) historyUnavailable();
+  if (pins.rootIndexSha256 !== rootIndexSha) historyUnavailable();
+  const expectedRelease = hasOwn(HISTORY_EXPECTED_RELEASE_BY_ROOT, rootIndexSha)
+    ? HISTORY_EXPECTED_RELEASE_BY_ROOT[rootIndexSha] : null;
+  if (!expectedRelease) historyUnavailable();
+  if (pins.version !== expectedRelease.version) historyUnavailable();
+  if (pins.sourceManifestSha256 !== expectedRelease.sourceManifestSha256) historyUnavailable();
+  if (hasOwn(raw, 'version') && raw.version !== expectedRelease.version) historyUnavailable();
+  if (hasOwn(raw, 'source')) {
+    if (!isObject(raw.source)) historyUnavailable();
+    if (hasOwn(raw.source, 'rootIndexSha256') && raw.source.rootIndexSha256 !== rootIndexSha) {
+      historyUnavailable();
+    }
+    if (hasOwn(raw.source, 'manifestSha256')
+      && raw.source.manifestSha256 !== expectedRelease.sourceManifestSha256) {
+      historyUnavailable();
+    }
+  }
+  if (hasOwn(raw, 'indexVersion') && (typeof raw.indexVersion !== 'string' || !raw.indexVersion)) {
+    historyUnavailable();
+  }
+  const layout = raw.layout;
+  if (!isObject(layout)) historyUnavailable();
+  const directoryMeta = layout.directory;
+  if (!isObject(directoryMeta)) historyUnavailable();
+  const directoryKey = historyObjectKey('', directoryMeta.key, directoryMeta.sha256);
+  if (!Number.isSafeInteger(directoryMeta.bytes) || directoryMeta.bytes < 1
+    || directoryMeta.bytes > HISTORY_MAX_DIRECTORY_BYTES) {
+    historyUnavailable();
+  }
+  if (!Array.isArray(layout.shards) || layout.shards.length < 1
+    || layout.shards.length > HISTORY_MAX_SHARDS) {
+    historyUnavailable();
+  }
+  const shards = [];
+  let cursor = 0;
+  for (let i = 0; i < layout.shards.length; i += 1) {
+    const item = layout.shards[i];
+    if (!isObject(item) || item.index !== i) historyUnavailable();
+    const start = item.start;
+    const end = item.end;
+    const count = item.count;
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || !Number.isSafeInteger(count)
+      || start !== cursor || end <= start || count !== end - start) {
+      historyUnavailable();
+    }
+    if (!Number.isSafeInteger(item.bytes) || item.bytes < 1 || item.bytes > HISTORY_MAX_SHARD_BYTES) {
+      historyUnavailable();
+    }
+    const key = historyObjectKey('', item.key, item.sha256);
+    shards.push({ index: i, start, end, count, bytes: item.bytes, sha256: item.sha256, key });
+    cursor = end;
+  }
+  const totalRows = cursor;
+  if (totalRows < 1) historyUnavailable();
+  const overlaySchema = layout.overlaySchema === undefined
+    ? HISTORY_OVERLAY_SCHEMA : layout.overlaySchema;
+  if (overlaySchema !== HISTORY_OVERLAY_SCHEMA) historyUnavailable();
+  const overlayPattern = layout.overlayKeyPattern === undefined
+    ? 'overlays/{activeVersion}.json' : layout.overlayKeyPattern;
+  if (overlayPattern !== 'overlays/{activeVersion}.json') historyUnavailable();
+  return {
+    pins: { version: pins.version, sourceManifestSha256: pins.sourceManifestSha256, rootIndexSha256: rootIndexSha },
+    directoryMeta: { key: directoryKey, sha256: directoryMeta.sha256, bytes: directoryMeta.bytes },
+    shards,
+    totalRows,
+    expectedManifestSha: expectedManifestSha || null,
+  };
+}
+
+function normalizeHistoryDirectory(raw, manifest) {
+  if (!isObject(raw) || raw.schema !== HISTORY_INDEX_SCHEMA) historyUnavailable();
+  if (typeof raw.format !== 'string' || !raw.format) historyUnavailable();
+  if (raw.firstYear !== FIRST_YEAR || raw.lastYear !== LAST_YEAR) historyUnavailable();
+  if (!Array.isArray(raw.years) || raw.years.length !== LAST_YEAR - FIRST_YEAR + 1) historyUnavailable();
+  for (let i = 0; i < raw.years.length; i += 1) {
+    if (raw.years[i] !== FIRST_YEAR + i) historyUnavailable();
+  }
+  if (!Array.isArray(raw.provinces) || raw.provinces.length === 0) historyUnavailable();
+  const provinces = [];
+  for (const item of raw.provinces) {
+    if (!Array.isArray(item) || item.length !== 2
+      || typeof item[0] !== 'string' || typeof item[1] !== 'string') historyUnavailable();
+    provinces.push([item[0], item[1]]);
+  }
+  if (!Array.isArray(raw.kinds) || raw.kinds.length === 0
+    || raw.kinds.some((kind) => typeof kind !== 'string')) historyUnavailable();
+  const kinds = raw.kinds.slice();
+
+  if (!Array.isArray(raw.names) || raw.names.length === 0
+    || !Array.isArray(raw.nameStart) || !Array.isArray(raw.nameCount)
+    || raw.nameStart.length !== raw.names.length
+    || raw.nameCount.length !== raw.names.length) historyUnavailable();
+  const names = [];
+  const rowNames = new Array(manifest.totalRows);
+  let nameCursor = 0;
+  for (let i = 0; i < raw.names.length; i += 1) {
+    const name = raw.names[i];
+    const start = raw.nameStart[i];
+    const count = raw.nameCount[i];
+    if (typeof name !== 'string' || name.length > 256 || /[\x00-\x1f\x7f]/.test(name)) historyUnavailable();
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(count)
+      || start !== nameCursor || count < 1 || start + count > manifest.totalRows) historyUnavailable();
+    if (names.length && historyCompareBinary(names[names.length - 1][0], name) >= 0) historyUnavailable();
+    for (let idx = start; idx < start + count; idx += 1) rowNames[idx] = name;
+    names.push([name, start, count]);
+    nameCursor = start + count;
+  }
+  if (nameCursor !== manifest.totalRows) historyUnavailable();
+
+  if (!Array.isArray(raw.shards) || raw.shards.length !== manifest.shards.length) historyUnavailable();
+  const shards = [];
+  for (let i = 0; i < raw.shards.length; i += 1) {
+    const item = raw.shards[i];
+    const meta = manifest.shards[i];
+    if (!isObject(item)) historyUnavailable();
+    for (const field of ['index', 'start', 'end', 'count', 'key', 'sha256', 'bytes']) {
+      if (item[field] !== meta[field]) historyUnavailable();
+    }
+    shards.push(meta);
+  }
+  const recordCount = hasOwn(raw, 'recordCount') ? raw.recordCount : manifest.totalRows;
+  if (!Number.isSafeInteger(recordCount) || recordCount !== manifest.totalRows) historyUnavailable();
+  if (hasOwn(raw, 'identityGroupCount')
+    && (!Number.isSafeInteger(raw.identityGroupCount) || raw.identityGroupCount < 1
+      || raw.identityGroupCount > manifest.totalRows)) historyUnavailable();
+  if (hasOwn(raw, 'sameYearRepresentativeRecords')
+    && (!Number.isSafeInteger(raw.sameYearRepresentativeRecords) || raw.sameYearRepresentativeRecords < 0)) {
+    historyUnavailable();
+  }
+
+  const codes = new Map();
+  if (isObject(raw.codes)) {
+    for (const [code, ids] of Object.entries(raw.codes)) {
+      if (code.length > 256 || /[\x00-\x1f\x7f]/.test(code)) historyUnavailable();
+      if (!Array.isArray(ids)
+        || ids.some((id) => !Number.isSafeInteger(id) || id < 0 || id >= manifest.totalRows)
+        || new Set(ids).size !== ids.length) {
+        historyUnavailable();
+      }
+      codes.set(code, ids.slice());
+    }
+  } else if (Array.isArray(raw.codes)) {
+    for (const pair of raw.codes) {
+      if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== 'string') historyUnavailable();
+      const [code, ids] = pair;
+      if (code.length > 256 || /[\x00-\x1f\x7f]/.test(code) || codes.has(code)) historyUnavailable();
+      if (!Array.isArray(ids)
+        || ids.some((id) => !Number.isSafeInteger(id) || id < 0 || id >= manifest.totalRows)
+        || new Set(ids).size !== ids.length) {
+        historyUnavailable();
+      }
+      codes.set(code, ids.slice());
+    }
+  } else {
+    historyUnavailable();
+  }
+
+  return {
+    names,
+    rowNames,
+    codes,
+    provinces,
+    kinds,
+    shards,
+    totalRows: manifest.totalRows,
+  };
+}
+
+function lookupHistoryDirectory(directory, term) {
+  const rankByIdx = new Map();
+  const codeIds = directory.codes.get(term);
+  if (codeIds) for (const idx of codeIds) rankByIdx.set(idx, 0);
+
+  let lo = 0;
+  let hi = directory.names.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const cmp = historyCompareBinary(directory.names[mid][0], term);
+    if (cmp === 0) {
+      const [, start, count] = directory.names[mid];
+      for (let offset = 0; offset < count; offset += 1) {
+        if (!rankByIdx.has(start + offset)) rankByIdx.set(start + offset, 1);
+      }
+      break;
+    }
+    if (cmp < 0) lo = mid + 1;
+    else hi = mid - 1;
+  }
+
+  const need = HISTORY_MAX_RESULTS + rankByIdx.size;
+  let rank2Count = 0;
+  for (const entry of directory.names) {
+    if (!entry[0].includes(term)) continue;
+    const [, start, count] = entry;
+    for (let offset = 0; offset < count; offset += 1) {
+      if (!rankByIdx.has(start + offset)) rankByIdx.set(start + offset, 2);
+    }
+    rank2Count += count;
+    if (rank2Count >= need) break;
+  }
+  return rankByIdx;
+}
+
+function decodeHistoryRecord(record, directory) {
+  if (!Array.isArray(record) || record.length < 8) historyUnavailable();
+  const [nameId, code, levelIdx, provinceId, kindId, year, featureIdPacked, yearsMask] = record;
+  if (!Number.isSafeInteger(nameId) || nameId < 0 || nameId >= directory.names.length) {
+    historyUnavailable();
+  }
+  if (typeof code !== 'string' || code.length > 256 || /[\x00-\x1f\x7f]/.test(code)) {
+    historyUnavailable();
+  }
+  if (!Number.isSafeInteger(levelIdx) || levelIdx < 0 || levelIdx >= LEVELS.length) {
+    historyUnavailable();
+  }
+  if (!Number.isSafeInteger(provinceId) || provinceId < 0 || provinceId >= directory.provinces.length) {
+    historyUnavailable();
+  }
+  if (!Number.isSafeInteger(kindId) || kindId < 0 || kindId >= directory.kinds.length) {
+    historyUnavailable();
+  }
+  if (!Number.isSafeInteger(year) || year < FIRST_YEAR || year > LAST_YEAR) historyUnavailable();
+  if (typeof yearsMask !== 'string' || !yearsMask) historyUnavailable();
+  try {
+    if (historyBase64Bytes(yearsMask).length !== 10) historyUnavailable();
+  } catch {
+    historyUnavailable();
+  }
+  const featureId = decodeHistoryFeatureId(featureIdPacked);
+  const province = directory.provinces[provinceId];
+  return {
+    featureId,
+    code,
+    name: directory.names[nameId][0],
+    level: LEVELS[levelIdx],
+    provinceCode: province[0],
+    provinceName: province[1],
+    year,
+    kind: directory.kinds[kindId],
+  };
+}
+
+function validateHistoryOverlay(raw, expected) {
+  if (!isObject(raw) || raw.schema !== HISTORY_OVERLAY_SCHEMA) historyUnavailable();
+  if (raw.baseRootIndexSha256 !== expected.rootIndexSha) historyUnavailable();
+  if (raw.sourceManifestSha256 !== expected.sourceManifestSha256) historyUnavailable();
+  if (raw.version !== expected.version) historyUnavailable();
+  if (raw.baseVersion !== expected.baseVersion) historyUnavailable();
+  if (raw.activeVersion !== expected.activeVersion) historyUnavailable();
+  if (hasOwn(raw, 'changesSha256') && (typeof raw.changesSha256 !== 'string' || !SHA_RE.test(raw.changesSha256))) {
+    historyUnavailable();
+  }
+  if (!Array.isArray(raw.suppressIdentities)
+    || raw.suppressIdentities.length > HISTORY_MAX_SUPPRESSED) historyUnavailable();
+  const suppressed = new Set();
+  for (const identity of raw.suppressIdentities) {
+    if (!Array.isArray(identity) || identity.length !== 6
+      || identity.some((item) => typeof item !== 'string' || item.length > 256
+        || /[\x00-\x1f\x7f]/.test(item))) {
+      historyUnavailable();
+    }
+    if (suppressed.has(JSON.stringify(identity))) historyUnavailable();
+    suppressed.add(JSON.stringify(identity));
+  }
+  if (!Array.isArray(raw.rows) || raw.rows.length > HISTORY_MAX_OVERLAY_ROWS) historyUnavailable();
+  const rows = [];
+  for (const item of raw.rows) {
+    if (!isObject(item)) historyUnavailable();
+    const year = item.year;
+    if (!Number.isSafeInteger(year) || year < FIRST_YEAR || year > LAST_YEAR) historyUnavailable();
+    rows.push(historyValidatePublicRow(item, year, 'overlay row'));
+  }
+  return { suppressed, rows };
+}
+
+function finalizeHistoryRows(rows, term) {
+  const seen = new Set();
+  const matched = [];
+  for (const row of rows) {
+    if (!historyRowMatches(row, term)) continue;
+    const dedupe = `${row.year}\u0000${row.featureId}\u0000${historyIdentityKey(row)}`;
+    if (seen.has(dedupe)) continue;
+    seen.add(dedupe);
+    matched.push(row);
+  }
+  const groups = new Map();
+  for (const row of matched) {
+    const key = historyIdentityKey(row);
+    let group = groups.get(key);
+    if (!group) {
+      group = [];
+      groups.set(key, group);
+    }
+    group.push(row);
+  }
+  const reps = [];
+  for (const group of groups.values()) {
+    let maxYear = group[0].year;
+    for (const row of group) if (row.year > maxYear) maxYear = row.year;
+    const byFeature = new Map();
+    for (const row of group) {
+      if (row.year !== maxYear) continue;
+      if (!byFeature.has(row.featureId)) byFeature.set(row.featureId, row);
+    }
+    for (const row of byFeature.values()) reps.push(row);
+  }
+  const rank = (row) => (row.code === term ? 0 : row.name === term ? 1 : 2);
+  reps.sort((a, b) => rank(a) - rank(b)
+    || historyCompareBinary(a.name, b.name)
+    || historyCompareBinary(a.provinceCode, b.provinceCode)
+    || historyCompareBinary(a.level, b.level)
+    || historyCompareBinary(a.code, b.code)
+    || historyCompareBinary(a.featureId, b.featureId)
+    || (a.year - b.year));
+  return reps.slice(0, HISTORY_MAX_RESULTS).map((row) => {
+    const out = {};
+    for (const field of PUBLIC_FIELDS) out[field] = row[field];
+    return out;
+  });
+}
+
+async function readHistoryObject(bucket, key, limit) {
+  let raw;
+  try {
+    raw = await readBytes(bucket, key, limit, '全历史搜索索引');
+  } catch (error) {
+    if (error instanceof NativeFeaturesError) historyUnavailable();
+    throw error;
+  }
+  if (raw === null) historyUnavailable();
+  return raw;
+}
+
+// Base immutable history index assets (manifest + directory + shards) are served
+// from Pages ASSETS, with paths derived from the verified fixed root pin. Any
+// missing/abnormal ASSETS response or oversized body fails closed (503) and
+// never falls back to a single-year search path.
+async function readHistoryAsset(env, origin, assetPath, limit) {
+  const assets = env?.ASSETS;
+  if (!assets || typeof assets.fetch !== 'function') historyUnavailable();
+  let requestUrl;
+  try {
+    requestUrl = new URL(assetPath, typeof origin === 'string' && origin ? origin : 'https://assets.local');
+  } catch {
+    historyUnavailable();
+  }
+  let response;
+  try {
+    response = await assets.fetch(new Request(requestUrl.toString(), { method: 'GET' }));
+  } catch {
+    historyUnavailable();
+  }
+  if (!response || response.status !== 200) historyUnavailable();
+  let bytes;
+  try {
+    const buffer = await response.arrayBuffer();
+    bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  } catch {
+    historyUnavailable();
+  }
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength > limit) historyUnavailable();
+  return bytes;
+}
+
+function parseHistoryJson(raw, label) {
+  try {
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw));
+  } catch {
+    historyUnavailable();
+  }
+}
+
+// Returns {mode:'legacy'} when no native root exists (caller keeps legacy
+// auto-1999), {mode:'phase', years, year} when a phase root is selected
+// (caller keeps phase baseline), or {mode:'full', results} for the pinned
+// full-history manifest/directory/shards/overlay projection. Any missing,
+// mismatched or corrupt full index fails closed with retryable 503 instead of
+// a fake auto-1999/2026 fallback.
+export async function searchNativeHistory(env, term, origin = null) {
+  if (typeof term !== 'string' || !term || term.length > 64) {
+    fail(400, 'invalid_request', '搜索关键词须为 1 至 64 个有效字符');
+  }
+  const scopedEnv = budgetedEnv(env, NATIVE_FEATURE_LIMITS.maxR2Subrequests);
+  let loaded;
+  try {
+    loaded = await loadRootContract(scopedEnv);
+  } catch (error) {
+    if (error instanceof NativeFeaturesError && error.code === 'not_built') {
+      return { mode: 'legacy' };
+    }
+    throw error;
+  }
+  const contract = loaded.contract;
+  if (contract.mode === 'phase') {
+    const years = Array.isArray(contract?.coverage?.years)
+      ? [...new Set(contract.coverage.years.map(Number).filter((year) =>
+        Number.isInteger(year) && year >= FIRST_YEAR && year <= LAST_YEAR))].sort((a, b) => a - b)
+      : [];
+    if (!years.length) fail(503, 'unavailable', '目录暂不可用');
+    return { mode: 'phase', years, year: years[0] };
+  }
+  const rootIndexSha = contract.rootIndexSha256;
+  if (typeof rootIndexSha !== 'string' || !SHA_RE.test(rootIndexSha)) historyUnavailable();
+  const assetPrefix = `${HISTORY_ASSET_PREFIX}${rootIndexSha}/`;
+  const overlayPrefix = `${HISTORY_KEY_PREFIX}${rootIndexSha}/`;
+
+  // Required static package pointer: manifest bytes must match the pinned SHA.
+  const manifestPin = typeof env?.SEARCH_HISTORY_MANIFEST_SHA256 === 'string'
+    ? env.SEARCH_HISTORY_MANIFEST_SHA256.trim().toLowerCase() : '';
+  if (!manifestPin || !SHA_RE.test(manifestPin)) historyUnavailable();
+  const manifestBytes = await readHistoryAsset(env, origin, `${assetPrefix}manifest.json`,
+    HISTORY_MAX_MANIFEST_BYTES);
+  if (await sha256Hex(manifestBytes) !== manifestPin) historyUnavailable();
+  const manifestRaw = parseHistoryJson(manifestBytes, 'index manifest');
+  const manifest = parseHistoryManifest(manifestRaw, rootIndexSha, manifestPin);
+
+  const directoryBytes = await readHistoryAsset(env, origin,
+    `${assetPrefix}${manifest.directoryMeta.key}`, HISTORY_MAX_DIRECTORY_BYTES);
+  if (directoryBytes.byteLength !== manifest.directoryMeta.bytes) historyUnavailable();
+  if (await sha256Hex(directoryBytes) !== manifest.directoryMeta.sha256) historyUnavailable();
+  const directoryRaw = parseHistoryJson(directoryBytes, 'index directory');
+  const directory = normalizeHistoryDirectory(directoryRaw, manifest);
+
+  const rankByIdx = lookupHistoryDirectory(directory, term);
+  const neededShards = new Set();
+  for (const idx of rankByIdx.keys()) {
+    let lo = 0;
+    let hi = manifest.shards.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (manifest.shards[mid].start <= idx) lo = mid;
+      else hi = mid - 1;
+    }
+    neededShards.add(lo);
+  }
+  const shardRows = new Map();
+  for (const shardIndex of [...neededShards].sort((a, b) => a - b)) {
+    const meta = manifest.shards[shardIndex];
+    const raw = await readHistoryAsset(env, origin, `${assetPrefix}${meta.key}`, HISTORY_MAX_SHARD_BYTES);
+    if (raw.byteLength !== meta.bytes) historyUnavailable();
+    if (await sha256Hex(raw) !== meta.sha256) historyUnavailable();
+    const parsed = parseHistoryJson(raw, `index shard ${shardIndex}`);
+    if (!isObject(parsed) || !Array.isArray(parsed.rows) || parsed.rows.length !== meta.count) {
+      historyUnavailable();
+    }
+    shardRows.set(shardIndex, parsed.rows);
+  }
+  const baseRows = [];
+  for (const [ordinal, _rank] of rankByIdx) {
+    let lo = 0;
+    let hi = manifest.shards.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (manifest.shards[mid].start <= ordinal) lo = mid;
+      else hi = mid - 1;
+    }
+    const meta = manifest.shards[lo];
+    const rows = shardRows.get(lo);
+    if (!rows) historyUnavailable();
+    const record = rows[ordinal - meta.start];
+    if (!record) historyUnavailable();
+    baseRows.push(decodeHistoryRecord(record, directory));
+  }
+
+  let rows = baseRows;
+  if (contract.updateState) {
+    const activeVersion = searchContractActiveVersion(contract);
+    if (typeof activeVersion !== 'string' || !SHA_RE.test(activeVersion)) historyUnavailable();
+    // Overlays remain live R2 objects keyed by the verified active version pin.
+    const overlayBucket = bucketOf(scopedEnv);
+    const overlayBytes = await readHistoryObject(overlayBucket,
+      `${overlayPrefix}overlays/${activeVersion}.json`, HISTORY_MAX_OVERLAY_BYTES);
+    const overlayRaw = parseHistoryJson(overlayBytes, 'index overlay');
+    const overlay = validateHistoryOverlay(overlayRaw, {
+      rootIndexSha,
+      sourceManifestSha256: manifest.pins.sourceManifestSha256,
+      version: manifest.pins.version,
+      baseVersion: contract.baseVersion,
+      activeVersion,
+    });
+    rows = [];
+    for (const row of baseRows) {
+      if (overlay.suppressed.has(historyIdentityKey(row))) continue;
+      rows.push(row);
+    }
+    for (const row of overlay.rows) rows.push(row);
+  }
+  return { mode: 'full', results: finalizeHistoryRows(rows, term) };
+}
+
 export default {
   handleNativeFeatures, loadNativeFeatures, loadNativeRootContract,
   handleNativeFeaturesMeta,

@@ -227,9 +227,73 @@ function compareBinary(a, b) {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
-async function handleSearch(env, params) {
-  const year = parseYearParam(params);
-  if (year === null) return errorJson(400, 'year 必须是 1949 至 2026 的四位年份');
+const SEARCH_DEFAULT_YEAR = 1999;
+const SEARCH_PUBLIC_FIELDS = Object.freeze([
+  'featureId', 'code', 'name', 'level', 'provinceCode', 'provinceName', 'year', 'kind',
+]);
+
+// Apply only per-feature projected changes in memory; the verified base
+// search.json object is never rewritten and unchanged rows keep their order.
+function applySearchChanges(results, changes) {
+  if (!Array.isArray(changes) || changes.length === 0) return results;
+  const project = (fields) => {
+    const row = {};
+    for (const field of SEARCH_PUBLIC_FIELDS) {
+      const value = fields[field];
+      row[field] = value === undefined ? null : value;
+    }
+    return row;
+  };
+  const index = new Map();
+  for (let i = 0; i < results.length; i += 1) {
+    const item = results[i];
+    if (item && typeof item === 'object' && !Array.isArray(item)
+      && typeof item.featureId === 'string' && !index.has(item.featureId)) {
+      index.set(item.featureId, i);
+    }
+  }
+  let next = results;
+  let copied = false;
+  const removed = new Set();
+  for (const change of changes) {
+    if (!change || typeof change !== 'object' || typeof change.featureId !== 'string' || !change.featureId) continue;
+    const id = change.featureId;
+    const at = index.get(id);
+    if (change.delete === true) {
+      if (at !== undefined) removed.add(at);
+      continue;
+    }
+    if (!change.fields || typeof change.fields !== 'object') continue;
+    if (at === undefined) {
+      // Reviewed name/code attributes are partial and cannot synthesize a row.
+      const complete = SEARCH_PUBLIC_FIELDS.every((field) => Object.prototype.hasOwnProperty.call(change.fields, field));
+      if (!complete) continue;
+      if (!copied) { next = results.slice(); copied = true; }
+      index.set(id, next.length);
+      next.push(project(change.fields));
+    } else {
+      if (!copied) { next = results.slice(); copied = true; }
+      const existing = next[at];
+      const row = {};
+      for (const field of SEARCH_PUBLIC_FIELDS) {
+        row[field] = Object.prototype.hasOwnProperty.call(change.fields, field)
+          ? change.fields[field] : (existing ? existing[field] : undefined);
+      }
+      next[at] = row;
+    }
+  }
+  if (!copied) return results;
+  if (removed.size === 0) return next;
+  return next.filter((_item, idx) => !removed.has(idx));
+}
+
+async function handleSearch(env, params, requestUrl = null) {
+  const yearValues = params.getAll('year');
+  const yearOmitted = yearValues.length === 0;
+  let year = parseYearParam(params);
+  if (!yearOmitted && year === null) {
+    return errorJson(400, 'year 必须是 1949 至 2026 的四位年份');
+  }
   const qValues = params.getAll('q');
   if (qValues.length === 0) return errorJson(400, '请提供一个搜索关键词');
   if (qValues.length !== 1) return errorJson(400, '搜索关键词须为 1 至 64 个有效字符');
@@ -239,9 +303,41 @@ async function handleSearch(env, params) {
   }
   const term = rawTerm.trim();
   if (!term) return errorJson(400, '搜索关键词须为 1 至 64 个有效字符');
-
-  const phaseYears = await nativePhaseYears(env);
-  if (phaseYears && !phaseYears.includes(year)) return errorJson(404, '未找到该年份的搜索索引');
+  let visibility = null;
+  try {
+    const mod = await import('./native-features.mjs');
+    if (!mod || typeof mod.loadNativeSearchVisibility !== 'function') {
+      throw new DataError(503, '目录暂不可用');
+    }
+    if (yearOmitted && !nativePhaseEnabled(env)) {
+      if (typeof mod.searchNativeHistory !== 'function') {
+        throw new DataError(503, '目录暂不可用');
+      }
+      const origin = requestUrl && typeof requestUrl.origin === 'string' ? requestUrl.origin : null;
+      const history = await mod.searchNativeHistory(env, term, origin);
+      if (history && history.mode === 'full') {
+        return jsonResponse({ results: history.results });
+      }
+      if (history && history.mode === 'phase') {
+        visibility = { phase: true, years: history.years, year: history.year, changes: null };
+      } else {
+        // Legacy public-only deployment (no native root): keep single-year 1999.
+        year = SEARCH_DEFAULT_YEAR;
+        visibility = null;
+      }
+    } else {
+      visibility = await mod.loadNativeSearchVisibility(env, yearOmitted ? null : year);
+    }
+  } catch (error) {
+    if (error instanceof DataError) throw error;
+    throw new DataError(error?.status || 503, error?.message || '目录暂不可用');
+  }
+  if (yearOmitted && visibility && visibility.phase) {
+    year = typeof visibility.year === 'number' ? visibility.year : SEARCH_DEFAULT_YEAR;
+  }
+  if (visibility && visibility.phase && !visibility.years.includes(year)) {
+    return errorJson(404, '未找到该年份的搜索索引');
+  }
   const text = await readR2Text(env, `packages/${year}/search.json`, '目录暂不可用');
   if (text === null) return errorJson(404, '未找到该年份的搜索索引');
   const search = parseJsonText(text, '目录暂不可用');
@@ -249,8 +345,11 @@ async function handleSearch(env, params) {
     throw new DataError(503, '目录暂不可用');
   }
 
+  const visibleResults = visibility && Array.isArray(visibility.changes)
+    ? applySearchChanges(search.results, visibility.changes)
+    : search.results;
   const matched = [];
-  for (const item of search.results) {
+  for (const item of visibleResults) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
     if (item.year !== undefined && Number(item.year) !== year) continue;
     const code = typeof item.code === 'string' ? item.code : '';
@@ -566,7 +665,7 @@ async function handleApi(request, env, url, path, method) {
   switch (route) {
     case '/api/years': return await handleYears(env);
     case '/api/catalog': return await handleCatalog(env, url.searchParams);
-    case '/api/search': return await handleSearch(env, url.searchParams);
+    case '/api/search': return await handleSearch(env, url.searchParams, url);
     default: return errorJson(404, '接口不存在');
   }
 }
@@ -720,6 +819,7 @@ export default {
       return errorJson(400, '请求无效');
     }
     const method = (request.method || 'GET').toUpperCase();
+    if (path === '/search-history' || path.startsWith('/search-history/')) return notFound(path);
     try {
       const sessionResponse = await callSession(request, env, path);
       if (sessionResponse) {
