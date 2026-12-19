@@ -1,0 +1,186 @@
+{
+  "schema": "ctamap.public-release-record.v1",
+  "record_id": "ctamap-release-8944019-20261220",
+  "record_version": "2026-12-20-r1",
+  "revision": 1,
+  "generated_at": "2026-12-20T01:12:00+0800",
+  "website_activation_status": "production_deployed_verified",
+  "deployment_status": "production_live",
+  "record_scope_note": "Public release registration for canonical commit 8944019: exact preview (58f866ae), exact production promotion (0d119add), dual-domain verification, and direct rollback point to 851c515 (0a80c5c4). Contains no local paths, account identifiers, database identifiers, credentials, or internal receipts.",
+  "contains_local_absolute_paths": false,
+  "contains_personal_data_or_credentials": false,
+  "components": {
+    "website_release": {
+      "version": "8944019",
+      "commit": "8944019846a3d54fccc50af84b3f5bc6cc4e2b73",
+      "tree": "89cfd5bc3cec9551b3a4ed0b408f772006e87e8e",
+      "sha256": {
+        "manifest": "0adb6886626925bfe133027ead07f703fd23d3a756c56c4a197d4feef40a17b8",
+        "worker": "c60773066b3271bc7fc67d4bb641811e56e64d5c5f760453bee3129079069abe"
+      },
+      "package": {
+        "files": 1073,
+        "total_bytes": 316451922,
+        "build_receipt_sha256": "9a5de9909459ccaad6cf1b3a5e11cd4c40d996ad2b0515baf18229f0993195f0"
+      },
+      "window_utc": {
+        "preview_created": "2026-12-19T16:56:45.774302Z",
+        "production_promotion_started": "2026-12-19T17:08:38.766015+00:00",
+        "production_created": "2026-12-19T17:08:48.819655Z",
+        "production_deploy_finished": "2026-12-19T17:08:50.195260+00:00",
+        "production_receipt_finished": "2026-12-19T17:09:11.958455+00:00"
+      },
+      "preview": {
+        "deployment_id": "58f866ae-edea-4cae-98e5-8df88bcc28dc",
+        "short_id": "58f866ae",
+        "environment": "preview",
+        "url": "https://58f866ae.shengshixian-v2.pages.dev",
+        "branch": "preview-8944019-20261220",
+        "stage_status": "success",
+        "created_on": "2026-12-19T16:56:45.774302Z",
+        "independent_pass": {
+          "passed": 9,
+          "total": 9,
+          "ok": true,
+          "b0_pass_sha256": "ee28feb3ecf75f706f8147158bb55822b8e9d94c6590015a40fc0f36652e33ee"
+        }
+      },
+      "production": {
+        "deployment_id": "0d119add-cb08-4e3e-ab99-fe440f6bb1aa",
+        "short_id": "0d119add",
+        "environment": "production",
+        "url": "https://0d119add.shengshixian-v2.pages.dev",
+        "aliases": [
+          "https://shengshixian.com",
+          "https://www.shengshixian.com"
+        ],
+        "stage_status": "success",
+        "created_on": "2026-12-19T17:08:48.819655Z",
+        "canonical": true
+      },
+      "dual_domain_cases": {
+        "domains": [
+          "shengshixian.com",
+          "www.shengshixian.com"
+        ],
+        "all_passed": true,
+        "cases": {
+          "static_asset_conditional_304": {
+            "asset": "/assets/AnnualFormat-DyK3KQ5a.js",
+            "first_status": 200,
+            "conditional_status": 304,
+            "cf_cache_status": "REVALIDATED"
+          },
+          "missing_path_404": {
+            "path": "/assets/definitely-missing-8944019-canary.js",
+            "status": 404,
+            "cache_control": "no-store"
+          },
+          "changes_011_source_52_not_41": true,
+          "changes_010_source_41": true,
+          "changes_index_records": 2447,
+          "changes_index_sha256": "8d70caf843d971d3e3a105da62c441190147e4655089d8a86d863acb55868ffa",
+          "changes_diffs_1999_2000_match_package": true,
+          "years_1999_2000_match_package": true,
+          "native_phase": {
+            "scope": "native-1999-preview",
+            "root_index_sha256": "8a0b8767f3f7fe587fad8264a35d8deba57dbc1b5f9c754e3fdd66f03af1f79d",
+            "coverage_years": [
+              1999
+            ],
+            "years": [
+              1999
+            ],
+            "scoped_1999_status": 200,
+            "scoped_1999_precision": "native",
+            "scoped_1999_features": 1,
+            "scoped_2000_status": 404,
+            "search_1999_status": 200,
+            "search_1999_results": 1,
+            "search_2000_status": 404,
+            "years_endpoint_years": [
+              1999
+            ],
+            "meta_years": [
+              1999
+            ]
+          },
+          "map_phase_only_1999": true,
+          "map_catalog": {
+            "status": 200,
+            "layers": 81
+          },
+          "public_threads_308": {
+            "pages": 2,
+            "items_total": 308,
+            "unique_keys": 308,
+            "old_308_present": true,
+            "old_missing_count": 0,
+            "old_parent_mismatch_count": 0,
+            "old_parent_chain_ok": true,
+            "source_url_all_null": true,
+            "whitelist_ok": true,
+            "ok": true,
+            "legacy_roots": 164,
+            "legacy_replies": 144,
+            "legacy_signatures_ok": 308,
+            "legacy_parent_chain_sha256": "1fce5da63ae6012c92b2870ad0beffeedb717504a5dd725051c870a9d8e09545",
+            "total_items_now": 308
+          },
+          "private_anonymous": {
+            "/api/clues": 401,
+            "/api/clues?review=1": 401,
+            "/api/clues/1/file": 401,
+            "error_only": true,
+            "no_store": true,
+            "set_cookie_present": false
+          },
+          "auth_session": {
+            "status": 200
+          }
+        }
+      },
+      "direct_rollback": {
+        "deployment_id": "0a80c5c4-88aa-44fa-a0bf-bde3f9e702f2",
+        "short_id": "0a80c5c4",
+        "environment": "production",
+        "version": "851c515",
+        "commit": "851c51591d6fd735987e49fe15f91d84d1371c36",
+        "retained": true,
+        "role": "direct_production_rollback_target"
+      }
+    }
+  },
+  "verification_summary": {
+    "preview_independent_pass": "9/9 PASS",
+    "preview_independent_pass_sha256": "ee28feb3ecf75f706f8147158bb55822b8e9d94c6590015a40fc0f36652e33ee",
+    "production_promotion": "passed_single_same_bytes_master_deploy",
+    "post_promotion_dual_domain_canary": "passed",
+    "direct_rollback_retained": "0a80c5c4-88aa-44fa-a0bf-bde3f9e702f2",
+    "production_independent_acceptance": "25/25 PASS (18 dual-domain checks + 7 exact-URL small checks; 45 anonymous GETs; no production browser launched)",
+    "production_independent_acceptance_receipt_sha256": "11f30125f8ac7123008941416044c9b1e070bfa6756415170a60e511eaf004c6",
+    "production_independent_checks": {
+      "domains_checks_passed": 18,
+      "domains_checks_total": 18,
+      "exact_url_small_checks_passed": 7,
+      "exact_url_small_checks_total": 7,
+      "http_get_requests_actual": 45,
+      "browser_launched": false
+    },
+    "old_308_consistency": {
+      "legacy_items_expected": 308,
+      "legacy_present": 308,
+      "legacy_missing": 0,
+      "legacy_parent_mismatches": 0,
+      "legacy_roots": 164,
+      "legacy_replies": 144,
+      "total_items_now": 308,
+      "sourceUrl_non_null": 0,
+      "legacy_parent_chain_sha256": "1fce5da63ae6012c92b2870ad0beffeedb717504a5dd725051c870a9d8e09545"
+    },
+    "map_data_years": [
+      1999
+    ],
+    "private_anonymous_status": 401
+  }
+}

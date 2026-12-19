@@ -1,0 +1,9 @@
+{
+  "schema": "ctamap.public-release-record.pin.v1",
+  "record_file": "public-release-record.json",
+  "record_version": "2026-12-20-r1",
+  "record_sha256": "be1cf1df752c297ced4ca78f765dd4a18c2001f3cbd05b1eeb66f2a52456ff21",
+  "generated_at": "2026-12-20T01:12:00+0800",
+  "note": "Public release record pin for canonical package 8944019: preview 58f866ae / production 0d119add exact IDs, manifest/Worker hashes, dual-domain cases (map 1999 only, old 308 parent chain, private 401), direct rollback 0a80c5c4 vs 851c515. No local paths, account/database identifiers, or credentials.",
+  "contains_local_absolute_paths": false
+}
