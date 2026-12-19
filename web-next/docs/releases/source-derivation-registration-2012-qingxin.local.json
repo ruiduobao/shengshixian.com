@@ -1,0 +1,116 @@
+{
+  "schema": "ctamap.source-derivation-registration.v1",
+  "releaseRecordId": "source-derivation-registration-2012-qingxin-local-v1",
+  "createdLocal": "2026-12-20",
+  "revision": 1,
+  "status": "real_derivation_verified_candidate_not_promoted_not_source_switch",
+  "classification": "source-derived/local_verified",
+  "recordScope": "Public-safe local registration for the verified real source-derived 2012 Qingxin docref correction. The entry is a single-row/two-research-field candidate only; national source selection remains unchanged and production is not promoted or published by this record.",
+  "containsLocalAbsolutePaths": false,
+  "containsPrivateItems": false,
+  "containsPersonalDataOrCredentials": false,
+  "privacyPolicy": "Public-safe registration fields only: public administrative geography facts, official reference dates, changed research field names and values, verification verdicts, artifact-level derived GPKG size/SHA-256, and explicit local-only/non-activation/non-rollback/non-scalar-override scope. No local or temp paths, no private lock files or lock digests, no internal per-row provenance identifiers or hashes, no unverified raw metadata fields, and no private environment or credential data.",
+  "entries": [
+    {
+      "acceptance_item": "2012-qingxin-docref-event",
+      "year": 2012,
+      "layer": "county",
+      "table": "T2012_county",
+      "verification_verdict": "PASS",
+      "derivation_status": "verified_single_copy_derivative_candidate_not_promoted",
+      "targets": [
+        {
+          "fid": 1627,
+          "code": "441827",
+          "name": "清新县",
+          "changed_fields": [
+            "docref_approval_time",
+            "docref_event"
+          ],
+          "old_values": {
+            "docref_approval_time": "UNVERIFIED",
+            "docref_event": "UNVERIFIED: 多文号复合批文交织调整 (国函〔2012〕152号;国函〔2012〕192号)"
+          },
+          "new_values": {
+            "docref_approval_time": "2012-11-15",
+            "docref_event": "撤销设立: 清新县 -> 清新区"
+          },
+          "change_basis": {
+            "approval_date": "2012-11-15",
+            "event": "撤销清新县，设立清远市清新区",
+            "event_wording": "撤销设立: 清新县 -> 清新区",
+            "snapshot_relation": "year_start_snapshot_retains_qingxin_county_with_event_pending",
+            "effective_date_note": "法定实施/生效日期未核定，docref_effective_time 保持 REVIEW_PENDING_EFFECTIVE_PROOF",
+            "metadata_note": "仅修正审批日期与事件两个研究字段；公告、实施、复合文号及raw备注等其他元数据保持未改，不在此登记中另作认定。"
+          }
+        }
+      ],
+      "local_verification_scope": {
+        "scope": "single row, two research fields only",
+        "changed_rows": 1,
+        "changed_cells": 2,
+        "local_only": true,
+        "activated_or_enabled": false,
+        "rollback_executed": false,
+        "annual_scalar_override": false,
+        "independent_acceptance_verdict": "PASS",
+        "independent_acceptance_checks_passed": 64,
+        "independent_acceptance_checks_total": 64
+      },
+      "unchanged_public_8field_model": true,
+      "target_geometry_blobs_unchanged": true,
+      "derived_artifact": {
+        "bytes": 101957632,
+        "sha256": "16c4abfffd7833f80f55855101b0ad39288854e719f1e81f117bfcadb9063126"
+      },
+      "official_references": [
+        {
+          "publisher": "清远市清新区人民政府",
+          "title": "历史沿革",
+          "url": "https://www.qingxin.gov.cn/zjqx/lswh/lsyg/index.html",
+          "observed": "官方原页确认2012年11月15日国务院批复撤销清新县、设立清远市清新区，并载2013年1月16日正式挂牌；未印出国函文号，挂牌仅作背景，不作为法定实施生效认定。"
+        },
+        {
+          "publisher": "民政部·全国行政区划信息查询平台",
+          "title": "中华人民共和国二〇一二年县级以上行政区划变更情况",
+          "url": "http://xzqh.mca.gov.cn/description?dcpid=2012",
+          "observed": "官方年度目录第十项确认撤销清新县、设立清远市清新区；不含文号或日期。"
+        }
+      ]
+    }
+  ],
+  "independentAcceptance": {
+    "2012-qingxin-docref-event": {
+      "verdict": "PASS",
+      "checks_passed": 64,
+      "checks_total": 64
+    }
+  },
+  "nationalSourceAndPublicModel": {
+    "nationalOriginalPrecisionSourceReplaced": false,
+    "sourceSelectionChanged": false,
+    "publicWebsite8FieldModelChanged": false,
+    "publicFeaturesChanged": false,
+    "targetGeometryBlobsUnchanged": true,
+    "productionPromoted": false,
+    "published": false,
+    "activatedOrEnabled": false,
+    "rollbackExecuted": false,
+    "annualScalarOverride": false
+  },
+  "promotionNote": "Single verified single-copy derived candidate only (1 row / 2 research fields; local independent acceptance 64/64). It has not been activated or enabled, no actual rollback was executed, and it must not be treated as a scalar override of the annual value or as replacing the national annual source; public 8-field/geometry features are unchanged and production is not promoted or published.",
+  "boundaries": {
+    "sourceModified": false,
+    "geometryModified": false,
+    "annualSourceSelectionChanged": false,
+    "annualScalarOverride": false,
+    "publicWebsite8FieldChange": false,
+    "productionPackageModified": false,
+    "cloudWritten": false,
+    "activatedOrEnabled": false,
+    "rollbackExecuted": false,
+    "containsLocalAbsolutePaths": false,
+    "containsPrivateItems": false,
+    "containsPersonalDataOrCredentials": false
+  }
+}
