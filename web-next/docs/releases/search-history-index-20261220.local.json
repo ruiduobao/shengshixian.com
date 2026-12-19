@@ -1,0 +1,44 @@
+{
+  "schema": "ctamap.search-history-index-registration.v1",
+  "createdLocal": "2026-12-20",
+  "status": "local_verified_not_published",
+  "scope": {
+    "kind": "local_history_search_index",
+    "online": false,
+    "published": false
+  },
+  "index": {
+    "version": "full-1949-2026-macau-composed-v1",
+    "manifestSha256": "940ace124603d5f49bc8c8656402934915fe4a1e65c77d6ba42af672aa79aa97",
+    "manifestBytes": 5359,
+    "yearRange": {
+      "first": 1949,
+      "last": 2026,
+      "count": 78
+    },
+    "identityGroups": 20056,
+    "representativeRecords": 20056,
+    "shards": 8,
+    "objects": 9,
+    "objectsTotalBytes": 2243293,
+    "indexTotalBytes": 2251651
+  },
+  "source": {
+    "searchIndexManifestSha256": "6b237566265a666fb61a779185c14d5bef7ee3fcc6431e5cc46329a8d382fa68",
+    "rootIndexSha256": "c475f8d3313c5c4e759b133d1ad8e6e48e1b1fb490bf5e78e6be09309a6d0f5c",
+    "totalBytes": 52198137,
+    "totalRows": 243556
+  },
+  "localOnly": true,
+  "notCommittedToGit": [
+    "index-v1 objects (9)",
+    "plan.json",
+    "evidence.json (contain local absolute paths)"
+  ],
+  "boundaries": {
+    "containsLocalAbsolutePaths": false,
+    "containsPrivateItems": false,
+    "cloudWritten": false,
+    "published": false
+  }
+}
