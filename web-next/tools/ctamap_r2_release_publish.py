@@ -49,6 +49,14 @@ SCHEMA_SEARCH_SUPPLEMENT = "ctamap.thin-search-supplement-v1"
 SCHEMA_PREFILL_RECEIPT = "ctamap.native-prefill-receipt-v1"
 SCHEMA_ACTIVATE_RECEIPT = "ctamap.native-activate-receipt-v1"
 SCHEMA_COMPLETION = "ctamap.transfer-completion-marker-v1"
+PREFILL_STARTUP_FAILURE_TERMINAL_CODES = (
+    "unexpected_remote_objects",
+    "activation_root_present_during_prefill",
+    "existing_remote_size_conflict",
+    "existing_remote_read_failed",
+    "existing_remote_digest_conflict",
+    "prefill_unverified_entries",
+)
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 SAFE_KEY_RE = re.compile(r"^[A-Za-z0-9_.-][A-Za-z0-9_./-]*$")
 SEARCH_KEY_RE = re.compile(r"^packages/((?:19|20)[0-9]{2})/search\.json$")
@@ -2339,6 +2347,122 @@ def _read_journal_claims(journal_path):
                     "verified_keys": sum(1 for v in claims.values() if v.get("verified"))}
 
 
+def _last_journal_event(path, max_bytes=65536):
+    """Return the last complete JSON object from a bounded JSONL tail."""
+    path = Path(path)
+    try:
+        with path.open("rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            start = max(0, size - max(1, int(max_bytes)))
+            fh.seek(start)
+            data = fh.read()
+    except OSError:
+        return None
+    if start > 0:
+        newline = data.find(bytes([10]))
+        data = data[newline + 1:] if newline >= 0 else b""
+    for raw in reversed(data.splitlines()):
+        raw = raw.strip()
+        if not raw:
+            continue
+        try:
+            rec = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            continue
+        if isinstance(rec, dict):
+            return rec
+    return None
+
+
+def _last_journal_event_summary(path, max_bytes=65536):
+    """Return only ledger-safe classification fields for the last journal event."""
+    rec = _last_journal_event(path, max_bytes=max_bytes)
+    if not isinstance(rec, dict):
+        return None
+    event = rec.get("event")
+    at = rec.get("at")
+    summary = {"classification": "journal_event"}
+    if isinstance(event, str) and event:
+        summary["event"] = event[:80]
+        if event == "prefill_start":
+            summary["classification"] = "prefill_start"
+    if isinstance(at, str) and at:
+        summary["at"] = at[:64]
+    return summary
+
+
+def _prefill_startup_diagnostic(plan, entries, remote, progress, journal,
+                                prior_last_event=None, journal_info=None):
+    """Describe prefill startup facts before any expensive remote GET/upload.
+
+    Uses the existing append-only events.jsonl journal shape. Output is
+    ledger-safe classification/counts only: no local paths, lock paths,
+    bucket values, raw object keys, or production config values. Prefill
+    re-reads every selected existing object with a full remote GET SHA-256 on
+    each start; local progress/journal claims and ETag are never skip proof.
+    """
+    selected_keys = [e["key"] for e in entries]
+    selected_existing = [key for key in selected_keys if key in remote]
+    selected_existing_bytes = sum(int((remote[key] or {}).get("size") or 0)
+                                  for key in selected_existing)
+    progress_objects = progress.get("objects") if isinstance(progress.get("objects"), dict) else {}
+    local_claims = 0
+    for value in progress_objects.values():
+        if not isinstance(value, dict):
+            continue
+        if value.get("readback_verified") or value.get("status") in ("uploaded", "existing_verified"):
+            local_claims += 1
+    journal_info = journal_info if isinstance(journal_info, dict) else {}
+    if prior_last_event is None:
+        prior_last_event = _last_journal_event_summary(journal)
+    elif isinstance(prior_last_event, dict):
+        prior_last_event = {
+            k: prior_last_event[k]
+            for k in ("event", "at", "classification")
+            if isinstance(prior_last_event.get(k), str)
+        } or None
+    return {
+        "event": "prefill_startup_diagnostic",
+        "classification": "local_state_startup",
+        "lock_state": "held",
+        "lock_scope": "writer_lock",
+        "plan_state": "locked_pins_valid",
+        "plan_sha256": plan.get("plan_sha256"),
+        "manifest_sha256": (plan.get("manifest") or {}).get("sha256"),
+        "version": plan.get("version"),
+        "mode": plan.get("mode"),
+        "batch_present": bool(plan.get("batch")),
+        "selected_objects": len(entries),
+        "selected_bytes": sum(int(e.get("bytes") or 0) for e in entries),
+        "remote_allowlisted_objects": len(remote),
+        "remote_selected_existing": len(selected_existing),
+        "remote_selected_existing_bytes": selected_existing_bytes,
+        "expected_reget_objects": len(selected_existing),
+        "expected_reget_bytes": selected_existing_bytes,
+        "local_progress_claims": local_claims,
+        "journal_verified_claims_seen": int(journal_info.get("verified_keys") or 0),
+        "resume_skip_allowed": False,
+        "resume_skip_requirements": [
+            "plan_sha256_matches_locked_plan",
+            "manifest_and_compose_pins_match",
+            "remote_object_bytes_match",
+            "remote_full_get_sha256_match",
+            "never_use_etag_as_proof",
+        ],
+        "resume_skip_reason": (
+            "prefill startup re-reads every selected existing object via full "
+            "remote GET SHA-256; local progress/journal claims and ETag never skip GET"
+        ),
+        "version_identity_proof": "remote_full_get_sha256_required",
+        "etag_used_as_proof": False,
+        "weak_etag_accepted_as_sha": False,
+        "last_event": prior_last_event,
+        "failure_terminal_codes": list(PREFILL_STARTUP_FAILURE_TERMINAL_CODES),
+        "started_utc": now_utc(),
+    }
+
+
 def _verify_phase_pins_existing(client, phase_pins, remote):
     phase_result = {}
     for key in sorted(phase_pins):
@@ -2546,6 +2670,160 @@ def _verify_required_data_bounded(entries, client, limiter, state_ctx, journal_p
             "workers": workers, "run_id": run_id}
 
 
+def _map_prefill_existing_verify_error(exc, key):
+    if isinstance(exc, PublishError) and exc.code == "activate_data_digest_conflict":
+        details = dict(exc.details or {})
+        status = details.get("status")
+        if status == 200:
+            return PublishError(
+                "existing_remote_digest_conflict",
+                f"existing remote object digest conflict for {key}; refusing overwrite (ETag ignored)",
+                3,
+                {"key": key, "expected_bytes": details.get("expected_bytes"),
+                 "actual_bytes": details.get("actual_bytes"),
+                 "etag_observed": details.get("etag_observed"),
+                 "etag_used_as_proof": False, "status": status},
+            )
+        return PublishError(
+            "existing_remote_read_failed",
+            f"cannot read existing remote object {key}", 3,
+            {"key": key, "http": status, "etag_used_as_proof": False},
+        )
+    if isinstance(exc, PublishError) and exc.code == "activate_data_get_retries_exhausted":
+        details = dict(exc.details or {})
+        return PublishError(
+            "existing_remote_read_failed",
+            f"cannot read existing remote object {key}", 3,
+            {"key": key, "http": details.get("last_status"),
+             "attempts": details.get("attempts"), "etag_used_as_proof": False},
+        )
+    return exc
+
+
+def _verify_prefill_existing_bounded(items, client, limiter, state_ctx, journal_path,
+                                      progress, progress_path, journal_claims, workers,
+                                      max_attempts, retry_base_delay, run_id,
+                                      checkpoint_every=16):
+    """Bounded 1..3-lane real-GET-SHA re-verification for existing prefill entries.
+
+    Reuses _verify_one_required_data from bounded activation. Only GETs are
+    concurrent; progress/journal writes stay serialized on the caller thread in
+    sorted-entry order. Prior clues are never used to skip a GET.
+    """
+    workers = max(1, min(int(workers), 3))
+    checkpoint_every = max(1, int(checkpoint_every))
+    verified = {}
+    counts = {"selected_existing_sha_verified": 0, "recovered_from_journal": 0,
+              "reconciled_without_local_claim": 0}
+    stats = {"objects": 0, "bytes": 0, "workers": workers, "run_id": run_id,
+             "progress_checkpoints": 0, "journal_events": 0,
+             "cross_process_reuse": False, "etag_used_as_proof": False}
+    total = len(items)
+    if total == 0:
+        return verified, counts, stats
+    pending = []
+    idx = 0
+    completed = 0
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        while idx < total or pending:
+            while idx < total and len(pending) < workers:
+                ent = items[idx]
+                idx += 1
+                fut = executor.submit(
+                    _verify_one_required_data, ent, client, limiter,
+                    max_attempts, retry_base_delay,
+                )
+                pending.append((ent, fut))
+            ent, fut = pending.pop(0)
+            try:
+                res = fut.result()
+            except KeyboardInterrupt:
+                for _, pf in pending:
+                    pf.cancel()
+                if completed:
+                    with state_ctx["io_lock"]:
+                        _save_progress(progress, progress_path)
+                        stats["progress_checkpoints"] += 1
+                raise
+            except Exception as exc:
+                for _, pf in pending:
+                    pf.cancel()
+                err = _map_prefill_existing_verify_error(exc, ent["key"])
+                with state_ctx["io_lock"]:
+                    if isinstance(err, PublishError) and err.code == "existing_remote_digest_conflict":
+                        append_jsonl(journal_path, {
+                            "event": "existing_remote_digest_conflict", "key": ent["key"],
+                            "expected_bytes": ent["bytes"],
+                            "actual_bytes": err.details.get("actual_bytes"),
+                            "etag_observed": err.details.get("etag_observed"),
+                            "etag_used_as_proof": False,
+                        })
+                    else:
+                        append_jsonl(journal_path, {
+                            "event": "existing_remote_read_failed", "key": ent["key"],
+                            "http": (err.details or {}).get("http") if isinstance(err, PublishError) else None,
+                            "etag_used_as_proof": False,
+                        })
+                    if completed:
+                        _save_progress(progress, progress_path)
+                        stats["progress_checkpoints"] += 1
+                if isinstance(err, PublishError):
+                    raise err from exc
+                raise
+            key = ent["key"]
+            verified[key] = True
+            stats["objects"] += 1
+            stats["bytes"] += ent["bytes"]
+            prior = (progress.get("objects") or {}).get(key) or {}
+            journal_claim = bool(journal_claims.get(key, {}).get("verified"))
+            prior_claim = bool(prior.get("readback_verified")) or \
+                prior.get("status") in ("uploaded", "existing_verified")
+            if journal_claim and not prior_claim:
+                counts["recovered_from_journal"] += 1
+            elif not prior_claim:
+                counts["reconciled_without_local_claim"] += 1
+            counts["selected_existing_sha_verified"] += 1
+            with state_ctx["io_lock"]:
+                progress.setdefault("objects", {})[key] = {
+                    "key": key, "bytes": ent["bytes"], "sha256": ent["sha256"],
+                    "activation": False, "status": "existing_verified",
+                    "readback_verified": True,
+                    "readback_bytes": res["bytes"], "readback_sha256": res["sha256"],
+                    "remote_etag": res.get("etag"), "readback_etag": res.get("etag"),
+                    "verified_at": now_utc(), "verification_basis": "remote_get_sha256",
+                    "etag_used_as_proof": False,
+                    "reconciled_from_journal": journal_claim,
+                    "reconciled_from_local_state": prior_claim,
+                    "existing_verify_run_id": run_id,
+                    "existing_verify_workers": workers,
+                }
+                append_jsonl(journal_path, {
+                    "event": "reconcile_existing_sha_verified", "key": key,
+                    "bytes": ent["bytes"], "journal_claim": journal_claim,
+                    "local_claim": prior_claim, "etag_used_as_proof": False,
+                    "verify_run_id": run_id, "verify_workers": workers,
+                })
+                stats["journal_events"] += 1
+                completed += 1
+                if completed % checkpoint_every == 0:
+                    _save_progress(progress, progress_path)
+                    stats["progress_checkpoints"] += 1
+    with state_ctx["io_lock"]:
+        if completed:
+            _save_progress(progress, progress_path)
+            stats["progress_checkpoints"] += 1
+    if len(verified) != total:
+        missing = [e["key"] for e in items if e["key"] not in verified]
+        raise PublishError(
+            "prefill_existing_verify_incomplete",
+            "existing prefill verification did not cover every object", 3,
+            {"expected": total, "verified": len(verified),
+             "missing_count": len(missing), "sample_keys": missing[:10],
+             "etag_used_as_proof": False},
+        )
+    return verified, counts, stats
+
+
 def _write_completion_marker(path, plan, receipt_path, receipt):
     receipt_path = Path(receipt_path)
     receipt_bytes = receipt_path.read_bytes()
@@ -2570,7 +2848,11 @@ def _write_completion_marker(path, plan, receipt_path, receipt):
 
 
 def execute_prefill(plan, env_file, api_base, state_dir, min_put_interval=0.02,
-                    max_attempts=5, retry_base_delay=0.5, workers=1, lock_path=None):
+                    max_attempts=5, retry_base_delay=0.5, workers=1, lock_path=None,
+                    get_workers=1):
+    get_workers = int(get_workers)
+    if get_workers < 1 or get_workers > 3:
+        raise PublishError("verify_workers_invalid", "--get-workers must be between 1 and 3", 2)
     if plan.get("mode") != "prefill" or not plan.get("release"):
         raise PublishError("prefill_plan_required", "prefill requires a locked prefill plan with --allowlist", 2)
     if plan_digest_of(plan) != plan.get("plan_sha256"):
@@ -2613,11 +2895,13 @@ def execute_prefill(plan, env_file, api_base, state_dir, min_put_interval=0.02,
         progress["started_utc"] = progress.get("started_utc") or now_utc()
         progress["mode"] = "prefill"
         progress["batch"] = plan.get("batch")
+        prior_last_event = _last_journal_event_summary(journal)
         journal_claims, journal_info = _read_journal_claims(journal)
         append_jsonl(journal, {"event": "prefill_start", "version": plan["version"], "mode": "prefill",
                                "batch": plan.get("batch"), "manifest_sha256": plan["manifest"]["sha256"],
                                "plan_sha256": plan["plan_sha256"], "bucket": plan["bucket"],
-                               "workers": workers, "min_put_interval": min_put_interval,
+                               "workers": workers, "get_workers": get_workers,
+                               "min_put_interval": min_put_interval,
                                "journal_claims_seen": journal_info["verified_keys"]})
         remote, pages = client.list_objects(prefix="")
         allowed_keys = set(runtime["global_entries_by_key"].keys()) | set(runtime["phase_pins"].keys())
@@ -2642,6 +2926,9 @@ def execute_prefill(plan, env_file, api_base, state_dir, min_put_interval=0.02,
                                    f"existing remote object size conflict for {key}; refusing overwrite", 3,
                                    {"key": key, "expected_bytes": ref["bytes"], "actual_bytes": meta["size"]})
         phase_result = _verify_phase_pins_existing(client, runtime["phase_pins"], remote)
+        append_jsonl(journal, _prefill_startup_diagnostic(
+            plan, entries, remote, progress, journal,
+            prior_last_event=prior_last_event, journal_info=journal_info))
         # Reconcile selected batch existing objects against remote full GET SHA-256 (never ETag).
         verified_existing = {}
         reconciled = {
@@ -2661,66 +2948,57 @@ def execute_prefill(plan, env_file, api_base, state_dir, min_put_interval=0.02,
             if ref is not None and key not in entries_by_key:
                 outside_count += 1
                 outside_bytes += meta["size"]
-        for ent in sorted(entries, key=lambda e: e["key"]):
+        sorted_entries = sorted(entries, key=lambda e: e["key"])
+        requeued_any = False
+        for ent in sorted_entries:
             key = ent["key"]
-            if key not in remote:
-                prior = progress["objects"].get(key) if isinstance(progress.get("objects"), dict) else None
-                prior_claims = bool((prior or {}).get("readback_verified")) or \
-                    (prior or {}).get("status") in ("uploaded", "existing_verified")
-                journal_claim = bool(journal_claims.get(key, {}).get("verified"))
-                if prior_claims or journal_claim:
-                    reconciled["requeued_missing_remote"] += 1
-                    if journal_claim:
-                        reconciled["journal_claims_missing_remote"] += 1
-                    progress.setdefault("objects", {})[key] = {
-                        "key": key, "bytes": ent["bytes"], "sha256": ent["sha256"],
-                        "activation": False, "status": "reconcile_missing_requeue",
-                        "readback_verified": False,
-                        "reconcile_note": "claimed by local log/progress but absent remotely; requeued for upload",
-                    }
-                    append_jsonl(journal, {"event": "reconcile_missing_requeue", "key": key,
-                                           "journal_claim": journal_claim, "local_claim": prior_claims})
-                    _save_progress(progress, progress_path)
+            if key in remote:
                 continue
-            digest = client.get_object_digest(key)
-            if digest.get("status") != 200:
-                raise PublishError("existing_remote_read_failed", f"cannot read existing remote object {key}", 3,
-                                   {"key": key, "http": digest.get("status")})
-            if digest.get("bytes") != ent["bytes"] or digest.get("sha256") != ent["sha256"]:
-                append_jsonl(journal, {"event": "existing_remote_digest_conflict", "key": key,
-                                       "expected_bytes": ent["bytes"], "actual_bytes": digest.get("bytes"),
-                                       "etag_observed": digest.get("etag"), "etag_used_as_proof": False})
-                raise PublishError(
-                    "existing_remote_digest_conflict",
-                    f"existing remote object digest conflict for {key}; refusing overwrite (ETag ignored)",
-                    3,
-                    {"key": key, "expected_bytes": ent["bytes"], "actual_bytes": digest.get("bytes"),
-                     "etag_observed": digest.get("etag"), "etag_used_as_proof": False},
-                )
-            verified_existing[key] = True
-            prior = (progress.get("objects") or {}).get(key) or {}
+            prior = progress["objects"].get(key) if isinstance(progress.get("objects"), dict) else None
+            prior_claims = bool((prior or {}).get("readback_verified")) or \
+                (prior or {}).get("status") in ("uploaded", "existing_verified")
             journal_claim = bool(journal_claims.get(key, {}).get("verified"))
-            prior_claim = bool(prior.get("readback_verified")) or prior.get("status") in ("uploaded", "existing_verified")
-            if journal_claim and not prior_claim:
-                reconciled["recovered_from_journal"] += 1
-            elif not prior_claim:
-                reconciled["reconciled_without_local_claim"] += 1
-            reconciled["selected_existing_sha_verified"] += 1
-            progress.setdefault("objects", {})[key] = {
-                "key": key, "bytes": ent["bytes"], "sha256": ent["sha256"],
-                "activation": False, "status": "existing_verified",
-                "readback_verified": True,
-                "readback_bytes": digest.get("bytes"), "readback_sha256": digest.get("sha256"),
-                "remote_etag": digest.get("etag"), "readback_etag": digest.get("etag"),
-                "verified_at": now_utc(), "verification_basis": "remote_get_sha256",
-                "etag_used_as_proof": False,
-                "reconciled_from_journal": journal_claim,
-                "reconciled_from_local_state": prior_claim,
-            }
-            append_jsonl(journal, {"event": "reconcile_existing_sha_verified", "key": key,
-                                   "bytes": ent["bytes"], "journal_claim": journal_claim,
-                                   "local_claim": prior_claim, "etag_used_as_proof": False})
+            if prior_claims or journal_claim:
+                reconciled["requeued_missing_remote"] += 1
+                if journal_claim:
+                    reconciled["journal_claims_missing_remote"] += 1
+                progress.setdefault("objects", {})[key] = {
+                    "key": key, "bytes": ent["bytes"], "sha256": ent["sha256"],
+                    "activation": False, "status": "reconcile_missing_requeue",
+                    "readback_verified": False,
+                    "reconcile_note": "claimed by local log/progress but absent remotely; requeued for upload",
+                }
+                append_jsonl(journal, {"event": "reconcile_missing_requeue", "key": key,
+                                       "journal_claim": journal_claim, "local_claim": prior_claims})
+                requeued_any = True
+        if requeued_any:
             _save_progress(progress, progress_path)
+        existing_items = [ent for ent in sorted_entries if ent["key"] in remote]
+        existing_run_id = f"{now_utc()}-{os.getpid()}-{time.time_ns()}"
+        progress["existing_verification_in_progress"] = {
+            "run_id": existing_run_id,
+            "objects": len(existing_items),
+            "bytes": sum(e["bytes"] for e in existing_items),
+            "workers": get_workers,
+            "min_get_interval_seconds": min_put_interval,
+            "basis": "remote_get_sha256",
+            "etag_used_as_proof": False,
+            "cross_process_reuse": False,
+            "started_utc": now_utc(),
+        }
+        _save_progress(progress, progress_path)
+        verified_existing, existing_counts, existing_stats = _verify_prefill_existing_bounded(
+            existing_items, client, limiter, state, journal, progress, progress_path,
+            journal_claims, get_workers, max_attempts, retry_base_delay, existing_run_id,
+        )
+        reconciled.update(existing_counts)
+        reconciled["existing_get_workers"] = get_workers
+        reconciled["existing_get_run_id"] = existing_run_id
+        reconciled["existing_cross_process_reuse"] = False
+        reconciled["existing_prior_clues_used_to_skip"] = 0
+        reconciled["existing_verify_progress_checkpoints"] = existing_stats["progress_checkpoints"]
+        progress.pop("existing_verification_in_progress", None)
+        progress["existing_verification"] = existing_stats
         reconciled["remote_allowed_existing_outside_batch"] = {"count": outside_count, "bytes": outside_bytes}
 
         upload_list = [e for e in entries if e["key"] not in verified_existing]
@@ -2791,6 +3069,7 @@ def execute_prefill(plan, env_file, api_base, state_dir, min_put_interval=0.02,
                 "remote_allowed_existing_outside_batch_bytes": outside_bytes,
                 "activation_roots_written": 0,
                 "workers": workers,
+                "get_workers": get_workers,
             },
             "reconciliation": reconciled,
             "phase_root": phase_result,
@@ -2798,6 +3077,10 @@ def execute_prefill(plan, env_file, api_base, state_dir, min_put_interval=0.02,
                 "local_sha256_before_upload": True,
                 "uploaded_readback_get_sha256": True,
                 "existing_remote_get_sha256": True,
+                "existing_remote_get_workers": get_workers,
+                "existing_remote_cross_process_reuse": False,
+                "existing_remote_prior_clues_used_to_skip": 0,
+                "existing_remote_verify_run_id": existing_run_id,
                 "etag_used_as_proof": False,
                 "weak_etag_accepted_as_sha": False,
                 "search_content_validated_for_plan_selected_search": True,
@@ -2808,6 +3091,7 @@ def execute_prefill(plan, env_file, api_base, state_dir, min_put_interval=0.02,
                 "catalog_manifest_written": False,
                 "activation_roots_present_during_prefill": False,
                 "all_selected_sha_verified": True,
+                "existing_get_bound": "bounded 1..3 read-only GET workers; real remote GET SHA per existing object; prior clues never skip GET",
                 "small_source_buffer": "single sequential local read/hash; bounded workers 1..4; SHA/readback not lowered",
             },
             "paths": {"progress": str(progress_path), "events": str(journal),
@@ -3358,6 +3642,8 @@ def cmd_prefill(args):
         raise PublishError("bucket_mismatch", "CLI bucket differs from locked plan bucket", 2)
     if args.workers < 1 or args.workers > 4:
         raise PublishError("workers_invalid", "--workers must be between 1 and 4", 2)
+    if args.get_workers < 1 or args.get_workers > 3:
+        raise PublishError("verify_workers_invalid", "--get-workers must be between 1 and 3", 2)
     receipt = execute_prefill(
         plan, args.env_file, args.api_base, args.state_dir,
         min_put_interval=args.min_put_interval,
@@ -3365,6 +3651,7 @@ def cmd_prefill(args):
         retry_base_delay=args.retry_base_delay,
         workers=args.workers,
         lock_path=args.writer_lock,
+        get_workers=args.get_workers,
     )
     _print_json({
         "ok": receipt["ok"],
@@ -3491,6 +3778,8 @@ def build_parser():
     pf.add_argument("--max-attempts", type=int, default=5)
     pf.add_argument("--retry-base-delay", type=float, default=0.5)
     pf.add_argument("--workers", type=int, default=3, help="bounded network workers 1..4 (default 3)")
+    pf.add_argument("--get-workers", type=int, default=1,
+                    help="bounded read-only GET workers for existing-object SHA re-verification (1..3, default 1; pass 3 explicitly for bounded parallel reads)")
     pf.add_argument("--writer-lock", default=None, help="shared single-writer lock path across batch state dirs")
     pf.set_defaults(func=cmd_prefill)
 

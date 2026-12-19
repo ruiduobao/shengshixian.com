@@ -2449,6 +2449,69 @@ async function writeEdgeCache(cache, keyUrl, body, bodyBytes, ctx) {
   await task;
 }
 
+// Authoritative, immediately-invalidating revision for anonymous immutable
+// phase complete-scope reads. Binds root/index pins, exact scope, and the D1
+// topology review watermark, so any accepted/reverted review changes it.
+// Never emitted for credentialed requests, full roots, overlay-applicable
+// responses, reviewed results, featureId reads, or private/draft roots.
+function immutableRequestAnonymous(request) {
+  const headers = request && request.headers;
+  if (!headers || typeof headers.get !== 'function') return true;
+  for (const name of ['authorization', 'cookie', 'cf-access-jwt-assertion', 'proxy-authorization']) {
+    const value = headers.get(name);
+    if (typeof value === 'string' && value.trim() !== '') return false;
+  }
+  return true;
+}
+
+function immutablePhaseRevision(contract, yearPin, year, level, province) {
+  if (!contract || contract.mode !== 'phase') return null;
+  if (contract.fullCoverage === true || contract.previewOnly === true) return null;
+  if (province !== 'all' || level !== 'province') return null;
+  const coverage = isObject(contract.coverage) ? contract.coverage : {};
+  const complete = Array.isArray(coverage.completeScopeIds) ? coverage.completeScopeIds : [];
+  if (!complete.map(String).includes(`${year}/province/all`)) return null;
+  if (!contract.rootIndexSha256 || !SHA_RE.test(contract.rootIndexSha256)) return null;
+  const manifestPin = contract.manifestSha256 ? String(contract.manifestSha256) : 'no-manifest';
+  if (manifestPin !== 'no-manifest' && !SHA_RE.test(manifestPin)) return null;
+  if (!yearPin || !SHA_RE.test(yearPin.sha256)) return null;
+  return `${contract.versionId}.${contract.rootIndexSha256}.${manifestPin}.${yearPin.sha256}.${year}.${level}.${province}`;
+}
+
+async function topologyReviewWatermark(env) {
+  const db = env && env.DB;
+  if (!db || typeof db.prepare !== 'function') return 'no-db';
+  try {
+    const row = await db.prepare('SELECT MAX(id) AS watermark FROM topology_review_events').first();
+    const value = row && row.watermark;
+    return Number.isSafeInteger(Number(value)) && Number(value) > 0 ? String(Number(value)) : '0';
+  } catch {
+    return 'db-unavailable';
+  }
+}
+
+function immutableIfNoneMatch(request, revision) {
+  const headers = request && request.headers;
+  if (!headers || typeof headers.get !== 'function') return false;
+  const raw = headers.get('if-none-match');
+  if (typeof raw !== 'string' || raw.trim() === '') return false;
+  const quoted = `"${revision}"`;
+  return raw.split(',').map((part) => part.trim())
+    .some((part) => part === '*' || part === quoted || part === revision);
+}
+
+function immutableNotModifiedResponse(contract, revision) {
+  return new Response(null, {
+    status: 304,
+    headers: {
+      ...JSON_HEADERS,
+      ...contractHeaders(contract),
+      'X-CTAmap-Immutable-Revision': revision,
+      'ETag': `"${revision}"`,
+    },
+  });
+}
+
 export async function handleNativeFeatures(request, env, ctx) {
   let activeContract = null;
   try {
@@ -2477,6 +2540,8 @@ export async function handleNativeFeatures(request, env, ctx) {
     const loadedContract = await loadRootContract(scopedEnv, { version: explicitVersion });
     activeContract = loadedContract.contract;
     ensureScopeAllowed(activeContract, year, level, province);
+    // Compute once so both buffered and streaming province=all paths can attach it.
+    let immutableRevision = null;
     let applicable = false;
     try {
       applicable = activeContract.mode === 'phase' ? false : await overlayApplicable(scopedEnv, year, level, province);
@@ -2551,13 +2616,30 @@ export async function handleNativeFeatures(request, env, ctx) {
       );
       const updateContext = makeUpdateContext(activeContract, updateBucket);
       const scopeUpdates = await getScopeUpdates(updateContext, year, level);
+      if (!applicable && featureId === null && province === 'all' && level === 'province'
+        && immutableRequestAnonymous(request)) {
+        const baseRevision = immutablePhaseRevision(activeContract, yearIndexPin, year, level, province);
+        if (baseRevision) {
+          const watermark = await topologyReviewWatermark(env);
+          if (watermark !== 'db-unavailable' && watermark !== 'no-db') {
+            immutableRevision = `${baseRevision}.rev:${watermark}`;
+            if (immutableIfNoneMatch(request, immutableRevision)) {
+              return immutableNotModifiedResponse(activeContract, immutableRevision);
+            }
+          }
+        }
+      }
       if (featureId === null && scope.kind === 'single' && scope.entry.kind === 'chunked') {
-        return withContractHeaders(
-          await streamedChunkedResponse(
-            bucket, year, level, scope, activeContract, updateContext, scopeUpdates,
-          ),
-          activeContract,
+        const streamed = await streamedChunkedResponse(
+          bucket, year, level, scope, activeContract, updateContext, scopeUpdates,
         );
+        if (immutableRevision) {
+          const headers = new Headers(streamed.headers);
+          headers.set('X-CTAmap-Immutable-Revision', immutableRevision);
+          headers.set('ETag', `"${immutableRevision}"`);
+          return withContractHeaders(new Response(streamed.body, { status: 200, headers }), activeContract);
+        }
+        return withContractHeaders(streamed, activeContract);
       }
       if (edgeCacheEnabled(env)
         && edgeCacheRequestEligible(request, url, province, featureId)
@@ -2584,6 +2666,7 @@ export async function handleNativeFeatures(request, env, ctx) {
       catalogueOnlyIds = result.catalogueOnlyIds || [];
     }
     catalogueOnlyIds = [...new Set(catalogueOnlyIds)].sort();
+    if (applicable || reviewed) immutableRevision = null;
     const payload = {
       type: 'FeatureCollection', features, precision: 'native', catalogueOnlyIds,
       ...contractPayload(activeContract),
@@ -2602,10 +2685,12 @@ export async function handleNativeFeatures(request, env, ctx) {
       && bodyBytes <= EDGE_CACHE_MAX_BYTES) {
       await writeEdgeCache(edgeCacheStore.cache, edgeCacheStore.keyUrl, body, bodyBytes, ctx);
     }
-    return new Response(body, {
-      status: 200,
-      headers: { ...JSON_HEADERS, ...contractHeaders(activeContract) },
-    });
+    const headers = { ...JSON_HEADERS, ...contractHeaders(activeContract) };
+    if (immutableRevision) {
+      headers['X-CTAmap-Immutable-Revision'] = immutableRevision;
+      headers['ETag'] = `"${immutableRevision}"`;
+    }
+    return new Response(body, { status: 200, headers });
   } catch (error) {
     if (error instanceof NativeFeaturesError) {
       const errorContract = errorContractView(error.context || activeContract);

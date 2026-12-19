@@ -845,10 +845,25 @@ export async function fetchNativeFeatures({ year, level, province, featureId, ro
       province: safeProvince
     })
     if (safeFeatureId) query.set('featureId', safeFeatureId)
-    const data = await requestJson(
-      `${API_BASE}/native-features?${query}`,
-      { signal: sharedSignal, timeout: 60000 }
-    )
+    const nativeUrl = `${API_BASE}/native-features?${query}`
+    let data
+    if (safeFeatureId === '' && safeLevel === 'province'
+      && safeProvince === 'all' && pinnedRootVersion) {
+      const { requestNativeImmutable } = await import('./immutable-fullscope-cache.js')
+      data = await requestNativeImmutable({
+        url: nativeUrl,
+        timeout: 60000,
+        params: {
+          year: safeYear,
+          level: safeLevel,
+          province: safeProvince,
+          rootVersion: pinnedRootVersion,
+          anonymous: true
+        }
+      }, sharedSignal)
+    } else {
+      data = await requestJson(nativeUrl, { signal: sharedSignal, timeout: 60000 })
+    }
     if (sharedSignal && sharedSignal.aborted) throw abortError()
     if (!data || data.type !== 'FeatureCollection' || !Array.isArray(data.features)) {
       throw new ApiError('原始精度要素数据格式不正确')
