@@ -23,6 +23,7 @@ const routes = {
   '/edit': 'Editor',
   '/guide': 'Guide',
   '/review': 'Review',
+  '/admin': 'AdminPublish',
   '/compare': 'Compare',
   '/clues': 'Clues'
 }
@@ -34,6 +35,7 @@ const titles = {
   '/edit': '协作修订 · CTAmap',
   '/guide': '文档 · CTAmap',
   '/review': '修订审核 · CTAmap',
+  '/admin': '管理后台 · CTAmap',
   '/compare': '双年对照 · CTAmap',
   '/changes': '地图与变更 · CTAmap',
   '/clues': '提供线索 · CTAmap',

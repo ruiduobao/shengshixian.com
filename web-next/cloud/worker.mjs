@@ -16,10 +16,10 @@ const SAFE_NAME_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const MAX_SEARCH_TERM = 64;
 const MAX_SEARCH_RESULTS = 50;
 
-const NEW_PAGES = new Set(['atlas', 'download', 'edit', 'guide', 'review', 'compare', 'changes', 'login', 'clues']);
+const NEW_PAGES = new Set(['atlas', 'download', 'edit', 'guide', 'review', 'admin', 'compare', 'changes', 'login', 'clues']);
 const PRODUCTION_CANONICAL_ORIGIN = 'https://shengshixian.com';
 const PRODUCTION_WWW_ORIGIN = 'https://www.shengshixian.com';
-const PRIVATE_NEW_PAGES = new Set(['review', 'login', 'clues']);
+const PRIVATE_NEW_PAGES = new Set(['review', 'admin', 'login', 'clues']);
 const ROOT_FILES = new Set([
   '/favicon.svg', '/favicon.ico', '/favicon.png', '/apple-touch-icon.png',
   '/robots.txt', '/sitemap.xml', '/manifest.webmanifest', '/site.webmanifest',
@@ -384,6 +384,8 @@ let sessionModulePromise = null;
 let proposalsModulePromise = null;
 let accountsModulePromise = null;
 let cluesModulePromise = null;
+let adminPublishModulePromise = null;
+let ownerAdminModulePromise = null;
 
 function loadSessionModule() {
   if (!sessionModulePromise) {
@@ -423,6 +425,111 @@ function loadCluesModule() {
     });
   }
   return cluesModulePromise;
+}
+
+function loadOwnerAdminModule() {
+  if (!ownerAdminModulePromise) {
+    ownerAdminModulePromise = import('./owner-admin.mjs').catch((error) => {
+      ownerAdminModulePromise = null;
+      throw error;
+    });
+  }
+  return ownerAdminModulePromise;
+}
+
+async function callOwnerAdminAuth(request, env, path) {
+  const route = normalizeRoutePath(path);
+  if (route !== '/api/owner-admin/session' && route !== '/api/owner-admin/verify'
+    && route !== '/api/owner-admin/logout') return null;
+  try {
+    const mod = await loadOwnerAdminModule();
+    if (!mod || typeof mod.handleOwnerAdminAuth !== 'function') {
+      return hardenPrivateResponse(errorJson(503, '认证服务暂不可用'));
+    }
+    const response = await mod.handleOwnerAdminAuth(request, env);
+    if (!(response instanceof Response)) {
+      return hardenPrivateResponse(errorJson(503, '认证服务暂不可用'));
+    }
+    return hardenPrivateResponse(response);
+  } catch {
+    return hardenPrivateResponse(errorJson(503, '认证服务暂不可用'));
+  }
+}
+
+async function guardOwnerAdminRequest(request, env, path) {
+  const route = normalizeRoutePath(path);
+  const page = route === '/admin' || route.startsWith('/admin/');
+  const api = route === '/api/admin' || route.startsWith('/api/admin/')
+    || route === '/api/owner-admin' || route.startsWith('/api/owner-admin/');
+  if (!page && !api) return null;
+  // Short-lived job/version publish credentials are validated by the
+  // admin-publish handler itself only on existing export/readback routes.
+  const bearerPublishRoute = route === '/api/admin/publish/export'
+    || route === '/api/admin/publish/readback' || route === '/api/admin/publish/result';
+  if (bearerPublishRoute && /^Bearer\s+/i.test(request.headers.get('Authorization') || '')) return null;
+  try {
+    const mod = await loadOwnerAdminModule();
+    let response = null;
+    if (page) {
+      if (!mod || typeof mod.guardOwnerAdminPage !== 'function') {
+        return hardenPrivateResponse(errorJson(503, '认证服务暂不可用'));
+      }
+      response = await mod.guardOwnerAdminPage(request, env);
+    } else {
+      if (!mod || typeof mod.guardOwnerAdmin !== 'function') {
+        return hardenPrivateResponse(errorJson(503, '认证服务暂不可用'));
+      }
+      response = await mod.guardOwnerAdmin(request, env);
+    }
+    if (response === null) return null;
+    if (!(response instanceof Response)) {
+      return hardenPrivateResponse(errorJson(503, '认证服务暂不可用'));
+    }
+    return hardenPrivateResponse(response);
+  } catch {
+    return hardenPrivateResponse(errorJson(503, '认证服务暂不可用'));
+  }
+}
+
+function loadAdminPublishModule() {
+  if (!adminPublishModulePromise) {
+    adminPublishModulePromise = import('./admin-publish.mjs').catch((error) => {
+      adminPublishModulePromise = null;
+      throw error;
+    });
+  }
+  return adminPublishModulePromise;
+}
+
+async function callAdminPublish(request, env, path) {
+  const route = normalizeRoutePath(path);
+  if (route !== '/api/admin/publish' && !route.startsWith('/api/admin/publish/')) return null;
+  try {
+    const mod = await loadAdminPublishModule();
+    if (!mod || typeof mod.createAdminPublishHandler !== 'function') {
+      return hardenPrivateResponse(errorJson(503, '管理后台服务暂不可用'));
+    }
+    let ownerAuth = null;
+    try {
+      const authMod = await loadOwnerAdminModule();
+      if (authMod && typeof authMod.authenticateOwnerAdmin === 'function') {
+        ownerAuth = authMod.authenticateOwnerAdmin;
+      }
+    } catch { ownerAuth = null; }
+    const verifyPublishedReadback = typeof mod.createNativeFixedBucketReadbackVerifier === 'function'
+      ? mod.createNativeFixedBucketReadbackVerifier()
+      : undefined;
+    const handler = mod.createAdminPublishHandler({
+      authenticateOwnerAdmin: ownerAuth,
+      verifyPublishedReadback,
+    });
+    const response = await handler(request, env);
+    if (response === null) return errorJson(404, '接口不存在');
+    if (!(response instanceof Response)) return hardenPrivateResponse(errorJson(503, '管理后台服务暂不可用'));
+    return hardenPrivateResponse(response);
+  } catch {
+    return hardenPrivateResponse(errorJson(503, '管理后台服务暂不可用'));
+  }
 }
 
 async function callSession(request, env, path) {
@@ -548,6 +655,15 @@ async function callMapCatalog(request, env, path, method) {
   }
 }
 
+function decorateLookupFeature(feature, meta) {
+  try {
+    Object.defineProperty(feature, '__ctamapProposalLookup', {
+      value: meta, enumerable: false, configurable: true, writable: false,
+    });
+  } catch { /* frozen feature objects stay direct-lookup compatible */ }
+  return feature;
+}
+
 function makeLookupFeature(env) {
   return async (year, level, province, featureId) => {
     if (typeof year === 'string' && YEAR_RE.test(year)) year = Number(year);
@@ -557,29 +673,36 @@ function makeLookupFeature(env) {
     if (typeof featureId !== 'string' || !featureId || featureId.length > 256) return null;
     // Native-precision single source for proposals/reviews. Never read the
     // packaged simplified geometry; missing/corrupt native roots throw so the
-    // caller reports a retryable 503 instead of silently degrading.
-    const { loadNativeFeatures } = await import('./native-features.mjs');
-    let features;
+    // caller reports a retryable 503 instead of silently degrading. The lookup
+    // helper returns the active native feature plus real root/active versions
+    // so proposal baselines bind the exact parent snapshot and active source.
+    const mod = await import('./native-features.mjs');
+    if (!mod || typeof mod.lookupNativeFeatureForProposal !== 'function') {
+      throw new Error('native lookup unavailable');
+    }
+    let result;
     try {
-      features = await loadNativeFeatures(env, String(year), level, province, featureId);
+      result = await mod.lookupNativeFeatureForProposal(env, String(year), level, province, featureId);
     } catch (error) {
       // Preserve the old "missing scope/feature" 404 while keeping corrupt or
       // unavailable native data visible as a retryable 503 upstream.
       if (error && error.code === 'not_found') return null;
       throw error;
     }
-    if (!Array.isArray(features)) return null;
-    for (const feature of features) {
-      if (!feature || feature.type !== 'Feature' || !feature.properties
-        || typeof feature.properties !== 'object' || Array.isArray(feature.properties)) continue;
-      const properties = feature.properties;
-      if (properties.featureId !== featureId) continue;
-      if (properties.provinceCode != null && properties.provinceCode !== province) continue;
-      if (properties.year != null && Number(properties.year) !== year) continue;
-      if (properties.level != null && properties.level !== level) continue;
-      return feature;
-    }
-    return null;
+    if (!result || !result.feature) return null;
+    const rootVersion = typeof result.rootVersion === 'string' && result.rootVersion
+      ? result.rootVersion : null;
+    const activeVersion = typeof result.activeVersion === 'string' && result.activeVersion
+      ? result.activeVersion : null;
+    if (!rootVersion || !activeVersion) throw new Error('native root version unavailable');
+    return decorateLookupFeature(result.feature, {
+      source: 'native',
+      precision: 'native',
+      rootVersion,
+      activeVersion,
+      parentVersion: typeof result.parentVersion === 'string' && result.parentVersion
+        ? result.parentVersion : rootVersion,
+    });
   };
 }
 
@@ -861,6 +984,12 @@ export default {
       if (authResponse) return authResponse;
       const cluesResponse = await callClues(request, env, path, ctx);
       if (cluesResponse) return cluesResponse;
+      const ownerAdminAuthResponse = await callOwnerAdminAuth(request, env, path);
+      if (ownerAdminAuthResponse) return ownerAdminAuthResponse;
+      const ownerAdminGuardResponse = await guardOwnerAdminRequest(request, env, path);
+      if (ownerAdminGuardResponse) return ownerAdminGuardResponse;
+      const adminPublishResponse = await callAdminPublish(request, env, path);
+      if (adminPublishResponse) return adminPublishResponse;
       const nativeResponse = await callNativeFeatures(request, env, path, method, ctx);
       if (nativeResponse) return nativeResponse;
       const mapCatalogResponse = await callMapCatalog(request, env, path, method);

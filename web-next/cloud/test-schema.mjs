@@ -54,10 +54,11 @@ test('empty database: complete collaboration schema, idempotence, no fabricated 
     sql.exec(schema);
     assert.deepEqual(objects(sql), before);
     const tables = before.filter(x => x.type === 'table').map(x => x.name).sort();
-    assert.deepEqual(tables, ['clue_rate_limits', 'public_clues', 'review_identity_keys', 'topology_base_locks',
-      'topology_features', 'topology_neighbors', 'topology_proposals', 'topology_review_events', 'web_clues',
+    assert.deepEqual(tables, ['clue_rate_limits', 'public_clues', 'review_identity_keys', 'reviewed_attribute_applied',
+      'reviewed_attribute_patches', 'reviewed_overlay_clock', 'topology_base_locks', 'topology_features',
+      'topology_neighbors', 'topology_proposals', 'topology_review_events', 'web_clues', 'web_proposal_baselines',
       'web_proposals', 'web_rate_limits', 'web_review_events']);
-    assert.equal(before.filter(x => x.type === 'trigger').length, 14);
+    assert.equal(before.filter(x => x.type === 'trigger').length, 20);
     assert.deepEqual(await session(binding(sql), 'a'), { authenticated: false, role: null });
     assert.equal((await proposal(binding(sql), '/api/proposals')).status, 401);
     assert.equal(sql.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');

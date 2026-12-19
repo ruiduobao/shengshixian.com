@@ -3,6 +3,7 @@
 // A legacy editor ctamap_session cookie is still accepted through session.mjs.
 import { authenticate } from './session.mjs';
 import { independentReviewer } from './review-identity.mjs';
+import { featureBaselineHash, featureIdentityHash } from './topology-core.mjs';
 
 const enc = new TextEncoder();
 // Reserve space for SQLite record headers, integer fields, and later review metadata.
@@ -22,6 +23,42 @@ const clean = (s, max, multiline = false, required = true) => {
   if ((required && !s) || s.length > max || (multiline ? /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/ : /[\x00-\x1f\x7f]/).test(s)) fail(400, '字段内容无效');
   return s;
 };
+function phaseMapActive(env) {
+  // Mirror worker.mjs/native-features.mjs phase activation. KEY-only is also
+  // treated as active so a misconfigured phase deployment fails closed: no
+  // public overlay approval may be marked accepted while the phase root is
+  // intentionally not applying overlays.
+  const rawSha = typeof env?.NATIVE_FEATURES_PHASE_ROOT_SHA256 === 'string'
+    ? env.NATIVE_FEATURES_PHASE_ROOT_SHA256.trim() : '';
+  const rawKey = typeof env?.NATIVE_FEATURES_PHASE_ROOT_KEY === 'string'
+    ? env.NATIVE_FEATURES_PHASE_ROOT_KEY.trim() : '';
+  return rawSha !== '' || rawKey !== '';
+}
+
+function phaseBlockedAttributeReview(env, row, decision) {
+  if (!phaseMapActive(env)) return false;
+  if (!['name', 'code'].includes(row?.field)) return false;
+  // Only decisions that would write the public reviewed_attribute_patches
+  // projection are blocked: accept pending and revert accepted. Pending
+  // reject/revert and private/note/geometry history stay unaffected.
+  return (decision === 'accept' && row.status === 'pending')
+    || (decision === 'revert' && row.status === 'accepted');
+}
+
+function adminPublishQueueActive(env) {
+  return env?.ADMIN_PUBLISH_QUEUE_ENABLED === 'true';
+}
+
+function adminPublishQueueBlocked(env, row, decision) {
+  if (!adminPublishQueueActive(env)) return false;
+  if (!['name', 'code'].includes(row?.field)) return false;
+  // When the admin publish queue is enabled, legacy map review decisions must
+  // not mutate the effective overlay. Normal submit and private clue review are
+  // separate paths and remain untouched; reject stays history-only.
+  return (decision === 'accept' && row.status === 'pending')
+    || (decision === 'revert' && row.status === 'accepted');
+}
+
 function sourceCheck(request, env) {
   let configured;
   try { configured = new URL(env.PUBLIC_ORIGIN); } catch { fail(503, '服务来源未配置'); }
@@ -146,6 +183,128 @@ async function list(request, db, account, reviews) {
   const rows = await db.prepare(`SELECT * FROM web_proposals ${where.length ? 'WHERE '+where.join(' AND ') : ''} ORDER BY id DESC LIMIT 1000`).bind(...args).all();
   return json({ proposals: rows.results.map(r => result(r, !reviews || !!reviewer)) });
 }
+// Capture the immutable original-precision public baseline (full feature
+// digest + public identity digest), native source precision, real native
+// root/active versions, and active per-feature overlay versions in the same D1
+// path used to record the pending proposal. Original precision is the only
+// forward source; old rows without a baseline stay history-only.
+async function captureProposalBaseline(db, target, feature, rawOld) {
+  const fp = feature.properties;
+  if (fp.featureId !== undefined && fp.featureId !== null && String(fp.featureId) !== target.featureId) {
+    fail(502, '目录返回的要素身份不匹配');
+  }
+  if (fp.year !== undefined && fp.year !== null && Number(fp.year) !== target.year) {
+    fail(502, '目录返回的要素身份不匹配');
+  }
+  if (fp.level !== undefined && fp.level !== null && String(fp.level) !== target.level) {
+    fail(502, '目录返回的要素身份不匹配');
+  }
+  if (fp.provinceCode !== undefined && fp.provinceCode !== null && fp.provinceCode !== ''
+    && String(fp.provinceCode) !== target.province) {
+    fail(502, '目录返回的要素身份不匹配');
+  }
+  let baseRef, identityRef;
+  try {
+    baseRef = await featureBaselineHash(feature);
+    identityRef = await featureIdentityHash(feature);
+  } catch { fail(502, '目录返回的要素无效'); }
+  const lookupMeta = feature && typeof feature === 'object'
+    && feature.__ctamapProposalLookup && typeof feature.__ctamapProposalLookup === 'object'
+    ? feature.__ctamapProposalLookup : null;
+  let baseSource = 'direct';
+  let basePrecision = 'unknown';
+  let baseRootVersion = null;
+  let baseActiveVersion = null;
+  if (lookupMeta) {
+    if (lookupMeta.source !== 'native' || lookupMeta.precision !== 'native') {
+      fail(502, '目录返回的要素来源无效，原精度是唯一来源');
+    }
+    if (typeof lookupMeta.rootVersion !== 'string' || !lookupMeta.rootVersion) fail(502, '目录缺少原生根版本');
+    baseSource = 'native';
+    basePrecision = 'native';
+    baseRootVersion = lookupMeta.rootVersion;
+    baseActiveVersion = typeof lookupMeta.activeVersion === 'string' && lookupMeta.activeVersion
+      ? lookupMeta.activeVersion : baseRootVersion;
+  }
+  const topologyProvince = target.level === 'province' ? 'all' : target.province;
+  let geoRow = null, attrRow = null;
+  try {
+    geoRow = await db.prepare('SELECT version, feature FROM topology_features WHERE year=? AND level=? AND province=? AND feature_id=?')
+      .bind(target.year, target.level, topologyProvince, target.featureId).first();
+    attrRow = await db.prepare('SELECT version, patch, base_ref, base_identity_ref FROM reviewed_attribute_patches WHERE year=? AND level=? AND province=? AND feature_id=?')
+      .bind(target.year, target.level, target.province, target.featureId).first();
+  } catch (error) {
+    // A deployment that has not applied the attribute overlay migration cannot
+    // create new baseline-bound proposals; fail closed.
+    if (/no such table/i.test(String(error))) fail(503, '提案基线迁移尚未完成');
+    throw error;
+  }
+  const baseGeoVersion = Number.isSafeInteger(geoRow?.version) ? geoRow.version : 0;
+  const baseAttrVersion = Number.isSafeInteger(attrRow?.version) ? attrRow.version : 0;
+  let effectiveOld = rawOld;
+  if (target.field === 'name' || target.field === 'code') {
+    if (geoRow && typeof geoRow.feature === 'string') {
+      try {
+        const properties = JSON.parse(geoRow.feature)?.properties;
+        const value = properties && Object.hasOwn(properties, target.field) ? properties[target.field] : undefined;
+        if (typeof value === 'string' || typeof value === 'number') effectiveOld = String(value);
+      } catch { /* corrupt topology row handled by overlay reporting */ }
+    }
+    if (attrRow && typeof attrRow.patch === 'string') {
+      try {
+        const patch = JSON.parse(attrRow.patch);
+        if (patch && Object.hasOwn(patch, target.field) && typeof patch[target.field] === 'string') effectiveOld = patch[target.field];
+      } catch { /* overlay will surface corrupt patch */ }
+    }
+  }
+  return {
+    baseRef, identityRef, baseSource, basePrecision, baseRootVersion, baseActiveVersion,
+    baseGeoVersion, baseAttrVersion, effectiveOld,
+  };
+}
+
+// Before any name/code acceptance, relookup the live original-precision source.
+// Reject stale geometry or changed root/active version. This also protects the
+// FIRST proposal when no reviewed_attribute_patches row exists yet (SQL
+// triggers cannot read R2, so the approval path binds the live source version).
+async function verifyApprovalBaseline(db, row, lookupFeature) {
+  const baseline = await db.prepare('SELECT * FROM web_proposal_baselines WHERE proposal_id=?').bind(row.id).first();
+  if (!baseline) fail(409, '提案缺少有效基线版本，请重新提交后再审阅');
+  if (typeof lookupFeature !== 'function') fail(503, '目录暂不可用');
+  let current;
+  try { current = await lookupFeature(row.year, row.level, row.province, row.feature_id); }
+  catch { fail(503, '目录暂不可用'); }
+  if (!current) fail(409, '当前公开基线不存在或已变化，请刷新后重新提交');
+  let currentRef, currentIdentity;
+  try {
+    currentRef = await featureBaselineHash(current);
+    currentIdentity = await featureIdentityHash(current);
+  } catch { fail(409, '当前公开基线无效，请刷新后重新提交'); }
+  if (currentRef !== baseline.base_ref || currentIdentity !== baseline.base_identity_ref) {
+    fail(409, '公开基线几何或版本已变化，请刷新后重新提交');
+  }
+  if (baseline.base_source && baseline.base_source !== 'direct') {
+    const meta = current && typeof current === 'object'
+      && current.__ctamapProposalLookup && typeof current.__ctamapProposalLookup === 'object'
+      ? current.__ctamapProposalLookup : null;
+    if (!meta || meta.source !== baseline.base_source) {
+      fail(409, '公开基线来源已变化，请刷新后重新提交');
+    }
+    if (baseline.base_source === 'native' && meta.precision !== 'native') {
+      fail(409, '公开基线原生精度来源已变化，请刷新后重新提交');
+    }
+    const rootVersion = typeof meta.rootVersion === 'string' ? meta.rootVersion : '';
+    if (!baseline.base_root_version || rootVersion !== baseline.base_root_version) {
+      fail(409, '公开基线根版本已变化，请刷新后重新提交');
+    }
+    const activeVersion = typeof meta.activeVersion === 'string' && meta.activeVersion
+      ? meta.activeVersion : rootVersion;
+    if (!baseline.base_active_version || activeVersion !== baseline.base_active_version) {
+      fail(409, '公开基线活跃版本已变化，请刷新后重新提交');
+    }
+  }
+}
+
 async function create(request, env, db, account, lookupFeature) {
   if (!account) fail(401, '请先登录');
   sourceCheck(request, env);
@@ -158,14 +317,65 @@ async function create(request, env, db, account, lookupFeature) {
   const props=feature.properties, pick = names => { for (const k of names) if (typeof props[k] === 'string' || typeof props[k] === 'number') return String(props[k]).slice(0,10000); return null; };
   const names=['name','NAME','Name','名称','featureName'];
   const name=(pick(names) || '').slice(0,120);
-  const old = d.field === 'geometry' ? null : pick({name:names,code:['code','CODE','Code','adcode','ADCODE','adcode2020'],note:['note','NOTE','Note','备注','remark','REMARK','remarks']}[d.field]);
+  const rawOld = d.field === 'geometry' ? null : pick({name:names,code:['code','CODE','Code','adcode','ADCODE','adcode2020'],note:['note','NOTE','Note','备注','remark','REMARK','remarks']}[d.field]);
+  const baseline = await captureProposalBaseline(db, { year:d.year, level:d.level, province:d.province, featureId:d.featureId, field:d.field }, feature, rawOld);
+  const old = (d.field === 'name' || d.field === 'code') ? baseline.effectiveOld : rawOld;
   const dedupe=await hash(JSON.stringify([d.year,d.level,d.province,d.featureId,d.field,d.newValue]));
-  const values=[account.id,d.year,d.level,d.province,d.featureId,name,d.field,old,d.newValue,d.reason,d.source,dedupe,new Date().toISOString()];
+  const createdAt = new Date().toISOString();
+  const values=[account.id,d.year,d.level,d.province,d.featureId,name,d.field,old,d.newValue,d.reason,d.source,dedupe,createdAt];
   checkProposalRow(values);
-  let row; try { row=await db.prepare(`INSERT INTO web_proposals(owner,year,level,province,feature_id,name,field,old_value,new_value,reason,source,dedupe_key,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`).bind(...values).first(); } catch (e) { if (String(e).includes('UNIQUE constraint failed')) fail(409, '已存在相同内容的待审议提案'); throw e; }
+  const proposalSql = `INSERT INTO web_proposals(owner,year,level,province,feature_id,name,field,old_value,new_value,reason,source,dedupe_key,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`;
+  let row;
+  if (typeof db.batch === 'function') {
+    // D1 batch() executes the pending proposal and its immutable baseline in
+    // one transaction, so a baseline/migration failure rolls back both rows.
+    const proposalStmt = db.prepare(proposalSql).bind(...values);
+    const baselineStmt = db.prepare(`INSERT INTO web_proposal_baselines(
+      proposal_id,base_ref,base_identity_ref,base_source,base_precision,base_root_version,base_active_version,
+      base_geo_version,base_attr_version,created_at
+    ) SELECT id,?,?,?,?,?,?,?,?,? FROM web_proposals
+      WHERE owner=? AND dedupe_key=? AND status='pending' ORDER BY id DESC LIMIT 1`)
+      .bind(baseline.baseRef, baseline.identityRef, baseline.baseSource, baseline.basePrecision,
+        baseline.baseRootVersion, baseline.baseActiveVersion, baseline.baseGeoVersion, baseline.baseAttrVersion,
+        createdAt, account.id, dedupe);
+    let results;
+    try { results = await db.batch([proposalStmt, baselineStmt]); }
+    catch (error) {
+      if (String(error).includes('UNIQUE constraint failed')) fail(409, '已存在相同内容的待审议提案');
+      throw error;
+    }
+    if (Array.isArray(results) && results.some((entry) => entry && entry.success === false)) {
+      throw new Error('batch statement failed');
+    }
+    const first = Array.isArray(results) ? results[0] : null;
+    row = Array.isArray(first?.results) ? first.results[0] : null;
+    const second = Array.isArray(results) ? results[1] : null;
+    const baselineChanges = second && second.meta && second.meta.changes !== undefined
+      ? Number(second.meta.changes) : null;
+    if (!row || (baselineChanges !== null && !(baselineChanges > 0))) {
+      if (row && row.id != null) {
+        try { await db.prepare('DELETE FROM web_proposals WHERE id=? AND status=?').bind(row.id, 'pending').run(); } catch { /* orphan pending has no baseline and fails closed on accept */ }
+      }
+      throw new Error('batch baseline insert failed');
+    }
+  } else {
+    try { row = await db.prepare(proposalSql).bind(...values).first(); }
+    catch (e) { if (String(e).includes('UNIQUE constraint failed')) fail(409, '已存在相同内容的待审议提案'); throw e; }
+    try {
+      await db.prepare(`INSERT INTO web_proposal_baselines(
+        proposal_id,base_ref,base_identity_ref,base_source,base_precision,base_root_version,base_active_version,
+        base_geo_version,base_attr_version,created_at
+      ) VALUES(?,?,?,?,?,?,?,?,?,?)`)
+        .bind(row.id, baseline.baseRef, baseline.identityRef, baseline.baseSource, baseline.basePrecision,
+          baseline.baseRootVersion, baseline.baseActiveVersion, baseline.baseGeoVersion, baseline.baseAttrVersion, createdAt).run();
+    } catch (error) {
+      try { await db.prepare('DELETE FROM web_proposals WHERE id=? AND status=?').bind(row.id, 'pending').run(); } catch { /* orphan pending has no baseline and stays history-only on accept */ }
+      throw error;
+    }
+  }
   return json({proposal:result(row,true)},201);
 }
-async function review(request, env, db, account) {
+async function review(request, env, db, account, lookupFeature) {
   if (!account || !['reviewer','admin'].includes(account.role)) fail(403, '需要审阅权限');
   sourceCheck(request,env);
   const d=await body(request,65536); keys(d,['id','decision','reason']);
@@ -189,8 +399,21 @@ async function review(request, env, db, account) {
     if (!requestId && last && last.actor===account.id && last.action===d.decision && last.reason===reason && last.new_status===row.status) return json({proposal:result(row,true)});
     fail(409, '提案状态已发生变化，请刷新后重试');
   }
+  if (adminPublishQueueBlocked(env, row, d.decision)) {
+    fail(409, '公开地图属性修订已切换为管理员发布队列，旧审阅入口不直接改有效叠加；请在管理员后台批准并由本机发布读回后再查看');
+  }
+  if (phaseBlockedAttributeReview(env, row, d.decision)) {
+    // Fail closed BEFORE any state-changing statement. The proposal stays
+    // pending/accepted exactly as it was; no review event, patch, clock, R2
+    // current pointer or accepted flag is written. When the phase root is
+    // removed (full root active), the same reviewer can approve normally.
+    fail(409, '当前阶段根不应用审后属性叠加，提案已保留原状态；请在完整根生效后重新审阅');
+  }
+  if (d.decision === 'accept' && (row.field === 'name' || row.field === 'code')) {
+    await verifyApprovalBaseline(db, row, lookupFeature);
+  }
   try { await db.prepare(`INSERT INTO web_review_events(proposal_id,actor,request_id,request_hash,action,expected_version,previous_status,new_status,reason,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)`).bind(row.id,account.id,requestId,rh,d.decision,row.version,row.status,target,reason,new Date().toISOString()).run(); }
-  catch (e) { old=await previous(); if (old) return replay(old); if (/review conflict|UNIQUE constraint failed/.test(String(e))) fail(409, '提案状态或待审去重发生冲突'); throw e; }
+  catch (e) { old=await previous(); if (old) return replay(old); const message=String(e); if (/baseline conflict/.test(message)) fail(409, '提案缺少有效基线版本，请重新提交后再审阅'); if (/version conflict/.test(message)) fail(409, '要素版本或审核序列已变化，请刷新后重试'); if (/review conflict|UNIQUE constraint failed/.test(message)) fail(409, '提案状态或待审去重发生冲突'); throw e; }
   return json({proposal:result(await db.prepare('SELECT * FROM web_proposals WHERE id=?').bind(row.id).first(),true)});
 }
 export async function handleProposals(request, env, lookupFeature) {
@@ -209,6 +432,6 @@ export async function handleProposals(request, env, lookupFeature) {
       if (!publicAccepted) throw error;
     }
     if (request.method==='GET') return await list(request,env.DB,account,path==='/api/reviews');
-    return path==='/api/proposals' ? await create(request,env,env.DB,account,lookupFeature) : await review(request,env,env.DB,account);
+    return path==='/api/proposals' ? await create(request,env,env.DB,account,lookupFeature) : await review(request,env,env.DB,account,lookupFeature);
   } catch (e) { return json({error:e instanceof HttpError ? e.message : '服务暂不可用'},e instanceof HttpError ? e.status : 503); }
 }

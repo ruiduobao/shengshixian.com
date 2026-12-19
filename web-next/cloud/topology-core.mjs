@@ -62,6 +62,44 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 const scope = (a, b) => String(a.year) === String(b.year) && String(a.level) === String(b.level)
 const normalized = value => typeof value === 'string' ? value.trim().normalize('NFKC').toLocaleLowerCase('en-US') : value == null ? '' : String(value).trim().normalize('NFKC').toLocaleLowerCase('en-US')
 
+const BASELINE_FIELDS = ['featureId', 'code', 'name', 'level', 'provinceCode', 'provinceName', 'year', 'kind']
+const canonical = value => {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
+  if (object(value)) {
+    const keys = Object.keys(value).filter(key => value[key] !== undefined).sort()
+    return `{${keys.map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`
+  }
+  if (typeof value === 'number' && !Number.isFinite(value)) return 'null'
+  return JSON.stringify(value === undefined ? null : value)
+}
+function baselineProjection(feature) {
+  const fp = object(feature?.properties) ? feature.properties : {}
+  const properties = {}
+  for (const field of BASELINE_FIELDS) {
+    if (own(fp, field) && fp[field] !== undefined) properties[field] = fp[field]
+  }
+  return { type: 'Feature', featureId: String(fp.featureId ?? feature?.id ?? ''), properties }
+}
+const sha256Of = async text => Array.from(
+  new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))),
+  b => b.toString(16).padStart(2, '0'),
+).join('')
+// Full immutable public baseline digest, including geometry. Used by attribute
+// review proposals to bind a small D1 patch to the exact original-precision
+// native feature selected at submission.
+export async function featureBaselineHash(feature) {
+  const projection = baselineProjection(feature)
+  return sha256Of(canonical({ ...projection, geometry: feature?.geometry ?? null }))
+}
+// Precision-independent public identity/public-attribute digest (same
+// year/level/province/featureId and public attributes, geometry excluded).
+// Native and package builds may differ only in coordinate precision; this
+// companion digest lets the shared attribute patch apply across both paths
+// while still rejecting non-geometry baseline changes.
+export async function featureIdentityHash(feature) {
+  return sha256Of(canonical(baselineProjection(feature)))
+}
+
 export function replay({ features, selectedId, ops, versions }) {
   size({ features, selectedId, ops, versions })
   if (typeof selectedId !== 'string' || !selectedId || !Array.isArray(ops) || ops.length > MAX_OPS || !object(versions)) fail('请求格式无效')
