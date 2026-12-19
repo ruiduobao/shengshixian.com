@@ -38,7 +38,7 @@ const annualDocs = [
     <header class="guide-head">
       <h1>资料目录与使用说明</h1>
       <aside class="scope-note" aria-label="使用范围说明">
-        <p>本站年度数据为团队修订后的原始精度成果，几何保留原始顶点，不提供简化版；使用前请核对<a href="#notes">数据说明</a>与<a href="#citation">引用许可</a>。</p>
+        <p>本站年度数据统一为 CTAmap 团队修订公开版（1949–2026），为团队修订后的原始精度成果，几何保留原始顶点，不提供简化版；地图年份以页面目录及 <code>/api/years</code> 为准，可下载年份与范围以 <code>/api/files</code> 原生精度实际范围（<code>scope.availableYears</code> / 实际文件年份）为准，空范围不提供下载兜底。使用前请核对<a href="#notes">数据说明</a>与<a href="#citation">引用许可</a>。</p>
       </aside>
     </header>
 
@@ -100,15 +100,15 @@ const annualDocs = [
         </section>
 
         <section class="catalog-group" aria-labelledby="catalog-docs">
-          <h3 id="catalog-docs">原站文档</h3>
+          <h3 id="catalog-docs">旧站历史文档</h3>
           <ul class="doc-list">
             <li>
-              <a href="/pages/d35ae5/" target="_blank" rel="noopener noreferrer">公开旧版入口：数据下载</a>
-              <span>原站公开下载页，含 v2.0 说明、逐年下载与引用。</span>
+              <a href="/pages/d35ae5/" target="_blank" rel="noopener noreferrer">旧站历史文档：数据下载（v2.0）</a>
+              <span>原站公开下载页历史存档，含 v2.0 说明、逐年下载与引用。</span>
             </li>
             <li>
-              <a href="/pages/9f2c41/" target="_blank" rel="noopener noreferrer">CTAmap 2.0 更新内容</a>
-              <span>2000–2026 年版本变化、重建框架、快照约定与坐标系。</span>
+              <a href="/pages/9f2c41/" target="_blank" rel="noopener noreferrer">旧站历史文档：CTAmap 2.0 更新内容</a>
+              <span>旧站历史文档记录的版本变化、重建框架、快照约定与坐标系；不代表本站现行公开版本范围。</span>
             </li>
             <li>
               <a href="/pages/b4a164/" target="_blank" rel="noopener noreferrer">更新日志</a>
@@ -140,8 +140,8 @@ const annualDocs = [
 
       <section class="year-block" aria-labelledby="catalog-years">
         <div class="year-block__head">
-          <h3 id="catalog-years">年度说明 · 2000–2024</h3>
-          <p>原站逐年省市县文档；2025–2026 年变化见 CTAmap 2.0 更新内容。</p>
+          <h3 id="catalog-years">年度资料 · 1949–2026（附旧站历史文档存档）</h3>
+          <p>本站年度资料范围为 1949–2026，统一采用 CTAmap 团队修订公开版，详情入口按 <code>/years/YYYY/</code> 提供（如 <a href="/years/1949/">1949 年</a>、<a href="/years/2026/">2026 年</a>），地图可选年份以页面目录及 <code>/api/years</code> 为准，下载可选年份与范围以 <code>/api/files</code> 原生精度实际范围为准，空范围不回退默认年份。下列年份链接仅为旧站历史年度文档存档，不属于本站公开版本范围。</p>
         </div>
         <ul class="year-links">
           <li v-for="doc in annualDocs" :key="doc.year">
@@ -164,7 +164,7 @@ const annualDocs = [
               target="_blank"
               rel="noopener noreferrer"
             >Zenodo 存档 · DOI 10.5281/zenodo.22179207</a>
-            <span>v2.0 数据存档与许可页。</span>
+            <span>Zenodo 历史出版记录 v2.0（2000–2026）存档与许可页；仅对应旧出版范围，不替代本站现行 CTAmap 团队修订公开版（1949–2026）。</span>
           </li>
           <li>
             <a href="/crowd/" target="_blank" rel="noopener noreferrer">众包工作台</a>
@@ -237,7 +237,7 @@ const annualDocs = [
             早期位置请用配套分级参考包
             <code>CTAmap_1949_1979_R1_分级参考/</code>，例如
             <code>1958/T1958_reference.gpkg</code>；逐年原生包位于
-            <code>CTAmap_1949_2026_R1_GPKG/</code>。
+            <code>CTAmap_1949_2026_R1_GPKG/</code>。以上路径为内部溯源资料名称（R1 仅作溯源标识，不是公开版本名）；本站公开版本统一为 CTAmap 团队修订公开版（1949–2026）。
           </p>
           <p>
             网站的分级参考层（<code>reference</code>）经位置分级与筛选，用于展示与定位；原生导出层保留原始记录，可能含错位、NULL 几何与未复核属性。原生记录数与名录匹配数都不是行政单位统计。
@@ -266,13 +266,13 @@ const annualDocs = [
       </div>
 
       <p class="section__lead">
-        公开版 v2.0 存档于 Zenodo，以 CC BY 4.0 开放获取；引用与许可以该存档页为准。
+        本站现行公开版本统一为 CTAmap 团队修订公开版（1949–2026），所有年份采用同一公开版本口径，地图年份以页面目录及 <code>/api/years</code> 为准，下载年份以 <code>/api/files</code> 原生精度实际范围为准，空范围无兜底。Zenodo 另行保留历史出版记录 v2.0（2000–2026）；该记录及其 CC BY 4.0 仅适用于旧记录覆盖内容，不替代本站现行版本，也不将其许可映射到现行团队版。
       </p>
 
       <p class="link-line">
-        公开旧版入口：<a href="/pages/d35ae5/" target="_blank" rel="noopener noreferrer">/pages/d35ae5/</a>
+        旧站历史入口：<a href="/pages/d35ae5/" target="_blank" rel="noopener noreferrer">/pages/d35ae5/</a>
         <span aria-hidden="true">·</span>
-        DOI：<a
+        历史出版记录 DOI：<a
           href="https://doi.org/10.5281/zenodo.22179207"
           target="_blank"
           rel="noopener noreferrer"
@@ -280,7 +280,13 @@ const annualDocs = [
       </p>
 
       <h3 class="subhead">建议引用</h3>
+      <p class="section__lead">首项为本站现行 CTAmap 团队修订公开版（1949–2026）引用信息（当前团队版尚无独立公开 DOI）；其后为 Zenodo 历史出版记录 v2.0（2000–2026）原文引用，未作改写，仅对应旧记录覆盖范围，不替代现行团队版。</p>
       <ol class="cite-list">
+        <li>
+          CTAmap 项目组. CTAmap 中国时序行政区划数据集（1949–2026 团队修订原始精度版）[数据].
+          项目主页：<a href="https://www.shengshixian.com/" target="_blank" rel="noopener noreferrer">https://www.shengshixian.com/</a>；
+          网站代码仓库：<a href="https://github.com/ruiduobao/shengshixian.com" target="_blank" rel="noopener noreferrer">https://github.com/ruiduobao/shengshixian.com</a>。
+        </li>
         <li>
           Cheng, R., Xiao, C., Wang, Y. &amp; Hu, Y. (2026). CTAmap: A continuous vector dataset of Chinese
           administrative divisions from 2000 to 2026 (v2) [Data set]. Zenodo.
@@ -305,8 +311,7 @@ const annualDocs = [
       <div class="license-box">
         <p class="license-box__label">许可提示</p>
         <p>
-          公开版 CTAmap v2.0 采用 CC BY 4.0，转载、改编或再分发须署名，并以 Zenodo
-          存档页许可文本为准。本站年度地图与下载使用团队修订后的原始精度成果，几何保留原始顶点，不提供简化版；数据为研究参考，不替代法定界线或行政区划文件，引用与许可以原站及 Zenodo 存档为准。
+          Zenodo 历史出版记录 CTAmap v2.0（2000–2026）页面标注 CC BY 4.0，该许可声明仅适用于旧记录覆盖内容，不适用于本站现行 1949–2026 团队修订公开版。本站年度地图与下载统一使用 CTAmap 团队修订公开版（1949–2026）的原始精度成果，几何保留原始顶点，不提供简化版；当前团队版尚无独立公开 DOI，引用与许可信息以站点及随包说明为准。数据为研究参考，不替代法定界线或行政区划文件。
         </p>
       </div>
     </section>
@@ -332,7 +337,7 @@ const annualDocs = [
       </div>
       <p class="feedback__source">
         来源：<a href="/pages/2014shengshixian/" target="_blank" rel="noopener noreferrer">CTAmap 1.11 版本页</a>（原文照录）。
-        以上为历史问答，不代表当前范围或许可；当前版本以 v2.0 与原站说明为准。
+        以上为历史问答，不代表当前范围或许可；当前公开版本以本站说明为准，历史出版记录见 v2.0 与原站说明。
       </p>
     </section>
   </article>

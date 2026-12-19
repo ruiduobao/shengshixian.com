@@ -2,14 +2,17 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import AnnualFormat from '../components/AnnualFormat.vue'
 import BatchDownload from '../components/BatchDownload.vue'
-import { FALLBACK_YEARS } from '../atlas/api.js'
+
+const PUBLIC_VERSION_LABEL = 'CTAmap 团队修订公开版（1949–2026）'
 
 /*
  * 数据下载页。
- * 首屏先用轻量 GET /api/years 取得年份目录，再按所选年份读取
- * GET /api/files?year=YYYY 的可信元数据来构建下载入口（CTA）；不等 78 年全清单。
- * 旧完整清单 GET /api/files 仅在用户显式请求“加载全部年度清单”时调用。
- *   { files: [{ year, bytes, version, source, precision, url, formats, sha256? }] }
+ * 可选下载年份只绑定 GET /api/files 的当前原生精度范围（部分发布为
+ * scope.availableYears；完整旧索引则取实际返回的 files 年份），不再用地图
+ * /api/years 或本地默认 78 年兜底。首屏 GET /api/files 取得总范围及元数据；
+ * 单年 GET /api/files?year=YYYY 只补元数据，不覆盖总 scope。
+ *   { files: [{ year, bytes, version, source, precision, url, formats, sha256? }], scope? }
+ * 503 / 异常显示暂不可用与重试，不渲染假年份；不提供下载入口时不出链。
  * 行级 sha256 仅绑定当前 gpkg 对象（直输源 GPKG）；格式对象只读取
  * formats[format].sha256 / source / version / url，绝不回退复用行级 SHA。
  * 缺失或不合法 SHA 如实标注“未提供”，不根据 version/source 标签推断。
@@ -38,8 +41,6 @@ const LAYER_OPTIONS = [
 const INVALID_LAYER = '__invalid__'
 
 const years = ref([])
-// 年份选项是否来自 Atlas 同源默认范围（目录服务失败时）：仅表示范围可选，不代表数据可用。
-const yearsFallback = ref(false)
 const files = ref([])
 const loading = ref(true)
 const error = ref('')
@@ -98,19 +99,14 @@ function downloadObjectMeta(file, format = 'gpkg') {
 function sourceLabelFor(source, corrected, version) {
   const cleanSource = typeof source === 'string' ? source.trim() : ''
   const isCorrected = corrected === true || /-corrected$/i.test(cleanSource)
-  if (cleanSource) {
-    const base = cleanSource.replace(/-corrected$/i, '')
-    return base + (isCorrected ? ' · 已审核修正版' : ' · 原始研究包')
-  }
-  if (isCorrected) return (version || '未标明') + ' · 已审核修正版'
-  return version || '未标明'
+  return PUBLIC_VERSION_LABEL + (isCorrected ? ' · 已审核修正版' : '')
 }
 function downloadSourceLabel(file, format = 'gpkg') {
   if (!file) return '未标明'
   if (file.layer) {
-    if (file.shared) return `共享现代参考${file.materialVersion ? ' · ' + file.materialVersion : ''}`
-    if (file.sourceVersion) return `图层来源 ${file.sourceVersion}`
-    return downloadObjectMeta(file, format).version || '未标明'
+    if (file.shared) return `${PUBLIC_VERSION_LABEL} · 共享现代参考${file.materialVersion ? ' · ' + file.materialVersion : ''}`
+    if (file.sourceVersion) return `${PUBLIC_VERSION_LABEL} · 溯源标识 ${file.sourceVersion}`
+    return PUBLIC_VERSION_LABEL
   }
   const meta = downloadObjectMeta(file, format)
   return sourceLabelFor(meta.source, meta.corrected, meta.version)
@@ -135,8 +131,9 @@ function buildCitation(file, format, sizeTextValue, downloadUrlValue = '') {
   const parts = [
     layerName ? `CTAmap ${file.year} 年${layerName}图层数据` : `CTAmap ${file.year} 年年度行政区划数据`,
     ...(layerName ? [`图层：${layerName}`] : []),
-    `来源版本：${meta.version || '未标明'}`,
-    `来源标注：${downloadSourceLabel(file, fmt)}`,
+    `公开版本：${PUBLIC_VERSION_LABEL}`,
+    `溯源标识：${meta.version || '未标明'}`,
+    `版本标注：${downloadSourceLabel(file, fmt)}`,
     `精度：${downloadPrecisionLabel(file)}`,
     `格式：${formatNames[fmt] || fmt || '未标明'}`,
     `大小：${sizeTextValue || '未知'}`,
@@ -460,7 +457,7 @@ const currentSegment = computed(() => {
   return segments.value.find((segment) => segment.key === activeSegment.value) || segments.value[0] || { key: '', label: '', years: [], count: 0 }
 })
 
-// 年度目录来自 /api/years（全部可选）；file 只在该年元数据真实就绪后附上。
+// 年度目录只来自 /api/files 原生精度范围（scope.availableYears / 实际 files 年份）；file 只在该年元数据真实就绪后附上。
 const visibleYears = computed(() => [...currentSegment.value.years].reverse().map((year) => ({
   year,
   file: sortedFiles.value.find((file) => file.year === year) || null
@@ -701,19 +698,10 @@ async function responseStatusError(response) {
   return new Error(detail ? `${detail}（HTTP ${response.status}）` : `请求失败（HTTP ${response.status}）`)
 }
 
-async function fetchYearsList() {
-  const response = await fetch('/api/years', {
-    cache: 'no-store',
-    headers: { Accept: 'application/json' }
-  })
-  if (!response.ok) throw await responseStatusError(response)
-  const payload = await response.json()
-  if (!payload || !Array.isArray(payload.years)) {
-    throw new Error('年份目录格式不正确')
-  }
+function normalizeYearList(raw) {
   const seen = new Set()
-  for (const raw of payload.years) {
-    const year = Number(raw)
+  for (const value of raw) {
+    const year = Number(value)
     if (Number.isInteger(year) && year >= 1949 && year <= 2026) seen.add(year)
   }
   return [...seen].sort((a, b) => a - b)
@@ -730,6 +718,13 @@ async function fetchFilesList(year = null) {
   if (!payload || !Array.isArray(payload.files)) {
     throw new Error('文件清单格式不正确')
   }
+  let scopeYears = null
+  if (payload.scope !== undefined) {
+    if (!payload.scope || !Array.isArray(payload.scope.availableYears)) {
+      throw new Error('下载范围格式不正确')
+    }
+    scopeYears = normalizeYearList(payload.scope.availableYears)
+  }
   // 失败响应（非 2xx、error 载荷）已在上方排除，只有成功清单才判定原生精度。
   const headerPrecision = response.headers && typeof response.headers.get === 'function'
     ? response.headers.get('X-CTAmap-Precision')
@@ -744,8 +739,18 @@ async function fetchFilesList(year = null) {
   }
   return {
     listingPrecision,
-    entries: [...byYear.values()].sort((a, b) => a.year - b.year)
+    entries: [...byYear.values()].sort((a, b) => a.year - b.year),
+    scopeYears
   }
+}
+
+// 总范围只由无 year 的 /api/files 响应更新；单年 ?year= 响应即便带 scope 也只补元数据。
+function applyTotalScope(listing) {
+  if (Array.isArray(listing.scopeYears)) {
+    years.value = [...listing.scopeYears]
+    return
+  }
+  years.value = [...new Set(listing.entries.map((file) => file.year))].sort((a, b) => a - b)
 }
 
 // 元数据缓存按响应中每行的真实年份入表：只补缺失年份，不覆写已有条目；
@@ -778,6 +783,7 @@ function loadYearMeta(year, token) {
     yearInflight.set(year, pending)
   }
   pending.then((listing) => {
+    // 单年 year-filtered 响应只补元数据，不覆盖 /api/files 总 scope 的年份选项。
     mergeYearRows(listing)
     if (token !== selectionToken) return
     if (!manifestPrecision.value && listing.listingPrecision) manifestPrecision.value = listing.listingPrecision
@@ -840,6 +846,7 @@ async function loadFullList() {
     const listing = await fetchFilesList(null)
     if (request !== fullListRequestId) return
     mergeYearRows(listing)
+    applyTotalScope(listing)
     if (!manifestPrecision.value && listing.listingPrecision) manifestPrecision.value = listing.listingPrecision
     fullListState.value = 'ready'
     if (selectedYear.value !== null
@@ -863,33 +870,28 @@ async function loadFiles() {
   selectionError.value = ''
   fullListState.value = 'idle'
   fullListError.value = ''
-  let list = years.value
-  if (!list.length || yearsFallback.value) {
-    try {
-      const fetched = await fetchYearsList()
-      if (request !== catalogRequestId) return
-      list = fetched
-      years.value = list
-      yearsFallback.value = false
-    } catch (err) {
-      if (request !== catalogRequestId) return
-      // 目录服务失败时复用 Atlas 同源默认年份范围；年份可选不代表该年数据可用。
-      list = [...FALLBACK_YEARS]
-      years.value = list
-      yearsFallback.value = true
-      error.value = `无法读取年份目录：${err && err.message ? err.message : '未知错误'}。已显示默认年份选项 1949–2026；年份可选不代表下载可用，请重试读取目录并以所选年份加载结果为准。`
+  try {
+    // 下载可选年份只认 /api/files 原生精度范围，不借用地图 /api/years 或 78 兜底。
+    const listing = await fetchFilesList(null)
+    if (request !== catalogRequestId) return
+    mergeYearRows(listing)
+    applyTotalScope(listing)
+    if (!manifestPrecision.value && listing.listingPrecision) manifestPrecision.value = listing.listingPrecision
+    if (!years.value.length) {
+      selectedYear.value = null
+      selectionState.value = 'empty'
+      loading.value = false
+      return
     }
-  }
-  if (!list.length) {
-    selectedYear.value = null
-    selectionState.value = 'empty'
+    const requested = readYearParam()
+    const target = requested !== null && years.value.includes(requested) ? requested : years.value[years.value.length - 1]
     loading.value = false
-    return
+    selectYear(target)
+  } catch (err) {
+    if (request !== catalogRequestId) return
+    error.value = `下载年份暂不可用：${err && err.message ? err.message : '未知错误'}。请稍后重试。`
+    loading.value = false
   }
-  const requested = readYearParam()
-  const target = requested !== null && list.includes(requested) ? requested : list[list.length - 1]
-  loading.value = false
-  selectYear(target)
 }
 
 function syncFromUrl() {
@@ -933,10 +935,10 @@ onUnmounted(() => {
 
     <div v-if="error && yearOptions.length" class="state state--error" role="alert">
       <p>{{ error }}</p>
-      <button type="button" class="button button--quiet" @click="loadFiles">重试读取年份目录</button>
+      <button type="button" class="button button--quiet" @click="loadFiles">重试读取下载目录</button>
     </div>
 
-    <p v-if="loading" class="state" role="status">正在读取年份目录…</p>
+    <p v-if="loading" class="state" role="status">正在读取可下载年份…</p>
 
     <div v-else-if="error && !yearOptions.length" class="state state--error" role="alert">
       <p>{{ error }}</p>
@@ -989,7 +991,7 @@ onUnmounted(() => {
               <dd>{{ formatLabel }}{{ selectedFormat === 'gpkg' ? '' : ' · ZIP' }}</dd>
             </div>
             <div class="fact">
-              <dt>来源</dt>
+              <dt>公开版本</dt>
               <dd>{{ downloadSourceLabel(activeFile, selectedFormat) }}</dd>
             </div>
             <div class="fact">
@@ -997,7 +999,7 @@ onUnmounted(() => {
               <dd>{{ downloadPrecisionLabel(activeFile) }}</dd>
             </div>
             <div class="fact">
-              <dt>源版本</dt>
+              <dt>溯源标识</dt>
               <dd>{{ downloadVersionLabel(activeFile, selectedFormat) }}</dd>
             </div>
             <div class="fact fact--sha">
@@ -1042,7 +1044,7 @@ onUnmounted(() => {
       <section class="browse" aria-labelledby="browse-title">
         <div class="section-head">
           <h2 id="browse-title">按年份选择</h2>
-          <p class="section-meta">共 {{ yearOptions.length }} 个年度<template v-if="yearsFallback">（默认年份范围）</template> · 已就绪 {{ sortedFiles.length }} 个<template v-if="sortedFiles.length === yearOptions.length && totalBytes !== null"> · 合计 {{ formatSize(totalBytes) }}</template></p>
+          <p class="section-meta">已激活可下载 {{ yearOptions.length }} 个年度 · 已就绪 {{ sortedFiles.length }} 个<template v-if="sortedFiles.length === yearOptions.length && totalBytes !== null"> · 合计 {{ formatSize(totalBytes) }}</template></p>
         </div>
 
         <div class="full-list">
@@ -1111,40 +1113,44 @@ onUnmounted(() => {
           </li>
         </ul>
       </section>
-
-      <footer class="page-foot">
-        <details class="page-notes">
-          <summary>
-            <span>版本说明与引用</span>
-            <span class="page-notes__hint">展开查看</span>
-          </summary>
-          <div class="page-notes__body">
-            <template v-if="nativePrecision">
-              <p>
-                当前年度包为团队修订后的原始精度研究数据，几何保留原始顶点；<template v-if="correctedYearsText">其中 {{ correctedYearsText }} 年已应用经审核的修正版（见“来源”标注）；</template>Shapefile、KML、GeoJSON 为同精度格式转换，不代表法定测绘精度。
-              </p>
-              <p v-if="hasLocalSource">
-                本地研究批次仅供本地研究，不代表已公开发布或授权再分发；引用与许可以原站及 Zenodo 存档为准；1949–1979 年早期数据存在已知问题，详见
-                <a href="/guide/#early-data">早期数据说明</a>。也可<a href="/guide/">阅读完整资料与使用说明</a>。
-              </p>
-              <p v-else>
-                引用与许可以原站及 Zenodo 存档为准；1949–1979 年早期数据存在已知问题，详见
-                <a href="/guide/#early-data">早期数据说明</a>。也可<a href="/guide/">阅读完整资料与使用说明</a>。
-              </p>
-            </template>
-            <template v-else>
-              <p>
-                年度包来源与精度以页面标注为准：仅提供可信原精度年度包，不使用简化版替代；本地研究批次仅供本地研究，不代表已公开发布或授权再分发。
-              </p>
-              <p>
-                引用与许可以原站及 Zenodo 存档为准；1949 年为名义快照，详见
-                <a href="/guide/#early-data">早期数据说明</a>。也可<a href="/guide/">阅读完整资料与使用说明</a>。
-              </p>
-            </template>
-          </div>
-        </details>
-      </footer>
     </template>
+
+    <footer class="page-foot">
+      <details class="page-notes">
+        <summary>
+          <span>版本说明与引用</span>
+          <span class="page-notes__hint">展开查看</span>
+        </summary>
+        <div class="page-notes__body">
+          <template v-if="nativePrecision">
+            <p>
+              当前年度包来自 CTAmap 团队修订公开版（1949–2026），为原始精度研究数据，几何保留原始顶点；<template v-if="correctedYearsText">其中 {{ correctedYearsText }} 年已应用经审核的修正版（见“公开版本”标注）；</template>Shapefile、KML、GeoJSON 为同精度格式转换，不代表法定测绘精度。R1/R2 仅作溯源标识。
+            </p>
+            <p v-if="hasLocalSource">
+              本地研究批次仅供本地研究，不代表已公开发布或授权再分发；可下载年份与范围以 <code>/api/files</code> 原生精度范围（<code>scope.availableYears</code> / 实际文件年份）及页面目录为准；历史 Zenodo v2.0（2000–2026）记录仅对应旧出版范围，不适用于当前 1949–2026 团队版，也不替代当前版引用与许可说明；1949–1979 年早期数据存在已知问题，详见
+              <a href="/guide/#early-data">早期数据说明</a>。也可<a href="/guide/">阅读完整资料与使用说明</a>。
+            </p>
+            <p v-else>
+              可下载年份与范围以 <code>/api/files</code> 原生精度范围（<code>scope.availableYears</code> / 实际文件年份）及页面目录为准；历史 Zenodo v2.0（2000–2026）记录仅对应旧出版范围，不适用于当前 1949–2026 团队版，也不替代当前版引用与许可说明；1949–1979 年早期数据存在已知问题，详见
+              <a href="/guide/#early-data">早期数据说明</a>。也可<a href="/guide/">阅读完整资料与使用说明</a>。
+            </p>
+          </template>
+          <template v-else>
+            <p>
+              年度包统一采用 CTAmap 团队修订公开版（1949–2026）口径，来源与精度以页面标注为准：仅提供可信原精度年度包，不使用简化版替代；本地研究批次仅供本地研究，不代表已公开发布或授权再分发。R1/R2 仅作溯源标识。
+            </p>
+            <p>
+              可下载年份与范围以 <code>/api/files</code> 原生精度范围（<code>scope.availableYears</code> / 实际文件年份）及页面目录为准；历史 Zenodo v2.0（2000–2026）记录仅对应旧出版范围，不适用于当前 1949–2026 团队版，也不替代当前版引用与许可说明；1949 年为名义快照，详见
+              <a href="/guide/#early-data">早期数据说明</a>。也可<a href="/guide/">阅读完整资料与使用说明</a>。
+            </p>
+          </template>
+        </div>
+      </details>
+      <p class="historical-entry">
+        历史出版记录仅对应旧 Zenodo v2.0（2000–2026，原 81 条），不适用于当前 CTAmap 团队修订公开版（1949–2026）：
+        <a href="https://doi.org/10.5281/zenodo.22179207" target="_blank" rel="noopener noreferrer">历史 Zenodo 存档入口（DOI 10.5281/zenodo.22179207）</a>。
+      </p>
+    </footer>
 
     <span class="sr-only" role="status" aria-live="polite">{{ statusMessage }}</span>
   </div>
@@ -1710,6 +1716,16 @@ onUnmounted(() => {
   font-size: 12px;
   line-height: 1.75;
   color: var(--ink-muted, #6b7f8a);
+}
+
+.historical-entry {
+  margin: 10px 0 0;
+  color: var(--ink-muted, #6b7f8a);
+}
+
+.historical-entry a {
+  font-weight: 600;
+  color: var(--teal-deep, #05635e);
 }
 
 .page-notes summary {
