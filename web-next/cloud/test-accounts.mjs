@@ -1614,6 +1614,225 @@ test('returnTo 边界：锚点原样保留、规范化 // 路径与不可信入�
   sql2.close();
 });
 
+test('邮箱登录双宿主：www /login/ 在生产 apex+www 组合下规范到裸域，裸域提供登录壳', async () => {
+  const sql = freshDb();
+  const html = '<!doctype html><html><head></head><body><div id="app"></div></body></html>';
+  const assets = {
+    async fetch(request) {
+      return new Response(request.method === 'HEAD' ? null : html, {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      });
+    },
+  };
+  const apex = 'https://shengshixian.com';
+  const www = 'https://www.shengshixian.com';
+  const env = envFor(sql, { AUTH_ORIGIN: apex, PUBLIC_ORIGIN: www, ASSETS: assets });
+  for (const path of ['/login/?returnTo=%2Fclues%2F', '/login?returnTo=%2Fclues%2F', '/login/index.html?returnTo=%2Fclues%2F']) {
+    for (const method of ['GET', 'HEAD']) {
+      const res = await worker.fetch(new Request(`${www}${path}`, { method }), env, {});
+      assert.equal(res.status, 302, `${method} ${path}`);
+      assert.equal(res.headers.get('Location'), `${apex}/login/?returnTo=%2Fclues%2F`, `${method} ${path}`);
+      assert.equal(res.headers.get('Set-Cookie'), null, `${method} ${path}`);
+    }
+  }
+  // External-looking returnTo values are preserved only as apex query data;
+  // the browser is never redirected off-site (the login page sanitizes it).
+  for (const value of ['https%3A%2F%2Fevil.example%2F', '%2F%2Fevil.example%2Fx', '%2Fclues%2F%3Fq%3D%E4%B8%AD%E6%96%87']) {
+    const res = await worker.fetch(new Request(`${www}/login/?returnTo=${value}`, { method: 'GET' }), env, {});
+    assert.equal(res.status, 302);
+    const location = new URL(res.headers.get('Location'));
+    assert.equal(location.origin, apex);
+    assert.equal(location.pathname, '/login/');
+    assert.equal(location.search, `?returnTo=${value}`);
+    assert.equal(res.headers.get('Set-Cookie'), null);
+  }
+  const apexRes = await worker.fetch(new Request(`${apex}/login/?returnTo=%2Fclues%2F`, { method: 'GET' }), env, {});
+  assert.equal(apexRes.status, 200);
+  assert.equal(apexRes.headers.get('Location'), null);
+  assert.equal(apexRes.headers.get('X-CTAmap-Site'), 'next');
+  assert.equal(apexRes.headers.get('X-Robots-Tag'), 'noindex, nofollow');
+  // Anonymous GET login shell is read-only: no cookies, accounts, or provider calls.
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM account_users').get().n, 0);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM account_sessions').get().n, 0);
+  sql.close();
+});
+
+test('邮箱登录双宿主：混淆 PUBLIC_ORIGIN/AUTH_ORIGIN 时保持实际可信 origin 与安全边界', async () => {
+  const sql = freshDb();
+  const html = '<!doctype html><html><head></head><body><div id="app"></div></body></html>';
+  const assets = {
+    async fetch(request) {
+      return new Response(request.method === 'HEAD' ? null : html, {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      });
+    },
+  };
+  const apex = 'https://shengshixian.com';
+  const www = 'https://www.shengshixian.com';
+  const page = (env, origin) => worker.fetch(new Request(`${origin}/login/?returnTo=%2Fclues%2F`, { method: 'GET' }), env, {});
+
+  // Trusted auth origin is www (explicit AUTH_ORIGIN=www or fallback PUBLIC_ORIGIN=www):
+  // do not bounce www to apex, because apex is not the trusted email POST origin.
+  for (const env of [
+    envFor(sql, { AUTH_ORIGIN: www, PUBLIC_ORIGIN: www, ASSETS: assets }),
+    envFor(sql, { AUTH_ORIGIN: undefined, PUBLIC_ORIGIN: www, ASSETS: assets }),
+    envFor(sql, { AUTH_ORIGIN: www, PUBLIC_ORIGIN: apex, ASSETS: assets }),
+  ]) {
+    const wwwRes = await page(env, www);
+    assert.equal(wwwRes.status, 200);
+    assert.equal(wwwRes.headers.get('Location'), null);
+    assert.equal(wwwRes.headers.get('X-CTAmap-Site'), 'next');
+    const apexRes = await page(env, apex);
+    assert.equal(apexRes.status, 200);
+    assert.equal(apexRes.headers.get('Location'), null);
+  }
+
+  // Trusted auth origin is apex with PUBLIC_ORIGIN=apex (or trailing slash normalization):
+  // www login still moves to the trusted apex.
+  for (const env of [
+    envFor(sql, { AUTH_ORIGIN: undefined, PUBLIC_ORIGIN: apex, ASSETS: assets }),
+    envFor(sql, { AUTH_ORIGIN: `${apex}/`, PUBLIC_ORIGIN: www, ASSETS: assets }),
+  ]) {
+    const wwwRes = await page(env, www);
+    assert.equal(wwwRes.status, 302);
+    assert.equal(wwwRes.headers.get('Location'), `${apex}/login/?returnTo=%2Fclues%2F`);
+    assert.equal(wwwRes.headers.get('Set-Cookie'), null);
+  }
+
+  // Invalid auth origin never crashes or redirects off the requested host.
+  const invalid = envFor(sql, { AUTH_ORIGIN: 'not-a-valid-origin', PUBLIC_ORIGIN: www, ASSETS: assets });
+  const invalidRes = await page(invalid, www);
+  assert.equal(invalidRes.status, 200);
+  assert.equal(invalidRes.headers.get('Location'), null);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM account_users').get().n, 0);
+  sql.close();
+});
+
+test('邮箱登录完整正向：www按钮入口 -> 规范 apex 登录 -> 合成 OTP 首次/再次登录', async () => {
+  const sql = freshDb();
+  const html = '<!doctype html><html><head></head><body><div id="app"></div></body></html>';
+  const assets = {
+    async fetch(request) {
+      return new Response(request.method === 'HEAD' ? null : html, {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      });
+    },
+  };
+  const apex = 'https://shengshixian.com';
+  const www = 'https://www.shengshixian.com';
+  const env = tencentSesEnv(sql, { AUTH_ORIGIN: apex, PUBLIC_ORIGIN: www, ASSETS: assets });
+  const mock = mockTencentSes();
+  const counts = () => ({
+    users: sql.prepare('SELECT count(*) AS n FROM account_users').get().n,
+    identities: sql.prepare('SELECT count(*) AS n FROM account_identities').get().n,
+    sessions: sql.prepare('SELECT count(*) AS n FROM account_sessions').get().n,
+    codes: sql.prepare('SELECT count(*) AS n FROM account_email_codes').get().n,
+  });
+  const email = 'normal-user@example.com';
+  const loginPath = '/login/?returnTo=%2Fclues%2F';
+
+  // 1. Normal user clicks the site login button on www (relative /login/?returnTo=...).
+  let res = await worker.fetch(new Request(`${www}${loginPath}`, { method: 'GET' }), env, {});
+  assert.equal(res.status, 302);
+  assert.equal(res.headers.get('Location'), `${apex}${loginPath}`);
+  assert.equal(res.headers.get('Set-Cookie'), null);
+  assert.deepEqual(counts(), { users: 0, identities: 0, sessions: 0, codes: 0 });
+  assert.equal(mock.calls.length, 0);
+
+  // 2. Browser follows to apex login shell; anonymous GET is read-only.
+  res = await worker.fetch(new Request(`${apex}${loginPath}`, { method: 'GET' }), env, {});
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('Location'), null);
+  assert.equal(res.headers.get('X-CTAmap-Site'), 'next');
+  assert.equal(res.headers.get('Set-Cookie'), null);
+  assert.deepEqual(counts(), { users: 0, identities: 0, sessions: 0, codes: 0 });
+
+  // 3. Anonymous provider probe on apex.
+  res = await worker.fetch(new Request(`${apex}/api/auth/session`, { method: 'GET' }), env, {});
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { user: null, providers: { email: true, github: false } });
+  assert.equal(res.headers.get('Set-Cookie'), null);
+  assert.deepEqual(counts(), { users: 0, identities: 0, sessions: 0, codes: 0 });
+  assert.equal(mock.calls.length, 0);
+
+  const post = (path, body) => worker.fetch(new Request(`${apex}${path}`, {
+    method: 'POST',
+    headers: {
+      Origin: apex,
+      Referer: `${apex}${loginPath}`,
+      'Sec-Fetch-Site': 'same-origin',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  }), env, {});
+
+  // 4. First login: workspace start -> mock Tencent SES OTP -> verify.
+  res = await post('/api/auth/email/start', { email });
+  assert.equal(res.status, 200, await res.clone().text());
+  assert.equal(mock.calls.length, 1);
+  const firstCode = mock.code;
+  assert.match(firstCode, /^\d{6}$/);
+  assert.equal(res.headers.get('Set-Cookie'), null);
+  assert.equal((await res.text()).includes(firstCode), false);
+  assert.deepEqual(counts(), { users: 0, identities: 0, sessions: 0, codes: 1 });
+
+  res = await post('/api/auth/email/verify', { email, code: firstCode });
+  assert.equal(res.status, 200, await res.clone().text());
+  const firstBody = await res.json();
+  assert.equal(firstBody.user.id, `email:${sha256(`email\x00${email}`)}`);
+  assert.equal(firstBody.user.name, 'normal-user');
+  const firstCookie = res.headers.get('Set-Cookie') || '';
+  assert.match(firstCookie, /^ctamap_auth=[A-Za-z0-9_-]{43};/);
+  assert.match(firstCookie, /HttpOnly/);
+  assert.match(firstCookie, /Secure/);
+  assert.match(firstCookie, /SameSite=Lax/);
+  assert.match(firstCookie, /Path=\//);
+  assert.equal(/\bDomain=/i.test(firstCookie), false);
+  const firstToken = tokenFromSetCookie({ headers: res.headers });
+  assert.match(firstToken, /^[A-Za-z0-9_-]{43}$/);
+  assert.deepEqual(counts(), { users: 1, identities: 1, sessions: 1, codes: 1 });
+
+  // 5. Session read on apex resolves the new account; no cookie is shared to www.
+  res = await worker.fetch(new Request(`${apex}/api/auth/session`, {
+    method: 'GET', headers: { Cookie: `ctamap_auth=${firstToken}` },
+  }), env, {});
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).user.id, firstBody.user.id);
+  assert.equal(/\bDomain=/i.test(firstCookie), false);
+
+  // 6. Second login (same normal user, next OTP) keeps canonical account and
+  // creates a second host-only session without creating another user/identity.
+  res = await post('/api/auth/email/start', { email });
+  assert.equal(res.status, 200, await res.clone().text());
+  assert.equal(mock.calls.length, 2);
+  const secondCode = mock.code;
+  assert.match(secondCode, /^\d{6}$/);
+  assert.notEqual(secondCode, firstCode);
+  res = await post('/api/auth/email/verify', { email, code: secondCode });
+  assert.equal(res.status, 200, await res.clone().text());
+  const secondBody = await res.json();
+  assert.equal(secondBody.user.id, firstBody.user.id);
+  assert.equal(secondBody.user.name, firstBody.user.name);
+  const secondCookie = res.headers.get('Set-Cookie') || '';
+  assert.match(secondCookie, /^ctamap_auth=[A-Za-z0-9_-]{43};/);
+  assert.match(secondCookie, /HttpOnly/);
+  assert.match(secondCookie, /Secure/);
+  assert.match(secondCookie, /SameSite=Lax/);
+  assert.match(secondCookie, /Path=\//);
+  assert.equal(/\bDomain=/i.test(secondCookie), false);
+  const secondToken = tokenFromSetCookie({ headers: res.headers });
+  assert.notEqual(secondToken, firstToken);
+  assert.deepEqual(counts(), { users: 1, identities: 1, sessions: 2, codes: 2 });
+  // Old code is single-use and cannot mint another cookie.
+  res = await post('/api/auth/email/verify', { email, code: firstCode });
+  assert.equal(res.status, 400);
+  assert.equal(res.headers.get('Set-Cookie'), null);
+  sql.close();
+});
+
 test('Cloudflare Email Sending REST 显式切换：假邮件收件箱验证登录、TTL、单次消费与过期', async () => {
   const sql = freshDb();
   const inbox = mockCloudflareRest();
