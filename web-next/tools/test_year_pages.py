@@ -90,7 +90,11 @@ class AnnualDownloadLinksTest(unittest.TestCase):
             local = dict(base, native=dict.fromkeys(LEVELS, 0), snapshot="",
                          edition="", quality="", evidence_status="", basis="",
                          notes="", annex_events=0, annex_verified=0, annex_pending=0)
-            contract = available_1949 if year == 1949 else None
+            contract = {
+                "schema": "ctamap.public-availability-contract.v1",
+                "map": {"years": [year]},
+                "files": {"availableYears": [year], "downloadsEnabled": True},
+            }
             local_page = byp.render_year_html(local, availability_contract=contract)
             for page in (local_page, byp.render_public_year_html(base, availability_contract=contract)):
                 parser = _LinkCollector()
@@ -665,7 +669,7 @@ class YearPagesTest(unittest.TestCase):
             self.assertIn('id="stat-county" data-count="130"', page1950)
             self.assertNotIn("data-native=", page1949)
 
-            # 1949 未提供合同时保守呈现并导到动态总页；1950 保持原公开简化页
+            # 未提供合同时，1949 与 1950 都保守呈现并导到动态总页
             text1949 = _text_of(page1949)
             self.assertIn("1949 年公开范围状态（按实际 map/files 合同）", text1949)
             self.assertIn("1949 年省级目录", text1949)
@@ -678,9 +682,16 @@ class YearPagesTest(unittest.TestCase):
             self.assertIn('href="/download/"', page1949)
             self.assertIn("fig-1949-partition-timeline.png", page1949)
             self.assertNotIn("ctamap_1949_public.gpkg", page1949)
-            self.assertIn("ctamap_1950_public.zip", page1950)
-            self.assertIn("2.0 MB", page1950)
-            self.assertIn('href="/downloads/ctamap_1950_public.zip"', page1950)
+            self.assertNotIn("ctamap_1950_public.zip", page1950)
+            self.assertNotIn("/downloads/ctamap_1950_public.zip", page1950)
+            self.assertNotIn("/atlas/?year=1950", page1950)
+            self.assertNotIn("/download/?year=1950", page1950)
+            self.assertNotIn("/api/download?year=1950", page1950)
+            self.assertIn('href="/atlas/"', page1950)
+            self.assertIn('href="/download/"', page1950)
+            self.assertIn('data-contract-present="false"', page1950)
+            self.assertIn('data-map-available="false"', page1950)
+            self.assertIn('data-files-available="false"', page1950)
             self.assertIn("源年份为 1949 年", _text_of(page1950))
 
             # 明确合同含 1949 时自动输出当年入口与公开下载条目
@@ -940,7 +951,15 @@ class YearPagesTest(unittest.TestCase):
                     ]
                 },
             )
-            rc = byp.main(["--public-root", str(root)])
+            contract = root / "contract-2020.json"
+            self._write_json(contract, {
+                "schema": "ctamap.public-availability-contract.v1",
+                "map": {"years": [2020]},
+                "files": {"availableYears": [2020], "downloadsEnabled": True},
+            })
+            rc = byp.main([
+                "--public-root", str(root), "--availability-contract", str(contract)
+            ])
             self.assertEqual(rc, 0)
             page = (root / "years" / "2020" / "index.html").read_text(encoding="utf-8")
             text = _text_of(page)
@@ -1071,19 +1090,22 @@ class Public2006AvailabilityTest(unittest.TestCase):
             self.assertIn("/atlas/?year=2006", page)
             self.assertIn("/download/?year=2006", page)
             self.assertIn("/api/download?year=2006&amp;format=gpkg", page)
-        # 1999 generic page unaffected by adding 2006 gating.
+        # Generic 1999 page also follows the same contract helper (no special-case).
+        contract_1999 = self._contract([1999, 2006], [1999, 2006], True)
         data1999 = self._local_data()
         data1999["year"] = 1999
-        self.assertEqual(
-            byp.render_year_html(data1999, [data1999], contract),
-            byp.render_year_html(data1999, [data1999], None),
-        )
+        page1999 = byp.render_year_html(data1999, [data1999], contract_1999)
+        self.assertIn("/atlas/?year=1999", page1999)
+        self.assertIn("/download/?year=1999", page1999)
+        self.assertIn('data-map-available="true"', page1999)
+        self.assertIn('data-files-available="true"', page1999)
         pub1999 = self._public_data()
         pub1999["year"] = 1999
-        self.assertEqual(
-            byp.render_public_year_html(pub1999, [pub1999], contract),
-            byp.render_public_year_html(pub1999, [pub1999], None),
-        )
+        page1999_public = byp.render_public_year_html(pub1999, [pub1999], contract_1999)
+        self.assertIn("/atlas/?year=1999", page1999_public)
+        self.assertIn("/download/?year=1999", page1999_public)
+        self.assertIn('data-map-available="true"', page1999_public)
+        self.assertIn('data-files-available="true"', page1999_public)
         # 1949 stays conservative under 1999-only contract.
         data1949 = dict(self._local_data(), year=1949,
                         native={"province": 0, "prefecture": 0, "county": 0})
@@ -1091,6 +1113,126 @@ class Public2006AvailabilityTest(unittest.TestCase):
         self.assertNotIn("/atlas/?year=1949", page1949)
         self.assertNotIn("/download/?year=1949", page1949)
         self.assertIn("fig-1949-partition-timeline.png", page1949)
+
+
+
+class PublicGenericAvailabilityTest(unittest.TestCase):
+    """All public years use the shared availability contract; local no-contract stays full."""
+
+    @staticmethod
+    def _public_data(year=1950):
+        return {
+            "year": year, "sourceYear": year, "inherited": False,
+            "display": {"province": 1, "prefecture": 1, "county": 1},
+            "provinces": [{"code": "110000", "name": "北京市", "link": True,
+                           "prefecture": 1, "county": 1}],
+            "others": [],
+            "downloads": [{"year": year, "name": f"ctamap_{year}_public.gpkg",
+                           "url": f"/downloads/ctamap_{year}_public.gpkg",
+                           "bytes": 2048, "version": "R1"}],
+        }
+
+    @staticmethod
+    def _local_data(year=1950):
+        return {
+            "year": year, "display": {"province": 1, "prefecture": 1, "county": 1},
+            "native": {"province": 1, "prefecture": 1, "county": 1},
+            "provinces": [{"code": "110000", "name": "北京市", "link": True,
+                           "prefecture": 1, "county": 1}],
+            "others": [], "snapshot": f"{year}-01-01", "edition": "R1", "quality": "research",
+            "evidence_status": "verified", "basis": "", "notes": "",
+            "annex_events": 0, "annex_verified": 0, "annex_pending": 0,
+            "grade": None, "r2": None, "downloads": [], "sourceYear": year, "inherited": False,
+        }
+
+    @staticmethod
+    def _contract(map_years, file_years, enabled=True):
+        return {
+            "schema": "ctamap.public-availability-contract.v1",
+            "map": {"years": map_years},
+            "files": {"availableYears": file_years, "downloadsEnabled": enabled},
+        }
+
+    def _pair(self, year, contract):
+        pub = byp.render_public_year_html(self._public_data(year), [self._public_data(year)], contract)
+        local = byp.render_year_html(self._local_data(year), [self._local_data(year)], contract)
+        return pub, local
+
+    def test_real_1999_only_contract_opens_1999_and_gates_1950(self):
+        contract = self._contract([1999], [1999], True)
+        pub1999, local1999 = self._pair(1999, contract)
+        for page in (pub1999, local1999):
+            self.assertIn("/atlas/?year=1999", page)
+            self.assertIn("/download/?year=1999", page)
+            self.assertIn('data-map-available="true"', page)
+            self.assertIn('data-files-available="true"', page)
+        pub1950, local1950 = self._pair(1950, contract)
+        for page in (pub1950, local1950):
+            for token in ("/atlas/?year=1950", "/download/?year=1950",
+                          "/api/download?year=1950", "/atlas/?year=1950&amp;province=110000"):
+                self.assertNotIn(token, page)
+            self.assertIn('href="/atlas/"', page)
+            self.assertIn('href="/download/"', page)
+            self.assertIn('data-map-available="false"', page)
+            self.assertIn('data-files-available="false"', page)
+            self.assertIn('data-contract-present="true"', page)
+            self.assertIn('id="provinces"', page)
+        self.assertIn('id="public-note"', pub1950)
+        for section in ('id="version"', 'id="grades"', 'id="r2"'):
+            self.assertIn(section, local1950)
+
+    def test_public_without_trusted_contract_only_keeps_hubs(self):
+        for contract in (None, {}, {"map": {"years": [1950]},
+                                     "files": {"availableYears": [1950], "downloadsEnabled": True}}):
+            pub, _ = self._pair(1950, contract)
+            for token in ("/atlas/?year=1950", "/download/?year=1950",
+                          "/api/download?year=1950", "ctamap_1950_public.gpkg",
+                          "/atlas/?year=1950&amp;province=110000"):
+                self.assertNotIn(token, pub)
+            self.assertIn('href="/atlas/"', pub)
+            self.assertIn('href="/download/"', pub)
+            self.assertIn('data-contract-present="false"', pub)
+            self.assertIn('data-map-available="false"', pub)
+            self.assertIn('data-files-available="false"', pub)
+
+    def test_local_without_contract_preserves_full_direct_availability(self):
+        local = byp.render_year_html(self._local_data(1950), [self._local_data(1950)], None)
+        self.assertIn("/atlas/?year=1950", local)
+        self.assertIn("/download/?year=1950", local)
+        self.assertIn("/api/download?year=1950&amp;format=gpkg", local)
+        self.assertNotIn('id="public-availability"', local)
+        for section in ('id="version"', 'id="grades"', 'id="r2"', 'id="provinces"'):
+            self.assertIn(section, local)
+
+    def test_map_only_and_files_only_for_1950(self):
+        map_only = self._contract([1950], [], False)
+        pub_map, local_map = self._pair(1950, map_only)
+        for page in (pub_map, local_map):
+            self.assertIn("/atlas/?year=1950", page)
+            self.assertNotIn("/download/?year=1950", page)
+            self.assertNotIn("/api/download?year=1950", page)
+            self.assertIn('data-map-available="true"', page)
+            self.assertIn('data-files-available="false"', page)
+            self.assertIn('href="/download/"', page)
+            self.assertIn('id="provinces"', page)
+        self.assertIn('id="public-note"', pub_map)
+        for section in ('id="version"', 'id="grades"', 'id="r2"'):
+            self.assertIn(section, local_map)
+        self.assertNotIn('id="downloads"', pub_map)
+        self.assertNotIn('class="annual-downloads"', local_map)
+        files_only = self._contract([1999], [1950], True)
+        pub_files, local_files = self._pair(1950, files_only)
+        for page in (pub_files, local_files):
+            self.assertNotIn("/atlas/?year=1950", page)
+            self.assertIn('href="/atlas/"', page)
+            self.assertIn("/download/?year=1950", page)
+            self.assertIn("/api/download?year=1950&amp;format=gpkg", page)
+            self.assertIn('data-map-available="false"', page)
+            self.assertIn('data-files-available="true"', page)
+            self.assertIn('id="provinces"', page)
+        self.assertIn('id="downloads"', pub_files)
+        self.assertIn('class="annual-downloads"', local_files)
+
 
 
 if __name__ == "__main__":

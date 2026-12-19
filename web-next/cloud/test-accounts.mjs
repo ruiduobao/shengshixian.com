@@ -107,6 +107,87 @@ function sha256(value) {
   return createHash('sha256').update(value).digest('hex');
 }
 
+// Trusted native-precision root + manifest + year-index + shard for tests
+// that exercise proposal lookup through the real Worker native-features path.
+// Mirrors the existing native precision fixtures used by test-worker/test-topology
+// without importing a test file (which would execute its test cases).
+function trustedNativeRootEntries({ year, level, province, feature }) {
+  const encoder = new TextEncoder();
+  const bytesOf = (text) => encoder.encode(text).byteLength;
+  const sha = (text) => sha256(text);
+  const shardText = JSON.stringify({ type: 'FeatureCollection', features: [feature] });
+  const shardKey = `native-features/shards/${year}/${level}/${province}.json`;
+  const yearIndex = {
+    schemaVersion: 1,
+    format: 'ctamap-native-features',
+    precision: 'native',
+    simplified: false,
+    year,
+    levels: {
+      [level]: {
+        [province]: {
+          key: shardKey,
+          bytes: bytesOf(shardText),
+          sha256: sha(shardText),
+          features: 1,
+        },
+      },
+    },
+  };
+  const yearIndexText = JSON.stringify(yearIndex);
+  const yearIndexKey = `native-features/index/${year}.json`;
+  const scope = 'five-prefecture-layer-overlay';
+  const overlay = { kind: scope, notNationwide: true, years: [year], levels: ['province', 'prefecture', 'county'] };
+  const coverage = {
+    mode: scope,
+    complete: false,
+    fullCoverage: false,
+    notNationwide: true,
+    years: [year],
+    levels: ['province', 'prefecture', 'county'],
+    provinces: [province],
+  };
+  const root = {
+    schemaVersion: 1,
+    format: 'ctamap-native-features',
+    precision: 'native',
+    simplified: false,
+    version: 'accounts-integration-native-test',
+    scope,
+    fullCoverage: false,
+    overlay,
+    coverage,
+    years: {
+      [String(year)]: {
+        key: yearIndexKey,
+        bytes: bytesOf(yearIndexText),
+        sha256: sha(yearIndexText),
+      },
+    },
+  };
+  const rootText = JSON.stringify(root);
+  const rootKey = 'native-features/index.json';
+  const manifest = {
+    schemaVersion: 1,
+    format: 'ctamap-native-features',
+    precision: 'native',
+    simplified: false,
+    version: 'accounts-integration-native-test',
+    scope,
+    fullCoverage: false,
+    overlay,
+    coverage,
+    entryIndex: { key: rootKey, bytes: bytesOf(rootText), sha256: sha(rootText) },
+    baselineDependency: { stateSha256: 'a'.repeat(64), journalSha256: 'b'.repeat(64) },
+  };
+  return new Map([
+    [rootKey, encoder.encode(rootText)],
+    ['.native-features-manifest.json', encoder.encode(JSON.stringify(manifest))],
+    [yearIndexKey, encoder.encode(yearIndexText)],
+    [shardKey, encoder.encode(shardText)],
+  ]);
+}
+
 function mockResend({ fail = false } = {}) {
   const calls = [];
   let code = null;
@@ -1203,11 +1284,17 @@ test('与 Worker/Access/提案集成：账号仅 user、跨方式独立审核、
   sql.prepare('INSERT INTO sessions VALUES(?,?,?)').run(sha256(legacyToken), 'legacy-user', '2099-01-01T00:00:00.000Z');
 
   const feature = {
-    type: 'FeatureCollection',
-    features: [{ type: 'Feature', properties: {
-      featureId: 'a1', code: '110101', name: '原名称', provinceCode: '110000', year: 1950, level: 'county',
-    }, geometry: null }],
+    type: 'Feature',
+    properties: {
+      featureId: 'a1', code: '110101', name: '原名称', level: 'county',
+      provinceCode: '110000', provinceName: '北京市', year: 1950, kind: '市辖区',
+    },
+    geometry: null,
   };
+  const nativeEntries = trustedNativeRootEntries({
+    year: 1950, level: 'county', province: '110000', feature,
+  });
+  const nativeReads = [];
   const resendCalls = [];
   globalThis.fetch = async (url, options = {}) => {
     const key = String(url);
@@ -1225,11 +1312,14 @@ test('与 Worker/Access/提案集成：账号仅 user、跨方式独立审核、
   const env = {
     DB: d1(sql),
     DATA: { async get(key) {
-      if (key === 'packages/1950/features/county/110000.json') {
-        const text = JSON.stringify(feature);
-        return { async text() { return text; } };
-      }
-      return null;
+      nativeReads.push(key);
+      const bytes = nativeEntries.get(key);
+      if (bytes === undefined) return null;
+      return {
+        size: bytes.byteLength,
+        async arrayBuffer() { return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength); },
+        async text() { return new TextDecoder().decode(bytes); },
+      };
     } },
     PUBLIC_ORIGIN: ORIGIN,
     AUTH_ORIGIN: ORIGIN,
@@ -1280,6 +1370,10 @@ test('与 Worker/Access/提案集成：账号仅 user、跨方式独立审核、
   };
   r = await call('/api/proposals', { method: 'POST', headers: accountCookie, body: proposal });
   assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.ok(nativeReads.includes('native-features/index.json'));
+  assert.ok(nativeReads.includes('.native-features-manifest.json'));
+  assert.ok(nativeReads.includes('native-features/shards/1950/county/110000.json'));
+  assert.equal(nativeReads.some((key) => key.startsWith('packages/')), false);
   const id = r.data.proposal.id;
   assert.equal(sql.prepare('SELECT owner FROM web_proposals WHERE id=?').get(id).owner, reviewerEmail.id);
 

@@ -380,26 +380,78 @@ def _replace_with_retry(src, dst, attempts=WRITE_REPLACE_ATTEMPTS, base_delay=WR
     raise last
 
 
+def _bounded_io_error_details(exc, operation):
+    """Bounded error classification for state/journal writes. No path/key/credential fields."""
+    return {
+        "operation": operation,
+        "error_type": type(exc).__name__,
+        "errno": getattr(exc, "errno", None),
+        "winerror": getattr(exc, "winerror", None),
+    }
+
+
+def _cleanup_tmp_file(tmp):
+    try:
+        t = Path(tmp)
+        if t.exists():
+            t.unlink()
+    except OSError:
+        pass
+
+
 def atomic_write_json(path, obj):
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + f".tmp.{os.getpid()}.{time.time_ns()}")
     data = json.dumps(obj, ensure_ascii=False, indent=2).encode("utf-8")
-    with tmp.open("wb") as fh:
-        fh.write(data)
-        fh.flush()
-        os.fsync(fh.fileno())
-    _replace_with_retry(tmp, path)
+    tmp = path.with_name(path.name + f".tmp.{os.getpid()}.{time.time_ns()}")
+    operation = "mkdir"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        operation = "open"
+        with tmp.open("wb") as fh:
+            operation = "write"
+            fh.write(data)
+            operation = "flush"
+            fh.flush()
+            operation = "fsync"
+            os.fsync(fh.fileno())
+        operation = "replace"
+        _replace_with_retry(tmp, path)
+    except PublishError:
+        _cleanup_tmp_file(tmp)
+        raise
+    except Exception as exc:
+        _cleanup_tmp_file(tmp)
+        raise PublishError(
+            "atomic_write_failed",
+            f"state write failed during {operation}",
+            3,
+            _bounded_io_error_details(exc, operation),
+        ) from exc
 
 
 def append_jsonl(path, obj):
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
     rec = dict(obj)
     rec.setdefault("at", now_utc())
-    with path.open("a", encoding="utf-8", newline="\n") as fh:
-        fh.write(json.dumps(rec, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n")
-        fh.flush()
+    line = json.dumps(rec, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"
+    operation = "mkdir"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        operation = "open"
+        with path.open("a", encoding="utf-8", newline="\n") as fh:
+            operation = "write"
+            fh.write(line)
+            operation = "flush"
+            fh.flush()
+    except PublishError:
+        raise
+    except Exception as exc:
+        raise PublishError(
+            "journal_write_failed",
+            f"journal write failed during {operation}",
+            3,
+            _bounded_io_error_details(exc, operation),
+        ) from exc
 
 
 class FileLock:
@@ -1889,6 +1941,33 @@ def _record_upload_success(progress, entry, res):
         progress["objects"][key]["ambiguous_recovered"] = True
 
 
+def _bounded_secondary_error(exc):
+    if isinstance(exc, PublishError):
+        details = exc.details if isinstance(exc.details, dict) else {}
+        return {
+            "code": exc.code,
+            "operation": details.get("operation"),
+            "error_type": details.get("error_type"),
+            "errno": details.get("errno"),
+            "winerror": details.get("winerror"),
+        }
+    return {
+        "error_type": type(exc).__name__,
+        "errno": getattr(exc, "errno", None),
+        "winerror": getattr(exc, "winerror", None),
+    }
+
+
+def _attach_secondary_error(original, label, exc):
+    """Preserve the original failure while recording bounded cleanup error classification."""
+    if isinstance(original, PublishError):
+        details = dict(original.details or {})
+        secondary = dict(details.get("secondary_errors") or {})
+        secondary[label] = _bounded_secondary_error(exc)
+        details["secondary_errors"] = secondary
+        original.details = details
+
+
 def _run_upload_batch(entries, roots, client, limiter, state_ctx, progress, progress_path,
                       journal_path, workers, max_attempts, retry_base_delay, activation=False):
     if not entries:
@@ -1908,10 +1987,16 @@ def _run_upload_batch(entries, roots, client, limiter, state_ctx, progress, prog
                 })
                 progress["objects"][key]["status"] = "failed"
                 progress["last_error_key"] = key
-                _save_progress(progress, progress_path)
-                _event(state_ctx, journal_path, {
-                    "event": "root_upload_failed" if activation else "upload_failed", "key": key,
-                })
+                try:
+                    _save_progress(progress, progress_path)
+                except Exception as save_exc:
+                    _attach_secondary_error(exc, "progress_save", save_exc)
+                try:
+                    _event(state_ctx, journal_path, {
+                        "event": "root_upload_failed" if activation else "upload_failed", "key": key,
+                    })
+                except Exception as event_exc:
+                    _attach_secondary_error(exc, "journal_append", event_exc)
                 raise
             _record_upload_success(progress, ent, res)
             _save_progress(progress, progress_path)
@@ -1941,7 +2026,10 @@ def _run_upload_batch(entries, roots, client, limiter, state_ctx, progress, prog
                     })
                     progress["objects"][ent["key"]]["status"] = "failed"
                     progress["last_error_key"] = ent["key"]
-                    _save_progress(progress, progress_path)
+                    try:
+                        _save_progress(progress, progress_path)
+                    except Exception as save_exc:
+                        _attach_secondary_error(exc, "progress_save", save_exc)
                     break
                 fut = executor.submit(
                     _network_upload_readback, ent, data, client, limiter, state_ctx, journal_path,
@@ -1986,10 +2074,16 @@ def _run_upload_batch(entries, roots, client, limiter, state_ctx, progress, prog
                     })
                     progress["objects"][key]["status"] = "failed"
                     progress["last_error_key"] = key
-                    _save_progress(progress, progress_path)
-                    _event(state_ctx, journal_path, {
-                        "event": "root_upload_failed" if activation else "upload_failed", "key": key,
-                    })
+                    try:
+                        _save_progress(progress, progress_path)
+                    except Exception as save_exc:
+                        _attach_secondary_error(exc, "progress_save", save_exc)
+                    try:
+                        _event(state_ctx, journal_path, {
+                            "event": "root_upload_failed" if activation else "upload_failed", "key": key,
+                        })
+                    except Exception as event_exc:
+                        _attach_secondary_error(exc, "journal_append", event_exc)
                     continue
                 _record_upload_success(progress, ent, res)
                 _save_progress(progress, progress_path)

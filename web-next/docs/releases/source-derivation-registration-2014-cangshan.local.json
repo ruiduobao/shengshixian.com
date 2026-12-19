@@ -1,0 +1,128 @@
+{
+  "schema": "ctamap.source-derivation-registration.v1",
+  "releaseRecordId": "source-derivation-registration-2014-cangshan-local-v1",
+  "createdLocal": "2026-12-20",
+  "revision": 1,
+  "status": "real_derivation_verified_candidate_not_promoted_not_source_switch",
+  "classification": "source-derived/local_verified",
+  "recordScope": "Public-safe local registration for the verified real source-derived 2014 Cangshan docref event correction. The entry is a single-row/single-research-field candidate only; national source selection remains unchanged and production is not promoted or published by this record.",
+  "containsLocalAbsolutePaths": false,
+  "containsPrivateItems": false,
+  "containsPersonalDataOrCredentials": false,
+  "privacyPolicy": "Public-safe registration fields only: public administrative geography facts, official reference observations, changed research field names and values, verification verdicts, artifact-level source/derived GPKG sizes and SHA-256 values, and explicit local-only/non-activation/non-rollback/non-scalar-override scope. No local or temp paths, no internal row identifiers, no private lock files or lock digests, no unverified raw metadata fields, and no private environment or credential data.",
+  "entries": [
+    {
+      "acceptance_item": "2014-cangshan-docref-event",
+      "year": 2014,
+      "layer": "county",
+      "table": "T2014_county",
+      "verification_verdict": "PASS",
+      "derivation_status": "verified_single_copy_derivative_candidate_not_promoted",
+      "targets": [
+        {
+          "code": "371324",
+          "name": "苍山县",
+          "changed_fields": [
+            "docref_event"
+          ],
+          "old_values": {
+            "docref_event": "UNVERIFIED: 多文号复合批文交织调整 (国函〔2014〕13号;国函〔2014〕119号;国函〔2014〕139号;民函〔2014〕6号)"
+          },
+          "new_values": {
+            "docref_event": "更名: 苍山县 -> 兰陵县"
+          },
+          "preserved_research_fields": {
+            "docref_approval_time": "UNVERIFIED"
+          },
+          "change_basis": {
+            "event": "苍山县更名为兰陵县",
+            "event_wording": "更名: 苍山县 -> 兰陵县",
+            "approval_date_public_semantics": "UNVERIFIED",
+            "approval_date_note": "内部记录与官方沿革页所记批复日期冲突未解，docref_approval_time 保持 UNVERIFIED；本轮不认定、不替换、不公开宣称具体批准日期。",
+            "snapshot_relation": "year_start_snapshot_retains_cangshan_county_with_event_pending",
+            "effective_date_note": "法定实施/生效日期未核定，docref_effective_time 保持 REVIEW_PENDING_EFFECTIVE_PROOF"
+          }
+        }
+      ],
+      "local_verification_scope": {
+        "scope": "single row, one research field only",
+        "changed_rows": 1,
+        "changed_cells": 1,
+        "local_only": true,
+        "activated_or_enabled": false,
+        "rollback_executed": false,
+        "annual_scalar_override": false,
+        "independent_acceptance_verdict": "PASS",
+        "independent_acceptance_checks_passed": 69,
+        "independent_acceptance_checks_total": 69,
+        "full_sqlite_stream_compare_rows": 3257,
+        "geometry_blobs_compared": 3245,
+        "geometry_blobs_identical": true,
+        "schema_identical": true,
+        "protected_fields_count": 51,
+        "protected_fields_unchanged": true,
+        "all_other_rows_columns_byte_identical": true
+      },
+      "unchanged_public_8field_model": true,
+      "target_geometry_blobs_unchanged": true,
+      "source_artifact": {
+        "bytes": 102064128,
+        "sha256": "e651fdc6d970adede66b47d55f9b76c044b09351b9a313f661bce57ebf36f858"
+      },
+      "derived_artifact": {
+        "bytes": 102076416,
+        "sha256": "5d6271d00b5fbd7b8a3febac3c05deec98823285c15bdb76126a31d2aaeefe14"
+      },
+      "official_references": [
+        {
+          "publisher": "兰陵县人民政府",
+          "title": "历史沿革",
+          "url": "https://www.lanling.gov.cn/zjll/llgk1/lsyg.htm",
+          "observed": "官方原页记2014年1月8日民政部同意并批复苍山县更名为兰陵县、1月21日正式恢复县名；未印出文号，所记日期与内部记录存在冲突，因此批准日期公开语义保持UNVERIFIED。"
+        },
+        {
+          "publisher": "民政部·全国行政区划信息查询平台",
+          "title": "中华人民共和国二〇一四年县级以上行政区划变更情况",
+          "url": "http://xzqh.mca.gov.cn/description?dcpid=2014",
+          "observed": "官方年度目录第一项确认山东省苍山县更名为兰陵县；不含文号或日期。"
+        }
+      ]
+    }
+  ],
+  "independentAcceptance": {
+    "2014-cangshan-docref-event": {
+      "verdict": "PASS",
+      "checks_passed": 69,
+      "checks_total": 69
+    }
+  },
+  "nationalSourceAndPublicModel": {
+    "nationalOriginalPrecisionSourceReplaced": false,
+    "sourceSelectionChanged": false,
+    "sourceSwitched": false,
+    "publicWebsite8FieldModelChanged": false,
+    "publicFeaturesChanged": false,
+    "targetGeometryBlobsUnchanged": true,
+    "productionPromoted": false,
+    "published": false,
+    "activatedOrEnabled": false,
+    "rollbackExecuted": false,
+    "annualScalarOverride": false
+  },
+  "promotionNote": "Single verified single-copy derived candidate only (1 row / 1 research field; local independent acceptance 69/69). docref_approval_time remains UNVERIFIED; the candidate has not been activated, enabled, or source-switched, no actual rollback was executed, and it must not be treated as a scalar override of the annual value or as replacing the national annual source; public 8-field/geometry features are unchanged and production is not promoted or published.",
+  "boundaries": {
+    "sourceModified": false,
+    "geometryModified": false,
+    "annualSourceSelectionChanged": false,
+    "sourceSwitched": false,
+    "annualScalarOverride": false,
+    "publicWebsite8FieldChange": false,
+    "productionPackageModified": false,
+    "cloudWritten": false,
+    "activatedOrEnabled": false,
+    "rollbackExecuted": false,
+    "containsLocalAbsolutePaths": false,
+    "containsPrivateItems": false,
+    "containsPersonalDataOrCredentials": false
+  }
+}
