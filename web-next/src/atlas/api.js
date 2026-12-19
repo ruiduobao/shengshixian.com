@@ -8,10 +8,12 @@
 const API_BASE = '/api'
 const CATALOG_CACHE_MAX = 8
 const FEATURE_CACHE_MAX = 2
-const NATIVE_CACHE_MAX = 2
-// 原始精度要素可能达数十 MB：按字节规模与 TTL 限制缓存，防止按条数误缓存大对象。
+// 密集视野可同时持有左右两侧最多各 4 个省级 scope（Compare NATIVE_BATCH_MAX_PROVINCES=4）；
+// 12 槽 + 固定 16MiB 总字节预算保留可见与刚离开范围，条目上限不放大总预算。
+const NATIVE_CACHE_MAX = 12
+// 原始精度要素可能达数十 MB：固定字节预算 + TTL 限制缓存，防止按条数误缓存大对象。
 const FEATURE_CACHE_BYTES = 8 * 1024 * 1024
-const NATIVE_CACHE_BYTES = 8 * 1024 * 1024
+const NATIVE_CACHE_BYTES = 16 * 1024 * 1024
 // 原图快照有更新周期；缓存带 TTL，避免长期返回过期的原始精度结果。
 const NATIVE_CACHE_TTL = 5 * 60 * 1000
 const LEVELS = ['province', 'prefecture', 'county']
@@ -100,7 +102,7 @@ function cacheSet(cache, key, result, { max, maxBytes, ttl = 0 } = {}) {
   cache.set(key, { result, expiresAt: ttl ? Date.now() + ttl : 0, size })
   while (
     cache.size > max ||
-    (cache.size > 1 && cacheTotalBytes(cache) > maxBytes * Math.max(1, max - 1))
+    (cache.size > 1 && cacheTotalBytes(cache) > maxBytes)
   ) {
     const oldestKey = cache.keys().next().value
     cache.delete(oldestKey)
