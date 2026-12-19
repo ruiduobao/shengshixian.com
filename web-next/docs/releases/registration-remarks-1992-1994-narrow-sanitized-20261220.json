@@ -1,0 +1,477 @@
+{
+  "schema": "ctamap.f-registration.remarks-1992-1994.narrow-sanitized.v1",
+  "registration_id": "remarks-1992-1994-narrow-sanitized-20261220",
+  "date": "2026-12-20",
+  "status": "public_safe_narrow_registration_local_verified_not_promoted_not_online",
+  "sanitization": {
+    "public_safe_narrow_registration": true,
+    "omitted": [
+      "local absolute paths",
+      "D/Z/C drive paths",
+      "directory/work paths",
+      "internal line numbers",
+      "row-level internal identifiers or hashes",
+      "private materials",
+      "credentials"
+    ],
+    "included": [
+      "public official evidence URLs",
+      "file-level derived SHA-256 and byte sizes",
+      "public administrative codes/names/parents",
+      "verification verdicts and statuses"
+    ]
+  },
+  "verification_summary": {
+    "independent_acceptance_verdict_1992_1994": "PASS",
+    "independent_acceptance_scope_1992_1994": "Full target-year acceptance for the locked 2-row remark rule in 1992/1993 and the single merged 1994 copy (4 rows / 26 cells).",
+    "independent_acceptance_verdict_1991_point": "PASS",
+    "independent_acceptance_scope_1991_point": "Point sample only for 丰镇市 152602 (1 row / 2 cells); counted as point-sample doc-number backfill, not full-year 1991 completion.",
+    "acceptance_receipt_pins": [
+      {
+        "year": 1992,
+        "sha256": "09f151a0cfc4cf8d9271458d3a50aded3893ab94cb8fc532df6cf7257b4ac5c1",
+        "verdict": "PASS"
+      },
+      {
+        "year": 1993,
+        "sha256": "401ce55c0795d37d5c89ad14d1ce3c7ebabace38b2c1ede7443e2fefff05c739",
+        "verdict": "PASS"
+      },
+      {
+        "year": 1994,
+        "sha256": "659570bb1ef10e897f12f820e14b9163583e5d3d88cf8c464867ec67bc1bfd98",
+        "verdict": "PASS"
+      },
+      {
+        "year": 1991,
+        "sha256": "ddda4c4d579adc09e121780c2be7b57d147d500d61052440a6ff9b0bf7715aad",
+        "verdict": "PASS",
+        "scope": "point_sample_only"
+      }
+    ]
+  },
+  "derived_artifacts": [
+    {
+      "year": 1991,
+      "bytes": 110649344,
+      "sha256": "f6adfe563d5d6ffb52002994cdfa8d052d568cab25e930af2e87bd90e43ff2da",
+      "verification_verdict": "PASS",
+      "verification_scope": "point_sample_only_not_full_year",
+      "derivation_status": "verified_single_copy_derivative_candidate_not_promoted",
+      "promoted": false,
+      "online": false
+    },
+    {
+      "year": 1992,
+      "bytes": 110817280,
+      "sha256": "a357b152868384acc1f964a2483efd2cf74c2b3ba325018a361c1f760a52f556",
+      "verification_verdict": "PASS",
+      "verification_scope": "full_target_year_locked_rule",
+      "derivation_status": "verified_single_copy_derivative_candidate_not_promoted",
+      "promoted": false,
+      "online": false
+    },
+    {
+      "year": 1993,
+      "bytes": 111804416,
+      "sha256": "badd8f50c43c31f62b265b6e9790bbaa668d8fdf4759e486f15408495620f53b",
+      "verification_verdict": "PASS",
+      "verification_scope": "full_target_year_locked_rule",
+      "derivation_status": "verified_single_copy_derivative_candidate_not_promoted",
+      "promoted": false,
+      "online": false
+    },
+    {
+      "year": 1994,
+      "bytes": 112750592,
+      "sha256": "a9fe7df2d24061700b9d9d45c5802f653bc2842c60b67a83663be0e7e4008138",
+      "verification_verdict": "PASS",
+      "verification_scope": "full_target_year_merged_single_copy",
+      "derivation_status": "verified_single_copy_derivative_candidate_not_promoted",
+      "promoted": false,
+      "online": false
+    }
+  ],
+  "entries": [
+    {
+      "entry_id": "1991-fengzhen-point-doc-number-backfill",
+      "year": 1991,
+      "level": "county",
+      "table": "T1991_county",
+      "verification_verdict": "PASS",
+      "acceptance_scope": "point_sample_only",
+      "counted_as_full_year_completion": false,
+      "derivation_status": "verified_single_copy_derivative_candidate_not_promoted",
+      "changed_rows": 1,
+      "changed_cells": 2,
+      "changed_fields": [
+        "关联文号",
+        "沿革事件JSON[0].approval_document"
+      ],
+      "targets": [
+        {
+          "name": "丰镇市",
+          "code": "152602",
+          "kind": "县级市",
+          "parent": "乌兰察布盟",
+          "parent_code": "152600",
+          "province": "内蒙古自治区",
+          "province_code": "150000",
+          "old": {
+            "关联文号": null,
+            "approval_document": null
+          },
+          "new": {
+            "关联文号": "民行批〔1990〕103号",
+            "approval_document": "民行批〔1990〕103号"
+          }
+        }
+      ],
+      "preserved": [
+        "approval_date 1990-11-15",
+        "docref_legacy_raw 国务院1990年11月15日批准",
+        "变动状态标记 EVENT_APPLIED",
+        "geometry blob",
+        "name/code/identity fields"
+      ],
+      "snapshot_relation": {
+        "snapshot_time": "1991-01-01 00:00:00",
+        "data_cutoff": "1990-12-31",
+        "approval_date": "1990-11-15",
+        "gazette_publication_date": "1991-02-25",
+        "note": "Approval date precedes the 1991 snapshot; gazette publication date follows the snapshot and is not treated as approval or snapshot date."
+      },
+      "official_references": [
+        "1990_gazette_30"
+      ],
+      "derived_artifact_sha256": "f6adfe563d5d6ffb52002994cdfa8d052d568cab25e930af2e87bd90e43ff2da"
+    },
+    {
+      "entry_id": "1992-remarks-zhengding-luancheng-false-rename-cleanup",
+      "year": 1992,
+      "level": "county",
+      "table": "T1992_county",
+      "verification_verdict": "PASS",
+      "acceptance_scope": "full_target_year_locked_rule",
+      "derivation_status": "verified_single_copy_derivative_candidate_not_promoted",
+      "changed_rows": 2,
+      "changed_cells": 2,
+      "changed_fields": [
+        "备注"
+      ],
+      "targets": [
+        {
+          "name": "栾城县",
+          "code": "130123",
+          "old_remark": "栾城县更名为正定县（代码：130123）",
+          "new_remark": "代码对应变化：1993年末表起130123对应正定县、130124对应栾城县（此前130123对应栾城县、130124对应正定县）；两县并存，非更名。"
+        },
+        {
+          "name": "正定县",
+          "code": "130124",
+          "old_remark": "正定县更名为栾城县（代码：130124）",
+          "new_remark": "代码对应变化：1993年末表起130123对应正定县、130124对应栾城县（此前130123对应栾城县、130124对应正定县）；两县并存，非更名。"
+        }
+      ],
+      "preserved": [
+        "docref_legacy_raw 民政部1993年行政区划代码变更记录",
+        "geometry blob",
+        "name/code/identity columns",
+        "public 8-field model unchanged"
+      ],
+      "official_references": [
+        "mca_1992_yearend",
+        "mca_1993_yearend"
+      ],
+      "timing_note": "T1992 snapshot is 1992-01-01 00:00:00 / cutoff 1991-12-31. The saved MCA official table is the 1992 year-end table (cutoff 1992-12-31), twelve months after the snapshot; it is used only as same-mapping corroboration together with T1992/T1993 row state and the absence of 正定/栾城 in the 1992 change record. No 1991 year-end official table was observed or claimed; do not state that a 1991 year-end official table was consulted.",
+      "t1992_evidence_cutoff_limitation": "Cannot claim a 1991 year-end official table was seen. Only the MCA 1992 year-end table (cutoff 1992-12-31) is saved, twelve months after T1992 snapshot 1992-01-01 (cutoff 1991-12-31); it corroborates the same 130123=栾城县 / 130124=正定县 mapping, and the two counties coexist, but it does not directly prove the 1992-01-01 official mapping.",
+      "derived_artifact_sha256": "a357b152868384acc1f964a2483efd2cf74c2b3ba325018a361c1f760a52f556"
+    },
+    {
+      "entry_id": "1993-remarks-zhengding-luancheng-false-rename-cleanup",
+      "year": 1993,
+      "level": "county",
+      "table": "T1993_county",
+      "verification_verdict": "PASS",
+      "acceptance_scope": "full_target_year_locked_rule",
+      "derivation_status": "verified_single_copy_derivative_candidate_not_promoted",
+      "changed_rows": 2,
+      "changed_cells": 2,
+      "changed_fields": [
+        "备注"
+      ],
+      "targets": [
+        {
+          "name": "栾城县",
+          "code": "130123",
+          "old_remark": "栾城县更名为正定县（代码：130123）",
+          "new_remark": "代码对应变化：1993年末表起130123对应正定县、130124对应栾城县（此前130123对应栾城县、130124对应正定县）；两县并存，非更名。"
+        },
+        {
+          "name": "正定县",
+          "code": "130124",
+          "old_remark": "正定县更名为栾城县（代码：130124）",
+          "new_remark": "代码对应变化：1993年末表起130123对应正定县、130124对应栾城县（此前130123对应栾城县、130124对应正定县）；两县并存，非更名。"
+        }
+      ],
+      "preserved": [
+        "docref_legacy_raw 民政部1993年行政区划代码变更记录",
+        "geometry blob",
+        "name/code/identity columns",
+        "public 8-field model unchanged"
+      ],
+      "official_references": [
+        "mca_1992_yearend",
+        "mca_1993_yearend"
+      ],
+      "timing_note": "T1993 snapshot is 1993-01-01 00:00:00 / cutoff 1992-12-31 and matches the MCA 1992 year-end table: 130123=栾城县, 130124=正定县; both counties coexist. The old T1993 code-swap proposal remains withdrawn and is not activated.",
+      "derived_artifact_sha256": "badd8f50c43c31f62b265b6e9790bbaa668d8fdf4759e486f15408495620f53b"
+    },
+    {
+      "entry_id": "1994-merged-remarks-and-leling-yucheng-codes",
+      "year": 1994,
+      "level": "county",
+      "table": "T1994_county",
+      "verification_verdict": "PASS",
+      "acceptance_scope": "full_target_year_merged_single_copy",
+      "derivation_status": "verified_single_copy_derivative_candidate_not_promoted",
+      "changed_rows": 4,
+      "changed_cells": 26,
+      "groups": [
+        {
+          "group_id": "remarks_2cell",
+          "changed_rows": 2,
+          "changed_cells": 2,
+          "changed_fields": [
+            "备注"
+          ],
+          "targets": [
+            {
+              "name": "正定县",
+              "code": "130123",
+              "old_remark": "栾城县更名为正定县（代码：130123）",
+              "new_remark": "代码对应变化：1993年末表起130123对应正定县、130124对应栾城县（此前130123对应栾城县、130124对应正定县）；两县并存，非更名。"
+            },
+            {
+              "name": "栾城县",
+              "code": "130124",
+              "old_remark": "正定县更名为栾城县（代码：130124）",
+              "new_remark": "代码对应变化：1993年末表起130123对应正定县、130124对应栾城县（此前130123对应栾城县、130124对应正定县）；两县并存，非更名。"
+            }
+          ],
+          "preserved": [
+            "docref_legacy_raw 民政部1993年行政区划代码变更记录",
+            "geometry blob",
+            "name/code/identity columns",
+            "public 8-field model unchanged"
+          ]
+        },
+        {
+          "group_id": "leling_yucheng_24cell",
+          "changed_rows": 2,
+          "changed_cells": 24,
+          "changed_fields_per_row": 12,
+          "changed_fields": [
+            "区划码",
+            "县级码",
+            "code",
+            "code_3",
+            "rc_key",
+            "pseudo_key",
+            "地级",
+            "地级码",
+            "地级类",
+            "NAME_2",
+            "VAR_NAME2",
+            "code_2"
+          ],
+          "targets": [
+            {
+              "name": "乐陵市",
+              "code_before": "379025",
+              "code_after": "372402",
+              "parent_before": "省直辖县级行政区划",
+              "parent_code_before": "379000",
+              "parent_after": "德州地区",
+              "parent_code_after": "372400",
+              "name_unchanged": true,
+              "kind_unchanged": true,
+              "province_unchanged": true,
+              "year_unchanged": true
+            },
+            {
+              "name": "禹城市",
+              "code_before": "379026",
+              "code_after": "372403",
+              "parent_before": "省直辖县级行政区划",
+              "parent_code_before": "379000",
+              "parent_after": "德州地区",
+              "parent_code_after": "372400",
+              "name_unchanged": true,
+              "kind_unchanged": true,
+              "province_unchanged": true,
+              "year_unchanged": true
+            }
+          ],
+          "preserved": [
+            "备注",
+            "docref_legacy_raw",
+            "geometry blob",
+            "地级载体行未改",
+            "1995 snapshot unchanged"
+          ]
+        }
+      ],
+      "preserved_all": [
+        "geometry blobs unchanged",
+        "docref_legacy_raw unchanged",
+        "identity/name fields for 1994 two cities unchanged except public code/parent noted",
+        "备注 untouched in Leiling/Yucheng rows",
+        "1995 guard snapshot unchanged"
+      ],
+      "official_references": [
+        "mca_1993_yearend",
+        "1994_gazette_32"
+      ],
+      "timing_note": "T1994 snapshot is 1994-01-01 00:00:00 / cutoff 1993-12-31. MCA 1993 year-end table lists 372400 德州地区, 372402 乐陵市, 372403 禹城市 and no 379025/379026/379000; the 1994-12-17 国函〔1994〕132号 event is after the snapshot and explains why 379025/379026 with parent 379000 were premature for T1994. T1995 snapshot (1995-01-01 / cutoff 1994-12-31) remains 379025/379026 with parent 379000 and is untouched.",
+      "derived_artifact_sha256": "a9fe7df2d24061700b9d9d45c5802f653bc2842c60b67a83663be0e7e4008138"
+    }
+  ],
+  "downstream_pending_1994": {
+    "status": "pending_downstream_atomic_update_not_written",
+    "public_code_and_parent_changes": [
+      {
+        "name": "乐陵市",
+        "code_before": "379025",
+        "code_after": "372402",
+        "parent_code_before": "379000",
+        "parent_code_after": "372400",
+        "parent_name_after": "德州地区"
+      },
+      {
+        "name": "禹城市",
+        "code_before": "379026",
+        "code_after": "372403",
+        "parent_code_before": "379000",
+        "parent_code_after": "372400",
+        "parent_name_after": "德州地区"
+      }
+    ],
+    "public_model_note": "For the 1994 two county-level cities the public code changes; name/level/provinceCode/provinceName/year/kind stay unchanged. Catalog identity parentCode must remain synced with code so featureId binding does not drift.",
+    "catalog": {
+      "status": "pending_atomic_downstream",
+      "rows": 2,
+      "fields": [
+        "properties.code",
+        "properties.identity.parentCode"
+      ]
+    },
+    "search": {
+      "status": "pending_atomic_downstream",
+      "year": 1994,
+      "rows": 2,
+      "note": "1994 search package rows and manifest/root linkage pending; no search files written in this round."
+    },
+    "diff": {
+      "status": "pending_atomic_downstream",
+      "expected_1994_corrections": [
+        {
+          "name": "禹城市",
+          "issue": "1994 diff entry should show code 372403, not 379026"
+        },
+        {
+          "name": "乐陵市",
+          "issue": "1994 cross-year diff coupling with the 1993 station remains to coordinate"
+        }
+      ],
+      "expected_1995_entries_from_corrected_T1994_vs_unchanged_T1995": [
+        {
+          "name": "乐陵市",
+          "from_code": "372402",
+          "to_code": "379025",
+          "from_parent_code": "372400",
+          "to_parent_code": "379000"
+        },
+        {
+          "name": "禹城市",
+          "from_code": "372403",
+          "to_code": "379026",
+          "from_parent_code": "372400",
+          "to_parent_code": "379000"
+        }
+      ],
+      "note": "1994/1995 public diff is derived output; 1995 source snapshot is unchanged. Diff and cross-year linkage are pending downstream, not written now."
+    },
+    "public_composed": {
+      "status": "pending_atomic_downstream",
+      "scope": "1994/county/370000 2 features",
+      "note": "Public slice chunk/scope/index/manifest/compose version, search, catalog and diff must be atomically switched in a subsequent version by release owners; current hot R2 plan unchanged; no bucket write now."
+    },
+    "hot_r2_plan": "unchanged",
+    "no_public_delta_written_in_this_round": true
+  },
+  "official_references": {
+    "mca_1992_yearend": {
+      "title": "1992年中华人民共和国行政区划代码（截至1992年12月31日）",
+      "publisher": "中华人民共和国民政部",
+      "cutoff": "1992-12-31",
+      "url": "https://www.mca.gov.cn/mzsj/tjbz/a/201713/201708220910.html",
+      "source_note": "1992年行政区划变更依据《中华人民共和国行政区划简册-1993》及《中华人民共和国行政区划代码》国家标准。",
+      "relevant_entries": {
+        "130123": "栾城县",
+        "130124": "正定县"
+      },
+      "used_for": [
+        "1992/1993 remarks timing corroboration",
+        "T1993 snapshot cutoff 1992-12-31 official table"
+      ]
+    },
+    "mca_1993_yearend": {
+      "title": "1993年中华人民共和国行政区划代码（截至1993年12月31日）",
+      "publisher": "中华人民共和国民政部",
+      "cutoff": "1993-12-31",
+      "url": "https://www.mca.gov.cn/mzsj/tjbz/a/201713/201708041023.html",
+      "source_note": "1993年行政区划变更依据《中华人民共和国行政区划简册-1994》及《中华人民共和国行政区划代码》国家标准。",
+      "relevant_entries": {
+        "130123": "正定县",
+        "130124": "栾城县",
+        "372400": "德州地区",
+        "372402": "乐陵市",
+        "372403": "禹城市"
+      },
+      "used_for": [
+        "T1994 snapshot cutoff 1993-12-31 remarks and Leiling/Yucheng pre-code evidence"
+      ]
+    },
+    "1994_gazette_32": {
+      "title": "中华人民共和国国务院公报 1994年第32号（总号781，1995-01-13出版）",
+      "document": "国函〔1994〕132号",
+      "date": "1994-12-17",
+      "printed_pages": "1271-1272",
+      "url": "https://www.gov.cn/gongbao/shuju/1994/gwyb199432.pdf",
+      "fact": "国务院关于同意山东省撤销德州地区设立地级德州市的批复：原德州地区的乐陵市、禹城市由省直辖（post-snapshot event）。"
+    },
+    "1990_gazette_30": {
+      "title": "中华人民共和国国务院公报 1990年第30号（总号639）",
+      "document": "民行批〔1990〕103号",
+      "approval_date": "1990-11-15",
+      "publication_date": "1991-02-25",
+      "printed_page": "1146",
+      "url": "https://www.gov.cn/gongbao/shuju/1990/gwyb199030.pdf",
+      "fact": "关于内蒙古自治区撤销丰镇县设立丰镇市的批复；supports 关联文号 and approval_document backfill for 丰镇市 152602."
+    }
+  },
+  "preserved_prior_artifacts": {
+    "t1993_code_swap_withdrawal_disposition_sha256": "72d2667fd1cb69d7980b1cbe4cd0dcc926569bc681504e18e7f5205a63b7da74",
+    "status": "PRESERVED_UNCHANGED_NOT_OVERWRITTEN",
+    "content": "T1993 code swap withdrawal fact, MCA sources and evidence timing only"
+  },
+  "pins": {
+    "locked_rule_sha256": "ac28c96ad23caa4410bea3bc5530389a00084089bac43671328cd0ef3f1a9145",
+    "backup_gate_sha256": "2b1a9361892fadbd0bc3277fe0e39479c5a29896b3b0465ed3e6523d331f26d6",
+    "merged_1994_execution_plan_sha256": "46ae102803d34d0a4193efb88ddcb07e31b64aea0a812683cc39f8ead38edaf0",
+    "leling_yucheng_rule_sha256": "21597b4d69c533cf4c1ad99c1d4c70f2ea74c59a68606be1692af27656f585a9",
+    "handoff_sha256": "ac65af5a5bfc5b5b0493bd08448e4859251588260dc14592478cf773bcd4c56e",
+    "readback_sha256": "d6744a4577f248901bdbff26e7eef5395e23be20e1a21b17dc5820d0cc8aee4e"
+  }
+}
