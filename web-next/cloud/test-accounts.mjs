@@ -723,53 +723,100 @@ test('GitHub OAuth：PKCE/state 单次短效、回调换票、稳定 ID、不自
   sql.close();
 });
 
-test('GitHub 错误路径：授权错误/换票失败/网络失败均不泄露秘密', async () => {
+function assertGithubFailureRedirect(r, reason, expectedReturnTo = '/', expectedOrigin = ORIGIN) {
+  assert.equal(r.status, 302, JSON.stringify({ status: r.status, text: r.text, data: r.data }));
+  assert.equal(r.headers.get('Set-Cookie'), null);
+  assert.equal(r.text, '');
+  const location = r.headers.get('Location');
+  assert.equal(typeof location, 'string', 'expected /login/ Location');
+  const parsed = new URL(location, expectedOrigin);
+  assert.equal(parsed.origin, expectedOrigin);
+  assert.equal(parsed.pathname, '/login/');
+  assert.deepEqual([...parsed.searchParams.keys()].sort(), ['authError', 'returnTo']);
+  assert.equal(parsed.searchParams.get('authError'), reason);
+  assert.equal(parsed.searchParams.get('returnTo'), expectedReturnTo);
+  assert.equal(location.includes('secret'), false);
+  assert.equal(location.includes('gho_test_secret_token'), false);
+  assert.equal(location.includes('github-client'), false);
+  return parsed;
+}
+
+function mockGithubStep(step, fn) {
+  const calls = [];
+  globalThis.fetch = async (url, options = {}) => {
+    const key = String(url);
+    calls.push({ url: key, options });
+    if (key === GITHUB_TOKEN_URL) {
+      if (step === 'token') return await fn();
+      return Response.json({ access_token: 'gho_test_secret_token', token_type: 'bearer' });
+    }
+    if (key === GITHUB_USER_URL) {
+      if (step === 'user') return await fn();
+      return Response.json({ id: 12345, login: 'octocat', name: 'The Octocat' });
+    }
+    if (key === GITHUB_EMAILS_URL) {
+      if (step === 'emails') return await fn();
+      return Response.json([{ email: 'octocat@example.com', primary: true, verified: true }]);
+    }
+    throw new Error(`unexpected fetch ${key}`);
+  };
+  return calls;
+}
+
+test('GitHub 错误路径：授权取消/换票失败/网络失败转站内登录反馈且不泄露秘密', async () => {
   let sql = freshDb();
   let env = envFor(sql);
   let calls = mockGithub();
   let started = await githubStart(env, '/');
   let r = await auth(env, `/api/auth/github/callback?error=access_denied&state=${started.params.get('state')}`, { headers: started.oauthCookie });
-  assert.equal(r.status, 400);
+  assertGithubFailureRedirect(r, 'github_cancelled', '/');
   assert.equal(calls.length, 0);
+  assert.notEqual(sql.prepare('SELECT used_at FROM account_oauth_states WHERE state_hash=?').get(sha256(started.params.get('state'))).used_at, null);
+  // Replaying the consumed cancellation state fails closed as JSON, not a redirect.
+  r = await auth(env, `/api/auth/github/callback?error=access_denied&state=${started.params.get('state')}`, { headers: started.oauthCookie });
+  assert.equal(r.status, 400);
+  assert.equal(r.headers.get('Location'), null);
 
-  // Token exchange returns an error payload.
+  // Token exchange returns an error payload; returnTo stays safely normalized.
   calls = mockGithub({ tokenBody: { error: 'bad_verification_code', error_description: 'secret-detail' } });
-  started = await githubStart(env, '/');
+  started = await githubStart(env, '/edit/?q=中文&next=%2Freview%2F');
   r = await auth(env, `/api/auth/github/callback?code=bad&state=${started.params.get('state')}`, { headers: started.oauthCookie });
-  assert.equal(r.status, 502);
-  assert.equal(r.text.includes('secret-detail'), false);
-  assert.equal(r.text.includes('github-client-secret'), false);
+  assertGithubFailureRedirect(r, 'github_unavailable', '/edit/?q=%E4%B8%AD%E6%96%87&next=%2Freview%2F');
+  assert.equal(r.headers.get('Location').includes('secret-detail'), false);
+  assert.equal(r.headers.get('Location').includes('github-client-secret'), false);
   assert.equal(r.headers.get('Set-Cookie'), null);
 
   // Network failure while fetching profile.
   calls = mockGithub({ failUser: true });
   started = await githubStart(env, '/');
   r = await auth(env, `/api/auth/github/callback?code=abc&state=${started.params.get('state')}`, { headers: started.oauthCookie });
-  assert.equal(r.status, 502);
+  assertGithubFailureRedirect(r, 'github_unavailable', '/');
   assert.equal(r.headers.get('Set-Cookie'), null);
-  assert.equal(r.text.includes('gho_test_secret_token'), false);
+  assert.equal(r.headers.get('Location').includes('gho_test_secret_token'), false);
 
-  // Malformed profile id fails closed.
+  // Malformed profile id fails closed in-site.
   calls = mockGithub({ profile: { login: 'noid' } });
   started = await githubStart(env, '/');
   r = await auth(env, `/api/auth/github/callback?code=abc&state=${started.params.get('state')}`, { headers: started.oauthCookie });
-  assert.equal(r.status, 502);
+  assertGithubFailureRedirect(r, 'github_unavailable', '/');
   assert.equal(r.headers.get('Set-Cookie'), null);
-  assert.equal(r.text.includes('github-client-secret'), false);
+  assert.equal(r.headers.get('Location').includes('github-client-secret'), false);
 
-  // Verified-email endpoint failure or malformed payload fails closed.
+  // Verified-email endpoint failure or malformed payload fails closed in-site.
   calls = mockGithub({ failEmails: true });
   started = await githubStart(env, '/');
   r = await auth(env, `/api/auth/github/callback?code=abc&state=${started.params.get('state')}`, { headers: started.oauthCookie });
-  assert.equal(r.status, 502);
+  assertGithubFailureRedirect(r, 'github_unavailable', '/');
   assert.equal(r.headers.get('Set-Cookie'), null);
-  assert.equal(r.text.includes('gho_test_secret_token'), false);
+  assert.equal(r.headers.get('Location').includes('gho_test_secret_token'), false);
   assert.equal(sql.prepare('SELECT count(*) AS n FROM account_users').get().n, 0);
   calls = mockGithub({ emailsBody: { not: 'an-array' } });
   started = await githubStart(env, '/');
   r = await auth(env, `/api/auth/github/callback?code=abc&state=${started.params.get('state')}`, { headers: started.oauthCookie });
-  assert.equal(r.status, 502);
+  assertGithubFailureRedirect(r, 'github_unavailable', '/');
   assert.equal(r.headers.get('Set-Cookie'), null);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM account_users').get().n, 0);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM account_sessions').get().n, 0);
 
   // AUTH_ORIGIN takes precedence over PUBLIC_ORIGIN for the redirect URI.
   env = envFor(sql, { AUTH_ORIGIN: 'https://auth.example.test', PUBLIC_ORIGIN: 'https://public.example.test' });
@@ -777,6 +824,199 @@ test('GitHub 错误路径：授权错误/换票失败/网络失败均不泄露�
   assert.equal(r.status, 302);
   assert.equal(new URL(r.headers.get('Location')).searchParams.get('redirect_uri'), 'https://auth.example.test/api/auth/callback/github');
   sql.close();
+});
+
+test('GitHub 回调可恢复错误仅对已验证消费的 state/binding 转站内页，安全错误与旧 session 不变', async () => {
+  // 1) Cancellation/unverified parameters never redirect and never consume state.
+  const sql = freshDb();
+  const env = envFor(sql);
+  let started = await githubStart(env, '/');
+  let state = started.params.get('state');
+  let r = await auth(env, `/api/auth/callback/github?error=access_denied&state=${state}`);
+  assert.equal(r.status, 400);
+  assert.equal(r.headers.get('Location'), null);
+  r = await auth(env, `/api/auth/callback/github?error=access_denied&state=${state}`, {
+    headers: { Cookie: `ctamap_oauth_state=${'w'.repeat(43)}` },
+  });
+  assert.equal(r.status, 400);
+  assert.equal(r.headers.get('Location'), null);
+  r = await auth(env, `/api/auth/callback/github?error=access_denied&state=${state}`, {
+    headers: started.oauthCookie, urlOrigin: 'https://www.shengshixian.com',
+  });
+  assert.equal(r.status, 403);
+  assert.equal(r.headers.get('Location'), null);
+
+  // Ambiguous parameter shapes are rejected as 400 without consuming state or
+  // making any provider call: provider error needs 1 non-empty error, 1 state,
+  // 0 code; normal success needs 0 error, 1 code, 1 state.
+  let providerCalls = 0;
+  globalThis.fetch = async () => {
+    providerCalls += 1;
+    throw new Error('ambiguous callback must not fetch');
+  };
+  const ambiguousPaths = [
+    `/api/auth/callback/github?error=a&error=b&state=${state}`,
+    `/api/auth/callback/github?error=access_denied&code=gh-code-1&state=${state}`,
+    `/api/auth/callback/github?error=access_denied&code=a&code=b&state=${state}`,
+    `/api/auth/callback/github?error=access_denied&code=&state=${state}`,
+    `/api/auth/callback/github?error=access_denied&state=${state}&state=${state}`,
+    `/api/auth/callback/github?error=&state=${state}`,
+    `/api/auth/callback/github?error=%20%20&state=${state}`,
+    '/api/auth/callback/github?error=access_denied',
+    '/api/auth/callback/github?error=access_denied&state=short',
+    `/api/auth/callback/github?code=gh-code-1&code=gh-code-2&state=${state}`,
+    `/api/auth/callback/github?code=gh-code-1&state=${state}&state=${state}`,
+    `/api/auth/callback/github?code=gh-code-1&error=&state=${state}`,
+    '/api/auth/callback/github?code=gh-code-1',
+    `/api/auth/callback/github?state=${state}`,
+  ];
+  for (const path of ambiguousPaths) {
+    r = await auth(env, path, { headers: started.oauthCookie });
+    assert.equal(r.status, 400, path);
+    assert.equal(r.headers.get('Location'), null, path);
+    assert.equal(typeof r.data?.error, 'string', path);
+  }
+  assert.equal(providerCalls, 0);
+  assert.equal(sql.prepare('SELECT used_at FROM account_oauth_states WHERE state_hash=?').get(sha256(state)).used_at, null);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM account_users').get().n, 0);
+
+  // Verified cancellation consumes state and redirects in-site exactly once.
+  r = await auth(env, `/api/auth/callback/github?error=access_denied&state=${state}`, { headers: started.oauthCookie });
+  assertGithubFailureRedirect(r, 'github_cancelled', '/');
+  assert.equal(providerCalls, 0);
+  assert.notEqual(sql.prepare('SELECT used_at FROM account_oauth_states WHERE state_hash=?').get(sha256(state)).used_at, null);
+  r = await auth(env, `/api/auth/callback/github?error=access_denied&state=${state}`, { headers: started.oauthCookie });
+  assert.equal(r.status, 400);
+  assert.equal(r.headers.get('Location'), null);
+  sql.close();
+
+  // 2) Timeout / upstream 429/502 / non-JSON / malformed payloads across token,
+  //    user and emails all map to the same fixed in-site code and never re-exchange code.
+  const sql2 = freshDb();
+  const env2 = envFor(sql2);
+  const capturedWarnings = [];
+  const realWarn = console.warn;
+  console.warn = (...args) => { capturedWarnings.push(args.map(String).join(' ')); };
+  const failures = [
+    ['token timeout', 'token', () => { throw new DOMException('timeout', 'TimeoutError'); }],
+    ['token upstream 502', 'token', () => new Response('bad gateway', { status: 502 })],
+    ['token upstream 429', 'token', () => Response.json({ message: 'rate limited' }, { status: 429 })],
+    ['token non-JSON', 'token', () => new Response('<html>not json</html>', { status: 200, headers: { 'Content-Type': 'text/html' } })],
+    ['token error payload', 'token', () => Response.json({ error: 'invalid_grant', error_description: 'provider-detail' })],
+    ['token bad type', 'token', () => Response.json({ access_token: 'gho_test_secret_token', token_type: 'mac' })],
+    ['user timeout', 'user', () => { throw new DOMException('timeout', 'TimeoutError'); }],
+    ['user upstream 502', 'user', () => new Response('bad gateway', { status: 502 })],
+    ['user non-JSON', 'user', () => new Response('oops', { status: 200 })],
+    ['user 401', 'user', () => Response.json({ message: 'Bad credentials' }, { status: 401 })],
+    ['emails timeout', 'emails', () => { throw new DOMException('timeout', 'TimeoutError'); }],
+    ['emails upstream 502', 'emails', () => new Response('bad gateway', { status: 502 })],
+    ['emails non-JSON', 'emails', () => new Response('oops', { status: 200 })],
+    ['emails non-array', 'emails', () => Response.json({ not: 'an-array' })],
+  ];
+  for (const [index, [label, step, fn]] of failures.entries()) {
+    const calls = mockGithubStep(step, fn);
+    const flow = await githubStart(env2, '/edit/?q=中文');
+    const callbackPath = `/api/auth/callback/github?code=gh-code-${index}&state=${flow.params.get('state')}`;
+    const cbHeaders = { ...flow.oauthCookie, 'CF-Connecting-IP': `198.51.100.${index + 1}` };
+    r = await auth(env2, callbackPath, { headers: cbHeaders });
+    assertGithubFailureRedirect(r, 'github_unavailable', '/edit/?q=%E4%B8%AD%E6%96%87');
+    assert.equal(r.headers.get('Location').includes('provider-detail'), false, label);
+    assert.equal(r.headers.get('Location').includes('gho_test_secret_token'), false, label);
+    assert.equal(r.headers.get('Location').includes('github-client-secret'), false, label);
+    assert.notEqual(sql2.prepare('SELECT used_at FROM account_oauth_states WHERE state_hash=?').get(sha256(flow.params.get('state'))).used_at, null, label);
+    assert.equal(sql2.prepare('SELECT count(*) AS n FROM account_users').get().n, 0, label);
+    assert.equal(sql2.prepare('SELECT count(*) AS n FROM account_sessions').get().n, 0, label);
+    const beforeReplay = calls.length;
+    r = await auth(env2, callbackPath, { headers: cbHeaders });
+    assert.equal(r.status, 400, label);
+    assert.equal(r.headers.get('Location'), null, label);
+    assert.equal(calls.length, beforeReplay, label);
+  }
+  console.warn = realWarn;
+  assert.deepEqual(capturedWarnings.sort(), [
+    'ctamap.auth.github_callback_fetch_failed stage=emails error=TimeoutError',
+    'ctamap.auth.github_callback_fetch_failed stage=token error=TimeoutError',
+    'ctamap.auth.github_callback_fetch_failed stage=user error=TimeoutError',
+  ]);
+  assert.equal(capturedWarnings.join('\n').includes('gho_test_secret_token'), false);
+  sql2.close();
+
+  // 3) A failed callback must not invalidate an existing valid session.
+  const sql3 = freshDb();
+  const env3 = envFor(sql3);
+  mockGithub();
+  const first = await githubStart(env3, '/');
+  r = await auth(env3, `/api/auth/callback/github?code=gh-code-ok&state=${first.params.get('state')}`, { headers: first.oauthCookie });
+  assert.equal(r.status, 302);
+  const token = tokenFromSetCookie({ headers: r.headers });
+  assert.match(token, /^[A-Za-z0-9_-]{43}$/);
+  mockGithubStep('token', () => { throw new DOMException('timeout', 'TimeoutError'); });
+  const second = await githubStart(env3, '/');
+  r = await auth(env3, `/api/auth/callback/github?code=gh-code-fail&state=${second.params.get('state')}`, { headers: second.oauthCookie });
+  assertGithubFailureRedirect(r, 'github_unavailable', '/');
+  r = await auth(env3, '/api/auth/session', { headers: cookieHeader(token) });
+  assert.equal(r.status, 200);
+  assert.match(r.data.user.id, /^github:[0-9a-f]{64}$/);
+  assert.deepEqual(r.data.providers, { email: true, github: true });
+  assert.equal(sql3.prepare('SELECT count(*) AS n FROM account_users').get().n, 1);
+  assert.equal(sql3.prepare('SELECT count(*) AS n FROM account_sessions').get().n, 1);
+  sql3.close();
+
+  // 4) Worker on the production canonical pair redirects in-site on failure,
+  //    while a www callback remains a JSON 403 without a Location.
+  const sql4 = freshDb();
+  const env4 = envFor(sql4, {
+    AUTH_ORIGIN: 'https://shengshixian.com',
+    PUBLIC_ORIGIN: 'https://shengshixian.com',
+  });
+  const apex = 'https://shengshixian.com';
+  const www = 'https://www.shengshixian.com';
+  const workerCalls = mockGithubStep('token', () => { throw new DOMException('timeout', 'TimeoutError'); });
+  let res = await worker.fetch(new Request(`${apex}/api/auth/github?returnTo=%2Fedit%2F`), env4, {});
+  assert.equal(res.status, 302);
+  const authorize = new URL(res.headers.get('Location'));
+  const workerState = authorize.searchParams.get('state');
+  const workerBinding = /ctamap_oauth_state=([A-Za-z0-9_-]{43})/.exec(res.headers.get('Set-Cookie') || '')[1];
+  // Ambiguous error+code through the Worker stays JSON 400 without consuming
+  // state or touching the provider.
+  res = await worker.fetch(new Request(`${apex}/api/auth/callback/github?error=access_denied&code=gh-code-ambiguous&state=${workerState}`, {
+    headers: { Cookie: `ctamap_oauth_state=${workerBinding}` },
+  }), env4, {});
+  assert.equal(res.status, 400);
+  assert.equal(res.headers.get('Location'), null);
+  assert.equal((await res.json()).error, '授权参数无效');
+  assert.equal(workerCalls.length, 0);
+  assert.equal(sql4.prepare('SELECT used_at FROM account_oauth_states').get().used_at, null);
+  res = await worker.fetch(new Request(`${apex}/api/auth/callback/github?code=gh-code-1&state=${workerState}`, {
+    headers: { Cookie: `ctamap_oauth_state=${workerBinding}` },
+  }), env4, {});
+  const failureBody = await res.text();
+  assert.equal(res.status, 302);
+  const failure = assertGithubFailureRedirect({
+    status: res.status,
+    text: failureBody,
+    data: null,
+    headers: res.headers,
+  }, 'github_unavailable', '/edit/', apex);
+  assert.equal(failure.origin, apex);
+  assert.match(res.headers.get('Cache-Control') || '', /no-store/i);
+  assert.equal(res.headers.get('Referrer-Policy'), 'no-referrer');
+
+  const secondWorker = await worker.fetch(new Request(`${apex}/api/auth/github?returnTo=%2F`), env4, {});
+  assert.equal(secondWorker.status, 302);
+  const secondState = new URL(secondWorker.headers.get('Location')).searchParams.get('state');
+  const secondBinding = /ctamap_oauth_state=([A-Za-z0-9_-]{43})/.exec(secondWorker.headers.get('Set-Cookie') || '')[1];
+  res = await worker.fetch(new Request(`${www}/api/auth/callback/github?code=gh-code-2&state=${secondState}`, {
+    headers: { Cookie: `ctamap_oauth_state=${secondBinding}` },
+  }), env4, {});
+  assert.equal(res.status, 403);
+  assert.equal(res.headers.get('Location'), null);
+  sql4.close();
+
+  // 5) In-site login page owns the fixed error-code mapping (no provider text echoed).
+  const loginView = readFileSync(new URL('../src/accounts/LoginView.vue', import.meta.url), 'utf8');
+  assert.match(loginView, /github_cancelled:\s*'已取消 GitHub 授权/);
+  assert.match(loginView, /github_unavailable:\s*'GitHub 登录暂时未能完成，请重试/);
 });
 
 test('GitHub 可信邮箱键阻止同人跨登录自审，独立审核与失败拒绝', async () => {

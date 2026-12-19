@@ -38,10 +38,16 @@ function readReturnTo() {
   return sanitizeReturnTo(params.get('returnTo'), { origin: window.location.origin })
 }
 
+const AUTH_ERROR_TEXT = {
+  github_cancelled: '已取消 GitHub 授权，请重新登录。',
+  github_unavailable: 'GitHub 登录暂时未能完成，请重试。'
+}
+
 function readRedirectError() {
   if (typeof window === 'undefined') return ''
   const params = new URLSearchParams(window.location.search)
   const raw = params.get('error') || params.get('authError') || ''
+  if (Object.prototype.hasOwnProperty.call(AUTH_ERROR_TEXT, raw)) return AUTH_ERROR_TEXT[raw]
   return String(raw)
     .replace(/[\u0000-\u001F\u007F]+/g, ' ')
     .replace(/\s+/g, ' ')

@@ -833,6 +833,38 @@ async function handleGithubStart(request, env, url) {
   return redirect(`${GITHUB_AUTHORIZE_URL}?${params.toString()}`, 302, {}, [oauthStateCookie(binding)]);
 }
 
+// A verified, one-time GitHub callback transaction can still fail because the
+// provider rejected/abandoned it or an upstream call timed out. Send the browser
+// back to the in-site login page with a fixed error code instead of stranding a
+// top-level GET navigation on a bare JSON 502. The state is already consumed;
+// retrying requires a fresh /api/auth/github start (new state/PKCE/cookie), and
+// the code is never re-exchanged.
+function githubLoginFailureRedirect(row, reason) {
+  const params = new URLSearchParams({
+    authError: reason,
+    returnTo: safeReturnTo(row?.return_to) ?? '/',
+  });
+  return redirect(`/login/?${params.toString()}`, 302);
+}
+
+// Secret-free, fixed-shape observation for upstream fetch exceptions: only the
+// callback stage (token/user/emails) and an explicit built-in error class name
+// are emitted. Unknown names collapse to Error. No request URL/query/code/state/
+// headers/token/provider body is logged.
+const GITHUB_FETCH_ERROR_NAMES = new Set([
+  'Error', 'TimeoutError', 'AbortError', 'TypeError', 'RangeError', 'NetworkError', 'DOMException',
+]);
+function noteGithubCallbackFetchFailure(stage, cause) {
+  const safeStage = stage === 'token' || stage === 'user' || stage === 'emails' ? stage : 'unknown';
+  const rawName = cause && typeof cause.name === 'string' ? cause.name : '';
+  const safeName = GITHUB_FETCH_ERROR_NAMES.has(rawName) ? rawName : 'Error';
+  try {
+    console.warn(`ctamap.auth.github_callback_fetch_failed stage=${safeStage} error=${safeName}`);
+  } catch {
+    // Observation must never mask or alter the auth failure path.
+  }
+}
+
 async function handleGithubCallback(request, env, url) {
   if ((request.method || 'GET').toUpperCase() !== 'GET') {
     return error(405, '不支持的请求方法', { Allow: 'GET' });
@@ -845,15 +877,29 @@ async function handleGithubCallback(request, env, url) {
   const origin = oauthOrigin(env);
   if (!origin) return error(503, 'GitHub 登录未启用');
   if (url.origin !== origin) throw new HttpError(403, '请求来源无效');
-  if (url.searchParams.has('error')) throw new HttpError(400, 'GitHub 授权失败');
+  const errorValues = url.searchParams.getAll('error');
   const codes = url.searchParams.getAll('code');
   const states = url.searchParams.getAll('state');
-  if (codes.length !== 1 || states.length !== 1) throw new HttpError(400, '授权参数无效');
-  const code = codes[0];
-  const state = states[0];
-  if (typeof code !== 'string' || code.length === 0 || code.length > 512 || /[\x00-\x1f\x7f\s]/.test(code)) {
+  if (errorValues.length > 1) throw new HttpError(400, '授权参数无效');
+  const hasError = errorValues.length === 1;
+  const cancelled = hasError && typeof errorValues[0] === 'string' && errorValues[0].trim().length > 0;
+  if (hasError) {
+    // Provider error callback: exactly one non-empty error, one state, zero code.
+    if (!cancelled || states.length !== 1 || codes.length !== 0) {
+      throw new HttpError(400, '授权参数无效');
+    }
+  } else if (codes.length !== 1 || states.length !== 1) {
+    // Normal callback: zero error, one code, one state.
     throw new HttpError(400, '授权参数无效');
   }
+  let code = null;
+  if (!cancelled) {
+    code = codes[0];
+    if (typeof code !== 'string' || code.length === 0 || code.length > 512 || /[\x00-\x1f\x7f\s]/.test(code)) {
+      throw new HttpError(400, '授权参数无效');
+    }
+  }
+  const state = states[0];
   if (typeof state !== 'string' || !STATE_TOKEN.test(state)) throw new HttpError(400, '登录状态无效或已过期');
 
   const db = env.DB;
@@ -876,6 +922,10 @@ async function handleGithubCallback(request, env, url) {
     WHERE state_hash=? AND used_at IS NULL AND expires_at>?`).bind(now, stateHash, now).run();
   if (changesOf(consumed) !== 1) throw new HttpError(400, '登录状态无效或已过期');
 
+  // Cancellation is only surfaced in-site after the same state/binding check
+  // and single-use consumption; unverified callbacks remain JSON 400/403.
+  if (cancelled) return githubLoginFailureRedirect(row, 'github_cancelled');
+
   const tokenParams = new URLSearchParams({
     client_id: env.GITHUB_CLIENT_ID.trim(),
     client_secret: env.GITHUB_CLIENT_SECRET.trim(),
@@ -896,17 +946,24 @@ async function handleGithubCallback(request, env, url) {
       redirect: 'error',
       signal: AbortSignal.timeout(8000),
     });
-  } catch {
-    throw new HttpError(502, 'GitHub 登录暂不可用');
+  } catch (e) {
+    noteGithubCallbackFetchFailure('token', e);
+    return githubLoginFailureRedirect(row, 'github_unavailable');
   }
-  const tokenData = await readProviderJson(tokenResponse, 'GitHub 登录失败，请稍后再试');
+  let tokenData;
+  try {
+    tokenData = await readProviderJson(tokenResponse, 'GitHub 登录失败，请稍后再试');
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 502) return githubLoginFailureRedirect(row, 'github_unavailable');
+    throw e;
+  }
   if (tokenData.error || typeof tokenData.access_token !== 'string'
     || !tokenData.access_token || tokenData.access_token.length > 1024
     || /[\s\x00-\x1f\x7f]/.test(tokenData.access_token)) {
-    throw new HttpError(502, 'GitHub 登录失败，请稍后再试');
+    return githubLoginFailureRedirect(row, 'github_unavailable');
   }
   if (tokenData.token_type !== undefined && String(tokenData.token_type).toLowerCase() !== 'bearer') {
-    throw new HttpError(502, 'GitHub 登录失败，请稍后再试');
+    return githubLoginFailureRedirect(row, 'github_unavailable');
   }
 
   let userResponse;
@@ -921,17 +978,24 @@ async function handleGithubCallback(request, env, url) {
       redirect: 'error',
       signal: AbortSignal.timeout(8000),
     });
-  } catch {
-    throw new HttpError(502, 'GitHub 登录暂不可用');
+  } catch (e) {
+    noteGithubCallbackFetchFailure('user', e);
+    return githubLoginFailureRedirect(row, 'github_unavailable');
   }
-  const profile = await readProviderJson(userResponse, 'GitHub 登录失败，请稍后再试');
+  let profile;
+  try {
+    profile = await readProviderJson(userResponse, 'GitHub 登录失败，请稍后再试');
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 502) return githubLoginFailureRedirect(row, 'github_unavailable');
+    throw e;
+  }
   let githubId;
   if (typeof profile.id === 'number' && Number.isSafeInteger(profile.id) && profile.id > 0) {
     githubId = String(profile.id);
   } else if (typeof profile.id === 'string' && /^[1-9]\d{0,20}$/.test(profile.id)) {
     githubId = profile.id;
   } else {
-    throw new HttpError(502, 'GitHub 登录失败，请稍后再试');
+    return githubLoginFailureRedirect(row, 'github_unavailable');
   }
   const login = typeof profile.login === 'string' ? profile.login : '';
   const rawName = typeof profile.name === 'string' && profile.name.trim() ? profile.name : login;
@@ -953,10 +1017,17 @@ async function handleGithubCallback(request, env, url) {
       redirect: 'error',
       signal: AbortSignal.timeout(8000),
     });
-  } catch {
-    throw new HttpError(502, 'GitHub 登录暂不可用');
+  } catch (e) {
+    noteGithubCallbackFetchFailure('emails', e);
+    return githubLoginFailureRedirect(row, 'github_unavailable');
   }
-  const emailEntries = await readProviderJsonArray(emailsResponse, 'GitHub 登录失败，请稍后再试');
+  let emailEntries;
+  try {
+    emailEntries = await readProviderJsonArray(emailsResponse, 'GitHub 登录失败，请稍后再试');
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 502) return githubLoginFailureRedirect(row, 'github_unavailable');
+    throw e;
+  }
   const verifiedIdentityKeys = new Set();
   for (const entry of emailEntries) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;

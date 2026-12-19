@@ -42,12 +42,12 @@ import time
 import urllib.parse
 from pathlib import Path
 
-# Exact frozen objects for the auth/email candidate and fixed full SHA-256
-# bindings. EOL variants (LF worktree vs CRLF archive) of the same normalized
-# object are distinguished and reported; no flag can skip a check.
-FROZEN_ACCOUNTS_KNOWN_RAW_SHA256 = "8c0005efd3a495058067113bca765cb9cfa1da6e7b8e6e743430cc5e705fd3ec"
-FROZEN_ACCOUNTS_LF_SHA256 = "be6dbd3854cd0bfca604ea36d2b0517ce60e5d699dff679999196b2639af2748"
-FROZEN_ACCOUNTS_GIT_BLOB = "6b7ec0d1632010261e32d1dfd985c8b7018ec9ca"
+# Exact frozen objects for the auth/GitHub-callback candidate and fixed full
+# SHA-256 bindings. EOL variants (LF worktree vs CRLF archive) of the same
+# normalized object are distinguished and reported; no flag can skip a check.
+FROZEN_ACCOUNTS_KNOWN_RAW_SHA256 = "cb831f6bbbece43d621f7dae48a522df71d57ef811e239ad2b3a72d1eb3fd30c"
+FROZEN_ACCOUNTS_LF_SHA256 = "cb831f6bbbece43d621f7dae48a522df71d57ef811e239ad2b3a72d1eb3fd30c"
+FROZEN_ACCOUNTS_GIT_BLOB = "f299ebc6ac65d880027be25965998aba8523bd0b"
 FROZEN_SESSION_LF_SHA256 = "4c8a77cbc7b044fd8d10b736ca70de53258aabfb9b866a1be7e557241f9c644d"
 FROZEN_SESSION_GIT_BLOB = "8c299fad3113e6410585f1659ebda91375c2a72e"
 FROZEN_IDENTITY_LF_SHA256 = "80375087063be07cb3ae2c5d296b40bd6b77358ebfbd3eb0f854d447eb3b0da3"
