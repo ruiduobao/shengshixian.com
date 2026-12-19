@@ -45,6 +45,14 @@ LAST_YEAR = 2026
 YEARS = tuple(range(FIRST_YEAR, LAST_YEAR + 1))
 GRADE_YEARS = frozenset(range(1949, 1980))
 R2_YEARS = frozenset(range(1995, 2000))
+AVAILABILITY_CONTRACT_SCHEMA = "ctamap.public-availability-contract.v1"
+FIG_1949_PATH = "/img/years/1949/fig-1949-partition-timeline.png"
+FIG_1949_SHA256 = "49bc44aa94d7fe549af1e400b889359f61fd4b8f951a487966d903f3187d725d"
+FIG_1949_BYTES = 80094
+FIG_1949_WIDTH = 1000
+FIG_1949_HEIGHT = 540
+FIG_1949_AUTHORIZATION_SHA256 = "988984f524aebb6992b0acc725a9061e43c0a0125c1cef40f18208a48173bd29"
+FIG_1949_MANIFEST_SHA256 = "d43d14595b160113c58c888253932c22629ef3c4719642dc6f73036f9aaa595f"
 LEVELS = ("province", "prefecture", "county")
 LEVEL_CN = {"province": "省级", "prefecture": "地级", "county": "县级"}
 
@@ -1074,7 +1082,7 @@ def _render_r2_section(data: dict) -> str:
 </section>"""
 
 
-def _render_province_section(data: dict) -> str:
+def _render_province_section(data: dict, map_available: bool = True) -> str:
     year = data["year"]
     provinces = data["provinces"]
     others = data["others"]
@@ -1082,7 +1090,7 @@ def _render_province_section(data: dict) -> str:
     for item in provinces:
         code = item["code"]
         name = item["name"] or code
-        if item["link"]:
+        if item["link"] and map_available:
             name_html = f'<a href="{esc(_atlas_link(year, code))}">{esc(name)}</a>'
         else:
             name_html = f"<span>{esc(name)}</span>"
@@ -1117,10 +1125,14 @@ def _render_province_section(data: dict) -> str:
             " 1995–1999 年 R1 省级目录缺少的上级载体在 R2 下载版本中已补齐，"
             "因此本页省级目录与 R2 下载层数可能不同，详见“R2 下载与 R1 展示差异”。"
         )
+    if map_available:
+        province_help = f"按当年省级载体列出地图集要素数量，共 {len(provinces)} 个省级条目；点击省级名称可在新站地图集中按年份与省级代码筛选查看。"
+    else:
+        province_help = f"按当年省级载体列出地图集要素数量，共 {len(provinces)} 个省级条目；当前未提供本年专属地图入口，省级名称不提供地图跳转，请使用动态地图总页。"
     return f"""
 <section class="card" id="provinces" aria-labelledby="provinces-title">
   <h2 id="provinces-title">{year} 年省级目录</h2>
-  <p>按当年省级载体列出地图集要素数量，共 {len(provinces)} 个省级条目；点击省级名称可在新站地图集中按年份与省级代码筛选查看。</p>
+  <p>{esc(province_help)}</p>
   <ul class="prov-list">{''.join(rows_html)}</ul>{other_html}
   <p class="note">地级、县级数字为地图集要素数（与地图集筛选口径一致）。{esc(note_extra)}</p>
 </section>"""
@@ -1199,7 +1211,133 @@ def _jsonld(data: dict, canonical: str, description: str) -> str:
     return text.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
 
 
-def render_year_html(data: dict, all_data: list[dict] | None = None) -> str:
+def load_availability_contract(path: Path | None) -> dict:
+    """读取实际公开 map/files 可用范围合同；缺省返回空合同（1949 按不可用保守呈现）。"""
+    if path is None:
+        return {}
+    contract_path = Path(path)
+    if not contract_path.is_file():
+        raise RuntimeError(f"公开可用范围合同不存在：{contract_path}")
+    try:
+        raw = json.loads(contract_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f"公开可用范围合同无法读取或不是有效 JSON：{contract_path}") from exc
+    if not isinstance(raw, dict) or raw.get("schema") != AVAILABILITY_CONTRACT_SCHEMA:
+        raise RuntimeError(f"公开可用范围合同 schema 必须为 {AVAILABILITY_CONTRACT_SCHEMA}")
+    if not isinstance(raw.get("map"), dict) or not isinstance(raw.get("files"), dict):
+        raise RuntimeError("公开可用范围合同必须包含 map 与 files 对象")
+    return raw
+
+
+def _availability_year_set(values) -> set[int]:
+    result: set[int] = set()
+    if not isinstance(values, list):
+        return result
+    for value in values:
+        if isinstance(value, bool):
+            continue
+        if isinstance(value, int):
+            year = value
+        elif isinstance(value, str) and re.fullmatch(r"\d{4}", value.strip()):
+            year = int(value.strip())
+        else:
+            continue
+        if FIRST_YEAR <= year <= LAST_YEAR:
+            result.add(year)
+    return result
+
+
+def _availability_for_year(year: int, contract: dict | None) -> dict:
+    contract = contract if isinstance(contract, dict) else {}
+    map_part = contract.get("map") if isinstance(contract.get("map"), dict) else {}
+    files_part = contract.get("files") if isinstance(contract.get("files"), dict) else {}
+    map_years = sorted(_availability_year_set(map_part.get("years")))
+    files_years = sorted(
+        _availability_year_set(files_part.get("availableYears", files_part.get("years", [])))
+    )
+    files_enabled = files_part.get("downloadsEnabled") is True
+    return {
+        "contract_present": bool(contract),
+        "map_available": year in map_years,
+        "files_available": files_enabled and year in files_years,
+        "map_years": map_years,
+        "files_years": files_years,
+    }
+
+
+def _render_1949_early_callout() -> str:
+    return """
+<aside class="callout" id="early-1949" aria-labelledby="early-title">
+  <h2 id="early-title">1949 年建国初期例外</h2>
+  <p>1949 年为分区建国初期名义快照，<strong>不是全国统一元旦状态</strong>；各分区按各自资料时间观察，日期分区待核。旧底稿已写北京市、四川也以省名列出，不能据此倒推全国同一天的建制。</p>
+  <ul>
+    <li>日期按批准、实施或观察材料分别记录，没有证据支持的范围不向元旦或相邻年份外推。</li>
+    <li>原生县面存在严重错位，原面只供查错，不把原生导出当作可用位置图层，也不把县面当法定界线；早期位置优先使用 1949–1979 分级参考包的分级结果。</li>
+    <li>本年地图集县级要素与原生县级记录数量不同：仅名录记录无几何，详见“分级参考限制与位置说明”。</li>
+    <li>本页保留 1949 参考级（reference）标注；1949 源年份/时点错误问题未另行确证前，不升级为认证结论或法定界线。</li>
+  </ul>
+</aside>"""
+
+
+def _render_1949_availability(year: int, availability: dict) -> str:
+    if availability["map_available"]:
+        map_text = "1949 年地图已按当前公开合同纳入，可使用 1949 年地图入口。"
+    else:
+        map_text = "1949 年本年尚未纳入当前公开地图范围，本页不提供 1949 年专属地图入口。"
+    if availability["files_available"]:
+        files_text = "1949 年下载已按当前公开合同纳入，可使用 1949 年下载入口。"
+    else:
+        files_text = "1949 年本年尚未纳入当前公开下载范围，本页不提供 1949 年专属下载入口。"
+    hub_items = []
+    if not availability["map_available"]:
+        hub_items.append('<a href="/atlas/">前往动态地图总页</a>')
+    if not availability["files_available"]:
+        hub_items.append('<a href="/download/">前往下载总页</a>')
+    hub_html = (
+        f'<p class="note">请通过动态总页查看当前实际可用年份：{" · ".join(hub_items)}。</p>'
+        if hub_items else ""
+    )
+    return f"""
+<section class="card" id="public-availability" aria-labelledby="public-availability-title"
+  data-page-year="{year}" data-map-available="{'true' if availability['map_available'] else 'false'}"
+  data-files-available="{'true' if availability['files_available'] else 'false'}"
+  data-contract-present="{'true' if availability['contract_present'] else 'false'}">
+  <h2 id="public-availability-title">1949 年公开范围状态（按实际 map/files 合同）</h2>
+  <p data-status="map">{esc(map_text)}</p>
+  <p data-status="files">{esc(files_text)}</p>
+  {hub_html}
+  <p class="note">本页在线入口只依据构建时的实际公开 map/files 合同生成，不依据通用模板默认推断；1949 年本身未纳入时保留保守呈现并指向动态总页。CTAmap 同团队 1949–2026 年度产品序列保持不变；1949 层保留 reference 参考标注，源年份/时点错误问题未另行确证前不升级为认证结论。</p>
+</section>"""
+
+
+def _render_1949_figure() -> str:
+    return f"""
+<section class="card year-figures" id="year-figures" aria-labelledby="year-figures-title" data-figure-count="1">
+  <h2 id="year-figures-title">1949 年相关图件</h2>
+  <figure id="fig-1949-partition-timeline" data-page-year="1949"
+    data-source-year="1949" data-figure-kind="original-explanatory-timeline"
+    data-boundary-redraw="false" data-image-bytes="{FIG_1949_BYTES}"
+    data-image-sha256="{FIG_1949_SHA256}" style="margin:18px 0 0">
+    <a href="{FIG_1949_PATH}" rel="noopener" aria-label="打开 1949 年分区时间说明图原图" style="display:block">
+      <img src="{FIG_1949_PATH}" alt="1949 年分区建国初期名义快照原创时间说明图：1949-01-01 统一元旦不采用；1949-06（月级批次）文件/批准与 1949-07-03 实施/观察记录北平郊区改号及重组；1949-09-27 实施/观察记录北平改称北京；1949 层仅作研究参考，原生县面严重错位，不把县面当法定界线。"
+        width="{FIG_1949_WIDTH}" height="{FIG_1949_HEIGHT}" loading="lazy" decoding="async"
+        style="display:block;width:100%;max-width:100%;height:auto">
+    </a>
+    <figcaption style="margin-top:12px;color:#2a4743;font-size:.9rem;line-height:1.75">
+      <p><strong>1949 年分区名义快照时间说明图（原创，无界线重绘）。</strong>本图只列读者需要的两个已核时点组：
+      北平郊区改号及重组（1949-06 月级批次文件/批准；1949-07-03 实施/观察）与北平改称北京（1949-09-27 实施/观察）。
+      本图不是全国统一元旦状态；其他分区按各自资料日期与观察范围记述，未列或未核日期不猜测、不外推。</p>
+      <p><strong>来源：</strong>CTAmap 1949 年度公开说明；判读依据：北京市标准地名图集印21、第一版自然年工作底稿。</p>
+      <p><strong>参考局限：</strong>1949 层仅作研究参考，待逐界证实；不把县面当法定界线，不替代行政区划文件；
+      原生县面存在严重错位，原面只供查错，不作为可用位置图层；记录数描述图层内容，不等同行政单位数。</p>
+      <p style="color:#5d736f;font-size:.82rem">图件：<code>fig-1949-partition-timeline.png</code> · {FIG_1949_WIDTH}×{FIG_1949_HEIGHT} ·
+      {FIG_1949_BYTES} B · SHA-256 <code>{FIG_1949_SHA256}</code>。</p>
+    </figcaption>
+  </figure>
+</section>"""
+
+
+def render_year_html(data: dict, all_data: list[dict] | None = None, availability_contract: dict | None = None) -> str:
     """渲染单个年度页；data 为 collect_year_data 返回的年度字典（可注入测试数据）。"""
     year = int(data["year"])
     if year not in YEARS:
@@ -1209,18 +1347,34 @@ def render_year_html(data: dict, all_data: list[dict] | None = None) -> str:
     canonical = f"{SITE_ORIGIN}/years/{year}/"
     prev_year = year - 1 if year > FIRST_YEAR else None
     next_year = year + 1 if year < LAST_YEAR else None
+    availability = _availability_for_year(year, availability_contract) if year == FIRST_YEAR else None
     title = (
         f"{year} 年中国省市县行政区划数据｜{LEVEL_CN['province']} {display['province']} · "
         f"{LEVEL_CN['prefecture']} {display['prefecture']} · {LEVEL_CN['county']} {display['county']}｜CTAmap"
     )
     early_note = ""
-    if year in GRADE_YEARS:
+    if year == FIRST_YEAR:
+        early_note = " 1949 为分区建国初期名义快照，日期分区待核；证据等级 reference；当前公开范围见下方 map/files 合同状态。"
+    elif year in GRADE_YEARS:
         early_note = " 本年适用 1949–1979 分级参考限制，详见下文。"
-    description = (
-        f"{year} 年中国省市县行政区划数据（CTAmap）：地图集要素 省级 {display['province']} 条、"
-        f"地级 {display['prefecture']} 条、县级 {display['county']} 条，原生记录县级 {native['county']} 条。"
-        "含数据版本、分级参考、R2 说明、省级目录与地图集/下载/修订入口。"
-    )
+    if year == FIRST_YEAR:
+        title = "1949 年中国省市县行政区划数据（分区名义快照·参考级）｜CTAmap"
+        if availability["map_available"] or availability["files_available"]:
+            online_text = "1949 年专属地图/下载入口按实际公开合同生成。"
+        else:
+            online_text = "1949 年专属地图/下载入口尚未纳入当前公开范围，可查看动态地图总页与下载总页的实际可用年份。"
+        description = (
+            "1949 年中国省市县行政区划数据（CTAmap）：1949 为分区建国初期名义快照，日期分区待核；"
+            "证据等级 reference，原生县面存在严重错位，不把县面当法定界线。"
+            + online_text
+            + " 同团队 1949–2026 年度产品序列保持不变。"
+        )
+    else:
+        description = (
+            f"{year} 年中国省市县行政区划数据（CTAmap）：地图集要素 省级 {display['province']} 条、"
+            f"地级 {display['prefecture']} 条、县级 {display['county']} 条，原生记录县级 {native['county']} 条。"
+            "含数据版本、分级参考、R2 说明、省级目录与地图集/下载/修订入口。"
+        )
     keywords = (
         f"{year}年行政区划,{year}年省市县,{year}年中国行政区划,CTAmap,"
         f"{year}年省级目录,{year}年县级行政区划"
@@ -1263,30 +1417,58 @@ def render_year_html(data: dict, all_data: list[dict] | None = None) -> str:
         else:
             delta_html = ""
 
-    if year == 1949:
-        early_callout = """
-<aside class="callout" id="early-1949" aria-labelledby="early-title">
-  <h2 id="early-title">1949 年建国初期例外</h2>
-  <p>1949 年为分区建国初期名义快照，<strong>不是全国统一元旦状态</strong>；各分区按各自资料时间观察，日期分区待核。旧底稿已写北京市、四川也以省名列出，不能据此倒推全国同一天的建制。</p>
-  <ul>
-    <li>日期按批准、实施或观察材料分别记录，没有证据支持的范围不向元旦或相邻年份外推。</li>
-    <li>原生县面存在严重错位，原面只供查错，不把原生导出当作可用位置图层；早期位置优先使用 1949–1979 分级参考包的分级结果。</li>
-    <li>本年地图集县级要素与原生县级记录数量不同：仅名录记录无几何，详见“分级参考限制与位置说明”。</li>
-  </ul>
-</aside>"""
+    if year == FIRST_YEAR:
+        early_callout = _render_1949_early_callout()
     else:
         early_callout = ""
+
+    if year == FIRST_YEAR:
+        availability_section = _render_1949_availability(year, availability)
+        figure_section = _render_1949_figure()
+        action_items = []
+        if availability["map_available"]:
+            action_items.append(
+                f'<a class="btn btn-primary" href="{esc(_atlas_link(year))}">在地图集中查看 {year} 年</a>'
+            )
+        else:
+            action_items.append('<a class="btn btn-primary" href="/atlas/">查看动态地图总页</a>')
+        if availability["files_available"]:
+            action_items.append(
+                f'<a class="btn" href="/download/?year={year}">下载 {year} 年数据</a>'
+            )
+        else:
+            action_items.append('<a class="btn" href="/download/">查看下载总页</a>')
+        action_items.append(
+            f'<a class="btn" href="/edit/?year={year}">参与修订 {year} 年</a>'
+        )
+        action_items.append('<a class="btn" href="/guide/">使用指南</a>')
+        actions_html = '<div class="actions">' + ''.join(action_items) + '</div>'
+        downloads_html = _render_annual_downloads(year) if availability["files_available"] else ""
+    else:
+        availability_section = ""
+        figure_section = ""
+        actions_html = (
+            '<div class="actions">\n'
+            f'    <a class="btn btn-primary" href="{esc(_atlas_link(year))}">在地图集中查看 {year} 年</a>\n'
+            f'    <a class="btn" href="/download/?year={year}">下载 {year} 年数据</a>\n'
+            f'    <a class="btn" href="/edit/?year={year}">参与修订 {year} 年</a>\n'
+            '    <a class="btn" href="/guide/">使用指南</a>\n'
+            '  </div>'
+        )
+        downloads_html = _render_annual_downloads(year)
 
     quality = data["quality"]
     snapshot = data["snapshot"]
     edition = data["edition"]
     jsonld = _jsonld(data, canonical, description)
+    map_available_for_links = True if availability is None else availability["map_available"]
     main_sections = (
         _render_version_section(data)
         + early_callout
+        + figure_section
         + _render_grade_section(data)
         + _render_r2_section(data)
-        + _render_province_section(data)
+        + _render_province_section(data, map_available=map_available_for_links)
     )
 
     return f"""<!DOCTYPE html>
@@ -1344,13 +1526,9 @@ def render_year_html(data: dict, all_data: list[dict] | None = None) -> str:
   <section class="stats" aria-label="省地县记录数量">{''.join(stat_cards)}</section>
   <p class="note">主数字为地图集要素记录数，副文字为原生记录数；记录数描述图层内容，不等同法定行政单位数。</p>
   {delta_html}
-  <div class="actions">
-    <a class="btn btn-primary" href="{esc(_atlas_link(year))}">在地图集中查看 {year} 年</a>
-    <a class="btn" href="/download/?year={year}">下载 {year} 年数据</a>
-    <a class="btn" href="/edit/?year={year}">参与修订 {year} 年</a>
-    <a class="btn" href="/guide/">使用指南</a>
-  </div>
-  {_render_annual_downloads(year)}
+  {availability_section}
+  {actions_html}
+  {downloads_html}
   {main_sections}
   {_render_pager(year)}
   {_render_all_years(year)}
@@ -1384,6 +1562,39 @@ def _format_bytes(value) -> str:
         if number < 1024 or unit == "TB":
             return f"{number:.1f} {unit}"
     return f"{int(value)} B"
+
+
+FIG_2006_PATH = "/img/years/2006/annual-2006-jiangyuan-220625-timeline.png"
+FIG_2006_SHA256 = "075aa5d60090adcdf27cd79b7c3653f3de91ef1f5b984430f4a6c57610c83060"
+FIG_2006_BYTES = 312405
+FIG_2006_WIDTH = 2000
+FIG_2006_HEIGHT = 1248
+FIG_2006_APPROVAL_DATE = "2006-06-05"
+FIG_2006_DOC_NUMBER = "国函〔2006〕44号"
+FIG_2006_INDEX_NUMBER = "000014349/2006-00104"
+
+
+def _render_public_2006_update() -> str:
+    """Render the minimal 2006 amendment/figure section on the public /years/2006/ page."""
+    return f"""
+<section class="card" id="jiangyuan-2006-update" aria-labelledby="jiangyuan-2006-update-title"
+  data-page-year="2006" data-source-year="2006" data-approval-date="{FIG_2006_APPROVAL_DATE}"
+  data-figure-role="jiangyuan-220625-official-date-timeline" data-not-map="true"
+  data-cloud-data-switch-claimed="false">
+  <h2 id="jiangyuan-2006-update-title">2006 年江源县 220625 与白山市江源区 220605：批复日期与年初快照</h2>
+  <p><strong>本次校正江源县批复日期；2006 年初仍为江源县；实施日待核。</strong>{FIG_2006_DOC_NUMBER}批复日期为 <strong>{FIG_2006_APPROVAL_DATE}</strong>（中国政府网国务院公报/目录索引号 {FIG_2006_INDEX_NUMBER}；白山市人民政府页）。旧说明写“4 月 17 日”，与官方目录不一致；4 月 17 日仅见于无关文书国办函〔2006〕31号。</p>
+  <p><strong>年初快照与批复后实体：</strong>2006 年年初快照保留变更前状态：江源县（220625）仍在快照中；批复后的江源区（220605）为年内后续实体，尚未据以改写年初快照，实施时态为批准待实施，实施与挂牌日期待核。</p>
+  <figure id="fig-2006-jiangyuan-220625" style="margin:18px 0 0">
+    <a href="{FIG_2006_PATH}" rel="noopener" aria-label="打开 2006 年江源县 220625 年初快照与年内批复时间线原图" style="display:block">
+      <img src="{FIG_2006_PATH}" alt="2006 年年初快照中的江源县 220625 与年内批复：国函〔2006〕44号批复日期 2006-06-05，批复后实体为白山市江源区 220605（挂牌/实施日待核）。文字时间线示意，非地图。" width="{FIG_2006_WIDTH}" height="{FIG_2006_HEIGHT}" loading="lazy" decoding="async" data-image-bytes="{FIG_2006_BYTES}" data-image-sha256="{FIG_2006_SHA256}" style="display:block;width:100%;max-width:100%;height:auto">
+    </a>
+    <figcaption style="margin-top:12px;color:#2a4743;font-size:.9rem;line-height:1.75">
+      <p><strong>2006 年江源县 220625 与白山市江源区 220605：年初快照、年内批复与批复后实体时间线。</strong>本图为项目原创文字时间线示意，非地图；不推定实施或挂牌日期，不承诺已向云端切换数据。</p>
+      <p><strong>来源：</strong>中国政府网国务院公报/目录（索引号 {FIG_2006_INDEX_NUMBER}）、白山市人民政府页、官方公开文字与 CTAmap 项目原创版式。</p>
+      <p style="color:#5d736f;font-size:.82rem">图件：<code>annual-2006-jiangyuan-220625-timeline.png</code> · {FIG_2006_WIDTH}×{FIG_2006_HEIGHT} · {FIG_2006_BYTES} B · SHA-256 <code>{FIG_2006_SHA256}</code></p>
+    </figcaption>
+  </figure>
+</section>"""
 
 
 def _render_public_note(data: dict) -> str:
@@ -1430,7 +1641,7 @@ def _render_public_downloads(data: dict) -> str:
 </section>"""
 
 
-def render_public_year_html(data: dict, all_data: list[dict] | None = None) -> str:
+def render_public_year_html(data: dict, all_data: list[dict] | None = None, availability_contract: dict | None = None) -> str:
     """渲染公开简化版年度页；仅使用 collect_public_data 的公开白名单字段。"""
     year = int(data["year"])
     if year not in YEARS:
@@ -1438,14 +1649,28 @@ def render_public_year_html(data: dict, all_data: list[dict] | None = None) -> s
     display = data["display"]
     years = sorted(int(item["year"]) for item in all_data) if all_data else [year]
     canonical = f"{SITE_ORIGIN}/years/{year}/"
+    availability = _availability_for_year(year, availability_contract) if year == FIRST_YEAR else None
     title = (
         f"{year} 年中国省市县行政区划数据（公开简化版）｜{LEVEL_CN['province']} {display['province']} · "
         f"{LEVEL_CN['prefecture']} {display['prefecture']} · {LEVEL_CN['county']} {display['county']}｜CTAmap"
     )
-    description = (
-        f"{year} 年中国省市县行政区划数据公开简化页（CTAmap）：公开目录省级 {display['province']} 条、"
-        f"地级 {display['prefecture']} 条、县级 {display['county']} 条。含公开省级目录与公开下载条目。"
-    )
+    if year == FIRST_YEAR:
+        title = "1949 年中国省市县行政区划数据（分区名义快照·参考级）｜CTAmap"
+        if availability["map_available"] or availability["files_available"]:
+            online_text = "1949 年专属地图/下载入口按实际公开合同生成。"
+        else:
+            online_text = "1949 年专属地图/下载入口尚未纳入当前公开范围，可查看动态地图总页与下载总页的实际可用年份。"
+        description = (
+            "1949 年中国省市县行政区划数据（CTAmap）：1949 为分区建国初期名义快照，日期分区待核；"
+            "证据等级 reference，原生县面存在严重错位，不把县面当法定界线。"
+            + online_text
+            + " 同团队 1949–2026 年度产品序列保持不变。"
+        )
+    else:
+        description = (
+            f"{year} 年中国省市县行政区划数据公开简化页（CTAmap）：公开目录省级 {display['province']} 条、"
+            f"地级 {display['prefecture']} 条、县级 {display['county']} 条。含公开省级目录与公开下载条目。"
+        )
     keywords = (
         f"{year}年行政区划,{year}年省市县,{year}年中国行政区划,CTAmap,{year}年公开数据"
     )
@@ -1457,11 +1682,76 @@ def render_public_year_html(data: dict, all_data: list[dict] | None = None) -> s
             f'<span class="stat-unit">条公开目录记录</span></div>'
         )
     jsonld = _jsonld(data, canonical, description)
-    sections = (
-        _render_public_note(data)
-        + _render_public_downloads(data)
-        + _render_province_section(data)
-    )
+    if year == FIRST_YEAR:
+        availability_section = _render_1949_availability(year, availability)
+        sections = (
+            _render_1949_early_callout()
+            + _render_1949_figure()
+            + (_render_public_downloads(data) if availability["files_available"] else "")
+            + _render_province_section(data, map_available=availability["map_available"])
+        )
+        action_items = []
+        if availability["map_available"]:
+            action_items.append(
+                f'<a class="btn btn-primary" href="{esc(_atlas_link(year))}">在地图集中查看 {year} 年</a>'
+            )
+        else:
+            action_items.append('<a class="btn btn-primary" href="/atlas/">查看动态地图总页</a>')
+        if availability["files_available"]:
+            action_items.append(
+                f'<a class="btn" href="/download/?year={year}">前往 {year} 年下载页</a>'
+            )
+        else:
+            action_items.append('<a class="btn" href="/download/">查看下载总页</a>')
+        action_items.append(
+            f'<a class="btn" href="/edit/?year={year}">参与修订 {year} 年</a>'
+        )
+        action_items.append('<a class="btn" href="/guide/">使用指南</a>')
+        actions_html = '<div class="actions">' + ''.join(action_items) + '</div>'
+        downloads_html = _render_annual_downloads(year) if availability["files_available"] else ""
+        crumbs_label = f"{year} 年"
+        eyebrow = f"年度数据 · {year}"
+        h1_text = f"{year} 年中国省市县行政区划数据"
+        lead_text = "1949 年分区建国初期名义快照，日期分区待核；证据等级 reference；公开入口按实际 map/files 合同呈现在下方。"
+        chips_html = (
+            '<ul class="chips">'
+            '<li>快照：1949 分区建国初期（日期分区待核）</li>'
+            '<li>证据等级：参考级（reference）</li>'
+            '<li>年度：1949 / 1949–2026</li>'
+            '</ul>'
+        )
+        note_text = "数字为公开目录记录数，记录数描述目录内容，不等同法定行政单位数。"
+        footer_note = "研究参考，不替代法定界线或行政区划文件；数据以对应版本为准。"
+    else:
+        availability_section = ""
+        sections = (
+            _render_public_note(data)
+            + _render_public_downloads(data)
+            + _render_province_section(data)
+        )
+        actions_html = (
+            '<div class="actions">\n'
+            f'    <a class="btn btn-primary" href="{esc(_atlas_link(year))}">在地图集中查看 {year} 年</a>\n'
+            f'    <a class="btn" href="/download/?year={year}">前往 {year} 年下载页</a>\n'
+            f'    <a class="btn" href="/edit/?year={year}">参与修订 {year} 年</a>\n'
+            '    <a class="btn" href="/guide/">使用指南</a>\n'
+            '  </div>'
+        )
+        downloads_html = _render_annual_downloads(year)
+        crumbs_label = f"{year} 年（公开简化版）"
+        eyebrow = f"公开数据页 · {year}"
+        h1_text = f"{year} 年中国省市县行政区划数据（公开简化版）"
+        lead_text = f"{year} 年公开简化页；公开目录记录数量见下方统计，来源为公开目录与公开下载索引。"
+        chips_html = (
+            '<ul class="chips">'
+            '<li>公开简化版</li>'
+            f'<li>年度：{year}</li>'
+            f'<li>目录：packages/{year}/catalog.json</li>'
+            '</ul>'
+        )
+        note_text = "数字为公开目录要素记录数，记录数描述目录内容，不等同法定行政单位数。"
+        footer_note = "公开简化页 · 研究参考，不替代法定界线或行政区划文件。数据以公开目录与公开下载索引为准。"
+    update_2006 = _render_public_2006_update() if year == 2006 else ""
     return f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -1501,27 +1791,19 @@ def render_public_year_html(data: dict, all_data: list[dict] | None = None) -> s
   <nav class="crumbs" aria-label="面包屑">
     <a href="/">首页</a><span aria-hidden="true">/</span>
     <a href="/guide/">文档</a><span aria-hidden="true">/</span>
-    <span aria-current="page">{year} 年（公开简化版）</span>
+    <span aria-current="page">{crumbs_label}</span>
   </nav>
   <section class="hero">
-    <p class="eyebrow">公开数据页 · {year}</p>
-    <h1>{year} 年中国省市县行政区划数据（公开简化版）</h1>
-    <p class="lead">{year} 年公开简化页；公开目录记录数量见下方统计，来源为公开目录与公开下载索引。</p>
-    <ul class="chips">
-      <li>公开简化版</li>
-      <li>年度：{year}</li>
-      <li>目录：packages/{year}/catalog.json</li>
-    </ul>
+    <p class="eyebrow">{eyebrow}</p>
+    <h1>{h1_text}</h1>
+    <p class="lead">{lead_text}</p>
+    {chips_html}
   </section>
   <section class="stats" aria-label="省地县公开目录数量">{''.join(stat_cards)}</section>
-  <p class="note">数字为公开目录要素记录数，记录数描述目录内容，不等同法定行政单位数。</p>
-  <div class="actions">
-    <a class="btn btn-primary" href="{esc(_atlas_link(year))}">在地图集中查看 {year} 年</a>
-    <a class="btn" href="/download/?year={year}">前往 {year} 年下载页</a>
-    <a class="btn" href="/edit/?year={year}">参与修订 {year} 年</a>
-    <a class="btn" href="/guide/">使用指南</a>
-  </div>
-  {_render_annual_downloads(year)}
+  <p class="note">{note_text}</p>
+  {availability_section}{update_2006}
+  {actions_html}
+  {downloads_html}
   {sections}
   {_render_pager(year, years)}
   {_render_all_years(year, years)}
@@ -1536,7 +1818,7 @@ def render_public_year_html(data: dict, all_data: list[dict] | None = None) -> s
       <a href="/edit/">协作修订</a>
       <a href="/guide/">文档</a>
     </nav>
-    <p class="footer-note">公开简化页 · 研究参考，不替代法定界线或行政区划文件。数据以公开目录与公开下载索引为准。</p>
+    <p class="footer-note">{footer_note}</p>
   </div>
 </footer>
 </body>
@@ -1564,7 +1846,7 @@ def render_sitemap(years: tuple[int, ...] | list[int] | None = None) -> str:
     return "\n".join(lines) + "\n"
 
 
-def write_outputs(all_data: list[dict], dist_dir: Path) -> dict:
+def write_outputs(all_data: list[dict], dist_dir: Path, availability_contract: dict | None = None) -> dict:
     """只写 78 个年度页与 sitemap-years.xml；不清理、不改动 dist 其他文件。"""
     dist_dir = Path(dist_dir)
     years_dir = dist_dir / "years"
@@ -1575,19 +1857,19 @@ def write_outputs(all_data: list[dict], dist_dir: Path) -> dict:
         target_dir = years_dir / str(year)
         target_dir.mkdir(parents=True, exist_ok=True)
         target = target_dir / "index.html"
-        target.write_text(render_year_html(data, all_data), encoding="utf-8")
+        target.write_text(render_year_html(data, all_data, availability_contract), encoding="utf-8")
         written_pages += 1
     sitemap = dist_dir / "sitemap-years.xml"
     sitemap.write_text(render_sitemap(), encoding="utf-8")
     return {"pages": written_pages, "sitemap": str(sitemap), "dist": str(dist_dir)}
 
 
-def build(dist_dir: Path, **paths) -> dict:
+def build(dist_dir: Path, availability_contract: dict | None = None, **paths) -> dict:
     all_data = collect_year_data(**paths)
-    return write_outputs(all_data, dist_dir)
+    return write_outputs(all_data, dist_dir, availability_contract)
 
 
-def write_public_outputs(all_data: list[dict], dist_dir: Path) -> dict:
+def write_public_outputs(all_data: list[dict], dist_dir: Path, availability_contract: dict | None = None) -> dict:
     """写出公开简化版年度页与仅含公开年份的 sitemap-years.xml。"""
     dist_dir = Path(dist_dir)
     years_dir = dist_dir / "years"
@@ -1598,16 +1880,16 @@ def write_public_outputs(all_data: list[dict], dist_dir: Path) -> dict:
         target_dir = years_dir / str(year)
         target_dir.mkdir(parents=True, exist_ok=True)
         target = target_dir / "index.html"
-        target.write_text(render_public_year_html(data, all_data), encoding="utf-8")
+        target.write_text(render_public_year_html(data, all_data, availability_contract), encoding="utf-8")
         written_pages += 1
     sitemap = dist_dir / "sitemap-years.xml"
     sitemap.write_text(render_sitemap([int(d["year"]) for d in all_data]), encoding="utf-8")
     return {"pages": written_pages, "sitemap": str(sitemap), "dist": str(dist_dir)}
 
 
-def build_public(public_root: Path, dist_dir: Path) -> dict:
+def build_public(public_root: Path, dist_dir: Path, availability_contract: dict | None = None) -> dict:
     all_data = collect_public_data(public_root)
-    return write_public_outputs(all_data, dist_dir)
+    return write_public_outputs(all_data, dist_dir, availability_contract)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1619,15 +1901,28 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--graded-dir", help="分级参考目录（默认 local_paths.get_path('CTAMAP_GRADED_DIR')）")
     parser.add_argument("--r2-dir", help="R2 修正版 GPKG 目录（默认 local_paths.get_path('CTAMAP_R2_GPKG_DIR')）")
     parser.add_argument(
+        "--availability-contract",
+        help="公开 map/files 可用范围合同 JSON；1949 页按实际合同呈现在线范围（缺省按不可用保守呈现，只导到动态 /atlas/ 与 /download/ 总页）",
+    )
+    parser.add_argument(
         "--public-root",
         help="云端公开根目录（含 packages/YYYY/catalog.json 与 downloads/index.json）；指定后仅用公开数据生成公开简化版年度页，默认输出到该目录（可用 --dist 覆盖）",
     )
     args = parser.parse_args(argv)
 
+    contract_arg = args.availability_contract or os.environ.get("CTAMAP_AVAILABILITY_CONTRACT")
+    if not contract_arg:
+        default_contract = SITE_ROOT / "runtime" / "public-availability-contract.json"
+        if default_contract.is_file():
+            contract_arg = str(default_contract)
+    availability_contract = load_availability_contract(
+        Path(contract_arg).expanduser().resolve() if contract_arg else None
+    )
+
     if args.public_root:
         public_root = Path(args.public_root).expanduser().resolve()
         dist_dir = Path(args.dist).expanduser().resolve() if args.dist else public_root
-        result = build_public(public_root, dist_dir)
+        result = build_public(public_root, dist_dir, availability_contract)
         print(
             f"已生成 {result['pages']} 个公开简化年度页 → {Path(result['dist']) / 'years'}"
             f"；sitemap → {result['sitemap']}"
@@ -1643,6 +1938,7 @@ def main(argv: list[str] | None = None) -> int:
 
     result = build(
         dist_dir,
+        availability_contract=availability_contract,
         catalog_path=catalog_path,
         year_db_path=year_db_path,
         r1_gpkg_dir=r1_gpkg_dir,
