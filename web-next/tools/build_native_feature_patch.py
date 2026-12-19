@@ -39,6 +39,11 @@ if str(SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(SERVER_DIR))
 
 import native_features as nf  # noqa: E402
+from native_publication_binding import (  # noqa: E402
+    PublicationBindingError,
+    build_publication_metadata,
+    validate_publication_inputs,
+)
 
 SCHEMA_PATCH = "ctamap-native-feature-patch-v1"
 SCHEMA_MANIFEST = "ctamap-native-feature-update-manifest-v1"
@@ -1058,6 +1063,42 @@ def build_package(args):
         )
         # Parent baseVersion must match; validated inside.
     parent_sha = parent["sha"] if parent else None
+
+    publication_inputs = None
+    # Tolerate legacy/direct callers whose argparse Namespace predates the five
+    # publication flags: missing attributes mean the legacy no-publication path.
+    publication_job_id = getattr(args, "publication_job_id", None)
+    publication_job_version_arg = getattr(args, "publication_job_version", None)
+    publication_export_digest_sha256 = getattr(args, "publication_export_digest_sha256", None)
+    publication_base_root_version = getattr(args, "publication_base_root_version", None)
+    publication_base_active_version = getattr(args, "publication_base_active_version", None)
+    publication_values = (
+        publication_job_id,
+        publication_job_version_arg,
+        publication_export_digest_sha256,
+        publication_base_root_version,
+        publication_base_active_version,
+    )
+    if any(value is not None for value in publication_values):
+        if any(value is None for value in publication_values):
+            raise BuildError(
+                "publication_args_incomplete",
+                "所有 --publication-* 参数必须同时提供或全部省略",
+            )
+        try:
+            publication_job_version = int(publication_job_version_arg)
+        except (TypeError, ValueError) as exc:
+            raise BuildError("publication_invalid", "--publication-job-version 必须是正整数") from exc
+        try:
+            publication_inputs = validate_publication_inputs(
+                publication_job_id,
+                publication_job_version,
+                publication_export_digest_sha256,
+                publication_base_root_version,
+                publication_base_active_version,
+            )
+        except PublicationBindingError as exc:
+            raise BuildError(exc.code, exc.message) from exc
     parent_scopes = parent["scopes"] if parent else {}
     parent_patches = parent["patches_by_scope"] if parent else {}
 
@@ -1241,12 +1282,40 @@ def build_package(args):
     if not version_scopes:
         raise BuildError("empty_batch", "没有任何 scope 可发布，拒绝产生空更新")
 
+    publication_metadata = None
+    if publication_inputs is not None:
+        if len(version_scopes) != 1:
+            raise BuildError(
+                "publication_scope_unsupported",
+                "绑定 publication 元数据的任务只支持单一 scope/patch collection；多 scope 请拆分交付",
+            )
+        scope_key = next(iter(version_scopes))
+        scope_ref = version_scopes[scope_key]
+        if scope_ref["key"] in manifest_objects:
+            manifest_obj = json.loads(manifest_objects[scope_ref["key"]].decode("utf-8"))
+        elif parent is not None and scope_key in parent["manifests"]:
+            manifest_obj = parent["manifests"][scope_key]
+        else:
+            raise BuildError("publication_manifest_missing", "无法解析用于 publication 元数据的 scope manifest")
+        try:
+            publication_metadata = build_publication_metadata(
+                publication_inputs,
+                parent_version=parent_sha,
+                scope_key=scope_key,
+                manifest_sha256=scope_ref["sha256"],
+                manifest_patches=manifest_obj.get("patches") if isinstance(manifest_obj, dict) else None,
+            )
+        except PublicationBindingError as exc:
+            raise BuildError(exc.code, exc.message) from exc
+
     version = {
         "schema": SCHEMA_VERSION,
         "baseVersion": base_version,
         "parentVersion": parent_sha,
         "scopes": version_scopes,
     }
+    if publication_metadata is not None:
+        version["publication"] = publication_metadata
     version_bytes = canonical_bytes(version)
     version_sha = sha256_hex(version_bytes)
     version_key = f"native-features/updates/versions/{version_sha}.json"
@@ -1487,6 +1556,11 @@ def build_parser():
     parser.add_argument("--review-receipt", help="external local review receipt JSON")
     parser.add_argument("--fixture", action="store_true", help="mark synthetic test output as fixture")
     parser.add_argument("--summary-out", help="optional path to write build summary JSON")
+    parser.add_argument("--publication-job-id", help="owner-approved publish job id for immutable version publication metadata")
+    parser.add_argument("--publication-job-version", help="owner-approved publish job version (positive integer)")
+    parser.add_argument("--publication-export-digest-sha256", help="server export_digest_sha256 binding this job/version")
+    parser.add_argument("--publication-base-root-version", help="approved export base.root_version expected root")
+    parser.add_argument("--publication-base-active-version", help="approved export base.active_version expected base")
     return parser
 
 

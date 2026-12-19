@@ -1141,6 +1141,16 @@ def build_parser():
                        help="explicit historical evidence reference authorizing outer boundary/add-delete change")
         p.add_argument("--scope-lock",
                        help="explicit 64-hex lowercase scope lock authorizing outer boundary/add-delete change")
+        p.add_argument("--publication-job-id", default=None,
+                       help="owner-approved publish job id for immutable version publication metadata")
+        p.add_argument("--publication-job-version", default=None,
+                       help="owner-approved publish job version (positive integer)")
+        p.add_argument("--publication-export-digest-sha256", default=None,
+                       help="server export_digest_sha256 binding this job/version")
+        p.add_argument("--publication-base-root-version", default=None,
+                       help="approved export base.root_version expected root")
+        p.add_argument("--publication-base-active-version", default=None,
+                       help="approved export base.active_version expected base")
 
     check_p = sub.add_parser("check", help="validate transaction only; write no objects")
     add_common(check_p, require_out=False)

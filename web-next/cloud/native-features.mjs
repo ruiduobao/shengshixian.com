@@ -2022,6 +2022,59 @@ async function reviewedFeatureIds(db, year, level) {
   return ids;
 }
 
+async function reviewedAttributePatches(db, year, level) {
+  if (!db || typeof db.prepare !== 'function') return new Map();
+  let result;
+  try {
+    result = await db.prepare(
+      "SELECT feature_id, base_source, base_precision, base_root_version, base_active_version FROM reviewed_attribute_patches WHERE year=? AND level=? AND patch <> '{}'",
+    ).bind(year, level).all();
+  } catch (error) {
+    if (/no such table/i.test(String(error))) return new Map();
+    fail(503, 'unavailable', '已审属性修订记录暂不可用');
+  }
+  const rows = Array.isArray(result?.results) ? result.results : [];
+  const rowsById = new Map();
+  for (const row of rows) {
+    if (isObject(row) && typeof row.feature_id === 'string' && row.feature_id) {
+      rowsById.set(row.feature_id, row);
+    }
+  }
+  return rowsById;
+}
+
+function contractActiveVersion(contract) {
+  if (isObject(contract?.updateState)
+    && typeof contract.updateState.activeVersion === 'string'
+    && contract.updateState.activeVersion) {
+    return contract.updateState.activeVersion;
+  }
+  if (typeof contract?.baseVersion === 'string' && contract.baseVersion) return contract.baseVersion;
+  return typeof contract?.versionId === 'string' ? contract.versionId : '';
+}
+
+async function attributeOverlayApplicable(env, year, level, province) {
+  const db = env?.DB;
+  if (!db || typeof db.prepare !== 'function') return false;
+  const nationwide = level === 'province' || province === 'all';
+  const where = nationwide
+    ? 'year=? AND level=?'
+    : 'year=? AND level=? AND province=?';
+  const params = nationwide ? [year, level] : [year, level, province];
+  try {
+    // Include empty {} tombstones left by an accepted-then-reverted patch so a
+    // reload after withdrawal still bypasses any stale edge cache entry and
+    // returns the refreshed overlay revision.
+    const row = await db.prepare(
+      `SELECT 1 AS present FROM reviewed_attribute_patches WHERE ${where} LIMIT 1`,
+    ).bind(...params).first();
+    return row !== null && row !== undefined;
+  } catch (error) {
+    if (/no such table/i.test(String(error))) return false;
+    fail(503, 'unavailable', '已审属性修订记录暂不可用');
+  }
+}
+
 async function topologyProvinces(db, year, level) {
   const result = await db.prepare(
     'SELECT DISTINCT province FROM topology_features WHERE year=? AND level=?',
@@ -2194,6 +2247,42 @@ export async function loadNativeFeatures(env, year, level, province, featureId =
   const result = await loadNativeCore(env, normalizedYear, normalizedLevel,
     normalizedProvince, normalizedFeatureId);
   return result.features;
+}
+
+// Original-precision lookup used by proposal/review baselines. Returns the
+// active native feature (base root + active incremental update, no reviewed
+// topology overlay) together with the real contract bindings: composite public
+// rootVersion, parent baseVersion and actual active updateVersion. Phase roots
+// are immutable preview roots with no updateState and keep their own phase pin.
+export async function lookupNativeFeatureForProposal(env, year, level, province, featureId) {
+  const normalizedYear = normalizeYear(year);
+  const normalizedLevel = normalizeLevel(level);
+  const normalizedProvince = normalizeProvince(province);
+  const normalizedFeatureId = normalizeFeatureId(featureId);
+  const scopedEnv = budgetedEnv(env, NATIVE_FEATURE_LIMITS.maxR2Subrequests);
+  const result = await loadNativeCore(
+    scopedEnv, normalizedYear, normalizedLevel, normalizedProvince, normalizedFeatureId,
+  );
+  let match = null;
+  for (const feature of result.features) {
+    if (!feature || feature.type !== 'Feature' || !isObject(feature.properties)) continue;
+    const properties = feature.properties;
+    if (String(properties.featureId ?? '') !== normalizedFeatureId) continue;
+    if (properties.provinceCode != null && properties.provinceCode !== normalizedProvince) continue;
+    if (properties.year != null && Number(properties.year) !== normalizedYear) continue;
+    if (properties.level != null && properties.level !== normalizedLevel) continue;
+    match = feature;
+    break;
+  }
+  const contract = result.contract;
+  return {
+    feature: match,
+    source: 'native',
+    precision: 'native',
+    rootVersion: contract.versionId,
+    activeVersion: contractActiveVersion(contract),
+    parentVersion: typeof contract.baseVersion === 'string' ? contract.baseVersion : contract.versionId,
+  };
 }
 
 function normalizedApiPath(pathname) {
@@ -2543,15 +2632,26 @@ export async function handleNativeFeatures(request, env, ctx) {
     // Compute once so both buffered and streaming province=all paths can attach it.
     let immutableRevision = null;
     let applicable = false;
+    let attributeOverlayPresent = false;
     try {
       applicable = activeContract.mode === 'phase' ? false : await overlayApplicable(scopedEnv, year, level, province);
     } catch (error) {
       if (error instanceof NativeFeaturesError) throw error;
       fail(503, 'unavailable', '修订叠加暂不可用');
     }
+    if (!applicable && activeContract.mode !== 'phase') {
+      try {
+        attributeOverlayPresent = await attributeOverlayApplicable(scopedEnv, year, level, province);
+      } catch (error) {
+        if (error instanceof NativeFeaturesError) throw error;
+        fail(503, 'unavailable', '修订叠加暂不可用');
+      }
+      applicable = attributeOverlayPresent;
+    }
     let features;
     let reviewed = false;
     let reviewedCount = 0;
+    let overlayRevision = null;
     let catalogueOnlyIds = [];
     let edgeCacheStore = null;
     if (applicable) {
@@ -2568,6 +2668,10 @@ export async function handleNativeFeatures(request, env, ctx) {
       reviewed = overlaid.reviewed;
       reviewedCount = overlaid.count;
       features = overlaid.features;
+      // Active original-precision source (raw native base + active incremental
+      // updates, WITHOUT reviewed topology replacement) is the exact reference
+      // for accepted attribute base_ref validation.
+      let activeNativeFeatures = base.features;
       let baseCatalogueOnlyIds = base.catalogueOnlyIds || [];
       if (activeContract.updateState) {
         const updateBucket = makeVersionedBucket(
@@ -2586,17 +2690,80 @@ export async function handleNativeFeatures(request, env, ctx) {
           });
           if (patches.length) {
             const reviewedIds = await reviewedFeatureIds(scopedEnv.DB, year, level);
+            const reviewedAttr = await reviewedAttributePatches(scopedEnv.DB, year, level);
+            const currentRootVersion = activeContract.versionId;
+            const currentActiveVersion = contractActiveVersion(activeContract);
             for (const patch of patches) {
               if (reviewedIds.has(patch.featureId)) {
                 fail(409, 'review_conflict', '本地要素补丁与已审修订冲突，已拒绝本地覆盖');
               }
+              const attributeRow = reviewedAttr.get(patch.featureId);
+              if (attributeRow) {
+                // An incremental patch that was already part of the active
+                // snapshot when the attribute was approved is the baseline
+                // itself and composes; a newer same-feature incremental patch
+                // conflicts with the older approved attribute and is refused.
+                const sameApprovedSnapshot = attributeRow.base_source === 'native'
+                  && attributeRow.base_precision === 'native'
+                  && attributeRow.base_root_version === currentRootVersion
+                  && attributeRow.base_active_version === currentActiveVersion;
+                if (!sameApprovedSnapshot) {
+                  fail(409, 'review_conflict', '本地要素补丁与已审修订冲突，已拒绝本地覆盖');
+                }
+              }
             }
+            const activeApplied = applyPatchesToFeatureList(
+              base.features, patches, filter, base.catalogueOnlyIds || [],
+            );
+            activeNativeFeatures = activeApplied.features;
             const applied = applyPatchesToFeatureList(
               features, patches, filter, baseCatalogueOnlyIds,
             );
             features = applied.features;
             baseCatalogueOnlyIds = applied.catalogueOnlyIds;
           }
+        }
+      }
+      if (activeContract.mode !== 'phase'
+        && scopedEnv.DB && typeof scopedEnv.DB.prepare === 'function') {
+        let topology;
+        try {
+          topology = await loadTopologyModule();
+        } catch {
+          fail(503, 'unavailable', '修订叠加暂不可用');
+        }
+        let snapshot = null;
+        try {
+          snapshot = await topology.readReviewedSnapshot(
+            scopedEnv.DB, { year, level, province: baseProvince },
+          );
+        } catch (error) {
+          const status = Number(error?.status);
+          if (status >= 400 && status < 500) {
+            fail(status, status === 409 ? 'conflict' : 'invalid_request',
+              error?.message || '修订叠加暂不可用');
+          }
+          fail(503, 'unavailable', error?.message || '修订叠加暂不可用');
+        }
+        if (snapshot && Array.isArray(snapshot.attributes) && snapshot.attributes.length) {
+          if (typeof topology.applyReviewedAttributesToFeatures !== 'function') {
+            fail(503, 'unavailable', '修订叠加暂不可用');
+          }
+          const attributeApplied = await topology.applyReviewedAttributesToFeatures(
+            features, activeNativeFeatures, snapshot,
+            {
+              rootVersion: activeContract.versionId,
+              activeVersion: contractActiveVersion(activeContract),
+              enforceNative: true,
+            },
+          );
+          features = attributeApplied.features;
+          reviewed = true;
+          reviewedCount += attributeApplied.count;
+        }
+        if (attributeOverlayPresent) reviewed = true;
+        if (snapshot?.clock && typeof topology.overlayRevisionString === 'function') {
+          overlayRevision = topology.overlayRevisionString(snapshot.clock);
         }
       }
       if (level === 'province' && province !== 'all') {
@@ -2674,6 +2841,7 @@ export async function handleNativeFeatures(request, env, ctx) {
     if (reviewed) {
       payload.reviewedOverlay = true;
       payload.reviewedOverlayFeatures = reviewedCount;
+      if (overlayRevision) payload.overlayRevision = overlayRevision;
     }
     const body = JSON.stringify(payload);
     const bodyBytes = new TextEncoder().encode(body).byteLength;
@@ -3556,5 +3724,5 @@ export async function searchNativeHistory(env, term, origin = null) {
 
 export default {
   handleNativeFeatures, loadNativeFeatures, loadNativeRootContract,
-  handleNativeFeaturesMeta,
+  lookupNativeFeatureForProposal, handleNativeFeaturesMeta,
 };

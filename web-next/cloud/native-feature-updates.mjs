@@ -12,6 +12,8 @@
 // never walk a patch chain. This module is self-contained; the caller passes
 // a bucket, failure callback and optional limits.
 
+import { validatePublicationMetadata } from './native-publication-binding.mjs';
+
 export const UPDATE_SCHEMA = 'ctamap-native-feature-updates-v1';
 export const UPDATE_MANIFEST_SCHEMA = 'ctamap-native-feature-update-manifest-v1';
 export const PATCH_SCHEMA = 'ctamap-native-feature-patch-v1';
@@ -401,6 +403,20 @@ function validateVersionSnapshot(raw, fail) {
     raise(fail, 503, 'corrupt', '原生要素更新版本 parentVersion 无效');
   }
   if (!isObject(raw.scopes)) raise(fail, 503, 'corrupt', '原生要素更新版本缺少 scopes');
+  // Optional minimal publication metadata (new writer). Legacy version files
+  // without this field remain valid for existing active chains/consumers; the
+  // public snapshot view below deliberately omits publication/job internals.
+  if (hasOwn(raw, 'publication')) {
+    const publication = validatePublicationMetadata(raw.publication);
+    if (!publication) raise(fail, 503, 'corrupt', '原生要素更新版本 publication 元数据无效');
+    if (publication.parent_version !== raw.parentVersion) {
+      raise(fail, 503, 'corrupt', '原生要素更新版本 publication parent 不一致');
+    }
+    const scopeRef = isObject(raw.scopes[publication.scope_key]) ? raw.scopes[publication.scope_key] : null;
+    if (!scopeRef || scopeRef.sha256 !== publication.manifest_sha256) {
+      raise(fail, 503, 'corrupt', '原生要素更新版本 publication scope/manifest 不一致');
+    }
+  }
   return {
     schema: raw.schema,
     baseVersion: raw.baseVersion,

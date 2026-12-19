@@ -1116,6 +1116,37 @@ function parseId(raw) {
   return id;
 }
 
+// Narrow owner-only authorization for the manual owner-notification retry:
+// legacy Access admin role is preserved; otherwise delegate to the verified
+// owner-admin guard (owner GitHub account session + current 15-minute
+// elevation cookie bound to the current ctamap_auth session). Returns only
+// { ok: true, actorId } or { ok: false, status }, denied fail-closed 403.
+async function authorizeOwnerNotificationRetry(request, env, account) {
+  if (account && account.role === 'admin' && typeof account.id === 'string' && account.id) {
+    return { ok: true, actorId: account.id };
+  }
+  let mod;
+  try {
+    mod = await import('./owner-admin.mjs');
+  } catch {
+    return { ok: false, status: 503 };
+  }
+  if (!mod || typeof mod.authenticateOwnerAdmin !== 'function') {
+    return { ok: false, status: 503 };
+  }
+  let result;
+  try {
+    result = await mod.authenticateOwnerAdmin(request, env, env.DB);
+  } catch {
+    return { ok: false, status: 503 };
+  }
+  if (result && result.ok === true && typeof result.accountId === 'string' && result.accountId) {
+    return { ok: true, actorId: result.accountId };
+  }
+  const status = result && (result.status === 401 || result.status === 403) ? result.status : 503;
+  return { ok: false, status };
+}
+
 export async function handleClues(request, env = {}, ctx = null) {
   try {
     const url = new URL(request.url);
@@ -1150,9 +1181,10 @@ export async function handleClues(request, env = {}, ctx = null) {
     }
     if (path === '/api/clues/owner-notifications/retry') {
       if (method !== 'POST') return json({ error: '不支持的请求方法' }, 405, { Allow: 'POST' });
-      if (account.role !== 'admin') fail(403, '需要管理员权限');
+      const retryAuth = await authorizeOwnerNotificationRetry(request, env, account);
+      if (!retryAuth.ok) fail(403, '需要管理员权限');
       sourceCheck(request, env);
-      await rateLimit(env.DB, `clue:notify-retry:${account.id}`, 60);
+      await rateLimit(env.DB, `clue:notify-retry:${retryAuth.actorId}`, 60);
       const retry = await drainOwnerNotificationsSafely(env, { max: 1 });
       return json({ retry });
     }
