@@ -2,8 +2,8 @@
   "schema": "ctamap.public-release-record.pin.v1",
   "record_file": "public-release-record.json",
   "record_version": "2026-12-20-r1",
-  "record_sha256": "c574b206f4e7c0eac6536f69ca47b151138af4c83a1ad99db910438f5c64d96e",
-  "generated_at": "2026-12-20T03:05:00+0800",
+  "record_sha256": "5dcb029dd045c077ae3e824ad0336b75a6867bd2993421e77b3059d5238b0691",
+  "generated_at": "2026-12-20T03:25:00+0800",
   "note": "Public release record pin for canonical package 8e62c4eb / source 04fcd7e: preview 266431c5, manifest 5bf48d2b, Worker 39dea08b, annual 1999 downloads, dual-domain 42/42 and profile 22/22, direct rollback 42647496. No local paths, credentials, or internal config values.",
   "contains_local_absolute_paths": false
 }
