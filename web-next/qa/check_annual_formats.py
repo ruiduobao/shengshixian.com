@@ -118,11 +118,10 @@ def baseline(source, year, level):
         require(identity and identity not in records, f'{level}: duplicate or missing source featureId {identity!r}')
         require(props['level'] == level and props['year'] == str(year) and props['name'], f'{identity}: invalid source identity')
         geometry = row[frame.geometry.name]
-        if geometry is not None and not geometry.is_empty:
+        if geometry is not None:
             geometry = shapely.force_2d(geometry)
-            geometry_check(geometry, identity)
-        else:
-            geometry = None
+            if not geometry.is_empty:
+                geometry_check(geometry, identity)
         records[identity] = (props, geometry)
     return records
 
@@ -158,7 +157,9 @@ def check_geojson_geometry(geometry, label):
     require(isinstance(geometry, dict) and geometry.get('type') in ('Polygon', 'MultiPolygon'),
             f'{label}: unsupported GeoJSON geometry')
     coordinates = geometry.get('coordinates')
-    require(isinstance(coordinates, list) and coordinates, f'{label}: missing coordinates')
+    require(isinstance(coordinates, list), f'{label}: missing coordinates')
+    if not coordinates:
+        return
     polygons = [coordinates] if geometry['type'] == 'Polygon' else coordinates
     for polygon in polygons:
         require(isinstance(polygon, list) and polygon, f'{label}: empty polygon')
@@ -291,8 +292,17 @@ def check_zip(path, kind, expected, counts, year):
                 require(identity in expected[level], f'{name}: identity not in source: {identity}')
                 reference, reference_geometry = expected[level][identity]
                 require(props == reference, f'{name}: identity/Chinese attributes differ for {identity}: {props} != {reference}')
-                if reference_geometry is None:
-                    require(actual is None or actual.is_empty, f'{name}: source has no geometry for {identity}')
+                if reference_geometry is None or reference_geometry.is_empty:
+                    if kind == 'shp':
+                        require(actual is None, f'{name}: expected physical null shape for {identity}')
+                    elif kind == 'kml':
+                        require(actual is None or actual.is_empty,
+                                f'{name}: source has no or empty geometry for {identity}')
+                    elif reference_geometry is None:
+                        require(actual is None, f'{name}: source has NULL geometry for {identity}')
+                    else:
+                        require(actual is not None and actual.is_empty,
+                                f'{name}: source has EMPTY geometry for {identity}')
                 else:
                     geometry_check(actual, f'{name}/{identity}')
                     residual = residual_by_id.pop(identity, None)

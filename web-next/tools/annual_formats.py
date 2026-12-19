@@ -150,7 +150,7 @@ def _read_layer(source, year, level):
         raise ValueError(f'{layer} 的 year 字段与目标年份 {year} 不一致')
 
     geometries = frame[geometry_column]
-    null_geometry = geometries.isna() | geometries.is_empty
+    null_geometry = geometries.isna()
     if bool(geometries.has_z.fillna(False).any()):
         geometries = gpd.GeoSeries(shapely.force_2d(geometries.to_numpy()), index=geometries.index)
 
@@ -279,7 +279,8 @@ def _shapefile_paths(staging, year, level, records, geometries):
             data[column] = pd.array([record[field] for record in records], dtype='int32')
         else:
             data[column] = [_field_text(record[field]) for record in records]
-    clean = [_geometry_object(geometry, f'{level} #{position + 1}')
+    clean = [None if geometry is None or geometry.is_empty else
+             _geometry_object(geometry, f'{level} #{position + 1}')
              for position, geometry in enumerate(geometries)]
     frame = gpd.GeoDataFrame(data, geometry=clean, crs=WGS84)
     base = staging / f'CTAmap_{year}_{level}'
