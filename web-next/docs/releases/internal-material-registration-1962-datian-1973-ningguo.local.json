@@ -1,0 +1,336 @@
+{
+  "schema": "ctamap.internal-material-registration.v1",
+  "recordId": "internal-material-registration-datian-1962-ningguo-1973-20261220",
+  "createdLocal": "2026-12-20",
+  "revision": 1,
+  "status": "public_safe_narrow_supplement_registered_not_source_switch",
+  "recordScope": "Narrow public-safe internal-material registration for the old 1962 Datian and 1973 Ningguo source-derived parent-code materials. It cites the existing old-timepoint candidate ledgers and source-fix derived backup record as provenance, without rewriting them and without asserting a one-time complete annual replacement.",
+  "containsLocalAbsolutePaths": false,
+  "containsPrivateItems": false,
+  "containsPersonalDataOrCredentials": false,
+  "checkedRepository": {
+    "branch": "master",
+    "commit": "f6ac75d3b829aaa4b4bf99b5594a3ecd61303183",
+    "tree": "af91674e3d9092c66c8a41de8593414abc885ae8",
+    "checkedAtLocal": "2026-12-20",
+    "note": "First repository check timepoint retained as an older verified timepoint (f6ac75d); the ledger is registered later on top of current F mainline by the sole Git writer."
+  },
+  "oldTimepointCandidateLedgers": [
+    {
+      "itemId": "datian-1962",
+      "year": 1962,
+      "path": "web-next/docs/releases/data-release-datian-1962.local.json",
+      "sha256": "ed2a4d83979ec472918ff9ba645f5631b7dad2de5d93fbdca101f499d24e2cfa",
+      "addedByCommit": "3a1ec5da5af1b124bd938bc8fc82e9bf3c75d18d",
+      "addedAt": "2026-12-19T23:36:12+08:00",
+      "recordedStatus": "data_derived_local_verified_candidate_ready_for_1962_annual_selection_not_published_not_git_committed",
+      "recordedClassification": "data-derived",
+      "inMainlineAtCheckedCommit": true,
+      "rewrittenByThisRecord": false,
+      "note": "Cited as old-timepoint candidate provenance; not rewritten or widened into a one-time complete annual claim."
+    },
+    {
+      "itemId": "ningguo-1973",
+      "year": 1973,
+      "path": "web-next/docs/releases/data-release-ningguo-1973.local.json",
+      "sha256": "bd0981cc0cd8917a22a3e99576bdeb8a41ff3c8ecc6c3c26170383b33eebaab1",
+      "addedByCommit": "108184bdc8c7465d12b930dea84457d857b9f7a8",
+      "addedAt": "2026-12-19T23:25:48+08:00",
+      "recordedStatus": "local_verified_candidate_not_published_not_git_committed",
+      "recordedClassification": "source-derived/local_verified",
+      "inMainlineAtCheckedCommit": true,
+      "rewrittenByThisRecord": false,
+      "note": "Cited as old-timepoint candidate provenance; not rewritten or widened into a one-time complete annual claim."
+    }
+  ],
+  "zColdBackupRecord": {
+    "path": "web-next/docs/releases/source-fix-derived-backups-20261219.local.json",
+    "sha256": "a418003c5e04dc625f1d8b9b5a70565170310855f65373bcadc028855ffcdba6",
+    "addedByCommit": "4642ea9c0446930a8baf210f4810a7b3acc305b3",
+    "addedAt": "2026-12-19T23:41:41+08:00",
+    "addressDomain": "ctamap.archive.source-gpkg-release-20261219-pending-full",
+    "keyScheme": "relative",
+    "original115Untouched": true,
+    "derivedItemsOverwriteOriginal": false,
+    "inMainlineAtCheckedCommit": true,
+    "rewrittenByThisRecord": false
+  },
+  "items": [
+    {
+      "itemId": "datian-1962",
+      "year": 1962,
+      "level": "county",
+      "table": "T1962_county",
+      "featureName": "大田县",
+      "districtCode": "352430",
+      "sourceFid": 2090,
+      "change": {
+        "kind": "attribute_parent_code_consistency",
+        "fields": {
+          "地级码": {
+            "from": "352700",
+            "to": "352400"
+          },
+          "code_2": {
+            "from": "352700",
+            "to": "352400"
+          }
+        },
+        "rowCount": 1,
+        "cellCount": 2,
+        "allOtherColumnsUnchanged": true
+      },
+      "sourcePreimage": {
+        "kind": "R1 source preimage",
+        "bytes": 103915520,
+        "sha256": "e31845dd9c83a3e178e53419615ca89b071a4bc6802d731e040cd7d9699e316f",
+        "immutableRetained": true,
+        "modifiedByThisRecord": false
+      },
+      "derivedObject": {
+        "kind": "independent single derived annual candidate",
+        "bytes": 103915520,
+        "sha256": "2f7440d9834fe30dbb6c401f2a1b818d3eab94c0a34a678cc6915cfbf924a332",
+        "switchedAsAnnualSource": false
+      },
+      "ruleObject": {
+        "relativePath": "rules/fujian_1962_datian_352400/rule.json",
+        "sha256": "e550f2e1955a686ba9f48cd8dfc3f4e09926f73d352ec35bdd6c69c095a27338",
+        "ruleVersion": "6.0.0-r6-public"
+      },
+      "coldBackup": {
+        "derivedId": "derived-datian-1962-r1-successor-20261219",
+        "derivedSha256": "2f7440d9834fe30dbb6c401f2a1b818d3eab94c0a34a678cc6915cfbf924a332",
+        "contractSha256": "b14fd509a8d097532498ee62a6d2b0700334d544b1a17a8ed0acbbd9cd06f3af",
+        "completionReceiptSha256": "0a17e4f06597c09d1110199393420932cc49a5837f879bda6cddb7434f34ca9f",
+        "copyStarted": "2026-12-19T23:34:59+0800",
+        "copyFinished": "2026-12-19T23:35:17+0800",
+        "lastVerifiedCopy": "2026-12-19T23:35:17+0800",
+        "completionReceipt": "2026-12-19T23:35:17+0800",
+        "originalBackupRetained": true,
+        "rerunByThisRecord": false
+      },
+      "independentReadOnlyVerification": {
+        "status": "matched",
+        "matchedCompletionReceiptSha256": "0a17e4f06597c09d1110199393420932cc49a5837f879bda6cddb7434f34ca9f",
+        "matchedDerivedSha256": "2f7440d9834fe30dbb6c401f2a1b818d3eab94c0a34a678cc6915cfbf924a332",
+        "rerunByThisRecord": false
+      },
+      "publicImpact": {
+        "website8FieldModel": [
+          "featureId",
+          "code",
+          "name",
+          "level",
+          "provinceCode",
+          "provinceName",
+          "year",
+          "kind"
+        ],
+        "changedPublicFields": [],
+        "publicWebsite8FieldChange": false,
+        "geometryChanged": false,
+        "geometryBlobSha256": "0332ffa773118d016a2f0598fd4d20b7eb6c93ed7e4dbd1b85653ad4fce99e55",
+        "wkbSha256": "d47b8f6054dee7d064267609a15b5d8aeaebb7c879a02ed6ff3cc46d97752e66",
+        "allOtherColumnsUnchanged": true,
+        "note": "地级码/code_2 are internal parent-code fields, not public website 8 fields; public attributes and geometry are unchanged."
+      }
+    },
+    {
+      "itemId": "ningguo-1973",
+      "year": 1973,
+      "level": "county",
+      "table": "T1973_county",
+      "featureName": "宁国县",
+      "districtCode": "342729",
+      "sourceFid": 1447,
+      "change": {
+        "kind": "attribute_parent_code_consistency",
+        "fields": {
+          "地级码": {
+            "from": "342500",
+            "to": "342700"
+          },
+          "code_2": {
+            "from": "342500",
+            "to": "342700"
+          }
+        },
+        "rowCount": 1,
+        "cellCount": 2,
+        "allOtherColumnsUnchanged": true
+      },
+      "sourcePreimage": {
+        "kind": "R1 source preimage",
+        "bytes": 102334464,
+        "sha256": "9e6b082e49f8c67792eea7191e2dc590fbae81d38f2b013a745d175528572e18",
+        "immutableRetained": true,
+        "modifiedByThisRecord": false
+      },
+      "derivedObject": {
+        "kind": "independent single derived annual candidate",
+        "bytes": 102334464,
+        "sha256": "df1048f8a1c52226303b00bf7f50ff0a669580114a5b474058f1c736e4677097",
+        "switchedAsAnnualSource": false
+      },
+      "ruleObject": {
+        "relativePath": "rules/b61_1973_ningguo_parent_code/rule.json",
+        "sha256": "1a78c51eb621e09515f41c8b16ffc69f673d2349050b760e7bb468adc4927829",
+        "ruleId": "R1_B61_1973_FID1447"
+      },
+      "coldBackup": {
+        "derivedId": "derived-ningguo-1973-r1-successor-20261219",
+        "derivedSha256": "df1048f8a1c52226303b00bf7f50ff0a669580114a5b474058f1c736e4677097",
+        "contractSha256": "15f07e400a99c0b13d995ca2182704ee35a223a1687542e706f3321a4a54e9ce",
+        "completionReceiptSha256": "9cf7a31a871fdfd5b59ab050f41155d3b34fa78c5c6a983a35c63e9718559afe",
+        "copyStarted": "2026-12-19T23:26:07+0800",
+        "copyFinished": "2026-12-19T23:26:14+0800",
+        "lastVerifiedCopy": "2026-12-19T23:26:14+0800",
+        "completionReceipt": "2026-12-19T23:26:56+0800",
+        "originalBackupRetained": true,
+        "rerunByThisRecord": false
+      },
+      "independentReadOnlyVerification": {
+        "status": "matched",
+        "matchedCompletionReceiptSha256": "9cf7a31a871fdfd5b59ab050f41155d3b34fa78c5c6a983a35c63e9718559afe",
+        "matchedDerivedSha256": "df1048f8a1c52226303b00bf7f50ff0a669580114a5b474058f1c736e4677097",
+        "rerunByThisRecord": false
+      },
+      "publicImpact": {
+        "website8FieldModel": [
+          "featureId",
+          "code",
+          "name",
+          "level",
+          "provinceCode",
+          "provinceName",
+          "year",
+          "kind"
+        ],
+        "changedPublicFields": [],
+        "publicWebsite8FieldChange": false,
+        "geometryChanged": false,
+        "geometryBlobSha256": "d0f18e1cd7410ffe1eddc747d00fd75cf9d4e1f99dd2afdc8e5b5a1402291b9b",
+        "wkbSha256": "4f1490e2e98e3f1a13e9858429d1477f988406131b9278fe481f9086b2fb10a8",
+        "allOtherColumnsUnchanged": true,
+        "note": "地级码/code_2 are internal parent-code fields, not public website 8 fields; public attributes and geometry are unchanged."
+      }
+    }
+  ],
+  "timeline": [
+    {
+      "at": "2026-12-19T23:25:48+0800",
+      "event": "Old 1973 Ningguo candidate ledger registered in F mainline",
+      "commit": "108184bdc8c7465d12b930dea84457d857b9f7a8"
+    },
+    {
+      "at": "2026-12-19T23:26:56+0800",
+      "event": "Cold-backup completion receipt recorded for 1973 Ningguo derived object",
+      "completionReceiptSha256": "9cf7a31a871fdfd5b59ab050f41155d3b34fa78c5c6a983a35c63e9718559afe"
+    },
+    {
+      "at": "2026-12-19T23:35:17+0800",
+      "event": "Cold-backup completion receipt recorded for 1962 Datian derived object",
+      "completionReceiptSha256": "0a17e4f06597c09d1110199393420932cc49a5837f879bda6cddb7434f34ca9f"
+    },
+    {
+      "at": "2026-12-19T23:36:12+0800",
+      "event": "Old 1962 Datian candidate ledger registered in F mainline",
+      "commit": "3a1ec5da5af1b124bd938bc8fc82e9bf3c75d18d"
+    },
+    {
+      "at": "2026-12-19T23:41:41+0800",
+      "event": "Source-fix derived backup record registered for both items",
+      "commit": "4642ea9c0446930a8baf210f4810a7b3acc305b3"
+    },
+    {
+      "at": "2026-12-20",
+      "event": "This narrow internal-material registration ledger authored; old records retained verbatim; no annual source selection switched; derivation and cold backup not rerun",
+      "status": "reviewed_approved_registered_in_git_mainline",
+      "note": "Authored record approved by main review and registered in F mainline via the sole Git writer; old records remain verbatim and no annual source selection is switched."
+    }
+  ],
+  "annualOriginalPrecisionSource": {
+    "status": "not_switched",
+    "sourceSelectionChanged": false,
+    "published": false,
+    "observedProductionPackageAtAuthoring": "8944019",
+    "observedProductionPhaseAtAuthoring": "1999 map phase only; annual original-precision source not online",
+    "note": "Old records are candidate/preimage/cold-backup evidence only; this ledger does not change any annual source pointer or production package."
+  },
+  "annualSourceSelectionEntryCheck": {
+    "existsOnCheckedMaster": false,
+    "checkedMasterCommit": "f6ac75d3b829aaa4b4bf99b5594a3ecd61303183",
+    "checkedPaths": {
+      "web-next/tools/build_native_annual.py": "absent on checked master; referenced only by cloud/native-annual.mjs comment",
+      "web-next/cloud/native-annual.mjs": "read-only consumer/validator of native-annual/index.json; no annual source selector",
+      "web-next/tools/ctamap_r2_release_publish.py": "publishes prepared native-annual/index.json objects; does not choose annual source GPKG"
+    },
+    "conclusion": "No executable annual source-selection/switch entry exists on checked mainline master; no source selection is changed here."
+  },
+  "sourceApprovalNextEvidenceAction": {
+    "status": "not_requested_or_granted_in_this_ledger",
+    "requiredBeforeAnySwitch": "Obtain a separate explicit source-approval/source-selection decision record for this exact year that cites the approved rule SHA-256, derived object SHA-256, immutable original preimage SHA-256, the independent read-only matched verification receipt, and real input files; complete full review (including public 8-field/geometry unchanged checks) before any annual original-precision source pointer moves. Only after that approval, point the annual clean-source pin to the derived object and retain the original R1 object as provenance/preimage. Do not rerun derivation or Z cold backup.",
+    "perItem": {
+      "datian-1962": "Next evidence: separate explicit source-approval decision for 1962 Datian with real input files, derived SHA 2f7440d9834fe30dbb6c401f2a1b818d3eab94c0a34a678cc6915cfbf924a332, preimage SHA e31845dd9c83a3e178e53419615ca89b071a4bc6802d731e040cd7d9699e316f, rule SHA e550f2e1955a686ba9f48cd8dfc3f4e09926f73d352ec35bdd6c69c095a27338, and full review.",
+      "ningguo-1973": "Next evidence: separate explicit source-approval decision for 1973 Ningguo with real input files, derived SHA df1048f8a1c52226303b00bf7f50ff0a669580114a5b474058f1c736e4677097, preimage SHA 9e6b082e49f8c67792eea7191e2dc590fbae81d38f2b013a745d175528572e18, rule SHA 1a78c51eb621e09515f41c8b16ffc69f673d2349050b760e7bb468adc4927829, and full review."
+    }
+  },
+  "futureSourceSelectionGuard": {
+    "appliesWhen": "only if an actual annual source-selection entry is later added to mainline",
+    "currentEntryExists": false,
+    "requiredChecksBeforeSwitch": [
+      "Separate approved source-selection/source-approval record exists for the exact year and cites the exact derived SHA and immutable original preimage SHA.",
+      "Real input files are present and their hashes match; full review is complete.",
+      "Public website 8-field model and geometry are unchanged; original preimage remains retained as provenance.",
+      "Independent read-only verification matches the completion receipt and derived SHA.",
+      "No source file or existing Z cold-backup item is overwritten; rollback points to the original preimage."
+    ],
+    "rejectConditions": [
+      "missing or mismatched approved source-selection record",
+      "derived SHA or preimage SHA mismatch",
+      "preimage not retained or old backup overwrite proposed",
+      "any public 8-field or geometry change",
+      "full review incomplete or real input absent",
+      "attempt to silently rewrite old-timepoint records"
+    ],
+    "publicationMethodIfApproved": "Use the existing clean-annual adapter/runner and manifest-pin pattern: point the year source pin at the derived/annual/TYYYY.gpkg derived object and retain the old R1 object as provenance/preimage. If a native-annual/index.json is later constructed and published, that year's object metadata must use the derived SHA and pass the approved publication/review flow; never fall back to simplified data or overwrite original source/cold backups."
+  },
+  "deduplicationCheck": {
+    "checkedMasterCommit": "f6ac75d3b829aaa4b4bf99b5594a3ecd61303183",
+    "existingRecordsInspected": [
+      {
+        "path": "web-next/docs/releases/data-release-datian-1962.local.json",
+        "sha256": "ed2a4d83979ec472918ff9ba645f5631b7dad2de5d93fbdca101f499d24e2cfa"
+      },
+      {
+        "path": "web-next/docs/releases/data-release-ningguo-1973.local.json",
+        "sha256": "bd0981cc0cd8917a22a3e99576bdeb8a41ff3c8ecc6c3c26170383b33eebaab1"
+      },
+      {
+        "path": "web-next/docs/releases/source-fix-derived-backups-20261219.local.json",
+        "sha256": "a418003c5e04dc625f1d8b9b5a70565170310855f65373bcadc028855ffcdba6"
+      }
+    ],
+    "sameScopeRecordFound": false,
+    "action": "Add only this new narrow supplement ledger; do not modify or duplicate the existing old-timepoint or backup records."
+  },
+  "boundaries": {
+    "sourceModified": false,
+    "geometryModified": false,
+    "oldTimepointRecordsModified": false,
+    "zBackupRerun": false,
+    "derivationRerun": false,
+    "annualSourceSelectionChanged": false,
+    "productionPackageModified": false,
+    "t2000EvidenceModified": false,
+    "publicWebsite8FieldChange": false,
+    "containsLocalAbsolutePaths": false,
+    "containsPrivateItems": false,
+    "containsPersonalDataOrCredentials": false,
+    "cloudWrittenByThisRecord": false,
+    "gitCommitPerformedByAuthor": false,
+    "gitCommitPerformedBySoleGitWriter": true,
+    "gitRecordCarriedBy": "F mainline via sole Git writer"
+  }
+}
