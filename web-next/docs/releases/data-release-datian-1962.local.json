@@ -1,0 +1,240 @@
+{
+  "schema": "ctamap.data-release.source-derived-correction.v1",
+  "releaseRecordId": "datian-1962-parent-code-data-derived-v1",
+  "createdLocal": "2026-12-19",
+  "status": "data_derived_local_verified_candidate_ready_for_1962_annual_selection_not_published_not_git_committed",
+  "classification": "data-derived",
+  "localVerified": true,
+  "tree": {
+    "kind": "independent-new-D-tree",
+    "newExclusiveOutput": true,
+    "singleDerivedCopy": true,
+    "originalTreeModified": false,
+    "sourceAndDerivedAreSeparate": true
+  },
+  "releaseFlags": {
+    "dataDerived": true,
+    "localVerified": true,
+    "independentNewDTree": true,
+    "sourceObjectImmutablePreimage": true,
+    "derivedObjectTemporaryCandidate": true,
+    "yearSelectionEligible": 1962,
+    "publicWebsite8FieldChange": false,
+    "rollbackSourceRef": "relativeObjects.sourceObject",
+    "rollbackDeletesDerivedCopyOnly": true,
+    "rollbackNeverTreatsDerivedAsOriginal": true
+  },
+  "scope": {
+    "year": 1962,
+    "level": "county",
+    "table": "T1962_county",
+    "featureName": "大田县",
+    "districtCode": "352430",
+    "sourceFid": 2090
+  },
+  "relativeObjects": {
+    "sourceObject": {
+      "path": "R1_GPKG/T1962.gpkg",
+      "bytes": 103915520,
+      "sha256": "e31845dd9c83a3e178e53419615ca89b071a4bc6802d731e040cd7d9699e316f",
+      "role": "immutable R1 source preimage; original untouched"
+    },
+    "derivedObject": {
+      "path": "derived/annual/T1962.gpkg",
+      "bytes": 103915520,
+      "sha256": "2f7440d9834fe30dbb6c401f2a1b818d3eab94c0a34a678cc6915cfbf924a332",
+      "role": "independent new D tree candidate; single derived copy; one row two cells changed"
+    },
+    "ruleObject": {
+      "path": "rules/fujian_1962_datian_352400/rule.json",
+      "sha256": "e550f2e1955a686ba9f48cd8dfc3f4e09926f73d352ec35bdd6c69c095a27338",
+      "ruleVersion": "6.0.0-r6-public"
+    }
+  },
+  "originAndZPinLock": {
+    "sourceObjectLock": {
+      "sourceBytes": 103915520,
+      "sourceSha256": "e31845dd9c83a3e178e53419615ca89b071a4bc6802d731e040cd7d9699e316f",
+      "streamedCopySourceShaVerified": true,
+      "sourceModified": false
+    },
+    "zOldBackupPinLock": {
+      "backupRowSeq": 2,
+      "journalLineSha256": "b8564b45c3b2f8e654dae7af18005721caa322debc7aa05b28785b1fc5f5f38e",
+      "journalSha256": "2967a0f60dc9a667a6f28c484ad8d33e9c3e48ce5c4aee238c958f1f37e685e2",
+      "gateSha256": "a1cd8790c282a28c7d306fc620fb0e965b4f6efdaec29f80ece143a40b2de137",
+      "copiedSha256": "e31845dd9c83a3e178e53419615ca89b071a4bc6802d731e040cd7d9699e316f",
+      "targetSha256": "e31845dd9c83a3e178e53419615ca89b071a4bc6802d731e040cd7d9699e316f",
+      "expectedSha256": "e31845dd9c83a3e178e53419615ca89b071a4bc6802d731e040cd7d9699e316f",
+      "rowStatus": "verified",
+      "originalZBackupRetained": true
+    }
+  },
+  "parentMapAnchor": {
+    "basisKind": "locked_1962_same_year_parent_map_and_f2_rule",
+    "projectParentCodeOnly": true,
+    "legalOriginalCodeProven": false,
+    "sameYearParent": {
+      "fid": 127,
+      "name": "晋江专区",
+      "code": "352400",
+      "table": "T1962_prefecture",
+      "unchanged": true
+    },
+    "targetTextParent": "晋江专区",
+    "targetName2": "Jinjiang",
+    "targetDistrictCode": "352430",
+    "geometryPolicy": "geometry blob/WKB and all other rows/tables unchanged"
+  },
+  "change": {
+    "kind": "attribute_parent_code_consistency",
+    "rowCount": 1,
+    "cellCount": 2,
+    "rowSelector": {
+      "fid": 2090,
+      "year": 1962,
+      "name": "大田县",
+      "districtCode": "352430"
+    },
+    "fieldChanges": {
+      "地级码": {
+        "from": "352700",
+        "to": "352400"
+      },
+      "code_2": {
+        "from": "352700",
+        "to": "352400"
+      }
+    },
+    "sqliteChanges": 1,
+    "rowcount": 1,
+    "allOtherColumnsUnchanged": true,
+    "counts": {
+      "before": {
+        "province_total": 31,
+        "prefecture_total": 295,
+        "county_total": 2428,
+        "county_coded_352400": 10,
+        "county_coded_352700": 1,
+        "county_text_jinjiang": 11,
+        "county_text_jinjiang_code_not_352400": 1,
+        "pref_352400": 1,
+        "pref_352700": 0
+      },
+      "after": {
+        "province_total": 31,
+        "prefecture_total": 295,
+        "county_total": 2428,
+        "county_coded_352400": 11,
+        "county_coded_352700": 0,
+        "county_text_jinjiang": 11,
+        "county_text_jinjiang_code_not_352400": 0,
+        "pref_352400": 1,
+        "pref_352700": 0
+      }
+    }
+  },
+  "geometryEquality": {
+    "unchanged": true,
+    "geomBlobLen": 13614,
+    "geomBlobSha256": "0332ffa773118d016a2f0598fd4d20b7eb6c93ed7e4dbd1b85653ad4fce99e55",
+    "wkbLen": 13574,
+    "wkbSha256": "d47b8f6054dee7d064267609a15b5d8aeaebb7c879a02ed6ff3cc46d97752e66",
+    "beforeAfterIdentical": true,
+    "parentUnchanged": true,
+    "siblingsUnchanged": true
+  },
+  "fullTableDiffEvidence": {
+    "mode": "full_stream_compare_all_tables_including_gpkg_metadata",
+    "tablesChecked": [
+      "T1962_county",
+      "T1962_prefecture",
+      "T1962_province",
+      "ctamap_export_provenance",
+      "gpkg_contents",
+      "gpkg_geometry_columns",
+      "gpkg_spatial_ref_sys"
+    ],
+    "rowsCompared": 2766,
+    "geometryBlobsCompared": 2754,
+    "geometryBlobsIdentical": true,
+    "schemaIdentical": true,
+    "changedRows": [
+      {
+        "table": "T1962_county",
+        "fid": 2090,
+        "changedColumns": [
+          "code_2",
+          "地级码"
+        ]
+      }
+    ],
+    "allOtherRowsColumnsByteIdentical": true
+  },
+  "website8FieldModel": {
+    "unchanged": true,
+    "publicFields": [
+      "featureId",
+      "code",
+      "name",
+      "level",
+      "provinceCode",
+      "provinceName",
+      "year",
+      "kind"
+    ],
+    "changedPublicFields": [],
+    "exposedInternalFields": [],
+    "publicChange": false,
+    "nativePatchExportable": false,
+    "note": "地级码/code_2 are internal GPKG parent-code fields, not in the public website 8-field model; submitting this 1962 annual selection data does not imply any public website field change."
+  },
+  "annualSelectionCandidate": {
+    "year": 1962,
+    "eligible": true,
+    "intendedUse": "1962 annual clean-source selection may use derived/annual/T1962.gpkg with source preimage retained as provenance",
+    "publicWebsite8FieldChange": false,
+    "requiresNoWebsiteNativePatch": true,
+    "notPublished": true
+  },
+  "receipts": {
+    "realPreflight": {
+      "sha256": "7895ade927eb4b45ddf2e618cd375483b56df2365bced4e7869322d72f74c445",
+      "rc": 0,
+      "ok": true
+    },
+    "applyReceipt": {
+      "sha256": "bb6c7b1bfc8786be3e690787bc6b14d775fc1fbde4a2b933f7071a5e1e7fc317",
+      "rc": 0,
+      "status": "ok"
+    },
+    "applyStdout": {
+      "sha256": "d355179e24bd82676dcd53a0ec6b2dc180d5f668e155f320029031744df32567",
+      "rc": 0
+    },
+    "fullDiff": {
+      "sha256": "f435d7e9a5ece620b4d6ab9e9dc43cf3963f905cab37d77ef270ec5a9e4093b2",
+      "ok": true
+    },
+    "ruleSha256": "e550f2e1955a686ba9f48cd8dfc3f4e09926f73d352ec35bdd6c69c095a27338",
+    "gateSha256": "a1cd8790c282a28c7d306fc620fb0e965b4f6efdaec29f80ece143a40b2de137"
+  },
+  "rollback": {
+    "sourceRef": "relativeObjects.sourceObject",
+    "derivedCandidateRef": "relativeObjects.derivedObject",
+    "originalUntouched": true,
+    "sourceRestoreNeeded": false,
+    "action": "delete or mark-inactive the independent new D-tree derivative; never treat derived copy as source; original immutable preimage remains",
+    "sourceSha256": "e31845dd9c83a3e178e53419615ca89b071a4bc6802d731e040cd7d9699e316f"
+  },
+  "boundaries": {
+    "sourceModified": false,
+    "geometryModified": false,
+    "gitWritten": false,
+    "cloudWritten": false,
+    "zWritten": false,
+    "otherYearsTouched": false,
+    "published": false,
+    "containsPrivatePaths": false
+  }
+}
