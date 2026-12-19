@@ -13,6 +13,9 @@ const REAL_FETCH = globalThis.fetch;
 const ACCOUNTS_SQL = readFileSync(new URL('./accounts.sql', import.meta.url), 'utf8');
 const SCHEMA_SQL = readFileSync(new URL('./schema.sql', import.meta.url), 'utf8');
 const RESEND_URL = 'https://api.resend.com/emails';
+const CLOUDFLARE_ACCOUNT_ID = 'acct-test-123';
+const CLOUDFLARE_EMAIL_API_TOKEN = 'cf_test_token_secret';
+const CLOUDFLARE_SEND_URL = `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/email/sending/send`;
 const GITHUB_TOKEN_URL = 'https://github.com/login/oauth/access_token';
 const GITHUB_USER_URL = 'https://api.github.com/user';
 const GITHUB_EMAILS_URL = 'https://api.github.com/user/emails';
@@ -113,6 +116,82 @@ function mockResend({ fail = false } = {}) {
   return {
     calls,
     get code() { return code; },
+  };
+}
+
+function mockCloudflareRest({
+  fail = false,
+  failStatus = 500,
+  successFalse = false,
+  emptyBody = false,
+  nonJsonBody = false,
+  missingSuccess = false,
+  stringSuccess = false,
+  networkError = false,
+} = {}) {
+  const calls = [];
+  let code = null;
+  globalThis.fetch = async (url, options = {}) => {
+    assert.equal(String(url), CLOUDFLARE_SEND_URL);
+    const payload = JSON.parse(options.body);
+    calls.push({ url: String(url), options, payload });
+    const match = /\b(\d{6})\b/.exec(payload.text || '');
+    code = match ? match[1] : null;
+    if (networkError) throw new Error('network down secret-detail');
+    if (fail) return new Response('provider down secret-detail', { status: failStatus });
+    if (emptyBody) return new Response('', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    if (nonJsonBody) return new Response('<html>not json secret-detail</html>', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    if (successFalse) {
+      return Response.json({
+        success: false,
+        errors: [{ code: 10001, message: 'email.sending.error.invalid_request_schema secret-detail' }],
+        messages: [],
+        result: null,
+      });
+    }
+    if (missingSuccess) {
+      return Response.json({
+        errors: [],
+        messages: [],
+        result: { message_id: `cf-email-${calls.length}` },
+      });
+    }
+    if (stringSuccess) {
+      return Response.json({
+        success: 'true',
+        errors: [],
+        messages: [],
+        result: { message_id: `cf-email-${calls.length}` },
+      });
+    }
+    return Response.json({
+      success: true,
+      errors: [],
+      messages: [],
+      result: {
+        message_id: `cf-email-${calls.length}`,
+        delivered: [payload.to],
+        permanent_bounces: [],
+        queued: [],
+        suppressed_recipients: [],
+      },
+    });
+  };
+  return {
+    calls,
+    get code() { return code; },
+  };
+}
+
+function cloudflareEnv(sql, extra = {}) {
+  return {
+    DB: d1(sql),
+    AUTH_ORIGIN: ORIGIN,
+    AUTH_EMAIL_FROM: 'CTAmap <noreply@example.test>',
+    AUTH_EMAIL_PROVIDER: 'cloudflare',
+    CLOUDFLARE_EMAIL_ACCOUNT_ID: CLOUDFLARE_ACCOUNT_ID,
+    CLOUDFLARE_EMAIL_API_TOKEN: CLOUDFLARE_EMAIL_API_TOKEN,
+    ...extra,
   };
 }
 
@@ -1186,4 +1265,329 @@ test('returnTo 边界：锚点原样保留、规范化 // 路径与不可信入�
   assert.equal(sql2.prepare('SELECT count(*) AS n FROM account_oauth_states').get().n, 0);
   assert.equal(secondCalls.length, 0);
   sql2.close();
+});
+
+test('Cloudflare Email Sending REST 显式切换：假邮件收件箱验证登录、TTL、单次消费与过期', async () => {
+  const sql = freshDb();
+  const inbox = mockCloudflareRest();
+  const env = cloudflareEnv(sql);
+
+  let r = await auth(env, '/api/auth/session');
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.data, { user: null, providers: { email: true, github: false } });
+
+  r = await startEmail(env, '  Alice@Example.com ');
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.deepEqual(r.data, { ok: true });
+  assert.equal(inbox.calls.length, 1);
+  const call = inbox.calls[0];
+  const payload = call.payload;
+  assert.equal(call.url, CLOUDFLARE_SEND_URL);
+  assert.equal(call.options.method, 'POST');
+  assert.equal(call.options.headers.Authorization, `Bearer ${CLOUDFLARE_EMAIL_API_TOKEN}`);
+  assert.equal(call.options.headers['Content-Type'], 'application/json');
+  assert.equal(call.options.redirect, 'error');
+  assert.equal(payload.from, 'CTAmap <noreply@example.test>');
+  assert.equal(payload.to, 'alice@example.com');
+  assert.equal(payload.subject, 'CTAmap 登录验证码');
+  const code = inbox.code;
+  assert.match(code, /^\d{6}$/);
+  assert.match(payload.text, new RegExp(code));
+  assert.match(payload.html, new RegExp(code));
+  assert.equal(r.text.includes(code), false);
+  assert.equal(r.text.includes(CLOUDFLARE_EMAIL_API_TOKEN), false);
+
+  const row = sql.prepare('SELECT * FROM account_email_codes').get();
+  assert.equal(row.email, 'alice@example.com');
+  assert.equal(row.code_hash, sha256(`code\x00alice@example.com\x00${code}`));
+  assert.equal(JSON.stringify(row).includes(code), false);
+  assert.equal(row.attempts, 0);
+  assert.equal(row.consumed_at, null);
+  assert.equal(new Date(row.expires_at).getTime() - new Date(row.created_at).getTime(), 10 * 60 * 1000);
+
+  // Anonymous probe remains null; no identity is derived from the email row.
+  r = await auth(env, '/api/auth/session');
+  assert.equal(r.data.user, null);
+
+  const wrong = code === '000000' ? '111111' : '000000';
+  r = await auth(env, '/api/auth/email/verify', { method: 'POST', body: { email: 'alice@example.com', code: wrong } });
+  assert.equal(r.status, 400);
+  assert.equal(sql.prepare('SELECT attempts FROM account_email_codes').get().attempts, 1);
+
+  r = await auth(env, '/api/auth/email/verify', { method: 'POST', body: { email: 'ALICE@example.com', code } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.match(r.data.user.id, /^email:[0-9a-f]{64}$/);
+  assert.equal(r.data.user.name, 'alice');
+  const token = tokenFromSetCookie({ headers: r.headers });
+  assert.match(token, /^[A-Za-z0-9_-]{43}$/);
+  assert.notEqual(sql.prepare('SELECT consumed_at FROM account_email_codes').get().consumed_at, null);
+
+  r = await auth(env, '/api/auth/session', { headers: cookieHeader(token) });
+  assert.equal(r.data.user.id, sql.prepare('SELECT id FROM account_users').get().id);
+  assert.deepEqual(r.data.providers, { email: true, github: false });
+  assert.deepEqual((await sessionRoute(env, '/api/session', { headers: cookieHeader(token) })).data, { authenticated: true, role: 'user' });
+
+  // Consumed code is single-use.
+  r = await auth(env, '/api/auth/email/verify', { method: 'POST', body: { email: 'alice@example.com', code } });
+  assert.equal(r.status, 400);
+
+  // Expired code is rejected and consumed; no session cookie is issued.
+  assert.equal((await startEmail(env, 'expired@example.com')).status, 200);
+  assert.equal(inbox.calls.length, 2);
+  const expiredCode = inbox.code;
+  sql.prepare('UPDATE account_email_codes SET expires_at=? WHERE email=?').run('2000-01-01T00:00:00.000Z', 'expired@example.com');
+  r = await auth(env, '/api/auth/email/verify', { method: 'POST', body: { email: 'expired@example.com', code: expiredCode } });
+  assert.equal(r.status, 400);
+  assert.equal(r.headers.get('Set-Cookie'), null);
+  assert.notEqual(sql.prepare("SELECT consumed_at FROM account_email_codes WHERE email='expired@example.com'").get().consumed_at, null);
+
+  sql.close();
+});
+
+test('Cloudflare REST 配置门禁：未显式切换或未完整配置不标可用，不回落 Resend', async () => {
+  let fetchCalls = 0;
+  const failingFetch = async () => { fetchCalls += 1; throw new Error('unexpected fetch'); };
+
+  // Cloudflare env vars present but AUTH_EMAIL_PROVIDER unset keep legacy Resend
+  // semantics: without RESEND_API_KEY email stays disabled and no request is made.
+  let sql = freshDb();
+  let env = {
+    DB: d1(sql),
+    AUTH_ORIGIN: ORIGIN,
+    AUTH_EMAIL_FROM: 'CTAmap <noreply@example.test>',
+    CLOUDFLARE_EMAIL_ACCOUNT_ID: CLOUDFLARE_ACCOUNT_ID,
+    CLOUDFLARE_EMAIL_API_TOKEN: CLOUDFLARE_EMAIL_API_TOKEN,
+  };
+  globalThis.fetch = failingFetch;
+  let r = await auth(env, '/api/auth/session');
+  assert.deepEqual(r.data, { user: null, providers: { email: false, github: false } });
+  assert.equal((await startEmail(env, 'gate@example.com')).status, 503);
+  assert.equal(fetchCalls, 0);
+  sql.close();
+
+  // Explicit cloudflare without Cloudflare creds fails closed even if Resend env is set.
+  sql = freshDb();
+  const resend = mockResend();
+  env = envFor(sql, { AUTH_EMAIL_PROVIDER: 'cloudflare' });
+  r = await auth(env, '/api/auth/session');
+  assert.deepEqual(r.data.providers, { email: false, github: true });
+  assert.equal((await startEmail(env, 'gate2@example.com')).status, 503);
+  assert.equal(resend.calls.length, 0);
+  sql.close();
+
+  fetchCalls = 0;
+  globalThis.fetch = failingFetch;
+  const cases = [
+    { omit: 'AUTH_EMAIL_FROM' },
+    { omit: 'AUTH_ORIGIN' },
+    { omit: 'DB' },
+    { omit: 'CLOUDFLARE_EMAIL_ACCOUNT_ID' },
+    { omit: 'CLOUDFLARE_EMAIL_API_TOKEN' },
+    { extra: { CLOUDFLARE_EMAIL_ACCOUNT_ID: '../evil' } },
+    { extra: { CLOUDFLARE_EMAIL_ACCOUNT_ID: 'abc/def' } },
+    { extra: { CLOUDFLARE_EMAIL_API_TOKEN: 'token\ninjected' } },
+    { extra: { CLOUDFLARE_EMAIL_API_TOKEN: 123 } },
+  ];
+  for (const item of cases) {
+    sql = freshDb();
+    const base = cloudflareEnv(sql, item.extra || {});
+    if (item.omit) delete base[item.omit];
+    r = await auth(base, '/api/auth/session');
+    assert.deepEqual(r.data.providers, { email: false, github: false });
+    assert.equal((await startEmail(base, 'gate3@example.com')).status, 503);
+    sql.close();
+  }
+  assert.equal(fetchCalls, 0);
+
+  // Unknown provider values also fail closed.
+  sql = freshDb();
+  env = cloudflareEnv(sql, { AUTH_EMAIL_PROVIDER: 'sendgrid' });
+  assert.deepEqual((await auth(env, '/api/auth/session')).data.providers, { email: false, github: false });
+  assert.equal((await startEmail(env, 'gate4@example.com')).status, 503);
+  assert.equal(fetchCalls, 0);
+  sql.close();
+});
+
+test('Cloudflare REST 发送异常：清理未消费验证码、通用 502 且不泄露细节', async () => {
+  let sql = freshDb();
+  let mock = mockCloudflareRest({ fail: true });
+  let env = cloudflareEnv(sql);
+  let r = await startEmail(env, 'fail@example.com');
+  assert.equal(r.status, 502);
+  assert.equal(r.data.error, '验证码发送失败，请稍后再试');
+  assert.equal(r.text.includes('secret-detail'), false);
+  assert.equal(r.text.includes(CLOUDFLARE_EMAIL_API_TOKEN), false);
+  assert.equal(r.text.includes(mock.code), false);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM account_email_codes WHERE consumed_at IS NULL').get().n, 0);
+  assert.equal(mock.calls.length, 1);
+  sql.close();
+
+  // HTTP 200 with Cloudflare API success:false is still a failure + cleanup.
+  sql = freshDb();
+  mock = mockCloudflareRest({ successFalse: true });
+  env = cloudflareEnv(sql);
+  r = await startEmail(env, 'false@example.com');
+  assert.equal(r.status, 502);
+  assert.equal(r.data.error, '验证码发送失败，请稍后再试');
+  assert.equal(r.text.includes('secret-detail'), false);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM account_email_codes WHERE consumed_at IS NULL').get().n, 0);
+  sql.close();
+
+  // Network error maps to the same generic 502 and rolls back the code.
+  sql = freshDb();
+  mock = mockCloudflareRest({ networkError: true });
+  env = cloudflareEnv(sql);
+  r = await startEmail(env, 'net@example.com');
+  assert.equal(r.status, 502);
+  assert.equal(r.data.error, '验证码发送失败，请稍后再试');
+  assert.equal(r.text.includes('secret-detail'), false);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM account_email_codes WHERE consumed_at IS NULL').get().n, 0);
+  sql.close();
+});
+
+test('Cloudflare REST 2xx 必须为 JSON 且 success === true：空体/非 JSON/缺严格布尔均失败并清理，success:true 正例成功', async () => {
+  const failureCases = [
+    { name: 'empty-body', opts: { emptyBody: true } },
+    { name: 'non-json', opts: { nonJsonBody: true } },
+    { name: 'missing-success', opts: { missingSuccess: true } },
+    { name: 'string-success', opts: { stringSuccess: true } },
+  ];
+  for (const item of failureCases) {
+    const sql = freshDb();
+    const mock = mockCloudflareRest(item.opts);
+    const env = cloudflareEnv(sql);
+    const r = await startEmail(env, `${item.name}@example.com`);
+    assert.equal(r.status, 502, item.name);
+    assert.equal(r.data.error, '验证码发送失败，请稍后再试', item.name);
+    assert.equal(r.text.includes('secret-detail'), false, item.name);
+    assert.equal(r.text.includes(CLOUDFLARE_EMAIL_API_TOKEN), false, item.name);
+    assert.equal(r.text.includes(mock.code), false, item.name);
+    assert.equal(sql.prepare('SELECT count(*) AS n FROM account_email_codes WHERE consumed_at IS NULL').get().n, 0, item.name);
+    assert.equal(mock.calls.length, 1, item.name);
+    sql.close();
+  }
+
+  // Qualified 2xx + JSON success === true is the only positive path.
+  const sql = freshDb();
+  const inbox = mockCloudflareRest();
+  const env = cloudflareEnv(sql);
+  const r = await startEmail(env, 'strict-true@example.com');
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.deepEqual(r.data, { ok: true });
+  assert.equal(inbox.calls.length, 1);
+  const code = inbox.code;
+  assert.match(code, /^\d{6}$/);
+  const row = sql.prepare('SELECT * FROM account_email_codes').get();
+  assert.equal(row.consumed_at, null);
+  assert.equal(row.attempts, 0);
+  assert.equal(r.text.includes(code), false);
+  const verified = await auth(env, '/api/auth/email/verify', { method: 'POST', body: { email: 'strict-true@example.com', code } });
+  assert.equal(verified.status, 200, JSON.stringify(verified.data));
+  assert.equal(verified.data.user.name, 'strict-true');
+  sql.close();
+});
+
+test('Resend 默认兼容：未设 AUTH_EMAIL_PROVIDER 走 Resend；显式 cloudflare 不二次发送', async () => {
+  let sql = freshDb();
+  const resend = mockResend();
+  let env = envFor(sql, {
+    CLOUDFLARE_EMAIL_ACCOUNT_ID: CLOUDFLARE_ACCOUNT_ID,
+    CLOUDFLARE_EMAIL_API_TOKEN: CLOUDFLARE_EMAIL_API_TOKEN,
+  });
+  let r = await startEmail(env, 'compat@example.com');
+  assert.equal(r.status, 200);
+  assert.equal(resend.calls.length, 1);
+  assert.equal(resend.calls[0].url, RESEND_URL);
+  assert.equal(resend.calls[0].payload.from, 'CTAmap <noreply@example.test>');
+  assert.deepEqual(resend.calls[0].payload.to, ['compat@example.com']);
+  assert.equal(resend.calls[0].options.headers.Authorization, 'Bearer re_test_secret_key');
+  const code = resend.code;
+  assert.match(code, /^\d{6}$/);
+  r = await auth(env, '/api/auth/email/verify', { method: 'POST', body: { email: 'compat@example.com', code } });
+  assert.equal(r.status, 200);
+  sql.close();
+
+  // Explicit cloudflare uses only the REST API even with RESEND_API_KEY present.
+  sql = freshDb();
+  const cf = mockCloudflareRest();
+  env = envFor(sql, {
+    AUTH_EMAIL_PROVIDER: 'cloudflare',
+    CLOUDFLARE_EMAIL_ACCOUNT_ID: CLOUDFLARE_ACCOUNT_ID,
+    CLOUDFLARE_EMAIL_API_TOKEN: CLOUDFLARE_EMAIL_API_TOKEN,
+  });
+  r = await startEmail(env, 'switch@example.com');
+  assert.equal(r.status, 200);
+  assert.equal(cf.calls.length, 1);
+  assert.equal(cf.calls[0].url, CLOUDFLARE_SEND_URL);
+  assert.equal(cf.calls[0].options.headers.Authorization, `Bearer ${CLOUDFLARE_EMAIL_API_TOKEN}`);
+  sql.close();
+});
+
+test('Cloudflare email 配置下 GitHub 回归：回调合同、换票、独立身份与 provider flags 不变', async () => {
+  const sql = freshDb();
+  const env = cloudflareEnv(sql, {
+    GITHUB_CLIENT_ID: 'github-client-id',
+    GITHUB_CLIENT_SECRET: 'github-client-secret',
+  });
+  const ghCalls = mockGithub();
+  const ghFetch = globalThis.fetch;
+  const inbox = [];
+  globalThis.fetch = async (url, options = {}) => {
+    if (String(url) === CLOUDFLARE_SEND_URL) {
+      const payload = JSON.parse(options.body);
+      inbox.push({ url: String(url), options, payload });
+      return Response.json({
+        success: true,
+        errors: [],
+        messages: [],
+        result: {
+          message_id: `cf-email-${inbox.length}`,
+          delivered: [payload.to],
+          permanent_bounces: [],
+          queued: [],
+          suppressed_recipients: [],
+        },
+      });
+    }
+    return ghFetch(url, options);
+  };
+
+  let r = await auth(env, '/api/auth/session');
+  assert.deepEqual(r.data, { user: null, providers: { email: true, github: true } });
+
+  const started = await githubStart(env, '/edit/');
+  assert.equal(started.params.get('redirect_uri'), `${ORIGIN}/api/auth/callback/github`);
+  r = await auth(env, `/api/auth/callback/github?code=gh-code-cf&state=${started.params.get('state')}`, {
+    headers: started.oauthCookie,
+  });
+  assert.equal(r.status, 302, JSON.stringify(r.data));
+  assert.equal(r.headers.get('Location'), '/edit/');
+  const ghToken = tokenFromSetCookie({ headers: r.headers });
+  assert.match(ghToken, /^[A-Za-z0-9_-]{43}$/);
+  r = await auth(env, '/api/auth/session', { headers: cookieHeader(ghToken) });
+  assert.match(r.data.user.id, /^github:[0-9a-f]{64}$/);
+  assert.deepEqual(r.data.providers, { email: true, github: true });
+  assert.equal(ghCalls.length, 3);
+  const tokenCall = ghCalls.find((c) => c.url === GITHUB_TOKEN_URL);
+  assert.equal(new URLSearchParams(tokenCall.options.body).get('redirect_uri'), `${ORIGIN}/api/auth/callback/github`);
+
+  // Replay of the same state fails closed and makes no extra provider call.
+  r = await auth(env, `/api/auth/callback/github?code=gh-code-cf&state=${started.params.get('state')}`, {
+    headers: started.oauthCookie,
+  });
+  assert.equal(r.status, 400);
+  assert.equal(ghCalls.length, 3);
+
+  // Email-code login through the REST adapter works in the same env and stays
+  // a separate provider-scoped identity (no auto-linking to GitHub).
+  assert.equal((await startEmail(env, 'octocat@example.com')).status, 200);
+  assert.equal(inbox.length, 1);
+  assert.equal(inbox[0].url, CLOUDFLARE_SEND_URL);
+  const emailCode = /\b(\d{6})\b/.exec(inbox[0].payload.text)[1];
+  r = await auth(env, '/api/auth/email/verify', { method: 'POST', body: { email: 'octocat@example.com', code: emailCode } });
+  assert.equal(r.status, 200);
+  assert.match(r.data.user.id, /^email:/);
+  assert.notEqual(r.data.user.id, sql.prepare("SELECT id FROM account_users WHERE id LIKE 'github:%'").get().id);
+  assert.equal(ghCalls.length, 3);
+  sql.close();
 });

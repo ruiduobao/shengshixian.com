@@ -1,4 +1,5 @@
-// Optional account login for CTAmap: email one-time codes via Resend and
+// Optional account login for CTAmap: email one-time codes via Resend (default)
+// or Cloudflare Email Sending (explicit AUTH_EMAIL_PROVIDER=cloudflare) and
 // GitHub OAuth with PKCE/state. It integrates with session.mjs as a normal
 // cloud identity, but accounts always have role 'user'; reviewer/admin roles
 // are still granted only by the existing Cloudflare Access verification.
@@ -10,7 +11,17 @@
 // gate (no account merge, role grant, or attachment access).
 //
 // Environment:
-//   RESEND_API_KEY, AUTH_EMAIL_FROM       email login (disabled unless all set)
+//   RESEND_API_KEY, AUTH_EMAIL_FROM       Resend email login (default;
+//                                         disabled unless all set)
+//   AUTH_EMAIL_PROVIDER=cloudflare        switch email delivery to Cloudflare
+//                                         Email Sending REST API; still requires
+//                                         AUTH_EMAIL_FROM, DB and trusted origin
+//   CLOUDFLARE_EMAIL_ACCOUNT_ID,          Cloudflare Email Sending REST
+//   CLOUDFLARE_EMAIL_API_TOKEN            credentials (Bearer token needs
+//                                         Email Sending: Edit); Free plan only
+//                                         delivers to verified destination
+//                                         addresses, arbitrary recipients require
+//                                         a paid plan
 //   GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET GitHub OAuth (disabled unless all set)
 //   AUTH_ORIGIN or PUBLIC_ORIGIN          exact trusted origin; callback is
 //                                         <origin>/api/auth/callback/github
@@ -164,11 +175,34 @@ function oauthOrigin(env) {
   return origin;
 }
 
+function cloudflareAccountIdOk(value) {
+  if (typeof value !== 'string') return false;
+  const accountId = value.trim();
+  return accountId.length > 0 && accountId.length <= 128 && /^[A-Za-z0-9_-]+$/.test(accountId);
+}
+
+function emailProvider(env) {
+  if (!dbReady(env) || !secretOk(env.AUTH_EMAIL_FROM, 512) || !Boolean(authOrigin(env))) return null;
+  const raw = env.AUTH_EMAIL_PROVIDER;
+  let provider = 'resend';
+  if (raw !== undefined && raw !== null && String(raw).trim() !== '') {
+    if (typeof raw !== 'string') return null;
+    provider = raw.trim().toLowerCase();
+  }
+  if (provider === 'resend') {
+    return secretOk(env.RESEND_API_KEY, 512) ? 'resend' : null;
+  }
+  if (provider === 'cloudflare') {
+    return cloudflareAccountIdOk(env.CLOUDFLARE_EMAIL_ACCOUNT_ID)
+      && secretOk(env.CLOUDFLARE_EMAIL_API_TOKEN)
+      ? 'cloudflare'
+      : null;
+  }
+  return null;
+}
+
 function emailConfigured(env) {
-  return dbReady(env)
-    && secretOk(env.RESEND_API_KEY, 512)
-    && secretOk(env.AUTH_EMAIL_FROM, 512)
-    && Boolean(authOrigin(env));
+  return emailProvider(env) !== null;
 }
 
 function githubConfigured(env) {
@@ -367,10 +401,15 @@ function exactKeys(data, expected) {
   }
 }
 
-async function sendEmailCode(env, email, code) {
-  const subject = 'CTAmap 登录验证码';
-  const text = `你的 CTAmap 登录验证码是 ${code}，10 分钟内有效。请勿向他人泄露；如非本人操作，请忽略本邮件。`;
-  const html = `<p>你的 CTAmap 登录验证码是：</p><p style="font-size:24px;letter-spacing:4px"><strong>${code}</strong></p><p>验证码 10 分钟内有效。请勿向他人泄露；如非本人操作，请忽略本邮件。</p>`;
+function emailMessage(code) {
+  return {
+    subject: 'CTAmap 登录验证码',
+    text: `你的 CTAmap 登录验证码是 ${code}，10 分钟内有效。请勿向他人泄露；如非本人操作，请忽略本邮件。`,
+    html: `<p>你的 CTAmap 登录验证码是：</p><p style="font-size:24px;letter-spacing:4px"><strong>${code}</strong></p><p>验证码 10 分钟内有效。请勿向他人泄露；如非本人操作，请忽略本邮件。</p>`,
+  };
+}
+
+async function sendResendEmail(env, email, message) {
   let response;
   try {
     response = await fetch(RESEND_URL, {
@@ -384,9 +423,9 @@ async function sendEmailCode(env, email, code) {
       body: JSON.stringify({
         from: env.AUTH_EMAIL_FROM.trim(),
         to: [email],
-        subject,
-        text,
-        html,
+        subject: message.subject,
+        text: message.text,
+        html: message.html,
       }),
       redirect: 'error',
       signal: AbortSignal.timeout(8000),
@@ -395,6 +434,62 @@ async function sendEmailCode(env, email, code) {
     throw new HttpError(502, '验证码发送失败，请稍后再试');
   }
   if (!response || !response.ok) throw new HttpError(502, '验证码发送失败，请稍后再试');
+}
+
+async function sendCloudflareEmail(env, email, message) {
+  let response;
+  try {
+    response = await fetch(
+      `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(env.CLOUDFLARE_EMAIL_ACCOUNT_ID.trim())}/email/sending/send`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${env.CLOUDFLARE_EMAIL_API_TOKEN.trim()}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'User-Agent': 'CTAmap',
+        },
+        body: JSON.stringify({
+          from: env.AUTH_EMAIL_FROM.trim(),
+          to: email,
+          subject: message.subject,
+          text: message.text,
+          html: message.html,
+        }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(8000),
+      },
+    );
+  } catch {
+    throw new HttpError(502, '验证码发送失败，请稍后再试');
+  }
+  if (!response || !response.ok) throw new HttpError(502, '验证码发送失败，请稍后再试');
+  let text;
+  try {
+    text = await response.text();
+  } catch {
+    throw new HttpError(502, '验证码发送失败，请稍后再试');
+  }
+  if (typeof text !== 'string' || text.length > MAX_FETCH_JSON_BYTES) {
+    throw new HttpError(502, '验证码发送失败，请稍后再试');
+  }
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new HttpError(502, '验证码发送失败，请稍后再试');
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data) || data.success !== true) {
+    throw new HttpError(502, '验证码发送失败，请稍后再试');
+  }
+}
+
+async function sendEmailCode(env, email, code) {
+  const provider = emailProvider(env);
+  const message = emailMessage(code);
+  if (provider === 'cloudflare') return await sendCloudflareEmail(env, email, message);
+  if (provider === 'resend') return await sendResendEmail(env, email, message);
+  throw new HttpError(503, '邮箱登录未启用');
 }
 
 async function readProviderJson(response, message) {
