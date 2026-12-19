@@ -1,0 +1,286 @@
+{
+  "schema": "ctamap.admin_publish_005_006_postapply_registration_candidate.v1",
+  "generated_local": "2026-12-20 06:47:31 China Standard Time (+0800)",
+  "verdict": "PASS",
+  "public_safe_summary": {
+    "final_apply_receipt": {
+      "bytes": 16854,
+      "raw_sha256": "276807a4b8ec4ccbf7c8138805b010d6bf2182320c19b6b666fc88230c6ed989",
+      "ok": true,
+      "failures": [],
+      "no_credentials_account_db_id_or_private_rows_recorded": true
+    },
+    "preflight_receipt": {
+      "bytes": 4464,
+      "raw_sha256": "3e1cc6c587e95b578e6cfcca95b86b13eddd62c1a1031f4a669b9dbb8288256e",
+      "ok": true,
+      "failures": []
+    },
+    "sql_pins": {
+      "005": {
+        "file": "web-next/cloud/migrations/005_upgrade_accepted_attribute_overlay.sql",
+        "bytes": 15010,
+        "sha256": "4242a83805e31e77b4793d9c724fa1dbc8fd01cba4087b6abbbc70964502d53c",
+        "statements": 10
+      },
+      "006": {
+        "file": "web-next/cloud/migrations/006_upgrade_admin_publish_jobs.sql",
+        "bytes": 9354,
+        "sha256": "15db986ca6e53fbb624540232938acc8d697a3d7acc833708dacf2fd380f7751",
+        "statements": 22
+      }
+    },
+    "ddl": "Recorded single application in order 005 then 006: 005 10 statements and 006 22 statements; each HTTP 200/success/rc0/result_items matching statement count/error_codes empty. No retry recorded; no DML, no 007 rerun, no config or restore performed. Actual D1 write was executed independently by sole cloud writer a34; this leaf is read-only verification.",
+    "schema_before_after": {
+      "pre": {
+        "user_tables": 20,
+        "all_tables_including_internal": 21,
+        "indexes_including_auto": 30,
+        "triggers": 14,
+        "views": 0
+      },
+      "after_005": {
+        "user_tables": 24,
+        "all_tables_including_internal": 25,
+        "indexes_including_auto": 32,
+        "triggers": 20,
+        "views": 0
+      },
+      "post": {
+        "user_tables": 29,
+        "all_tables_including_internal": 30,
+        "indexes_including_auto": 48,
+        "triggers": 32,
+        "views": 0
+      },
+      "user_tables": "20 -> 24 -> 29",
+      "all_tables_including_existing_internal_sqlite_sequence": "21 -> 25 -> 30",
+      "indexes_including_auto": "30 -> 32 -> 48",
+      "triggers": "14 -> 20 -> 32",
+      "views": "0 -> 0 -> 0",
+      "existing_objects": "pre-existing objects unchanged; missing_objects all empty; objects_all_present=true; counts_match_d091_expected=true",
+      "new_table_column_counts": {
+        "web_proposal_baselines": 10,
+        "reviewed_attribute_patches": 15,
+        "reviewed_attribute_applied": 14,
+        "reviewed_overlay_clock": 5,
+        "admin_publish_approvals": 20,
+        "admin_publish_jobs": 12,
+        "admin_publish_job_events": 10,
+        "admin_publish_publications": 22,
+        "admin_publish_credentials": 12
+      }
+    },
+    "data_preservation": {
+      "public_clues": "308 -> 308 (unchanged)",
+      "web_clues": "0 -> 0 (unchanged)",
+      "owner_notification_outbox": "0 -> 0 (unchanged)",
+      "existing_counts_unchanged": true,
+      "new_tables_all_rowcount_zero": true
+    },
+    "time_travel_and_actual_utc": {
+      "preflight_started_utc": "2026-12-19T22:39:25.250284+00:00",
+      "preflight_finished_utc": "2026-12-19T22:39:27.948086+00:00",
+      "apply_started_utc": "2026-12-19T22:39:38.958422+00:00",
+      "apply_finished_utc": "2026-12-19T22:39:47.736365+00:00",
+      "utc_order_consistent": true,
+      "actual_prebookmark_utc_corroborated_by_receipt_and_mtime": true,
+      "bookmark_before_captured": true,
+      "bookmark_after_captured": true,
+      "before_after_bookmark_fingerprints_present_and_valid_64hex": true,
+      "preflight_before_matches_apply_before": true,
+      "before_after_bookmark_fingerprints_distinct": true,
+      "bookmark_timestamp_fields_present": false,
+      "bookmark_timestamp_observation": "top-level execution UTC timestamps and file mtimes are present/consistent; bookmark objects record timestamp=null, so raw protected pre-DDL bookmark/restore reference must remain with a34 outside public documentation",
+      "raw_bookmark_or_fingerprint_values_emitted": false,
+      "restore_executed": false,
+      "restore_reference_in_public_receipt": false,
+      "protected_rollback_evidence_required": "云位已保存受保护回滚记录作为可回滚依据（原始书签/ACL/原值不公开）；本公开核验不读取、不比对受保护目录/实 bookmarks；回滚未执行（executed_rollback=false）。",
+      "protected_record_time_query_distinction": {
+        "initial_pre_fingerprint_reproduced_by_original_start_utc": false,
+        "post_fingerprint_reproduced_by_verified_time_query_utc": true,
+        "exact_per_bookmark_capture_utc_recorded": false,
+        "official_time_query_pre_utc": "2026-12-19T22:39:38.958Z",
+        "official_time_query_post_utc": "2026-12-19T22:42:00Z",
+        "protected_record_saved_utc": "2026-12-19T22:46:09.671996+00:00",
+        "protected_record_saved": true,
+        "protected_record_contains_raw_bookmarks": true,
+        "raw_values_not_output_or_logged": true,
+        "protected_record_directory_or_raw_bookmarks_read_or_compared_by_this_verification": false,
+        "protected_record_acl_or_original_values_published": false,
+        "summary": "原初始 pre 指纹不能由原起始 UTC 时间查询精确重现；云位随后按官方 Time Travel 时间查询另取 DDL pre/post 确切值存入受保护记录（post 可由 22:42 时间查询复现）。该记录是回滚依据，不等于已执行回滚。"
+      },
+      "rollback_basis_vs_executed_rollback": {
+        "rollback_basis_recorded": true,
+        "rollback_basis_source": "official Time Travel time queries saved in cloud-slot protected record",
+        "rollback_basis_public_values_or_acl": false,
+        "executed_rollback": false,
+        "executed_rollback_note": "no_restore_executed=true; 未执行回滚/restore",
+        "rollback_basis_and_executed_rollback_clearly_separated": true
+      },
+      "protected_record_raw_values_read_or_compared_by_this_verification": false
+    },
+    "anonymous_public_api_check": {
+      "live_requests_total": 4,
+      "live_method": "anonymous HTTPS GET, no cookies/auth, two endpoints (/api/clues/public and /api/clues) on both existing domains",
+      "live_results": [
+        {
+          "host": "shengshixian.com",
+          "path": "/api/clues/public",
+          "status": 200,
+          "body_bytes": 5568,
+          "body_sha256": "e53acc384a47557a0b4ced4bc0e7ff834e15ff0ec57db4e2011b5f34270db87d",
+          "json_ok": true,
+          "set_cookie_present": false,
+          "matches_recorded_receipt": true
+        },
+        {
+          "host": "shengshixian.com",
+          "path": "/api/clues",
+          "status": 401,
+          "body_bytes": 24,
+          "body_sha256": "9ae5df81a66150b59c285b977d88c172ec17a2d4e79f7b0c6c7d234513589abf",
+          "json_ok": true,
+          "set_cookie_present": false,
+          "matches_recorded_receipt": true
+        },
+        {
+          "host": "www.shengshixian.com",
+          "path": "/api/clues/public",
+          "status": 200,
+          "body_bytes": 5568,
+          "body_sha256": "e53acc384a47557a0b4ced4bc0e7ff834e15ff0ec57db4e2011b5f34270db87d",
+          "json_ok": true,
+          "set_cookie_present": false,
+          "matches_recorded_receipt": true
+        },
+        {
+          "host": "www.shengshixian.com",
+          "path": "/api/clues",
+          "status": 401,
+          "body_bytes": 24,
+          "body_sha256": "9ae5df81a66150b59c285b977d88c172ec17a2d4e79f7b0c6c7d234513589abf",
+          "json_ok": true,
+          "set_cookie_present": false,
+          "matches_recorded_receipt": true
+        }
+      ],
+      "recorded_both_domains": {
+        "public_clues_200_json_no_set_cookie": true,
+        "private_clues_401_no_set_cookie": true,
+        "auth_session_200_user_null_no_set_cookie": true,
+        "years_200_no_set_cookie": true
+      },
+      "body_not_output": true
+    },
+    "feature_state": {
+      "new_features_enabled": false,
+      "admin_publish_feature_enabled": false,
+      "owner_admin_enabled": false,
+      "owner_notifications_enabled": false,
+      "real_email_or_notification_sent": false,
+      "owner_or_real_ses_inbox_pass_claimed": false
+    },
+    "scope_and_attribution": {
+      "prior_compatibility_matrix_role": "offline in-memory compatibility test; no production writes",
+      "actual_d1_writer": "a34 sole cloud writer independently executed the recorded 005/006 DDL",
+      "this_verification_role": "read-only receipt/pin/schema/time-travel/public-endpoint verification; no DDL reapply, no account/login tests, no private data",
+      "provable_scope": [
+        "raw preflight/apply receipt hashes and sizes",
+        "exact 005/006 SQL file paths/hashes and statement-object sets",
+        "recorded single 005->006 application, 10->22 statements, HTTP 200/success/rc0/result items/error_codes empty",
+        "schema counts 20/30/14 -> 24/32/20 -> 29/48/32 and existing objects/data preservation including public_clues 308",
+        "actual execution UTC consistency with receipt file mtime, bookmark capture/fingerprint validity/distinctness/preflight match without raw bookmark disclosure",
+        "four live anonymous public GETs matching recorded 200 public / 401 private statuses, bytes and body hashes, no Set-Cookie"
+      ],
+      "not_proven_scope": [
+        "no real user/admin login or owner-admin activation was tested",
+        "no real notification/SES sending or real inbox delivery was tested or claimed",
+        "no full admin publish workflow or browser UI was exercised",
+        "no independent visibility into provider-side past calls beyond the recorded receipt; bookmark raw/restore reference remains protected at a34"
+      ]
+    }
+  },
+  "verification_evidence": {
+    "script_sha256": "fc88ec11f7919dccae5f0a368aaefc45b6fb144ad5cd0c13494d81df06fed939",
+    "result_sha256": "9ad79aa0984047d86049571fd25edae0f58519700dba9b76991fe17f0511fb3c",
+    "checks_total": 37,
+    "checks_passed": 37,
+    "checks_failed": 0,
+    "supplement": {
+      "verdict": "PASS",
+      "checks_total": 6,
+      "checks_passed": 6,
+      "checks_failed": 0,
+      "script_sha256": "ec79ca0dc245d536ad86851b16c6c5feab6c888c89a81eda84f08ffcf02fd8dd",
+      "evidence_sha256": "9ad79aa0984047d86049571fd25edae0f58519700dba9b76991fe17f0511fb3c"
+    }
+  },
+  "boundaries": {
+    "private_d1_accessed": false,
+    "real_accounts_or_email_accessed": false,
+    "cloud_writes": false,
+    "ddl_reapplied": false,
+    "config_modified": false,
+    "only_four_anonymous_public_gets_performed": true,
+    "bookmark_and_db_account_values_not_publicly_disclosed": true,
+    "fingerprint_values_not_publicly_disclosed": true,
+    "local_absolute_paths_not_emitted": true,
+    "new_features_not_enabled": true,
+    "owner_or_real_ses_inbox_pass_not_claimed": true,
+    "no_real_passwords_set": true,
+    "private_logs_not_searched": true,
+    "protected_record_directory_or_raw_bookmarks_read": false,
+    "protected_record_acl_or_original_values_published": false,
+    "rollback_basis_vs_executed_rollback_distinction_present": true
+  },
+  "public_redaction_note": "Sanitized independent post-apply verification. Local filesystem paths, database/node IDs, raw bookmark values, bookmark fingerprint values, DB account identifiers, credentials, email values, private rows, and real keys are not included. SQL paths are repo-relative only. Supplement keeps only protected-record receipt hash/booleans/UTC distinction; does not include protected record directory/basename, raw bookmarks, fingerprint values, ACL, DB IDs, credentials, emails, private rows, or local absolute paths.",
+  "sql_pin": {
+    "005": {
+      "file": "web-next/cloud/migrations/005_upgrade_accepted_attribute_overlay.sql",
+      "bytes": 15010,
+      "sha256": "4242a83805e31e77b4793d9c724fa1dbc8fd01cba4087b6abbbc70964502d53c",
+      "statements": 10
+    },
+    "006": {
+      "file": "web-next/cloud/migrations/006_upgrade_admin_publish_jobs.sql",
+      "bytes": 9354,
+      "sha256": "15db986ca6e53fbb624540232938acc8d697a3d7acc833708dacf2fd380f7751",
+      "statements": 22
+    }
+  },
+  "release_relationship": {
+    "applied_after_007_owner_notifications_migration": true,
+    "applied_after_007_d1_schema_20_30_14": true,
+    "production_config_changed": false,
+    "production_redeploy_performed": false,
+    "admin_publish_feature_enabled": false,
+    "owner_admin_enabled": false,
+    "owner_notifications_enabled": false,
+    "real_email_or_notification_sent": false
+  },
+  "registration_candidate_note": "Path-free public registration candidate prepared in writable D leaf following the 007 post-apply registration style; not yet written to F. Contains no local absolute paths, DB IDs, raw bookmarks, fingerprint values, credentials, private rows, real addresses, or owner/SES activation claims. Supplemented for protected Time Travel rollback record distinction; path-free and still not written to F.",
+  "protected_rollback_record_receipt": {
+    "file_basename": "005-006-time-travel-rollback-protected-record-receipt.json",
+    "bytes": 2139,
+    "raw_sha256": "7699afbce664f6068252d697de411d9959e9de15522c73d2ebef6418d7b94827",
+    "schema": "ctamap.d1_005_006.timetravel_protected_rollback_receipt.v1",
+    "ok": true,
+    "recorded_utc": "2026-12-19T22:46:09.671996+00:00",
+    "protected_record_saved": true,
+    "contains_raw_bookmarks": true,
+    "raw_bookmark_values_not_output_or_logged": true,
+    "protected_record_directory_basename_fingerprints_acl_or_raw_values_published": false,
+    "protected_record_directory_not_read_by_this_verification": true,
+    "no_ddl_reexecuted": true,
+    "no_restore_executed": true,
+    "no_later_data_overwritten": true,
+    "time_only_reproduction": {
+      "initial_pre_fingerprint_reproduced_by_original_start_utc": false,
+      "post_fingerprint_reproduced_by_verified_time_query_utc": true,
+      "exact_per_bookmark_capture_utc_recorded": false
+    },
+    "boundary_note": "可回滚依据：云位受保护记录已保存（原始书签/ACL/原值不公开、不由此核验读取或比对）；已执行回滚：否（未执行 restore）。"
+  },
+  "supplemented_local": "2026-12-20 06:50:53 China Standard Time (+0800)"
+}
