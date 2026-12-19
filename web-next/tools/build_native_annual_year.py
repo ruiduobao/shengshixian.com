@@ -44,6 +44,8 @@ LOCKED_MARITIME = "maritime-v1-df79084baadc"
 LOCKED_MARITIME_SOURCE = "df79084baadcca17b61d5424b3b69f0d98c7182b2f3976f90b264fdcb20ab084"
 LOCKED_MARITIME_OBJECT_MANIFEST = "aeb9ea568b9ae01334598d875775c9d31a3d559a72f972714a7b8f41be40fa95"
 SOURCE_LABELS = frozenset({"R1", "R2", "R1+NLD", "R2+NLD"})
+SELECTION_BINDING_SCHEMA = "ctamap.native-annual.selection-binding.v1"
+EFFECTIVE_CLEAN_MANIFEST_KIND = "ctamap-effective-clean-source-manifest.v1"
 TEAM_REVISED_VERSION = "full-1949-2026-macau-composed-v1"
 TEAM_REVISED_YEARS = frozenset({1999})
 R2_YEARS = frozenset(range(1995, 2000))
@@ -161,7 +163,159 @@ def _normalize_year(year: int) -> int:
     return year
 
 
-def _normalize_source_record(year: int, raw) -> dict:
+def _binding_path_key(value):
+    return os.path.normcase(os.path.abspath(os.path.expanduser(str(value))))
+
+
+def _require_binding_pin(value, label, *, require_bytes=True):
+    if not isinstance(value, dict):
+        raise Refusal(f"{label} 必须是对象")
+    path = value.get("path")
+    sha = value.get("sha256")
+    if not isinstance(path, str) or not path.strip():
+        raise Refusal(f"{label} 缺少 path")
+    if not Path(path).is_absolute():
+        raise Refusal(f"{label} path 必须为绝对路径")
+    if not isinstance(sha, str) or not HASH_RE.fullmatch(sha):
+        raise Refusal(f"{label} sha256 无效")
+    if require_bytes:
+        if type(value.get("bytes")) is not int or value["bytes"] <= 0:
+            raise Refusal(f"{label} bytes 无效")
+    return path, sha
+
+
+def _verified_file_sha256(path: Path, label: str) -> str:
+    path = Path(path)
+    try:
+        info = path.lstat()
+    except OSError as exc:
+        raise Refusal(f"{label} 不可读: {exc}") from exc
+    if _is_link(path) or not path.is_file():
+        raise Refusal(f"{label} 必须是普通文件")
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _verify_binding_pin_file(pin: dict, label: str, *, require_bytes=True):
+    path = Path(pin["path"])
+    try:
+        info = path.lstat()
+    except OSError as exc:
+        raise Refusal(f"{label} 实际文件不存在或不可读: {exc}") from exc
+    if _is_link(path) or not path.is_file():
+        raise Refusal(f"{label} 实际文件必须是普通文件")
+    if require_bytes and info.st_size != pin["bytes"]:
+        raise Refusal(f"{label} 实际文件 bytes 不匹配")
+    digest = _verified_file_sha256(path, label)
+    if digest != pin["sha256"]:
+        raise Refusal(f"{label} 实际文件 sha256 不匹配")
+
+
+def _validate_selection_binding(year: int, raw: dict, normalized: dict, *,
+                                required: bool = False,
+                                top_selection_manifest_sha256: str | None = None,
+                                top_source_manifest_sha256: str | None = None,
+                                verify_files: bool = False):
+    markers = ("bindingRequired", "selectionSha256", "selectionBinding")
+    present = [marker for marker in markers if marker in raw]
+    if not present:
+        if required:
+            raise Refusal(
+                f"{year} 年 selection manifest 记录缺少整组三标志 "
+                "(bindingRequired/selectionSha256/selectionBinding)；拒绝回退旧模式")
+        return None
+    if len(present) != len(markers):
+        raise Refusal(
+            f"{year} 年 selection binding 三标志不完整: 缺少 "
+            + ",".join(marker for marker in markers if marker not in raw))
+    if raw.get("bindingRequired") is not True:
+        raise Refusal(f"{year} 年 selection binding 缺少 bindingRequired=true")
+    selection_sha = raw.get("selectionSha256")
+    if not isinstance(selection_sha, str) or not HASH_RE.fullmatch(selection_sha):
+        raise Refusal(f"{year} 年 selectionSha256 无效或缺失")
+    binding = raw.get("selectionBinding")
+    if not isinstance(binding, dict):
+        raise Refusal(f"{year} 年 selectionBinding 缺失")
+    if binding.get("schema") != SELECTION_BINDING_SCHEMA:
+        raise Refusal(f"{year} 年 selectionBinding schema 无效")
+    if binding.get("year") != year:
+        raise Refusal(f"{year} 年 selectionBinding 年份不一致")
+    selection = binding.get("selection")
+    if not isinstance(selection, dict):
+        raise Refusal(f"{year} 年 selectionBinding.selection 缺失")
+    if selection.get("manifestSha256") != selection_sha:
+        raise Refusal(f"{year} 年 selectionBinding selection SHA 与顶层不一致")
+    if (top_selection_manifest_sha256 is not None and
+            selection_sha != top_selection_manifest_sha256):
+        raise Refusal(f"{year} 年 selectionSha256 与 manifest 顶层 selectionManifestSha256 不一致")
+    if selection.get("year") != year or not isinstance(selection.get("selectionId"), str) \
+            or not selection["selectionId"].strip():
+        raise Refusal(f"{year} 年 selectionBinding.selection 元数据无效")
+    if not isinstance(selection.get("sourceManifestSha256"), str) \
+            or not HASH_RE.fullmatch(selection["sourceManifestSha256"]):
+        raise Refusal(f"{year} 年 selectionBinding sourceManifestSha256 无效")
+    if (top_source_manifest_sha256 is not None and
+            selection["sourceManifestSha256"] != top_source_manifest_sha256):
+        raise Refusal(f"{year} 年 binding sourceManifestSha256 与 manifest 顶层 sourceManifestSha256 不一致")
+    raw_preimage = binding.get("rawPreimage")
+    raw_path, raw_sha = _require_binding_pin(raw_preimage, f"{year} 年 rawPreimage")
+    raw_base = raw_preimage.get("baseVersion")
+    raw_label = raw_preimage.get("sourceLabel")
+    if raw_base not in ("R1", "R2") or raw_label not in (raw_base, f"{raw_base}+NLD"):
+        raise Refusal(f"{year} 年 rawPreimage 版本标记无效")
+    effective = binding.get("effectiveSource")
+    eff_path, eff_sha = _require_binding_pin(effective, f"{year} 年 effectiveSource")
+    eff_base = effective.get("baseVersion")
+    eff_label = effective.get("sourceLabel")
+    if eff_base not in ("R1", "R2") or eff_label not in (eff_base, f"{eff_base}+NLD"):
+        raise Refusal(f"{year} 年 effectiveSource 版本标记无效")
+    derived = binding.get("derived")
+    der_path, der_sha = _require_binding_pin(derived, f"{year} 年 selectionBinding.derived")
+    # Effective record top-level fields must equal effectiveSource and derived pins.
+    if (_binding_path_key(normalized["path"]) != _binding_path_key(eff_path) or
+            normalized["bytes"] != effective["bytes"] or
+            normalized["sha256"] != eff_sha or
+            normalized["baseVersion"] != eff_base or
+            normalized["sourceLabel"] != eff_label):
+        raise Refusal(f"{year} 年 clean source record 与 effectiveSource 绑定不一致（raw/effective 混淆）")
+    if (_binding_path_key(der_path) != _binding_path_key(eff_path) or
+            derived.get("bytes") != effective["bytes"] or der_sha != eff_sha):
+        raise Refusal(f"{year} 年 derived pin 与 effectiveSource 不一致")
+    if _binding_path_key(raw_path) == _binding_path_key(eff_path) or raw_sha == eff_sha:
+        raise Refusal(f"{year} 年 rawPreimage 与 effectiveSource 混同（必须保留独立 raw 前像与派生后像）")
+    approval = binding.get("approval")
+    if not isinstance(approval, dict):
+        raise Refusal(f"{year} 年 selectionBinding.approval 缺失")
+    verification_pin = approval.get("verificationReceipt")
+    acceptance_pin = approval.get("independentAcceptance")
+    _require_binding_pin(verification_pin,
+                         f"{year} 年 approval.verificationReceipt", require_bytes=False)
+    _require_binding_pin(acceptance_pin,
+                         f"{year} 年 approval.independentAcceptance", require_bytes=False)
+    admission = binding.get("admission")
+    if admission is not None:
+        _require_binding_pin(admission, f"{year} 年 selectionBinding.admission", require_bytes=False)
+    if verify_files:
+        _verify_binding_pin_file(raw_preimage, f"{year} 年 rawPreimage")
+        _verify_binding_pin_file(effective, f"{year} 年 effectiveSource")
+        if _binding_path_key(der_path) != _binding_path_key(eff_path):
+            _verify_binding_pin_file(derived, f"{year} 年 derived")
+        _verify_binding_pin_file(verification_pin,
+                                 f"{year} 年 approval.verificationReceipt", require_bytes=False)
+        _verify_binding_pin_file(acceptance_pin,
+                                 f"{year} 年 approval.independentAcceptance", require_bytes=False)
+        if admission is not None:
+            _verify_binding_pin_file(admission, f"{year} 年 admission", require_bytes=False)
+    return binding
+
+
+def _normalize_source_record(year: int, raw, *, require_selection_binding: bool = False,
+                             top_selection_manifest_sha256: str | None = None,
+                             top_source_manifest_sha256: str | None = None,
+                             verify_files: bool = False) -> dict:
     _normalize_year(year)
     if not isinstance(raw, dict):
         raise Refusal(f"{year} 年 clean source 记录必须是对象")
@@ -205,7 +359,7 @@ def _normalize_source_record(year: int, raw) -> dict:
         raise Refusal(f"{year} 年 clean source 必须显式提供 license")
     if type(public_eligible) is not bool:
         raise Refusal(f"{year} 年 clean source 必须显式提供 publicEligible 布尔值")
-    return {
+    result = {
         "year": year,
         "path": path,
         "bytes": size,
@@ -215,18 +369,88 @@ def _normalize_source_record(year: int, raw) -> dict:
         "license": license_text.strip(),
         "publicEligible": public_eligible,
     }
+    binding = _validate_selection_binding(
+        year, raw, result, required=require_selection_binding,
+        top_selection_manifest_sha256=top_selection_manifest_sha256,
+        top_source_manifest_sha256=top_source_manifest_sha256,
+        verify_files=verify_files)
+    if binding is not None:
+        result["bindingRequired"] = True
+        result["selectionSha256"] = raw["selectionSha256"]
+        result["selectionBinding"] = binding
+    return result
 
 
-def load_source_manifest(path: Path, year: int) -> dict:
+def load_source_manifest(path: Path, year: int, *, selection_mode: bool = False,
+                         expected_source_manifest_sha256: str | None = None,
+                         expected_selection_manifest_sha256: str | None = None,
+                         verify_binding_files: bool = False) -> dict:
+    path = Path(path)
     doc = _read_small_json(path, "clean source manifest")
     if not isinstance(doc, dict):
         raise Refusal("clean source manifest 必须是对象")
+    manifest_sha = None
+
+    def manifest_file_sha():
+        nonlocal manifest_sha
+        if manifest_sha is None:
+            manifest_sha = _verified_file_sha256(path, "clean source manifest")
+        return manifest_sha
+
+    for value, label in (
+        (expected_source_manifest_sha256, "expected_source_manifest_sha256"),
+        (expected_selection_manifest_sha256, "expected_selection_manifest_sha256"),
+    ):
+        if value is not None and (not isinstance(value, str) or not HASH_RE.fullmatch(value)):
+            raise Refusal(f"{label} 无效")
     table = doc.get("years") if isinstance(doc.get("years"), dict) else doc.get("sources")
     if not isinstance(table, dict):
         raise Refusal("clean source manifest 缺少 years/sources 映射")
     if str(year) not in table:
         raise Refusal(f"clean source manifest 缺少 {year} 年绑定")
-    return _normalize_source_record(year, table[str(year)])
+    raw_year = table[str(year)]
+    top_state = any(key in doc for key in
+                    ("manifestKind", "selectionManifestSha256", "sourceManifestSha256"))
+    year_markers = (
+        isinstance(raw_year, dict) and any(
+            key in raw_year for key in ("bindingRequired", "selectionSha256", "selectionBinding")))
+    selection_like = bool(top_state or year_markers)
+    if selection_mode:
+        if expected_source_manifest_sha256 is None or expected_selection_manifest_sha256 is None:
+            raise Refusal("selection mode 需要同时提供 --source-manifest-sha256 与 --selection-manifest-sha256")
+        if not selection_like:
+            raise Refusal("--selection-mode 只能用于带 selection 标记的 manifest；旧无标记 clean-source 不支持")
+        if manifest_file_sha() != expected_source_manifest_sha256:
+            raise Refusal("source-manifest 文件 raw SHA-256 与注入可信 pin 不匹配")
+    elif selection_like:
+        raise Refusal(
+            "manifest 检测到顶层或逐年 selection 标记；必须显式提供 --selection-mode 及外部 "
+            "--source-manifest-sha256/--selection-manifest-sha256；拒绝无旗标模式")
+    else:
+        if expected_source_manifest_sha256 is not None or expected_selection_manifest_sha256 is not None:
+            raise Refusal("旧 clean-source manifest 不含 selection 标记，不应注入 selection 外部 pin")
+    top_selection = None
+    top_source = None
+    require_binding = False
+    if selection_mode:
+        if not top_state:
+            raise Refusal("selection manifest 顶层缺少 selection state/manifestKind")
+        if doc.get("manifestKind") != EFFECTIVE_CLEAN_MANIFEST_KIND:
+            raise Refusal("selection manifest 必须显式声明 manifestKind=" + EFFECTIVE_CLEAN_MANIFEST_KIND)
+        top_selection = doc.get("selectionManifestSha256")
+        top_source = doc.get("sourceManifestSha256")
+        if not isinstance(top_selection, str) or not HASH_RE.fullmatch(top_selection):
+            raise Refusal("selection manifest 顶层 selectionManifestSha256 无效或缺失")
+        if not isinstance(top_source, str) or not HASH_RE.fullmatch(top_source):
+            raise Refusal("selection manifest 顶层 sourceManifestSha256 无效或缺失")
+        if top_selection != expected_selection_manifest_sha256:
+            raise Refusal("selection manifest 顶层 selectionManifestSha256 与注入可信 pin 不匹配")
+        require_binding = True
+    return _normalize_source_record(
+        year, raw_year, require_selection_binding=require_binding,
+        top_selection_manifest_sha256=top_selection,
+        top_source_manifest_sha256=top_source,
+        verify_files=verify_binding_files)
 
 
 def _first_existing(paths):
@@ -282,6 +506,8 @@ def _export_manifests(derived_root: Path, whole_root: Path, exporter_root):
 
 
 def _provenance_gate(derived_doc, whole_doc, year: int, source_record, synthetic: bool) -> dict:
+    if isinstance(source_record, dict):
+        _validate_selection_binding(year, source_record, source_record, verify_files=True)
     for label, doc in (("derived", derived_doc), ("four-layer", whole_doc)):
         if not isinstance(doc, dict) or type(doc.get("year")) is not int or doc["year"] != year:
             raise Refusal(f"{label} manifest 缺失或年份不等于选年 {year}")
@@ -973,9 +1199,15 @@ def stitch_exporter(year: int, source_record, derived_root, whole_root, shared_r
 
 
 def plan(year: int, source_manifest=None, exporter_root=None, derived_root=None,
-         whole_root=None, shared_root=None) -> dict:
+         whole_root=None, shared_root=None, *, selection_mode=False,
+         expected_source_manifest_sha256=None,
+         expected_selection_manifest_sha256=None) -> dict:
     _normalize_year(year)
-    source_record = load_source_manifest(Path(source_manifest), year) if source_manifest else None
+    source_record = (load_source_manifest(
+        Path(source_manifest), year, selection_mode=selection_mode,
+        expected_source_manifest_sha256=expected_source_manifest_sha256,
+        expected_selection_manifest_sha256=expected_selection_manifest_sha256)
+        if source_manifest else None)
     clean_source = None
     if source_record is not None:
         clean_source = {
@@ -1042,6 +1274,14 @@ def plan(year: int, source_manifest=None, exporter_root=None, derived_root=None,
                 f"--source-manifest {source_manifest if source_manifest else '<clean-source-manifest.json>'} "
                 f"--exporter-root <exporter-output-root> --output <fresh-native-annual-out> "
                 f"--receipt <fresh-receipt.json>"
+                + (
+                    f" --selection-mode"
+                    f" --source-manifest-sha256 {expected_source_manifest_sha256}"
+                    f" --selection-manifest-sha256 {expected_selection_manifest_sha256}"
+                    if (selection_mode and source_record and
+                        isinstance(source_record.get("selectionBinding"), dict))
+                    else ""
+                )
             ),
         },
         "note": "所有 upstream 命令仅为下一步审查模板，plan 不执行任何 GIS/大件读写；builder/exporter 与本入口同处 web-next/tools，stitch 兼容其 canonical 输出布局（derived-admin-out/four-layer-out/shared）",
@@ -1223,6 +1463,12 @@ def main(argv=None) -> int:
                         help="plan(默认只读元数据) / stitch(显式真实导出物拼接) / synthetic-smoke(小夹具)")
     parser.add_argument("--year", type=int, default=2026)
     parser.add_argument("--source-manifest")
+    parser.add_argument("--selection-mode", action="store_true",
+                        help="显式声明 source-manifest 为新选源 effective-clean-source manifest，必须同时提供两个 raw pin")
+    parser.add_argument("--source-manifest-sha256",
+                        help="外部可信调用方持有的 source-manifest 文件 raw SHA-256")
+    parser.add_argument("--selection-manifest-sha256",
+                        help="外部可信调用方持有的 selection manifest raw SHA-256（核对顶层及逐年绑定）")
     parser.add_argument("--exporter-root")
     parser.add_argument("--derived-root")
     parser.add_argument("--whole-root")
@@ -1236,9 +1482,20 @@ def main(argv=None) -> int:
     parser.add_argument("--root", help="synthetic-smoke 输出根目录")
     args = parser.parse_args(argv)
     try:
+        selection_flags_used = (
+            args.selection_mode or args.source_manifest_sha256 is not None or
+            args.selection_manifest_sha256 is not None)
+        if selection_flags_used:
+            if not args.selection_mode:
+                raise Refusal("--source-manifest-sha256/--selection-manifest-sha256 需要显式 --selection-mode")
+            if not args.source_manifest_sha256 or not args.selection_manifest_sha256:
+                raise Refusal("--selection-mode 必须同时提供 --source-manifest-sha256 与 --selection-manifest-sha256")
         if args.mode == "plan":
             result = plan(args.year, args.source_manifest, args.exporter_root,
-                          args.derived_root, args.whole_root, args.shared_root)
+                          args.derived_root, args.whole_root, args.shared_root,
+                          selection_mode=args.selection_mode,
+                          expected_source_manifest_sha256=args.source_manifest_sha256,
+                          expected_selection_manifest_sha256=args.selection_manifest_sha256)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
         if args.mode == "synthetic-smoke":
@@ -1254,7 +1511,11 @@ def main(argv=None) -> int:
                 raise Refusal("stitch 需要 --output 全新目录")
             if not args.source_manifest:
                 raise Refusal("stitch 需要 --source-manifest 绑定 clean R1/R2/NLD")
-            source_record = load_source_manifest(Path(args.source_manifest), args.year)
+            source_record = load_source_manifest(
+                Path(args.source_manifest), args.year,
+                selection_mode=args.selection_mode,
+                expected_source_manifest_sha256=args.source_manifest_sha256,
+                expected_selection_manifest_sha256=args.selection_manifest_sha256)
             if bool(args.shared_manifest) != bool(args.shared_manifest_sha256):
                 raise Refusal("--shared-manifest and --shared-manifest-sha256 must be supplied together")
             shared_record = (load_shared_manifest_record(Path(args.shared_manifest), args.shared_manifest_sha256)

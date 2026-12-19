@@ -76,6 +76,736 @@ _FORBIDDEN_OUTPUT_ROOTS = ("server", "tools", "dist", "dist-pending-codex-01",
                            "cloud", "qa", "src", "public", "compat", "legacy",
                            "node_modules", "runtime/cloud-release",
                            "runtime/cloud-public")
+_SOURCE_SELECTION_SCHEMA = "ctamap.native-annual.local-source-selection.v1"
+_SOURCE_SELECTION_SCOPE = "local_candidate_source_selection_only"
+_SOURCE_SELECTION_STATUSES = frozenset({
+    "local_candidate_verified_not_nationally_activated",
+    "local_candidate_not_production_authorized",
+})
+_METADATA_ONLY_CHANGE_CLASS = "metadata_only_public_8_fields_unchanged"
+_SOURCE_SELECTION_TOP_KEYS = frozenset({
+    "schema", "selection_id", "scope", "status", "entries",
+})
+_SOURCE_SELECTION_TOP_OPTIONAL = frozenset({
+    "created_local", "notes", "rule_id", "rule_sha256",
+})
+_SOURCE_SELECTION_ENTRY_KEYS = frozenset({
+    "year", "source_path", "source_bytes", "source_sha256",
+    "preimage_path", "preimage_bytes", "preimage_sha256",
+    "source_version", "source_label", "change_class",
+    "public_8_fields_unchanged", "geometry_blobs_unchanged",
+    "changed_fields", "verification_receipt", "independent_acceptance",
+})
+_SOURCE_SELECTION_ENTRY_OPTIONAL = frozenset({
+    "notes", "rule_id", "rule_sha256", "rollback", "admission",
+})
+_SELECTION_BINDING_SCHEMA = "ctamap.native-annual.selection-binding.v1"
+_PUBLIC_MODEL_COLUMNS = frozenset({
+    "featureId", "code", "name", "level", "provinceCode", "provinceName",
+    "year", "kind", "地名", "区划码", "省级", "省级码", "地级", "地级码",
+    "县级码", "县级类", "地级类", "省", "省类型", "县级",
+})
+_TEAM_REVISED_VERSION = "full-1949-2026-macau-composed-v1"
+_TEAM_REVISED_YEARS = frozenset({1999})
+_R2_SOURCE_YEARS = frozenset(range(1995, 2000))
+_NLD_SOURCE_YEARS = frozenset(range(2011, 2027))
+_TRUSTED_SOURCE_LABELS = frozenset({"R1", "R2", "R1+NLD", "R2+NLD"})
+
+
+def _iter_json_strings(value):
+    if isinstance(value, dict):
+        for item in value.values():
+            yield from _iter_json_strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _iter_json_strings(item)
+    elif isinstance(value, str):
+        yield value
+
+
+def _public_8field_flags(value, path=""):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            child = f"{path}/{key}"
+            normalized = child.lower().replace("_", "").replace("-", "")
+            if key == "unchanged" and "public" in normalized and (
+                    "8field" in normalized or "protectedfield" in normalized):
+                yield item
+            yield from _public_8field_flags(item, child)
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            yield from _public_8field_flags(item, f"{path}/{index}")
+
+
+def _selection_path(raw, base_dir, label):
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError(f"{label}路径无效")
+    path = Path(raw).expanduser()
+    if not path.is_absolute():
+        path = Path(base_dir) / path
+    return _regular_file(path, label).resolve(strict=True)
+
+
+def _read_pinned_json(path, expected_sha256, label):
+    if not _sha256_text(expected_sha256):
+        raise ValueError(f"{label} SHA-256 无效")
+    path = _regular_file(path, label)
+    data = path.read_bytes()
+    actual = hashlib.sha256(data).hexdigest()
+    if actual != expected_sha256:
+        raise ValueError(f"{label} SHA-256 不匹配: {path.name}")
+    try:
+        value = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ValueError(f"{label} 不是有效 JSON: {path.name}") from exc
+    if not isinstance(value, dict):
+        raise ValueError(f"{label} 顶层必须是 JSON 对象: {path.name}")
+    return value
+
+
+def _sha256_text(value):
+    return isinstance(value, str) and HASH.fullmatch(value) is not None
+
+
+def _receipt_is_positive(value, label):
+    verdict = value.get("verdict")
+    if verdict is not None:
+        if not isinstance(verdict, str):
+            raise ValueError(f"{label} 不是 PASS 结论")
+        verdict_upper = verdict.strip().upper()
+        positive_verdict = (
+            verdict_upper == "PASS" or
+            (verdict_upper.startswith("PASS_") and "FAIL" not in verdict_upper
+             and "NOT_PASS" not in verdict_upper))
+        if not positive_verdict:
+            raise ValueError(f"{label} 不是 PASS 结论")
+    ok = value.get("ok")
+    if ok is not None and ok is not True:
+        raise ValueError(f"{label} ok 不为 true")
+    status = value.get("status")
+    status_value = None
+    if status is not None:
+        if not isinstance(status, str) or not status.strip():
+            raise ValueError(f"{label} status 无效")
+        status_value = status.strip().lower().replace("-", "_").replace(" ", "_")
+        positive = status_value in {
+            "ok", "pass", "passed", "verified", "complete_verified",
+        } or status_value.endswith("_pass") or "_pass_" in status_value or (
+            "verified" in status_value and not status_value.startswith("not_"))
+        if not positive:
+            raise ValueError(f"{label} status 不是通过状态: {status!r}")
+    if verdict is None and ok is None and status_value is None:
+        raise ValueError(f"{label} 缺少通过结论标记")
+    for flag in _public_8field_flags(value):
+        if flag is not True:
+            raise ValueError(f"{label} 记录 public 8-field unchanged 不为 true")
+
+
+def _validate_selection_evidence(item, manifest_dir, label, required_shas):
+    if not isinstance(item, dict) or set(item) != {"path", "sha256"}:
+        raise ValueError(f"{label} 必须仅含 path/sha256")
+    path = _selection_path(item.get("path"), manifest_dir, label)
+    document = _read_pinned_json(path, item.get("sha256"), label)
+    strings = set(_iter_json_strings(document))
+    for pin in required_shas:
+        if pin not in strings:
+            raise ValueError(f"{label} 未绑定哈希 {pin}")
+    _receipt_is_positive(document, label)
+    return {"path": path, "sha256": item["sha256"]}
+
+
+def _load_source_selection(manifest_path, expected_sha256=None):
+    if expected_sha256 is not None and not _sha256_text(expected_sha256):
+        raise ValueError("本地源选择清单期望 SHA-256 无效")
+    path = Path(manifest_path).expanduser()
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    path = _regular_file(path, "本地源选择清单").resolve(strict=True)
+    data = path.read_bytes()
+    manifest_sha = hashlib.sha256(data).hexdigest()
+    if expected_sha256 is not None and manifest_sha != expected_sha256:
+        raise ValueError(
+            f"本地源选择清单 SHA-256 不匹配: expected={expected_sha256} actual={manifest_sha}")
+    try:
+        document = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ValueError("本地源选择清单不是有效 JSON") from exc
+    if not isinstance(document, dict):
+        raise ValueError("本地源选择清单顶层必须是 JSON 对象")
+    keys = set(document)
+    allowed = _SOURCE_SELECTION_TOP_KEYS | _SOURCE_SELECTION_TOP_OPTIONAL
+    if not (_SOURCE_SELECTION_TOP_KEYS <= keys <= allowed):
+        raise ValueError("本地源选择清单顶层字段无效")
+    if document.get("schema") != _SOURCE_SELECTION_SCHEMA:
+        raise ValueError("本地源选择清单 schema 无效")
+    if not isinstance(document.get("selection_id"), str) or not document["selection_id"].strip():
+        raise ValueError("本地源选择清单 selection_id 无效")
+    if document.get("scope") != _SOURCE_SELECTION_SCOPE:
+        raise ValueError("本地源选择仅限 local_candidate_source_selection_only，不授予生产/公开启用")
+    if document.get("status") not in _SOURCE_SELECTION_STATUSES:
+        raise ValueError("本地源选择状态必须明确为未全国启用/未生产授权")
+    entries = document.get("entries")
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("本地源选择清单 entries 必须非空列表")
+    normalized = {}
+    manifest_dir = path.parent
+    for raw in entries:
+        if not isinstance(raw, dict):
+            raise ValueError("本地源选择条目必须是 JSON 对象")
+        entry_keys = set(raw)
+        entry_allowed = _SOURCE_SELECTION_ENTRY_KEYS | _SOURCE_SELECTION_ENTRY_OPTIONAL
+        if not (_SOURCE_SELECTION_ENTRY_KEYS <= entry_keys <= entry_allowed):
+            raise ValueError("本地源选择条目字段无效")
+        year = raw.get("year")
+        if type(year) is not int or year not in YEARS:
+            raise ValueError(f"本地源选择年份无效: {year!r}")
+        if year in normalized:
+            raise ValueError(f"{year} 年存在多个本地源选择条目；同年必须保持单一明确源")
+        if raw.get("change_class") != _METADATA_ONLY_CHANGE_CLASS:
+            raise ValueError(
+                f"{year} 年本地源选择仅接受 {_METADATA_ONLY_CHANGE_CLASS}；"
+                "公开 8 字段/几何/code 变更必须走新 map version 与既有增量发布")
+        if raw.get("public_8_fields_unchanged") is not True:
+            raise ValueError(f"{year} 年本地源选择必须确认公开 8 字段不变")
+        if raw.get("geometry_blobs_unchanged") is not True:
+            raise ValueError(f"{year} 年本地源选择必须确认几何 blob 不变")
+        changed_fields = raw.get("changed_fields")
+        if (not isinstance(changed_fields, list) or not changed_fields or
+                any(not isinstance(name, str) or not name.strip() for name in changed_fields)):
+            raise ValueError(f"{year} 年本地源选择 changed_fields 必须是非空字段名列表")
+        public_hit = sorted(set(changed_fields) & _PUBLIC_MODEL_COLUMNS)
+        if public_hit:
+            raise ValueError(
+                f"{year} 年本地源选择 changed_fields 含公开模型/身份来源列 {public_hit}；"
+                "code 或公开字段变更必须走新 map version 与既有增量发布")
+        source_version = raw.get("source_version")
+        source_label = raw.get("source_label")
+        if source_version not in {"R1", "R2"}:
+            raise ValueError(f"{year} 年本地源选择 source_version 必须是 R1 或 R2")
+        if source_label != source_version:
+            raise ValueError(f"{year} 年本地源选择 source_label 必须与 source_version 一致")
+        for key in ("source_sha256", "preimage_sha256"):
+            if not _sha256_text(raw.get(key)):
+                raise ValueError(f"{year} 年本地源选择 {key} 无效")
+        for key in ("source_bytes", "preimage_bytes"):
+            if type(raw.get(key)) is not int or raw[key] <= 0:
+                raise ValueError(f"{year} 年本地源选择 {key} 无效")
+        source_path = _selection_path(raw.get("source_path"), manifest_dir, "年度派生候选源")
+        preimage_path = _selection_path(raw.get("preimage_path"), manifest_dir, "年度原始前像源")
+        if source_path == preimage_path:
+            raise ValueError(f"{year} 年派生候选源不能与前像源同一路径")
+        verification = _validate_selection_evidence(
+            raw.get("verification_receipt"), manifest_dir,
+            f"{year} 年派生核验回执", [raw["source_sha256"], raw["preimage_sha256"]])
+        acceptance = _validate_selection_evidence(
+            raw.get("independent_acceptance"), manifest_dir,
+            f"{year} 年独立验收回执", [raw["source_sha256"], raw["preimage_sha256"]])
+        admission = None
+        if raw.get("admission") is not None:
+            raw_admission = raw.get("admission")
+            if not isinstance(raw_admission, dict) or set(raw_admission) != {"path", "sha256"}:
+                raise ValueError(f"{year} 年 admission 必须仅含 path/sha256")
+            admission_path = _selection_path(
+                raw_admission.get("path"), manifest_dir, f"{year} 年 admission")
+            _read_pinned_json(admission_path, raw_admission.get("sha256"),
+                              f"{year} 年 admission")
+            admission = {"path": str(admission_path), "sha256": raw_admission["sha256"]}
+        normalized[year] = {
+            **raw,
+            "source_path": source_path,
+            "preimage_path": preimage_path,
+            "verification_receipt": verification,
+            "independent_acceptance": acceptance,
+            "admission": admission,
+        }
+    return {
+        "manifest_path": path,
+        "manifest_sha256": manifest_sha,
+        "selection_id": document["selection_id"],
+        "entries": normalized,
+    }
+
+
+def _hash_with_token(path, label):
+    token = _stat_token(path)
+    digest = sha256_file(path)
+    if _stat_token(path) != token:
+        raise ValueError(f"{label}在读取期间发生变化")
+    return digest, token
+
+
+def _resolve_selected_entry(year, entry, base_path, base_version):
+    if base_path is None:
+        raise FileNotFoundError(f"{year} 年缺少当前基准原始源，拒绝本地候选源选择")
+    base_path = _regular_file(base_path, "年度基准原始源").resolve(strict=True)
+    if base_version != entry["source_version"]:
+        raise ValueError(
+            f"{year} 年本地源选择版本 {entry['source_version']} 与当前基准 {base_version} 不一致")
+    if entry["preimage_path"] != base_path:
+        raise ValueError(
+            f"{year} 年记录的前像路径必须等于当前基准 {base_version} 源文件；"
+            "禁止以另一路径副本替代前像")
+    base_stat = base_path.stat()
+    if base_stat.st_size != entry["preimage_bytes"]:
+        raise ValueError(f"{year} 年原始前像字节数不匹配")
+    base_sha, _base_token = _hash_with_token(base_path, f"{year} 年基准原始源")
+    if base_sha != entry["preimage_sha256"]:
+        raise ValueError(f"{year} 年当前基准原始源 SHA-256 与前像 pin 不匹配")
+    source_path = entry["source_path"]
+    if source_path == base_path:
+        raise ValueError(f"{year} 年派生候选源不能等于原始前像")
+    source_stat = source_path.stat()
+    if source_stat.st_size != entry["source_bytes"]:
+        raise ValueError(f"{year} 年派生候选源字节数不匹配")
+    source_sha, source_token = _hash_with_token(source_path, f"{year} 年派生候选源")
+    if source_sha != entry["source_sha256"]:
+        raise ValueError(f"{year} 年派生候选源 SHA-256 不匹配")
+    return source_path, {"sha256": source_sha, "token": source_token}
+
+
+def _island_overlay_manifest_present(year, catalog):
+    island_dir = getattr(catalog, "ISLAND_DIR", None)
+    if island_dir is None:
+        local_paths = getattr(catalog, "local_paths", None)
+        getter = getattr(local_paths, "get_path", None)
+        if callable(getter):
+            try:
+                island_dir = getter("CTAMAP_ISLAND_DIR")
+            except (RuntimeError, OSError, ValueError):
+                island_dir = None
+    if island_dir is None:
+        return False
+    return (Path(island_dir) / f"{year}.json").is_file()
+
+
+def _normalize_trusted_source_record(year, raw):
+    """Normalize one year record using the same vocabulary as r11 clean-source manifest."""
+    if type(year) is not int or year not in YEARS:
+        raise ValueError(f"可信年度源记录年份无效: {year!r}")
+    if not isinstance(raw, dict):
+        raise ValueError(f"{year} 年可信年度源记录必须是对象")
+    path = raw.get("path") if isinstance(raw.get("path"), str) else raw.get("file")
+    size = raw.get("bytes")
+    sha = raw.get("sha256")
+    base = raw.get("baseVersion") if raw.get("baseVersion") is not None else raw.get("base_version")
+    label = raw.get("sourceLabel") if raw.get("sourceLabel") is not None else raw.get("source_label")
+    if label is None:
+        label = base
+    license_text = raw.get("license")
+    public_eligible = raw.get("publicEligible", raw.get("public_eligible"))
+    if not isinstance(path, str) or not path.strip():
+        raise ValueError(f"{year} 年可信年度源缺少路径")
+    if not Path(path).expanduser().is_absolute():
+        raise ValueError(f"{year} 年可信年度源路径必须为绝对路径")
+    if type(size) is not int or size <= 0:
+        raise ValueError(f"{year} 年可信年度源 bytes 无效")
+    if not _sha256_text(sha):
+        raise ValueError(f"{year} 年可信年度源 sha256 无效")
+    if not isinstance(label, str) or not label.strip():
+        raise ValueError(f"{year} 年可信年度源版本标记无效")
+    if base is None:
+        base = label.split("+")[0]
+    if label == _TEAM_REVISED_VERSION:
+        if year not in _TEAM_REVISED_YEARS:
+            raise ValueError(f"{year} 年不允许绑定团队修订 clean source（仅 1999）")
+        if base != label:
+            raise ValueError(f"{year} 年团队修订 clean source 版本标记与 baseVersion 不一致")
+    else:
+        if base not in {"R1", "R2"}:
+            raise ValueError(f"{year} 年可信年度源 baseVersion 无效: {base!r}")
+        if label != base and label != f"{base}+NLD":
+            raise ValueError(f"{year} 年可信年度源版本标记与 baseVersion 不一致")
+        if base == "R2" and year not in _R2_SOURCE_YEARS:
+            raise ValueError(f"{year} 年不允许绑定 R2 源（仅 1995-1999）")
+        if label.endswith("+NLD") and year not in _NLD_SOURCE_YEARS:
+            raise ValueError(f"{year} 年不允许绑定 NLD 源（仅 2011-2026）")
+        if label not in _TRUSTED_SOURCE_LABELS:
+            raise ValueError(f"{year} 年可信年度源版本标记无效: {label!r}")
+    if not isinstance(license_text, str) or not license_text.strip():
+        raise ValueError(f"{year} 年可信年度源必须显式提供 license 文本")
+    if type(public_eligible) is not bool:
+        raise ValueError(f"{year} 年可信年度源必须显式提供 publicEligible 布尔值")
+    return {
+        "year": year,
+        "path": path,
+        "bytes": size,
+        "sha256": sha,
+        "baseVersion": base,
+        "sourceLabel": label,
+        "license": license_text.strip(),
+        "publicEligible": public_eligible,
+    }
+
+
+def _load_trusted_source_manifest(manifest_path, expected_sha256=None):
+    if expected_sha256 is not None and not _sha256_text(expected_sha256):
+        raise ValueError("可信年度源清单期望 SHA-256 无效")
+    path = Path(manifest_path).expanduser()
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    path = _regular_file(path, "可信年度源清单").resolve(strict=True)
+    data = path.read_bytes()
+    manifest_sha = hashlib.sha256(data).hexdigest()
+    if expected_sha256 is not None and manifest_sha != expected_sha256:
+        raise ValueError(
+            f"可信年度源清单 SHA-256 不匹配: expected={expected_sha256} actual={manifest_sha}")
+    try:
+        document = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ValueError("可信年度源清单不是有效 JSON") from exc
+    if not isinstance(document, dict):
+        raise ValueError("可信年度源清单顶层必须是 JSON 对象")
+    table = document.get("years") if isinstance(document.get("years"), dict) else document.get("sources")
+    if not isinstance(table, dict) or not table:
+        raise ValueError("可信年度源清单缺少 years/sources 映射")
+    entries = {}
+    for raw_year, raw in table.items():
+        try:
+            year = int(raw_year)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"可信年度源清单年份键无效: {raw_year!r}") from exc
+        if str(year) != str(raw_year).strip():
+            raise ValueError(f"可信年度源清单年份键无效: {raw_year!r}")
+        if year in entries:
+            raise ValueError(f"可信年度源清单年份重复: {year}")
+        entries[year] = _normalize_trusted_source_record(year, raw)
+    return {
+        "manifest_path": path,
+        "manifest_sha256": manifest_sha,
+        "document": document,
+        "entries": entries,
+    }
+
+
+def _verify_trusted_source_record(year, record, verify_hash=True):
+    path = Path(record["path"]).expanduser()
+    if not path.is_absolute():
+        raise ValueError(f"{year} 年可信年度源路径必须为绝对路径")
+    path = _regular_file(path, f"{year} 年可信年度源").resolve(strict=True)
+    info = path.stat()
+    if info.st_size != record["bytes"]:
+        raise ValueError(f"{year} 年可信年度源字节数不匹配: {record['sha256']}")
+    if verify_hash:
+        digest, token = _hash_with_token(path, f"{year} 年可信年度源")
+        if digest != record["sha256"]:
+            raise ValueError(f"{year} 年可信年度源 SHA-256 不匹配: {record['sha256']}")
+        return path, digest, token
+    return path, record["sha256"], (info.st_size, info.st_mtime_ns)
+
+
+def _resolve_trusted_source(year, trusted_sources, verified_sources=None):
+    entry = trusted_sources["entries"].get(year)
+    if entry is None:
+        raise ValueError(
+            f"{year} 年可信年度源清单缺少逐年 source pin；拒绝回退到目录存在优先解析")
+    path, digest, token = _verify_trusted_source_record(year, entry, verify_hash=True)
+    if entry["sourceLabel"] not in SOURCES:
+        raise ValueError(
+            f"{year} 年可信年度源标记 {entry['sourceLabel']!r} 不适用于 legacy 年度 builder"
+            "（仅 R1/R2/+NLD）；团队修订版由 r11 公共入口处理")
+    if verified_sources is not None:
+        verified_sources[year] = {"path": path, "sha256": digest, "token": token}
+    return path, entry["baseVersion"], entry["sourceLabel"], entry
+
+
+def _selection_entry_mode(source_manifest, source_manifest_sha256,
+                          source_selection_manifest,
+                          source_selection_manifest_sha256):
+    return any(value is not None for value in (
+        source_manifest, source_manifest_sha256,
+        source_selection_manifest, source_selection_manifest_sha256))
+
+
+def _require_selection_entry_pins(source_manifest, source_manifest_sha256,
+                                  source_selection_manifest,
+                                  source_selection_manifest_sha256):
+    """Return True for new selection entry mode; require both manifests and both raw SHAs."""
+    if not _selection_entry_mode(source_manifest, source_manifest_sha256,
+                                 source_selection_manifest,
+                                 source_selection_manifest_sha256):
+        return False
+    missing = []
+    if source_manifest is None:
+        missing.append("source_manifest")
+    if source_manifest_sha256 is None:
+        missing.append("source_manifest_sha256")
+    if source_selection_manifest is None:
+        missing.append("source_selection_manifest")
+    if source_selection_manifest_sha256 is None:
+        missing.append("source_selection_manifest_sha256")
+    if missing:
+        raise ValueError(
+            "新源选择入口必须同时提供 source/selection manifest 及两者 raw SHA-256；缺少: "
+            + ", ".join(missing))
+    if not _sha256_text(source_manifest_sha256):
+        raise ValueError("source manifest raw SHA-256 无效")
+    if not _sha256_text(source_selection_manifest_sha256):
+        raise ValueError("selection manifest raw SHA-256 无效")
+    return True
+
+
+def _effective_clean_source_record(year, trusted_entry, selection_entry,
+                                   trusted_manifest_sha256, selection_id,
+                                   selection_manifest_sha256):
+    raw_preimage = {
+        "path": str(selection_entry["preimage_path"]),
+        "bytes": selection_entry["preimage_bytes"],
+        "sha256": selection_entry["preimage_sha256"],
+        "baseVersion": trusted_entry["baseVersion"],
+        "sourceLabel": trusted_entry["sourceLabel"],
+    }
+    effective = {
+        "path": str(selection_entry["source_path"]),
+        "bytes": selection_entry["source_bytes"],
+        "sha256": selection_entry["source_sha256"],
+        "baseVersion": selection_entry["source_version"],
+        "sourceLabel": selection_entry["source_label"],
+    }
+    binding = {
+        "schema": _SELECTION_BINDING_SCHEMA,
+        "year": year,
+        "rawPreimage": raw_preimage,
+        "effectiveSource": effective,
+        "derived": {"path": effective["path"], "bytes": effective["bytes"],
+                    "sha256": effective["sha256"]},
+        "selection": {
+            "manifestSha256": selection_manifest_sha256,
+            "selectionId": selection_id,
+            "year": year,
+            "sourceManifestSha256": trusted_manifest_sha256,
+        },
+        "approval": {
+            "verificationReceipt": {
+                "path": str(selection_entry["verification_receipt"]["path"]),
+                "sha256": selection_entry["verification_receipt"]["sha256"],
+            },
+            "independentAcceptance": {
+                "path": str(selection_entry["independent_acceptance"]["path"]),
+                "sha256": selection_entry["independent_acceptance"]["sha256"],
+            },
+        },
+        "admission": selection_entry.get("admission"),
+    }
+    return {
+        "path": effective["path"],
+        "bytes": effective["bytes"],
+        "sha256": effective["sha256"],
+        "baseVersion": effective["baseVersion"],
+        "sourceLabel": effective["sourceLabel"],
+        "license": trusted_entry["license"],
+        "publicEligible": trusted_entry["publicEligible"],
+        "bindingRequired": True,
+        "selectionSha256": selection_manifest_sha256,
+        "selectionBinding": binding,
+    }
+
+
+def _resolve_selection_target(year, catalog, trusted_sources, selection,
+                              verify_files=True):
+    """Shared target resolution for preflight and build (all target years validated)."""
+    trusted_entry = trusted_sources["entries"].get(year)
+    if trusted_entry is None:
+        raise ValueError(f"{year} 年可信年度源清单缺少逐年 source pin；拒绝回退到目录存在优先解析")
+    selected_entry = selection["entries"].get(year)
+    if selected_entry is None:
+        raise ValueError(f"{year} 年 selection manifest 缺少逐年绑定；新选源入口必须逐年显式绑定")
+    tpath, tsha, ttoken = _verify_trusted_source_record(
+        year, trusted_entry, verify_hash=bool(verify_files))
+    version_match = (
+        selected_entry["source_version"] == trusted_entry["baseVersion"] and
+        selected_entry["source_label"] == trusted_entry["sourceLabel"])
+    preimage_match = (
+        selected_entry["preimage_path"] == tpath and
+        selected_entry["preimage_sha256"] == trusted_entry["sha256"] and
+        selected_entry["preimage_bytes"] == trusted_entry["bytes"])
+    if not version_match or not preimage_match:
+        raise ValueError(
+            f"{year} 年本地派生与可信逐年源选择不一致: "
+            f"derived_preimage={selected_entry['source_version']}/"
+            f"{selected_entry['source_label']} "
+            f"trusted={trusted_entry['baseVersion']}/{trusted_entry['sourceLabel']}；"
+            "不得覆盖真实选源，请新建基于真实选源的派生窄任务")
+    spath = selected_entry["source_path"]
+    sinfo = spath.stat()
+    if sinfo.st_size != selected_entry["source_bytes"]:
+        raise ValueError(f"{year} 年派生候选源字节数不匹配")
+    if verify_files:
+        ssha, stoken = _hash_with_token(spath, f"{year} 年派生候选源")
+        if ssha != selected_entry["source_sha256"]:
+            raise ValueError(f"{year} 年派生候选源 SHA-256 不匹配")
+    else:
+        ssha, stoken = selected_entry["source_sha256"], (sinfo.st_size, sinfo.st_mtime_ns)
+    record = _effective_clean_source_record(
+        year, trusted_entry, selected_entry,
+        trusted_sources["manifest_sha256"], selection["selection_id"],
+        selection["manifest_sha256"])
+    return {
+        "year": year,
+        "path": spath,
+        "version": selected_entry["source_version"],
+        "label": selected_entry["source_label"],
+        "sha256": ssha,
+        "token": stoken,
+        "trusted_entry": trusted_entry,
+        "trusted_path": tpath,
+        "trusted_sha256": tsha,
+        "trusted_token": ttoken,
+        "selection_entry": selected_entry,
+        "effective_record": record,
+    }
+
+
+def preflight_source_selection(years, *, catalog_module=None, source_manifest=None,
+                               source_manifest_sha256=None,
+                               source_selection_manifest=None,
+                               source_selection_manifest_sha256=None,
+                               verify_files=True):
+    """Explicit strong-pin source preflight without building or mutating outputs."""
+    if not isinstance(years, (tuple, list)) or not years:
+        raise ValueError("years 必须是非空年份列表")
+    selected = sorted({year for year in years if type(year) is int and year in YEARS})
+    if len(selected) != len(set(years)):
+        raise ValueError("years 含无效年份或重复项")
+    if not _require_selection_entry_pins(
+            source_manifest, source_manifest_sha256,
+            source_selection_manifest, source_selection_manifest_sha256):
+        raise ValueError(
+            "source preflight 属于新选源入口，必须同时提供 source/selection manifest 及两者 raw SHA-256")
+    trusted = _load_trusted_source_manifest(source_manifest, source_manifest_sha256)
+    selection = _load_source_selection(
+        source_selection_manifest, expected_sha256=source_selection_manifest_sha256)
+    catalog = catalog_module if catalog_module is not None else _load_catalog()
+    resolver = getattr(catalog, "_resolve_gpkg", None)
+    if not callable(resolver):
+        raise RuntimeError("catalog._resolve_gpkg 不可用")
+    reports = []
+    for year in selected:
+        item = {"year": year, "status": "blocked", "ok": False}
+        try:
+            auto_path, auto_version = resolver(year)
+            island_present = _island_overlay_manifest_present(year, catalog)
+            expected_auto_label = (f"{auto_version}+NLD"
+                                   if auto_version and island_present else auto_version)
+            item["catalog_path_priority"] = {
+                "path": str(Path(auto_path)) if auto_path is not None else None,
+                "version": auto_version,
+                "island_manifest_present": bool(island_present),
+                "expected_label_if_overlay_loaded": expected_auto_label,
+            }
+            trusted_entry = trusted["entries"].get(year)
+            selected_entry = selection["entries"].get(year)
+            if isinstance(trusted_entry, dict):
+                trusted_cmp = str(Path(trusted_entry["path"]).resolve(strict=False))
+                auto_cmp_pre = (str(Path(auto_path).resolve(strict=False))
+                                if auto_path is not None else None)
+                if trusted_entry["sourceLabel"].endswith("+NLD"):
+                    differs_pre = (auto_version != trusted_entry["baseVersion"] or
+                                   expected_auto_label != trusted_entry["sourceLabel"])
+                else:
+                    differs_pre = (auto_version != trusted_entry["baseVersion"] or
+                                   expected_auto_label != trusted_entry["sourceLabel"] or
+                                   auto_cmp_pre != trusted_cmp)
+                item["path_priority_differs_from_trusted"] = bool(differs_pre)
+            if isinstance(trusted_entry, dict) and isinstance(selected_entry, dict):
+                item["selection"] = {
+                    "source_version": selected_entry["source_version"],
+                    "source_label": selected_entry["source_label"],
+                    "source_sha256": selected_entry["source_sha256"],
+                    "matches_trusted_version": (
+                        selected_entry["source_version"] == trusted_entry["baseVersion"] and
+                        selected_entry["source_label"] == trusted_entry["sourceLabel"]),
+                    "matches_trusted_preimage": (
+                        Path(selected_entry["preimage_path"]).resolve(strict=False) ==
+                        Path(trusted_entry["path"]).resolve(strict=False) and
+                        selected_entry["preimage_sha256"] == trusted_entry["sha256"] and
+                        selected_entry["preimage_bytes"] == trusted_entry["bytes"]),
+                }
+            target = _resolve_selection_target(
+                year, catalog, trusted, selection, verify_files=verify_files)
+            trusted_entry = target["trusted_entry"]
+            selected_entry = target["selection_entry"]
+            item["trusted_source"] = {
+                "path": str(target["trusted_path"]),
+                "bytes": trusted_entry["bytes"],
+                "sha256": trusted_entry["sha256"],
+                "baseVersion": trusted_entry["baseVersion"],
+                "sourceLabel": trusted_entry["sourceLabel"],
+                "verified_with_hash": bool(verify_files),
+            }
+            auto_cmp = (str(Path(auto_path).resolve(strict=False))
+                        if auto_path is not None else None)
+            if trusted_entry["sourceLabel"].endswith("+NLD"):
+                differs = (auto_version != trusted_entry["baseVersion"] or
+                           expected_auto_label != trusted_entry["sourceLabel"])
+            else:
+                differs = (auto_version != trusted_entry["baseVersion"] or
+                           expected_auto_label != trusted_entry["sourceLabel"] or
+                           auto_cmp != str(target["trusted_path"]))
+            item["path_priority_differs_from_trusted"] = bool(differs)
+            item["selection"] = {
+                "source_version": selected_entry["source_version"],
+                "source_label": selected_entry["source_label"],
+                "source_sha256": selected_entry["source_sha256"],
+                "matches_trusted_version": True,
+                "matches_trusted_preimage": True,
+                "derived_verified_with_hash": bool(verify_files),
+                "derived_sha256_matches": True,
+            }
+            item["effective_source"] = {
+                "origin": "trusted-source-manifest+metadata-selection",
+                "path": str(target["path"]),
+                "baseVersion": selected_entry["source_version"],
+                "sourceLabel": selected_entry["source_label"],
+                "sha256": selected_entry["source_sha256"],
+            }
+            item["effective_clean_source_binding"] = target["effective_record"]
+            item["status"] = "ok"
+            item["ok"] = True
+        except Exception as exc:  # noqa: BLE001
+            item["error"] = f"{type(exc).__name__}: {exc}"
+        reports.append(item)
+    return {
+        "schema": "ctamap.native-annual.source-preflight.v1",
+        "ok": all(item["ok"] for item in reports),
+        "verify_files_with_hash": bool(verify_files),
+        "source_manifest_sha256": trusted["manifest_sha256"],
+        "source_selection_manifest_sha256": selection["manifest_sha256"],
+        "years": reports,
+    }
+
+
+def _write_selection_sidecar(receipts_root, year, selection, entry):
+    document = {
+        "schema": "ctamap.native-annual.source-selection-used.v1",
+        "year": year,
+        "selection_id": selection["selection_id"],
+        "manifest_sha256": selection["manifest_sha256"],
+        "scope": _SOURCE_SELECTION_SCOPE,
+        "status": "local_candidate_verified_not_nationally_activated",
+        "source_version": entry["source_version"],
+        "source_label": entry["source_label"],
+        "source_sha256": entry["source_sha256"],
+        "source_bytes": entry["source_bytes"],
+        "preimage_sha256": entry["preimage_sha256"],
+        "preimage_bytes": entry["preimage_bytes"],
+        "change_class": entry["change_class"],
+        "public_8_fields_unchanged": True,
+        "geometry_blobs_unchanged": True,
+        "public_download_visible_fields": list(FIELDS),
+        "public_download_visible_change": False,
+        "visible_semantics": "metadata_only_internal_fields_not_exported_by_annual_download",
+        "verification_receipt_sha256": entry["verification_receipt"]["sha256"],
+        "independent_acceptance_sha256": entry["independent_acceptance"]["sha256"],
+        "rolled_back_to_preimage": False,
+    }
+    _atomic_write_bytes(
+        Path(receipts_root) / f"{year}.source-selection.json", _encoded(document))
+
+
+def _clear_selection_sidecar(receipts_root, year):
+    path = Path(receipts_root) / f"{year}.source-selection.json"
+    if path.exists() and not _is_link(path) and path.is_file():
+        path.unlink()
 
 
 def sha256_file(path):
@@ -316,9 +1046,50 @@ def _graded_reference_map(catalog_module, year, level):
     return result
 
 
-def _resolve_effective_detail(year, catalog_module=None):
+def _resolve_effective_detail(year, catalog_module=None, source_selection=None,
+                              verified_sources=None, trusted_sources=None):
     """Resolve (path, base version, source label) for a year."""
     catalog = catalog_module or _load_catalog()
+    if trusted_sources is not None:
+        path, base_version, base_label, trusted_entry = _resolve_trusted_source(
+            year, trusted_sources, verified_sources)
+        if source_selection is not None:
+            entry = source_selection["entries"].get(year)
+            if entry is not None:
+                if (entry["source_version"] != trusted_entry["baseVersion"] or
+                        entry["source_label"] != trusted_entry["sourceLabel"]):
+                    raise ValueError(
+                        f"{year} 年本地派生来源 {entry['source_version']}/{entry['source_label']} "
+                        f"与可信逐年源选择 {trusted_entry['baseVersion']}/"
+                        f"{trusted_entry['sourceLabel']} 不一致；不得覆盖真实选源，"
+                        "请新建基于真实选源的派生窄任务")
+                if (entry["preimage_path"] != path or
+                        entry["preimage_sha256"] != trusted_entry["sha256"] or
+                        entry["preimage_bytes"] != trusted_entry["bytes"]):
+                    raise ValueError(
+                        f"{year} 年本地源选择前像与可信逐年源选择不一致（路径/字节/SHA）")
+                selected_path = entry["source_path"]
+                if selected_path == path:
+                    raise ValueError(f"{year} 年派生候选源不能等于可信年度源")
+                info = selected_path.stat()
+                if info.st_size != entry["source_bytes"]:
+                    raise ValueError(f"{year} 年派生候选源字节数不匹配")
+                selected_sha, selected_token = _hash_with_token(
+                    selected_path, f"{year} 年派生候选源")
+                if selected_sha != entry["source_sha256"]:
+                    raise ValueError(f"{year} 年派生候选源 SHA-256 不匹配")
+                if verified_sources is not None:
+                    verified_sources[year] = {
+                        "path": selected_path,
+                        "sha256": selected_sha,
+                        "token": selected_token,
+                    }
+                return selected_path, entry["source_version"], entry["source_label"]
+        if base_label not in SOURCES:
+            raise ValueError(
+                f"{year} 年可信年度源标记 {base_label!r} 不适用于 legacy 年度 builder"
+                "（仅 R1/R2/+NLD）；团队修订版由 r11 公共入口处理")
+        return path, base_version, base_label
     resolver = getattr(catalog, "_resolve_gpkg", None)
     if not callable(resolver):
         raise RuntimeError("catalog._resolve_gpkg 不可用")
@@ -328,6 +1099,21 @@ def _resolve_effective_detail(year, catalog_module=None):
     path = _regular_file(path, "年度源文件").resolve(strict=True)
     if not isinstance(version, str) or not version:
         raise ValueError(f"{year} 年年度源版本无效")
+    if source_selection is not None:
+        entry = source_selection["entries"].get(year)
+        if entry is not None:
+            if _island_overlay_manifest_present(year, catalog):
+                raise ValueError(
+                    f"{year} 年检测到同年岛屿修正清单；本地源选择与 NLD 修正不得混用，"
+                    "请基于生效 corrected 源另立派生或先更新修正审批；同年必须保持单一明确源")
+            selected, verified = _resolve_selected_entry(year, entry, path, version)
+            if verified_sources is not None:
+                verified_sources[year] = {
+                    "path": selected,
+                    "sha256": verified["sha256"],
+                    "token": verified["token"],
+                }
+            return selected, entry["source_version"], entry["source_label"]
     overlay_applied = False
     loader = getattr(catalog, "_load_island_overlay", None)
     if callable(loader):
@@ -345,9 +1131,11 @@ def _resolve_effective_detail(year, catalog_module=None):
     return path, version, source_label
 
 
-def resolve_effective(year, catalog_module=None):
-    """Resolve the effective delivered vector using catalog._resolve_gpkg."""
-    path, version, _source = _resolve_effective_detail(year, catalog_module)
+def resolve_effective(year, catalog_module=None, source_selection=None,
+                      trusted_sources=None):
+    """Resolve the effective delivered vector using trusted pins or catalog._resolve_gpkg."""
+    path, version, _source = _resolve_effective_detail(
+        year, catalog_module, source_selection, trusted_sources=trusted_sources)
     return path, version
 
 
@@ -1449,7 +2237,9 @@ def _receipt_document(year, source_sha256, source_version, source_label,
 
 
 def build(output, work_dir, years, *, catalog_module=None, verify=False,
-          converter_sha256=None):
+          converter_sha256=None, source_selection_manifest=None,
+          source_selection_manifest_sha256=None, source_manifest=None,
+          source_manifest_sha256=None):
     if not isinstance(years, (tuple, list)) or not years:
         raise ValueError("years 必须是非空年份列表")
     selected = []
@@ -1459,6 +2249,24 @@ def build(output, work_dir, years, *, catalog_module=None, verify=False,
         if year not in selected:
             selected.append(year)
     selected = tuple(sorted(selected))
+    selection_mode = _require_selection_entry_pins(
+        source_manifest, source_manifest_sha256,
+        source_selection_manifest, source_selection_manifest_sha256)
+    trusted = None
+    selection = None
+    catalog = catalog_module
+    resolved_targets = {}
+    if selection_mode:
+        trusted = _load_trusted_source_manifest(source_manifest, source_manifest_sha256)
+        selection = _load_source_selection(
+            source_selection_manifest, expected_sha256=source_selection_manifest_sha256)
+        catalog = catalog if catalog is not None else _load_catalog()
+        # Validate/resolve ALL target years before creating any output/work dirs or files.
+        for year in selected:
+            target = _resolve_selection_target(
+                year, catalog, trusted, selection, verify_files=True)
+            _check_source_safe(target["path"], Path(output), Path(work_dir))
+            resolved_targets[year] = target
 
     output, work_dir = _prepare_dirs(output, work_dir)
     staging_root = work_dir / "staging"
@@ -1472,7 +2280,7 @@ def build(output, work_dir, years, *, catalog_module=None, verify=False,
     converter, converter_hash, _module_path = _load_converter(
         work_dir, converter_sha256)
     checker = _load_checker(work_dir) if verify else None
-    catalog = catalog_module if catalog_module is not None else _load_catalog()
+    catalog = catalog if catalog is not None else _load_catalog()
     builder_hash = sha256_file(BUILDER_PATH)
 
     old_env = {name: os.environ.get(name) for name in ("TEMP", "TMP", "TMPDIR")}
@@ -1486,11 +2294,23 @@ def build(output, work_dir, years, *, catalog_module=None, verify=False,
     skipped = []
     try:
         for year in selected:
-            source, source_version, source_label = _resolve_effective_detail(
-                year, catalog)
-            _check_source_safe(source, output, work_dir)
-            source_sha256 = sha256_file(source)
-            source_token = _stat_token(source)
+            if selection_mode:
+                target = resolved_targets[year]
+                selection_entry = target["selection_entry"]
+                source = target["path"]
+                source_version = target["version"]
+                source_label = target["label"]
+                source_sha256 = target["sha256"]
+                source_token = _stat_token(source)
+                if source_token != target["token"]:
+                    raise ValueError(f"{year} 年年度源在预检后发生变化")
+            else:
+                selection_entry = None
+                source, source_version, source_label = _resolve_effective_detail(
+                    year, catalog)
+                _check_source_safe(source, output, work_dir)
+                source_token = _stat_token(source)
+                source_sha256 = sha256_file(source)
             grade = _grade_metadata(catalog, year)
             plan, receipt = _plan_year(
                 output, work_dir, year, source_sha256, source_version, source_label,
@@ -1501,6 +2321,11 @@ def build(output, work_dir, years, *, catalog_module=None, verify=False,
                     _clear_pending(work_dir, year)
                 entries[year] = _entry_from_files(year, files, source_label, grade)
                 _write_index(output, entries)
+                if selection_entry is not None:
+                    _write_selection_sidecar(
+                        receipts_root, year, selection, selection_entry)
+                else:
+                    _clear_selection_sidecar(receipts_root, year)
                 skipped.append(year)
                 continue
 
@@ -1531,11 +2356,42 @@ def build(output, work_dir, years, *, catalog_module=None, verify=False,
                 entries[year] = _entry_from_files(year, files, source_label, grade)
                 _write_index(output, entries)
                 _clear_pending(work_dir, year)
+                if selection_entry is not None:
+                    _write_selection_sidecar(
+                        receipts_root, year, selection, selection_entry)
+                else:
+                    _clear_selection_sidecar(receipts_root, year)
                 committed = True
                 built.append(year)
             finally:
                 if committed:
                     shutil.rmtree(stage, ignore_errors=True)
+        if selection_mode:
+            effective_path = work_dir / "effective-clean-source-manifest.json"
+            merged_years = {}
+            if effective_path.is_file() and not _is_link(effective_path):
+                try:
+                    existing_doc = json.loads(effective_path.read_text("utf-8"))
+                    if (isinstance(existing_doc, dict) and
+                            existing_doc.get("manifestKind") == "ctamap-effective-clean-source-manifest.v1" and
+                            existing_doc.get("selectionManifestSha256") == selection["manifest_sha256"] and
+                            existing_doc.get("sourceManifestSha256") == trusted["manifest_sha256"] and
+                            isinstance(existing_doc.get("years"), dict)):
+                        merged_years.update(existing_doc["years"])
+                except (OSError, ValueError):
+                    merged_years = {}
+            merged_years.update({
+                str(year): resolved_targets[year]["effective_record"]
+                for year in selected
+            })
+            effective_document = {
+                "schemaVersion": 1,
+                "manifestKind": "ctamap-effective-clean-source-manifest.v1",
+                "selectionManifestSha256": selection["manifest_sha256"],
+                "sourceManifestSha256": trusted["manifest_sha256"],
+                "years": merged_years,
+            }
+            _atomic_write_bytes(effective_path, _encoded(effective_document))
     finally:
         for name, value in old_env.items():
             if value is None:
@@ -1545,7 +2401,7 @@ def build(output, work_dir, years, *, catalog_module=None, verify=False,
         tempfile.tempdir = old_tempdir
         shutil.rmtree(temp_root, ignore_errors=True)
 
-    return {
+    result = {
         "built": built,
         "skipped": skipped,
         "years": sorted(entries),
@@ -1553,6 +2409,11 @@ def build(output, work_dir, years, *, catalog_module=None, verify=False,
         "work_dir": str(work_dir),
         "index_sha256": sha256_file(output / "index.json"),
     }
+    if selection_mode:
+        effective_path = work_dir / "effective-clean-source-manifest.json"
+        result["effective_clean_source_manifest"] = str(effective_path)
+        result["effective_clean_source_manifest_sha256"] = sha256_file(effective_path)
+    return result
 
 
 def main(argv=None):
@@ -1567,12 +2428,41 @@ def main(argv=None):
                         help="用 qa/check_annual_formats.py 复核三种格式 ZIP")
     parser.add_argument("--converter-sha256",
                         help="要求 tools/annual_formats.py 具有指定 SHA-256")
+    parser.add_argument("--source-selection-manifest",
+                        help="显式本地候选年度源选择清单（仅 metadata-only/公开 8 字段与几何不变；"
+                             "不改变默认源解析与发布合同）")
+    parser.add_argument("--source-selection-manifest-sha256",
+                        help="要求 source-selection-manifest 具有指定 SHA-256，防止意外替换清单")
+    parser.add_argument("--source-manifest",
+                        help="可信逐年 clean-source manifest（与 r11 公共入口同格式；显式强 pin，"
+                             "不再依赖 catalog 目录存在优先解析）")
+    parser.add_argument("--source-manifest-sha256",
+                        help="要求 source-manifest 具有指定 SHA-256")
+    parser.add_argument("--source-preflight-only", action="store_true",
+                        help="只做可信逐年源选择/派生匹配预检并输出 JSON，不构建不写输出")
     args = parser.parse_args(argv)
     years = YEARS if not args.years else tuple(sorted(set(args.years)))
     try:
+        if args.source_preflight_only:
+            if args.source_manifest is None:
+                raise ValueError("--source-preflight-only 必须同时提供 --source-manifest 强 pin 清单")
+            if not args.years:
+                raise ValueError("--source-preflight-only 必须显式指定 --years，避免默认读取全部年份")
+            report = preflight_source_selection(
+                years, source_manifest=args.source_manifest,
+                source_manifest_sha256=args.source_manifest_sha256,
+                source_selection_manifest=args.source_selection_manifest,
+                source_selection_manifest_sha256=args.source_selection_manifest_sha256)
+            print(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True,
+                             allow_nan=False), flush=True)
+            return 0 if report["ok"] else 1
         result = build(Path(args.output), Path(args.work_dir), years,
                        verify=args.verify,
-                       converter_sha256=args.converter_sha256)
+                       converter_sha256=args.converter_sha256,
+                       source_selection_manifest=args.source_selection_manifest,
+                       source_selection_manifest_sha256=args.source_selection_manifest_sha256,
+                       source_manifest=args.source_manifest,
+                       source_manifest_sha256=args.source_manifest_sha256)
     except Exception as exc:  # noqa: BLE001
         print(f"ERROR: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
         return 1
