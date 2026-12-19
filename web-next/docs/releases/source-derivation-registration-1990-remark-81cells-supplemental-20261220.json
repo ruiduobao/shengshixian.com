@@ -1,0 +1,219 @@
+{
+  "schema": "ctamap.source-derivation-registration.v1",
+  "releaseRecordId": "source-derivation-registration-1990-remark-81cells-supplemental-20261220-v1",
+  "createdLocal": "2026-12-20",
+  "revision": 1,
+  "status": "SUPPLEMENTAL_INDEPENDENT_VERIFIED_SANITIZED_PUBLIC_REGISTRATION_CANDIDATE_PENDING_OTHER_GROUP_AND_UNIQUE_GIT_NOT_APPLIED_NOT_PROMOTED_NOT_NATIONAL",
+  "classification": "source-derived/local_verified_candidate_not_promoted_not_national",
+  "recordScope": "Public-safe source-derivation registration candidate for the verified real single-copy T1990 remark-only derived GPKG: 81 rows / 81 cells in 备注 only (T1990_prefecture 80 + T1990_county 1), with 3,322 rows and 3,310 geometry blobs independently compared in a new 2026-12-20 supplemental streaming verification. The original 1990 independent acceptance artifact remains missing; this supplemental verification is newly performed and is not the missing original. The derived copy remains a local candidate and is not nationally activated, enabled, promoted, or published.",
+  "containsLocalAbsolutePaths": false,
+  "containsPrivateItems": false,
+  "containsPersonalDataOrCredentials": false,
+  "containsRealFeatureIds": false,
+  "containsZCredentials": false,
+  "containsResearcherPrivateGeometryOrSamples": false,
+  "privacyPolicy": "Public-safe registration fields only: public administrative geography facts, changed field name and public remark templates, verification verdicts/counts, artifact-level GPKG sizes and SHA-256 values, and the existing license/use scope. Omitted: local/temp/executor paths, real feature IDs, internal row identifiers or hashes, Z credentials/journal evidence, private lock files, researcher-private geometry or samples, and environment or credential data.",
+  "git_merge_hint": {
+    "relative_target_path": "web-next/docs/releases/source-derivation-registration-1990-remark-81cells-supplemental-20261220.json",
+    "note": "Candidate only; placement and commit remain with the unique Git owner after other-group review. No F write is performed by this candidate."
+  },
+  "pending_actions": [
+    "other_group_review",
+    "unique_git_owner_placement_and_commit"
+  ],
+  "originalArtifactStatus": {
+    "originalFullIndependentAcceptanceArtifactFound": false,
+    "originalArtifactRecoveredOrReplacedClaimed": false,
+    "statement": "老原件未找到；本登记依据 2026-12-20 新补做的独立流式 full-table 核验（PASS），该补独验可消费，但不声称找回或替代缺失原独验。"
+  },
+  "supplementalIndependentVerification": {
+    "performedLocalDate": "2026-12-20",
+    "verificationKind": "new_supplemental_independent_full_stream_verification_not_original_recovered",
+    "verdict": "PASS",
+    "checksPassed": 31,
+    "checksTotal": 31,
+    "tablesVerified": 7,
+    "rowsCompared": 3322,
+    "geometryBlobsCompared": 3310,
+    "geometryBlobsIdentical": true,
+    "changedRows": 81,
+    "changedCells": 81,
+    "changedByTable": {
+      "T1990_prefecture": 80,
+      "T1990_county": 1
+    },
+    "changedFields": [
+      "备注"
+    ],
+    "allOtherRowsColumnsByteIdentical": true,
+    "schemaIdentical": true,
+    "originalMetadataTablesIdentical": true,
+    "preservedHainanCarrierRows": 17,
+    "preservedHainanCarrierRowsUnchanged": true,
+    "lockedPreimageDigestRecomputedAndMatched": true,
+    "receiptSha256": "fe6a97fc18ddebd6c428c7815fb5e0471f20fdc4f1d6a3678ce309180f1ea239"
+  },
+  "publicModelScope": {
+    "public8Fields": [
+      "featureId",
+      "code",
+      "name",
+      "level",
+      "provinceCode",
+      "provinceName",
+      "year",
+      "kind"
+    ],
+    "changedField": "备注",
+    "changedFieldIsPublic8Field": false,
+    "public8FieldsChanged": false,
+    "publicModelChanged": false
+  },
+  "entries": [
+    {
+      "entry_id": "1990-prefecture-remark-80cells",
+      "year": 1990,
+      "layer": "prefecture",
+      "table": "T1990_prefecture",
+      "verification_verdict": "PASS",
+      "derivation_status": "verified_single_copy_derivative_candidate_not_promoted_not_national_not_enabled",
+      "changed_rows": 80,
+      "changed_cells": 80,
+      "changed_fields": [
+        "备注"
+      ],
+      "old_values": {
+        "备注": "设立省直辖县级行政区划（代码：469000）"
+      },
+      "new_values": {
+        "备注": "设立省直辖县级行政区划（代码：{该行地级码}）"
+      },
+      "change_basis": {
+        "event": "省直辖县级行政区划备注中的错误海南代字469000按行改为各自地级码",
+        "scope_note": "仅对地级码非469000的80行执行；17行海南省469000载体保持原字节",
+        "row_count": 80,
+        "preserved_hainan_carrier_rows": 17
+      },
+      "unchanged_public_8field_model": true,
+      "target_geometry_blobs_unchanged": true,
+      "source_artifact": {
+        "object_name": "T1990.gpkg",
+        "bytes": 110579712,
+        "sha256": "27c2d180ad85ec423f8dabd055cc749052384fd2eb70ee381e4c36f76de58055",
+        "role": "immutable R1 source preimage; original untouched"
+      },
+      "derived_artifact": {
+        "object_name": "T1990.gpkg",
+        "bytes": 110587904,
+        "sha256": "17466ddeb6d46d209a8948010708dc8c89b4c5c95124d530af14bfb8acc3c93b",
+        "role": "verified single-copy derivative candidate; not promoted, not nationally enabled"
+      }
+    },
+    {
+      "entry_id": "1990-county-remark-1cell",
+      "year": 1990,
+      "layer": "county",
+      "table": "T1990_county",
+      "verification_verdict": "PASS",
+      "derivation_status": "verified_single_copy_derivative_candidate_not_promoted_not_national_not_enabled",
+      "public_geography": {
+        "code": "330402",
+        "name": "城区",
+        "prefecture": "嘉兴市",
+        "prefecture_code": "330400",
+        "province": "浙江省",
+        "province_code": "330000"
+      },
+      "changed_rows": 1,
+      "changed_cells": 1,
+      "changed_fields": [
+        "备注"
+      ],
+      "old_values": {
+        "备注": "2．撤销湖州市城区、郊区，实行市直接领导乡镇体制。（民政部1988年9月1日批准民[1988]行批21号）"
+      },
+      "new_values": {
+        "备注": ""
+      },
+      "change_basis": {
+        "event": "清除误挂的湖州市城区、郊区撤并事件备注",
+        "preserved_note": "docref_legacy_raw、DOC_REF、沿革摘要、沿革事件JSON 及其他所有字段保持字节一致",
+        "row_count": 1
+      },
+      "unchanged_public_8field_model": true,
+      "target_geometry_blobs_unchanged": true,
+      "source_artifact": {
+        "object_name": "T1990.gpkg",
+        "bytes": 110579712,
+        "sha256": "27c2d180ad85ec423f8dabd055cc749052384fd2eb70ee381e4c36f76de58055",
+        "role": "immutable R1 source preimage; original untouched"
+      },
+      "derived_artifact": {
+        "object_name": "T1990.gpkg",
+        "bytes": 110587904,
+        "sha256": "17466ddeb6d46d209a8948010708dc8c89b4c5c95124d530af14bfb8acc3c93b",
+        "role": "verified single-copy derivative candidate; not promoted, not nationally enabled"
+      }
+    }
+  ],
+  "independentAcceptance": {
+    "1990-prefecture-remark-80cells": {
+      "verdict": "PASS",
+      "checks_passed": 31,
+      "checks_total": 31,
+      "scope": "shared full-table verification across both 1990 entries; 2026-12-20 supplemental new verification"
+    },
+    "1990-county-remark-1cell": {
+      "verdict": "PASS",
+      "checks_passed": 31,
+      "checks_total": 31,
+      "scope": "shared full-table verification across both 1990 entries; 2026-12-20 supplemental new verification"
+    }
+  },
+  "nationalSourceAndPublicModel": {
+    "nationalOriginalPrecisionSourceReplaced": false,
+    "sourceSelectionChanged": false,
+    "sourceSwitched": false,
+    "derivedNationallyActivated": false,
+    "derivedNationallyEnabled": false,
+    "publicWebsite8FieldModelChanged": false,
+    "publicFeaturesChanged": false,
+    "targetGeometryBlobsUnchanged": true,
+    "productionPromoted": false,
+    "published": false,
+    "activatedOrEnabled": false,
+    "rollbackExecuted": false,
+    "annualScalarOverride": false
+  },
+  "licenseAndUseScope": {
+    "originalLicenseScopePreserved": true,
+    "licenseScopeChanged": false,
+    "note": "沿用原 CTAmap R1/团队修订年度数据的既有许可与署名范围；不新增独立 CC BY 4.0 或其他许可标识，不声明标准地图审图号，不授予原范围之外的再分发或改许可权利；数据为研究参考，不替代法定界线或行政区划文件。"
+  },
+  "geometrySamplePrivacy": {
+    "containsResearcherPrivateGeometryOrSamples": false,
+    "note": "累计几何样本无研究者私有数据；仅公共行政地理要素与文件级校验信息。"
+  },
+  "promotionNote": "Verified single-copy derived candidate only (81 rows / 81 cells, 备注 only; independent supplemental verification 31/31). 备注 is an internal research/remark field and is not one of the public 8-field model fields; public 8-field and geometry features are unchanged. The candidate has not been activated, enabled, promoted, nationally source-switched, or published, and must not be treated as a scalar override of the annual value or as replacing the national annual source. It awaits other-group review and placement/commit by the unique Git owner; no extra GPKG copy or F write was performed in this registration step.",
+  "boundaries": {
+    "sourceModified": false,
+    "geometryModified": false,
+    "annualSourceSelectionChanged": false,
+    "sourceSwitched": false,
+    "annualScalarOverride": false,
+    "publicWebsite8FieldChange": false,
+    "productionPackageModified": false,
+    "cloudWritten": false,
+    "activatedOrEnabled": false,
+    "derivedNationallyActivated": false,
+    "rollbackExecuted": false,
+    "extraGpkgCopyCreated": false,
+    "FWritten": false,
+    "containsLocalAbsolutePaths": false,
+    "containsPrivateItems": false,
+    "containsPersonalDataOrCredentials": false,
+    "containsRealFeatureIds": false,
+    "containsZCredentials": false,
+    "containsResearcherPrivateGeometryOrSamples": false
+  }
+}
