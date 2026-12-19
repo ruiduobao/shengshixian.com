@@ -1,0 +1,8 @@
+[
+  {"level": "province", "code": "130000", "name": "河北省", "kind": "省"},
+  {"level": "prefecture", "code": "130100", "name": "石家庄市", "kind": "地级市"},
+  {"level": "county", "code": "130102", "name": "长安区", "kind": "市辖区"},
+  {"level": "county", "code": "139002", "name": "甲市", "kind": "县级市"},
+  {"level": "county", "code": "139004", "name": "丙市", "kind": "县级市"},
+  {"level": "county", "code": "139005", "name": "戊市", "kind": "县级市"}
+]
