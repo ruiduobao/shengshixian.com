@@ -12,8 +12,12 @@ Corrections (strict pre-state checked, only these raw events change):
      substring 44号->41号 in the existing string; code/after/name untouched).
      The modern rule is retryable: the exact corrected source is accepted as a
      no-op, while any other source or changed protected field is rejected.
+  4. modern-EVT-2005-011: source only, 国函〔2005〕41号 -> 52号 for Zigong
+     Ziliujing 510302 (two ASCII digit bytes 41->52; code/after/name untouched).
+     This is distinct from modern-EVT-2005-010 (Xuzhou 320323 keeps 41号).
+     Retryable the same way: new source is a no-op, any other source is refused.
 
-Everything else (2444 index rows, supplement input) must stay unchanged.
+Everything else (2443 index rows, supplement input) must stay unchanged.
 Original inputs are read-only; output goes only to --out-dir.
 """
 
@@ -35,6 +39,7 @@ DEFAULT_EVIDENCE = HERE / "change_index_correction_evidence.v1.json"
 ID_1973 = "early-1973-a1ae321091"
 ID_1984 = "early-1984-a3a3a14a90"
 ID_MODERN = "modern-EVT-2005-010"
+ID_ZIGONG = "modern-EVT-2005-011"
 
 EXPECTED_RAW_1973 = {
     "year": 1973,
@@ -81,11 +86,27 @@ EXPECTED_RAW_MODERN = {
 }
 MODERN_SOURCE_OLD = "国函〔2005〕44号（国务院）；http://xzqh.mca.gov.cn/description?dcpid=2005"
 MODERN_SOURCE_NEW = "国函〔2005〕41号（国务院）；http://xzqh.mca.gov.cn/description?dcpid=2005"
+EXPECTED_RAW_ZIGONG = {
+    "year": 2006,
+    "title": "将自贡市大安区的红旗乡，自贡市沿滩区的仲权镇、舒坪镇、高峰乡、农团乡、漆树乡和自贡市贡井区的荣边镇划归自贡市自流井区管辖",
+    "type": "划转",
+    "province": "四川省",
+    "name": "自流井区",
+    "code": "510302",
+    "level": "county",
+    "beforeName": "大安区；沿滩区；贡井区",
+    "beforeCode": "510304；510311；510303",
+    "afterName": "自流井区",
+    "afterCode": "510302",
+}
+ZIGONG_SOURCE_OLD = "国函〔2005〕41号（国务院）；http://xzqh.mca.gov.cn/description?dcpid=2005"
+ZIGONG_SOURCE_NEW = "国函〔2005〕52号（国务院）；http://xzqh.mca.gov.cn/description?dcpid=2005"
 
 ALLOWED_FIELDS = {
     ID_1973: {"province", "name", "code", "afterName", "afterCode", "after"},
     ID_1984: {"beforeCode"},
     ID_MODERN: {"source"},
+    ID_ZIGONG: {"source"},
 }
 
 
@@ -153,37 +174,42 @@ def apply_raw_event_corrections(early: list) -> tuple[list, list]:
 
 
 def apply_modern_event_corrections(modern: list) -> tuple[list, list]:
-    """Return (corrected_events, changed_report) for modern-EVT-2005-010 /source.
+    """Return (corrected_events, changed_report) for the reviewed modern sources.
 
-    Retryable: the exact already-corrected source is a no-op; every other
-    source value, duplicate/missing id, or protected-field mismatch is rejected.
+    Only modern-EVT-2005-010 (Xuzhou 44号->41号) and modern-EVT-2005-011
+    (Zigong 41号->52号) may change, and only their ``source`` field. Retryable:
+    the exact already-corrected source is a no-op; every other source value,
+    duplicate/missing id, or protected-field mismatch is rejected.
     """
     _require(isinstance(modern, list), "modern events must be a JSON array")
-    idxs = []
     for i, event in enumerate(modern):
         _require(isinstance(event, dict), f"event {i} not an object")
-        if event.get("id") == ID_MODERN:
-            idxs.append(i)
-    _require(len(idxs) == 1, f"target id not unique/present: {ID_MODERN}")
-    idx = idxs[0]
-    target = modern[idx]
-    for key, value in EXPECTED_RAW_MODERN.items():
-        _require(target.get(key) == value,
-                 f"{ID_MODERN}: raw {key} mismatch (expected {value!r}, got {target.get(key)!r})")
-    source = target.get("source")
-    _require(source in (MODERN_SOURCE_OLD, MODERN_SOURCE_NEW),
-             f"{ID_MODERN}: source mismatch (expected old/new reviewed value, got {source!r})")
 
+    specs = (
+        (ID_MODERN, EXPECTED_RAW_MODERN, MODERN_SOURCE_OLD, MODERN_SOURCE_NEW),
+        (ID_ZIGONG, EXPECTED_RAW_ZIGONG, ZIGONG_SOURCE_OLD, ZIGONG_SOURCE_NEW),
+    )
     corrected = [dict(event) for event in modern]
     changed = []
-    if source == MODERN_SOURCE_OLD:
-        corrected[idx]["source"] = MODERN_SOURCE_NEW
-        changed.append({
-            "id": ID_MODERN,
-            "changed_fields": {
-                "source": {"from": MODERN_SOURCE_OLD, "to": MODERN_SOURCE_NEW}
-            },
-        })
+    for target_id, expected, old_source, new_source in specs:
+        idxs = [i for i, event in enumerate(modern) if event.get("id") == target_id]
+        _require(len(idxs) == 1, f"target id not unique/present: {target_id}")
+        idx = idxs[0]
+        target = modern[idx]
+        for key, value in expected.items():
+            _require(target.get(key) == value,
+                     f"{target_id}: raw {key} mismatch (expected {value!r}, got {target.get(key)!r})")
+        source = target.get("source")
+        _require(source in (old_source, new_source),
+                 f"{target_id}: source mismatch (expected old/new reviewed value, got {source!r})")
+        if source == old_source:
+            corrected[idx]["source"] = new_source
+            changed.append({
+                "id": target_id,
+                "changed_fields": {
+                    "source": {"from": old_source, "to": new_source}
+                },
+            })
     return corrected, changed
 
 
@@ -198,7 +224,8 @@ def prepare_corrected_changes(changes_dir: Path, out_dir: Path) -> dict:
     corrected_early, changed = apply_raw_event_corrections(early)
     modern = load_json(modern_path)
     has_modern_target = isinstance(modern, list) and any(
-        isinstance(event, dict) and event.get("id") == ID_MODERN for event in modern
+        isinstance(event, dict) and event.get("id") in (ID_MODERN, ID_ZIGONG)
+        for event in modern
     )
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -226,7 +253,10 @@ def prepare_corrected_changes(changes_dir: Path, out_dir: Path) -> dict:
 def verify_correction(original_items: list, corrected_items: list,
                       expected_ids: set[str] | None = None) -> dict:
     """Confirm only allowed entries differ; all other rows are identical."""
-    expected_ids = {ID_1973, ID_1984} if expected_ids is None else set(expected_ids)
+    expected_ids = (
+        {ID_1973, ID_1984, ID_MODERN, ID_ZIGONG}
+        if expected_ids is None else set(expected_ids)
+    )
     _require(isinstance(original_items, list) and isinstance(corrected_items, list),
              "indexes must be JSON arrays")
     _require(len(original_items) == len(corrected_items),
@@ -314,7 +344,7 @@ def build(changes_dir: Path, packages_dir: Path, public_index: Path,
     _require(evidence.get("schema") == "ctamap.change_index_correction_evidence.v1",
              "unexpected evidence schema")
     _require({c["id"] for c in evidence.get("corrections", [])} ==
-             {ID_1973, ID_1984, ID_MODERN},
+             {ID_1973, ID_1984, ID_MODERN, ID_ZIGONG},
              "unexpected evidence corrections")
     _require(public_index.is_file(), f"public index not found: {public_index}")
     _require(sha256_file(public_index) == _evidence_hash(evidence, "input_hashes", "public_index.json"),

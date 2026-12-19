@@ -1,9 +1,9 @@
 {
  "schema": "ctamap.change_index_correction_evidence.v1",
- "version": "v1",
+ "version": "v2-zigong-011",
  "items_total": 2447,
- "items_changed": 3,
- "unchanged_items": 2444,
+ "items_changed": 4,
+ "unchanged_items": 2443,
  "original": {
   "label": "public/changes/index.json",
   "sha256": "b43813458e7caf0e12a951857a13f61f8fb335daa9829557f864b88130b96df5",
@@ -11,7 +11,7 @@
  },
  "corrected": {
   "label": "chain_corrected/index.json",
-  "sha256": "8b5179a062034e8ec4ed9afe93a66521118a7592187a2662a1329f0448f0debd",
+  "sha256": "8d70caf843d971d3e3a105da62c441190147e4655089d8a86d863acb55868ffa",
   "bytes": 2019318
  },
  "unlocated": {
@@ -49,6 +49,19 @@
     "R1 roster_T1983: 322201 清江市 (县级市, 淮阴地区/江苏省)",
     "R1 1983 annual change doc: 清江市 322201 撤销",
     "362223 in roster_T1983 = 清江县 (江西省)"
+   ]
+  },
+  "2005": {
+   "id": "modern-EVT-2005-011",
+   "before_year": 2005,
+   "after_year": 2006,
+   "county": "自流井区 510302",
+   "prefecture": "自贡市 510300",
+   "province": "四川省 510000",
+   "basis": [
+    "国务院办公厅政府信息公开目录（2005年）PDF第50页／印刷第48页：000014349/2005-00087 国函〔2005〕52号《…四川省调整自贡市部分行政区划的批复》2005-06-15",
+    "公开转载正文第一条：自贡市大安区红旗乡及沿滩区仲权镇等划归自流井区，落款2005年6月",
+    "R1 T2006 county FID2679 already DOC_REF/关联文号/沿革摘要 52号; T2005 unchanged; Xuzhou 320323/320302 41号 belongs 国函〔2005〕41号 and is preserved"
    ]
   }
  },
@@ -120,13 +133,26 @@
      "to": "国函〔2005〕41号（国务院）；http://xzqh.mca.gov.cn/description?dcpid=2005"
     }
    }
+  },
+  {
+   "id": "modern-EVT-2005-011",
+   "year": 2006,
+   "changed_fields": {
+    "source": {
+     "from": "国函〔2005〕41号（国务院）；http://xzqh.mca.gov.cn/description?dcpid=2005",
+     "to": "国函〔2005〕52号（国务院）；http://xzqh.mca.gov.cn/description?dcpid=2005"
+    }
+   }
   }
  ],
  "source_refs": [
   "R1 roster_T1972 (1972)",
   "R1 roster_T1973 (1973)",
   "R1 roster_T1983 (1983)",
-  "R1 1983 annual change document: 清江市 322201 撤销"
+  "R1 1983 annual change document: 清江市 322201 撤销",
+  "国务院政府信息公开目录（2005年）PDF第50页：https://www.gov.cn/zhengce/pdfFile/2005_PDF.pdf#page=50（国函〔2005〕52号，2005-06-15，自贡市部分行政区划）",
+  "公开转载国函〔2005〕52号正文：https://www.055110.com/law/1/27636.html（第一条自流井区与七乡镇）",
+  "D:/地理所/论文/CTAmap/CTAmap_1949_2026_R1/qa/modern/errata_zigong4_peryear.json（R1 已核 52号；excluded 320302/320323 41号属徐州）"
  ],
- "note": "脱敏版本证据；登记三条公开修正（early 两条 + modern-EVT-2005-010 单字段 source 44号→41号）与索引版本哈希，不含原始数据、真实库或本机路径。"
+ "note": "脱敏版本证据；原三条公开修正（early 1973、early 1984、modern-EVT-2005-010 单字段 source 44号→41号）保持不变，仅新增第四条 modern-EVT-2005-011 单字段 source 41号→52号；不含原始数据、真实库或本机路径。"
 }
