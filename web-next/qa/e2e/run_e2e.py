@@ -30,6 +30,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import harness  # noqa: E402
+import compare_r2_regression  # noqa: E402
 from harness import (  # noqa: E402
     IsolatedSite,
     PageLog,
@@ -1872,6 +1873,7 @@ SCENARIOS = [
     ("mobile_home_atlas_edit", scenario_mobile_home_atlas_edit),
     ("mobile_dialogs", scenario_mobile_dialogs),
 ]
+COMPARE_R2_SCENARIOS = compare_r2_regression.register(sys.modules[__name__])
 
 
 def main(argv=None):
@@ -1882,6 +1884,7 @@ def main(argv=None):
             raise SystemExit("--base-url must be an http loopback URL")
     args.only = [x.strip() for x in args.only.split(",") if x.strip()]
     _ARGS[0] = args
+    compare_r2_selected = compare_r2_regression.selected_scenarios(args)
 
     token = None
     if args.base_url:
@@ -1915,10 +1918,14 @@ def main(argv=None):
         for line in site.logs:
             print(line)
         _BASE_URL[0] = site.base_url
+        if compare_r2_selected:
+            compare_r2_regression.preflight(site)
         runner.start()
         for name, fn in SCENARIOS:
             if args.only and name not in args.only:
                 continue
+            runner.run(name, fn)
+        for name, fn in compare_r2_selected:
             runner.run(name, fn)
         failed = [r for r in runner.results if r.status != "pass"]
         if failed:
