@@ -26,6 +26,10 @@ const LEVELS = [
   { key: 'county', label: '县级', short: '县' }
 ]
 const LEVEL_LABEL = { province: '省级', prefecture: '地级', county: '县级' }
+const LOAD_FAILED_TITLE = '地图暂时未能加载，请重试'
+const LOAD_FAILED_TEXT = '底图与十段线仍可查看。'
+const LOAD_FAILED_HINT = '请重试，底图与十段线仍可查看'
+const CATALOG_LOAD_FAILED_TEXT = '地图目录暂时未能加载，请重试，底图与十段线仍可查看'
 // 区划变更旧入口（/changes/ 分享链接格式）的 view 参数取值归一
 const CHANGES_VIEW_KEYS = { history: 'history', diff: 'diff', diffs: 'diff', reviews: 'reviews' }
 // 变更工作台专用参数：收起面板时从地址清除
@@ -301,11 +305,11 @@ const precisionInfo = computed(() => {
     const partialAll = nativeContractStateName.value === 'partial_unavailable'
     return {
       key: partialAll ? 'partial_unavailable' : 'unavailable',
-      label: partialAll ? '局部原始精度（全国不可用）' : '原始精度不可用',
-      note: loading ? '原始精度加载中…' : (precisionMessage.value || (partialAll ? '当前根仅声明有限局部覆盖，province=all 不宣称全国' : '原始精度暂不可用或未加载')),
+      label: partialAll ? '局部原始精度' : '原始精度暂时未能加载',
+      note: loading ? '原始精度加载中…' : (precisionMessage.value || (partialAll ? '当前版本仅声明有限局部覆盖，不宣称覆盖全国' : LOAD_FAILED_HINT)),
       title: partialAll
-        ? '局部覆盖（全国不可用）：当前根仅声明有限局部覆盖，province=all 不宣称全国'
-        : (precisionMessage.value || '原始精度暂不可用；当前范围不使用概览数据替代')
+        ? '局部覆盖（全国范围未覆盖）：当前版本仅声明有限局部覆盖，不宣称覆盖全国'
+        : (precisionMessage.value || `原始精度暂时未能加载，${LOAD_FAILED_HINT}`)
     }
   }
   if (precision.value === 'mixed') {
@@ -330,7 +334,7 @@ const precisionInfo = computed(() => {
   }
   return {
     key: 'unavailable',
-    label: '原始精度不可用',
+    label: '原始精度暂时未能加载',
     note: loading ? '原始精度加载中…' : (precisionMessage.value || '当前范围未加载原始精度，不使用概览替代'),
     title: precisionMessage.value || '当前范围未加载原始精度；不使用概览数据替代'
   }
@@ -490,47 +494,29 @@ function isUnavailableNativeError(error) {
   return status === 404
 }
 
-function isGenericRequestFailure(raw) {
-  return !raw || /^数据请求失败（HTTP \d+）$/i.test(raw)
-}
-
-function unavailablePrecisionMessage(error) {
-  const raw = String(error?.message || '').trim()
-  const status = Number(error?.status ?? error?.response?.status ?? 0)
-  if (isGenericRequestFailure(raw)) {
-    return `对应修订版原始精度数据尚不可用${status ? `（HTTP ${status}）` : ''}；底图与十段线仍可查看，稍后可重试`
+function logLoadFailure(context, detail) {
+  if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+    console.warn(`[Atlas] ${context}`, detail)
   }
-  const http = status && !/HTTP\s*\d+/i.test(raw) ? `（HTTP ${status}）` : ''
-  return `对应修订版原始精度数据尚不可用：${raw}${http}；底图与十段线仍可查看，稍后可重试`
-}
-
-function catalogErrorText(error) {
-  const raw = String(error?.message || '').trim()
-  const status = Number(error?.status ?? error?.response?.status ?? 0)
-  if (isGenericRequestFailure(raw)) {
-    return `地图目录暂不可用${status ? `（HTTP ${status}）` : ''}；底图与十段线仍可查看，稍后可重试`
-  }
-  const http = status && !/HTTP\s*\d+/i.test(raw) ? `（HTTP ${status}）` : ''
-  return `地图目录暂不可用：${raw}${http}；底图与十段线仍可查看，稍后可重试`
 }
 
 const emptyState = computed(() => {
   if (loading.value) return null
   if (featuresError.value) {
-    const text = catalogError.value && catalogError.value !== featuresError.value
-      ? `${featuresError.value}；${catalogError.value}`
-      : featuresError.value
-    return { kind: 'error', title: '地图数据加载失败', text, canRetry: true }
+    return { kind: 'error', title: LOAD_FAILED_TITLE, text: LOAD_FAILED_TEXT, canRetry: true }
   }
   if (!features.value.length && precision.value === 'unavailable' && precisionMessage.value) {
+    if (precisionMessage.value === LOAD_FAILED_HINT) {
+      return { kind: 'error', title: LOAD_FAILED_TITLE, text: LOAD_FAILED_TEXT, canRetry: true }
+    }
     const text = catalogError.value && !precisionMessage.value.includes(catalogError.value)
       ? `${precisionMessage.value}；目录：${catalogError.value}`
       : precisionMessage.value
-    return { kind: 'empty', title: '原始精度不可用', text, canRetry: true }
+    return { kind: 'empty', title: '当前范围原始精度未加载', text, canRetry: true }
   }
   // 仅在没有可绘制要素时用 emptyState 呈现目录失败；native 成功时目录错误只留 rail 提示，不遮挡地图。
   if (catalogError.value && !features.value.length) {
-    return { kind: 'error', title: '目录加载失败', text: catalogError.value, canRetry: true }
+    return { kind: 'error', title: LOAD_FAILED_TITLE, text: LOAD_FAILED_TEXT, canRetry: true }
   }
   if (!features.value.length) {
     const scopeText = province.value === 'all' ? '全国' : `${provinceName.value}（${province.value}）`
@@ -670,7 +656,7 @@ function nativeContractState(meta, requestedProvince) {
     return { ok: false, state: 'unavailable', note: '接口未返回完整覆盖标记（局部范围无有效 coverage）' }
   }
   if (String(requestedProvince) === 'all') {
-    return { ok: false, state: 'partial_unavailable', note: '局部覆盖（全国不可用）：当前根仅声明有限局部覆盖，province=all 不宣称全国' }
+    return { ok: false, state: 'partial_unavailable', note: '局部覆盖（全国范围未覆盖）：当前版本仅声明有限局部覆盖，不宣称覆盖全国' }
   }
   return { ok: true, state: 'partial', note: partialCoverageNote(meta, requestedProvince) }
 }
@@ -679,7 +665,7 @@ function isPartialNationwideError(error) {
   const status = Number(error?.status ?? error?.response?.status ?? 0)
   const code = String(error?.code ?? error?.payload?.code ?? error?.response?.code ?? '')
   const message = String(error?.message || '')
-  return status === 409 || code === 'partial_coverage_nationwide_unavailable' || /partial_coverage_nationwide_unavailable|当前根仅声明有限局部覆盖|局部覆盖（全国不可用）/.test(message)
+  return status === 409 || code === 'partial_coverage_nationwide_unavailable' || /partial_coverage_nationwide_unavailable|当前根仅声明有限局部覆盖|当前版本仅声明有限局部覆盖|局部覆盖（全国(?:不可用|范围未覆盖)）/.test(message)
 }
 
 // 精确核对原图结果：precision 必须明确为 native，且年度/层级/省码/featureId/重复冲突均与请求一致
@@ -712,7 +698,7 @@ function markUnavailable(message, contractState = '') {
   precision.value = 'unavailable'
   nativeContractStateName.value = contractState
   nativeContractNote.value = ''
-  precisionMessage.value = message || '原始精度暂不可用'
+  precisionMessage.value = message || LOAD_FAILED_HINT
 }
 
 function resetNativeState() {
@@ -1006,27 +992,30 @@ async function loadNationalDenseNative(yearValue, levelValue, codes, signal) {
   const unloadedCodes = catalogProvinceCodes.length
     ? catalogProvinceCodes.filter((code) => !loadedSet.has(code))
     : failedCodes.slice()
-  const failedNote = failedCodes.length
-    ? `；请求失败：${formatProvinceRange(failedCodes)}（${batch.failed[0]?.error?.message || '未就绪'}）`
-    : ''
   if (!batch.results.length) {
-    const reason = batch.failed[0]?.error?.message || '原始精度暂不可用'
+    logLoadFailure('全国地级/县级原始精度全部未能加载', { unloadedCodes, failed: batch.failed.map((item) => ({ code: item.code, error: item.error?.message || String(item.error || '') })) })
     return {
       kind: 'national-dense',
       features: [],
       precision: 'unavailable',
-      precisionMessage: `原始精度未就绪或范围过大：${reason}；已加载范围：无；未加载：${formatProvinceRange(unloadedCodes)}${failedNote}`,
+      precisionMessage: LOAD_FAILED_HINT,
       loadedCodes: [],
       unloadedCodes
     }
   }
+  if (failedCodes.length) {
+    logLoadFailure('部分省级原始精度未能加载', batch.failed.map((item) => ({ code: item.code, error: item.error?.message || String(item.error || '') })))
+  }
+  const failedNote = failedCodes.length
+    ? `，未能加载：${formatProvinceRange(failedCodes)}`
+    : ''
   const merged = mergeNativeBatch(batch.results)
   const fullyLoaded = failedCodes.length === 0 && catalogProvinceCodes.length > 0 && unloadedCodes.length === 0
   return {
     kind: 'national-dense',
     features: merged.features,
     precision: fullyLoaded ? 'native' : 'partial',
-    precisionMessage: `已加载范围：${formatProvinceRange(loadedCodes)}；未加载：${formatProvinceRange(unloadedCodes)}${failedNote}`,
+    precisionMessage: `已加载范围：${formatProvinceRange(loadedCodes)}，未加载：${formatProvinceRange(unloadedCodes)}${failedNote}`,
     nativeNote: merged.warnings.join('；'),
     catalogueOnlyIds: merged.catalogueOnlyIds,
     reviewedOverlay: merged.reviewedOverlay,
@@ -1179,11 +1168,12 @@ function requestSupplement({ provinceCode, featureId: targetFeatureId = '', kind
           featureId.value = ''
         }
       }
+      logLoadFailure('原始精度补充加载失败', error)
       const contractAll = isPartialNationwideError(error) || error?.contractState === 'partial_unavailable'
       if (contractAll) {
-        markUnavailable(error?.message || '局部覆盖（全国不可用）：当前根仅声明有限局部覆盖，province=all 不宣称全国', 'partial_unavailable')
+        markUnavailable('局部覆盖（全国范围未覆盖）：当前版本仅声明有限局部覆盖，不宣称覆盖全国', 'partial_unavailable')
       } else {
-        markUnavailable(error?.message || '原始精度暂不可用')
+        markUnavailable(LOAD_FAILED_HINT)
       }
     })
     .finally(() => {
@@ -1472,10 +1462,13 @@ async function loadFeatures({ force = false } = {}) {
         precisionMessage.value = result.precisionMessage || ''
         nativeNote.value = result.nativeNote || ''
       } else {
+        if (!resultContract.ok) logLoadFailure('全国原始精度覆盖合同校验未通过', { resultContract, contractMeta })
         precision.value = 'unavailable'
         precisionPartialKind.value = ''
         nativeContractStateName.value = resultContract.state === 'partial_unavailable' ? 'partial_unavailable' : ''
-        precisionMessage.value = !resultContract.ok && contractMeta.rootVersion ? resultContract.note : (result.precisionMessage || '原始精度暂不可用或未就绪')
+        precisionMessage.value = (!resultContract.ok && contractMeta.rootVersion && resultContract.state === 'partial_unavailable')
+          ? resultContract.note
+          : (result.precisionMessage || LOAD_FAILED_HINT)
         nativeNote.value = ''
       }
     } else if (resultIsNative) {
@@ -1489,13 +1482,13 @@ async function loadFeatures({ force = false } = {}) {
       precisionPartialKind.value = ''
       nativeNote.value = Array.isArray(result?.warnings) ? result.warnings.join('；') : ''
     } else if (directNative) {
+      if (!resultContract.ok) logLoadFailure('原始精度覆盖合同校验未通过', { resultContract, contractMeta })
+      else logLoadFailure('原始精度响应未通过校验', { rawPrecision, scope: { year: y, level: lv, province: pv } })
       precision.value = 'unavailable'
       nativeContractStateName.value = resultContract.state === 'partial_unavailable' ? 'partial_unavailable' : ''
-      precisionMessage.value = !resultContract.ok && resultContract.note
+      precisionMessage.value = (!resultContract.ok && resultContract.note && resultContract.state === 'partial_unavailable')
         ? resultContract.note
-        : (rawPrecision === 'native'
-          ? '原始精度数据校验未通过（年度/层级/省码/标识或重复冲突）'
-          : '原始精度暂不可用（接口未提供原始坐标）')
+        : LOAD_FAILED_HINT
       precisionPartialKind.value = ''
     } else {
       precision.value = 'unavailable'
@@ -1538,6 +1531,7 @@ async function loadFeatures({ force = false } = {}) {
     syncUrl()
   } catch (error) {
     if (isAbortError(error) || seq !== featureSeq) return
+    logLoadFailure('地图要素加载失败', error)
     inflightKey = ''
     if (inflightTargetKey === requestTargetKey) inflightTargetKey = ''
     featuresTargetKey = requestTargetKey
@@ -1552,12 +1546,12 @@ async function loadFeatures({ force = false } = {}) {
     precision.value = 'unavailable'
     if (partialAll) {
       nativeContractStateName.value = 'partial_unavailable'
-      precisionMessage.value = '局部覆盖（全国不可用）：' + String(error?.message || '当前根仅声明有限局部覆盖，province=all 不宣称全国').trim()
+      precisionMessage.value = '局部覆盖（全国范围未覆盖）：当前版本仅声明有限局部覆盖，不宣称覆盖全国'
     } else if (unavailable) {
       nativeContractStateName.value = ''
-      precisionMessage.value = unavailablePrecisionMessage(error)
+      precisionMessage.value = LOAD_FAILED_HINT
     } else {
-      precisionMessage.value = featuresError.value
+      precisionMessage.value = LOAD_FAILED_HINT
     }
     stopPlay()
   } finally {
@@ -1592,7 +1586,8 @@ async function runLoadCatalog(y) {
     await loadFeatures()
   } catch (error) {
     if (isAbortError(error) || seq !== catalogSeq) return
-    catalogError.value = catalogErrorText(error)
+    logLoadFailure('地图目录加载失败', error)
+    catalogError.value = CATALOG_LOAD_FAILED_TEXT
     // 目录首次失败不得沿用上一年度目录/几何：目录年份不符即作废，旧年帧交给 loadFeatures 清空
     if (catalog.value && Number(catalog.value.year) !== Number(y)) catalog.value = null
     if (features.value.length && String(featuresKey.value).split('|')[0] !== String(y)) {
@@ -1619,8 +1614,9 @@ async function boot() {
     list = await fetchYears(yearsCtrl.signal)
   } catch (error) {
     if (isAbortError(error)) return
+    logLoadFailure('年份列表加载失败', error)
     list = [...FALLBACK_YEARS]
-    yearsWarning.value = '年份列表接口暂不可用，已使用默认范围 1949–2026。'
+    yearsWarning.value = '年份列表暂时未能加载，已使用默认范围 1949–2026。'
   }
   years.value = list
   // 地图年优先取 mapYear（有变更上下文时 year 为事件年），否则回退 year / 最新年份
@@ -3082,7 +3078,7 @@ onBeforeUnmount(() => {
               <b>协作修订</b>加载中…
             </p>
             <p class="info__note">
-              <b>精度说明</b>“原始精度”表示当前使用接口返回的原始坐标；部分早年历史几何属于参考重建，不等同测绘真值。本页不使用概览简化数据替代：全国地级/县级按可见省/选区加载原始坐标，无法取得时明确标示“不可用”或“范围过大”。
+              <b>精度说明</b>“原始精度”表示当前使用接口返回的原始坐标，部分早年历史几何属于参考重建，不等同测绘真值。本页不使用概览简化数据替代：全国地级、县级按可见省或选区加载原始坐标，无法取得时提示“暂时未能加载”或“范围过大”。
             </p>
             <div class="info__keys" aria-hidden="true">
               <span><kbd>/</kbd> 检索</span>
