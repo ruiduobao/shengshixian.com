@@ -62,10 +62,10 @@ MAX_REDIRECTS = 2_000
 MAX_TEXT_SCAN_BYTES = 16 * 1024 * 1024
 
 YEARS = tuple(range(1949, 2027))
-# Homepage is handled by dist/index.html.  These are the seven named SPA
+# Homepage is handled by dist/index.html.  These are the eight named SPA
 # pages; together with the homepage they are the new-site routes.  The
 # changes route also keeps any dist/changes/index.json intact.
-SPA_ROUTES = ("atlas", "download", "edit", "guide", "review", "compare", "changes")
+SPA_ROUTES = ("atlas", "download", "edit", "guide", "review", "compare", "changes", "login", "clues")
 SITE_ORIGIN = "https://www.shengshixian.com"
 
 TWIKOO_MARKER = b"<!-- ctamap-legacy-twikoo-loader -->"
@@ -368,29 +368,30 @@ const ctamapSeoTitles = {
   atlas: "地图与变更 · CTAmap", download: "数据下载 · CTAmap",
   edit: "协作修订 · CTAmap", guide: "文档 · CTAmap",
   compare: "双年对照 · CTAmap", changes: "地图与变更 · CTAmap",
-  review: "修订审核 · CTAmap"
+  review: "修订审核 · CTAmap", login: "登录 · CTAmap", clues: "提供线索 · CTAmap"
 };
+const ctamapPrivatePages = new Set(['review', 'login', 'clues']);
 const ctamapSeoWorker = {
   async fetch(request, env, ctx) {
     const response = await ORIGINAL.fetch(request, env, ctx);
     const url = new URL(request.url);
     let path;
     try { path = decodeURIComponent(url.pathname); } catch { return response; }
-    const match = /^\\/(?:(atlas|download|edit|guide|compare|changes|review)(?:\\/+index\\.htm)?\\/*|index\\.htm)?$/.exec(path);
+    const match = /^\\/(?:(atlas|download|edit|guide|compare|changes|review|login|clues)(?:\\/+index\\.htm)?\\/*|index\\.htm)?$/.exec(path);
     if (!match || !response.ok || !['GET', 'HEAD'].includes(request.method)) return response;
     const page = match[1] || '';
     const headers = new Headers(response.headers);
-    if (page === 'review') headers.set('X-Robots-Tag', 'noindex, nofollow');
+    if (ctamapPrivatePages.has(page)) headers.set('X-Robots-Tag', 'noindex, nofollow');
     const result = new Response(response.body, {status: response.status, statusText: response.statusText, headers});
     if (request.method === 'HEAD' || !/\\btext\\/html\\b/i.test(headers.get('content-type') || '')) return result;
     const canonical = page ? `https://www.shengshixian.com/${page}/` : 'https://www.shengshixian.com/';
-    const metadata = page === 'review'
+    const metadata = ctamapPrivatePages.has(page)
       ? '<meta name="robots" content="noindex,nofollow">'
       : `<link rel="canonical" href="${canonical}">`;
     return new HTMLRewriter()
       .on('title', {element(el) { el.setInnerContent(ctamapSeoTitles[page]); }})
       .on('link[rel="canonical"]', {element(el) { el.remove(); }})
-      .on('meta[name="robots"]', {element(el) { if (page === 'review') el.remove(); }})
+      .on('meta[name="robots"]', {element(el) { if (ctamapPrivatePages.has(page)) el.remove(); }})
       .on('head', {element(el) { el.append(metadata, {html: true}); }})
       .transform(result);
   }

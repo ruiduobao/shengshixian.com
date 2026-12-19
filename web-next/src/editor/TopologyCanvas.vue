@@ -1,13 +1,16 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import SatelliteTiles from './SatelliteTiles.vue'
-import { satelliteSources } from './satelliteSources.js'
+import { editorSatelliteSources } from './satelliteSources.js'
 
+const satelliteSources = editorSatelliteSources
+const availableSatelliteSources = computed(() => satelliteSources.filter(source => source.available !== false && typeof source.url === 'function'))
 const satelliteEnabled = ref(false)
-const satelliteSourceId = ref(satelliteSources[0]?.id ?? '')
+// 默认选择 Esri World Imagery（编辑页第一项、常可用）；切换图源不重置视野/选中/草稿。
+const satelliteSourceId = ref(availableSatelliteSources.value[0]?.id ?? '')
 const satelliteOpacity = ref(0.75)
 const satelliteError = ref('')
-const satelliteSource = computed(() => satelliteSources.find(source => source.id === satelliteSourceId.value))
+const satelliteSource = computed(() => availableSatelliteSources.value.find(source => source.id === satelliteSourceId.value))
 watch([satelliteSourceId, satelliteEnabled], () => { satelliteError.value = '' })
 function onSatelliteError(error) {
   if (error?.sourceId !== satelliteSourceId.value) return
@@ -23,24 +26,11 @@ const props = defineProps({
 const emit = defineEmits(['select', 'operation', 'line'])
 const svg = ref(null)
 const controlScale = ref(1)
-const visibleViewport = ref(null)
 let resizeObserver
 function updateControlScale() {
   const matrix = svg.value?.getScreenCTM()
   const scale = matrix && Math.hypot(matrix.a, matrix.b)
   if (scale > 0) controlScale.value = 1 / scale
-  if (!matrix || !svg.value) { visibleViewport.value = null; return }
-  try {
-    const rect = svg.value.getBoundingClientRect()
-    if (!rect.width || !rect.height) { visibleViewport.value = null; return }
-    const inverse = matrix.inverse()
-    const point = svg.value.createSVGPoint()
-    const corners = [[rect.left, rect.top], [rect.right, rect.top], [rect.right, rect.bottom], [rect.left, rect.bottom]].map(([x, y]) => {
-      point.x = x; point.y = y
-      return point.matrixTransform(inverse)
-    })
-    visibleViewport.value = { left: Math.min(...corners.map(p => p.x)), right: Math.max(...corners.map(p => p.x)), top: Math.min(...corners.map(p => p.y)), bottom: Math.max(...corners.map(p => p.y)) }
-  } catch { visibleViewport.value = null }
 }
 onMounted(() => {
   updateControlScale()
@@ -69,9 +59,12 @@ const equal = (a, b) => valid(a) && valid(b) && a[0] === b[0] && a[1] === b[1]
 const idOf = f => String(f?.properties?.featureId ?? f?.id ?? f?.properties?.id ?? '')
 const polygons = geometry => geometry?.type === 'Polygon' ? [geometry.coordinates] : geometry?.type === 'MultiPolygon' ? geometry.coordinates : []
 const ringsOf = feature => (polygons(feature?.geometry) || []).flatMap(p => Array.isArray(p) ? p.filter(Array.isArray) : [])
+// 行政层尚未返回（如生产 DATA 503）或无要素时，仍使用默认中国视野计算卫星瓦片，
+// 使开关/切换图源能原位真实出图；已有要素时始终按要素范围计算，行为不变。
+const FALLBACK_BASE = { cx: 104.5, cy: 35.5, scale: 14.4 }
 const base = computed(() => {
   const points = props.features.flatMap(ringsOf).flat().filter(valid)
-  if (!points.length) return { cx: 0, cy: 0, scale: 1 }
+  if (!points.length) return FALLBACK_BASE
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
   for (const [x, y] of points) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y) }
   const dx = maxX - minX, dy = maxY - minY
@@ -79,21 +72,6 @@ const base = computed(() => {
 })
 function project(p) { return [W / 2 + (p[0] - base.value.cx) * base.value.scale, H / 2 - (p[1] - base.value.cy) * base.value.scale] }
 function unproject(p) { return [(p[0] - W / 2) / base.value.scale + base.value.cx, (H / 2 - p[1]) / base.value.scale + base.value.cy] }
-const layerDownloadHref = computed(() => {
-  const home = 'https://layerdownload.ruiduobao.com/'
-  const { cx, cy, scale } = base.value
-  const { x, y } = pan.value
-  const z = zoom.value
-  const viewport = visibleViewport.value
-  if (!props.features.some(feature => ringsOf(feature).some(ring => ring.some(valid))) || !viewport || ![cx, cy, scale, x, y, z, viewport.left, viewport.right, viewport.top, viewport.bottom].every(Number.isFinite) || scale <= 0 || z <= 0) return home
-  const [west, north] = unproject([(viewport.left - x) / z, (viewport.top - y) / z])
-  const [east, south] = unproject([(viewport.right - x) / z, (viewport.bottom - y) / z])
-  if (![west, south, east, north].every(Number.isFinite) || west >= east || south >= north || east <= -180 || west >= 180 || north <= -90 || south >= 90) return home
-  const clamp = (value, min, max) => Math.max(min, Math.min(max, value))
-  const bounds = [clamp(west, -180, 180), clamp(south, -90, 90), clamp(east, -180, 180), clamp(north, -90, 90)].map(value => Number(value.toFixed(5)))
-  if (bounds[0] >= bounds[2] || bounds[1] >= bounds[3]) return home
-  return `${home}?bbox=${bounds.map(value => value.toFixed(5)).join(',')}`
-})
 // Match topology.js: permit floating-point roundoff, never geographic snapping.
 function collinear(a, b, c) {
   const x = (b[0] - a[0]) * (c[1] - a[1]), y = (b[1] - a[1]) * (c[0] - a[0])
@@ -364,11 +342,11 @@ onBeforeUnmount(cancelInsert)
     </g>
     <foreignObject x="0" y="0" width="240" height="300" :transform="`translate(${1000 - 248 * controlScale} ${108 * controlScale}) scale(${controlScale})`" @pointerdown.stop @pointermove.stop @pointerup.stop @pointercancel.stop @dblclick.stop @wheel.stop>
       <div xmlns="http://www.w3.org/1999/xhtml" class="topology-canvas__satellite-controls" role="group" aria-label="卫星影像">
-        <label><input v-model="satelliteEnabled" type="checkbox" :disabled="!satelliteSources.length || !SatelliteTiles" /> 卫星影像</label>
+        <label><input v-model="satelliteEnabled" type="checkbox" :disabled="!availableSatelliteSources.length || !SatelliteTiles" /> 卫星影像</label>
         <template v-if="satelliteEnabled">
           <label>图源
             <select v-model="satelliteSourceId" aria-label="卫星图源">
-              <option v-for="source in satelliteSources" :key="source.id" :value="source.id">{{ source.label }}</option>
+              <option v-for="source in satelliteSources" :key="source.id" :value="source.id" :disabled="source.available === false">{{ source.label }}</option>
             </select>
           </label>
           <label>不透明度 {{ Math.round(satelliteOpacity * 100) }}%
@@ -378,7 +356,6 @@ onBeforeUnmount(cancelInsert)
           <small>现代影像不代表历史界线。</small>
           <small v-if="satelliteError" role="status">{{ satelliteError }}</small>
         </template>
-        <a :href="layerDownloadHref" target="_blank" rel="noopener noreferrer">在图层下载查看当前范围 ↗</a>
       </div>
     </foreignObject>
     <foreignObject x="0" y="0" width="156" height="92" :transform="`translate(${1000 - 164 * controlScale} ${8 * controlScale}) scale(${controlScale})`" @pointerdown.stop @pointerup.stop @dblclick.stop @wheel.stop>

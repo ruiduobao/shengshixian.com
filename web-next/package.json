@@ -9,7 +9,7 @@
     "build": "npm run build:web && npm run build:pages",
     "build:web": "vite build",
     "check:changes": "python -B -X utf8 qa/check_changes.py && python -B -X utf8 qa/check_change_context.py",
-    "build:release": "python -B -X utf8 tools/link_changes.py --require-mapped && npm run check:changes && npm run build:web && python -B -X utf8 qa/release_guard.py && python -B -X utf8 cloud/package_site.py --public-pages runtime/annual-public",
+    "build:release": "python -B -X utf8 tools/link_changes.py --require-mapped --apply-reviewed-corrections && npm run check:changes && npm run build:web && python -B -X utf8 qa/release_guard.py && python -B -X utf8 cloud/package_site.py --public-pages runtime/annual-public",
     "build:pages": "python tools/build_year_pages.py",
     "preview": "vite preview"
   },

@@ -119,10 +119,22 @@ function normalizeRing(rawRing, outer) {
 function formatNumber(value) {
   if (Object.is(value, -0)) return '0'
   const text = String(value)
-  if (!/[eE]/.test(text)) return text
-  const fixed = value.toFixed(20)
-  const trimmed = fixed.replace(/\.?0+$/, '')
-  return trimmed === '-0' ? '0' : trimmed
+  const match = /^(-?)(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/.exec(text)
+  if (!match) return text
+  // JS 的 String() 已是最短可往返表示；这里只移动小数点展开指数，
+  // 不改变有效数字，避免 toFixed 在末位引入量化误差。
+  const sign = match[1]
+  const intPart = match[2]
+  const fracPart = match[3] || ''
+  const exponent = Number(match[4])
+  const digits = intPart + fracPart
+  const point = intPart.length + exponent
+  let out
+  if (point <= 0) out = '0.' + '0'.repeat(-point) + digits
+  else if (point >= digits.length) out = digits + '0'.repeat(point - digits.length)
+  else out = digits.slice(0, point) + '.' + digits.slice(point)
+  if (out.includes('.')) out = out.replace(/0+$/, '').replace(/\.$/, '')
+  return out === '' || out === '-' ? '0' : out
 }
 
 function ringCoordinates(points) {

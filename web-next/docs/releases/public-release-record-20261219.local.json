@@ -1,0 +1,143 @@
+{
+  "schema": "ctamap.public-release-record.v1",
+  "record_id": "ctamap-release-20261219",
+  "record_version": "2026-12-19-r2",
+  "revision": 2,
+  "supersedes_sha256": "cdc4f233648312cb5ac5a44c8389195a20fe105b2e19d61490b63035abe91794",
+  "generated_at": "2026-12-19T23:15:41+0800",
+  "backup_status": "complete_verified",
+  "website_activation_status": "not_activated",
+  "deployment_status": "not_activated_in_this_record",
+  "record_scope_note": "Formal public release record: entity backups complete and evidenced; website/release activation is not performed or claimed by this record.",
+  "contains_local_absolute_paths": false,
+  "contains_personal_data_or_credentials": false,
+  "components": {
+    "z_public_release": {
+      "version": "full-1949-2026-macau-composed-v1-release-20261219",
+      "counts": {
+        "files": 11611,
+        "bytes": 19952848446
+      },
+      "sha256": {
+        "completion_receipt": "4f187129239b944bd43af8f6e21e439a5630f16db42a48267f92f629b1aaa6d5",
+        "source_seal": "bff7cb8170f729d65fe3e1f7dd4ab16789ceee82f3124671f85beb16b5c79b35"
+      },
+      "time": {
+        "last_verified_copy": "2026-12-19T22:23:50+0800",
+        "completion_receipt": "2026-12-19T22:24:33+0800"
+      },
+      "verification": {
+        "backup_copy_status": "passed",
+        "backup_method": "source read-only seal; per-file source hash during copy + target SHA256 readback; count/byte/file-set checks; no second full-target rehash",
+        "excluded_private_runtime_evidence_count": 2,
+        "independent_sample_receipt": {
+          "sha256_prefix": "5ae3b4c3",
+          "status": "tested_by_independent_group",
+          "full_sha256_not_recorded_here": true
+        },
+        "restored_full_sample": {
+          "status": "existing_evidence_prior_round",
+          "note": "full restored sample check already exists in an earlier independent round; not rerun here"
+        },
+        "original_source_sample_restore": {
+          "status": "pending",
+          "note": "independent group in progress; not yet confirmed; remains pending and is not recorded as passed"
+        }
+      }
+    },
+    "small_manifests": {
+      "version": "small-manifests-release-20261219",
+      "counts": {
+        "files": 80,
+        "bytes": 3004195
+      },
+      "sha256": {
+        "completion_receipt": "678f66aeb5f737f9065fef53b2a08d9bce6a0a13886466bf8611d4acafb211b4",
+        "combined_upload_manifest": "dcfa9eb8c6db9cbac26010c3082ac44623c28127319514cc1adccb4ea20883cc"
+      },
+      "time": {
+        "completed": "2026-12-19T22:25:02+0800"
+      },
+      "verification": {
+        "backup_copy_status": "passed",
+        "method": "per-file target SHA256 readback; count/bytes/file-set checks"
+      }
+    },
+    "source_gpkg_nld": {
+      "version": "source-gpkg-nld-release-20261219",
+      "counts": {
+        "files": 115,
+        "bytes": 9790240162,
+        "gpkg_files": 99,
+        "gpkg_bytes": 9787482112,
+        "nld_lock_json_files": 16,
+        "nld_lock_json_bytes": 2758050,
+        "R1": {
+          "files": 78,
+          "bytes": 7594532864
+        },
+        "R2": {
+          "files": 5,
+          "bytes": 550359040
+        },
+        "NLD": {
+          "files": 32,
+          "bytes": 1645348258
+        }
+      },
+      "sha256": {
+        "completion_receipt": "9f053fbd7beb6c8909d0aab3ea836ef8abdaf7a88069b4254779d2eccf80d9e0"
+      },
+      "time": {
+        "R1": {
+          "lastVerifiedCopy": "2026-12-19T22:34:35+0800",
+          "terminal_verified_time": null,
+          "time_basis": "lastVerifiedCopy",
+          "note": "terminal completion timestamp not separately read; do not conflate with generic completion"
+        },
+        "R2": {
+          "last_verified_copy": "2026-12-19T22:38:52+0800",
+          "terminal_verified": "2026-12-19T22:41:07+0800"
+        },
+        "NLD": {
+          "last_verified_copy": "2026-12-19T22:43:04+0800",
+          "terminal_verified": "2026-12-19T22:43:38+0800"
+        }
+      },
+      "verification": {
+        "backup_copy_status": "passed",
+        "method": "per-file expected SHA == copied SHA == target readback SHA; R1 prioritized order; R2 5 GPKG only; NLD 16 GPKG expected SHA from per-year lock output_sha256; counts/bytes/file-set checks"
+      }
+    },
+    "e_archive": {
+      "version": null,
+      "status": "migrated",
+      "counts": {
+        "files": 312,
+        "bytes": 2894393216
+      },
+      "sha256": "34b0e4b51748d0091765ee178c8756d17c4ffe822d1a6b8c65182794d6b02d6a",
+      "time": {
+        "migrated": "2026-12-19T22:46:43+0800"
+      },
+      "verification": {
+        "actual_receipt_verified": true,
+        "actual_receipt_verified_by": "coordinator reading actual terminal receipt",
+        "second_full_reverification": "not_performed",
+        "note": "actual terminal receipt verified; no second full E re-verification performed in this record"
+      }
+    }
+  },
+  "totals": {
+    "z_public_release_plus_small_plus_source_files": 11806,
+    "z_public_release_plus_small_plus_source_bytes": 29746092803,
+    "e_files": 312,
+    "e_bytes": 2894393216
+  },
+  "verification_summary": {
+    "z_restored_full_sample": "existing prior-round evidence; not rerun here",
+    "z_public_independent_sample": "tested; receipt sha256 prefix 5ae3b4c3",
+    "original_source_sample_restore": "pending independent group; unresolved",
+    "e_archive": "actual terminal receipt verified; second full re-verification not performed"
+  }
+}

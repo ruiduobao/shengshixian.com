@@ -1,11 +1,74 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { project } from './geo.js'
+import { maritimeSegments, maritimePaths } from './maritime.js'
+import AtlasBasemap from './AtlasBasemap.vue'
+import { satelliteSources } from '../editor/satelliteSources.js'
+
+/* PURE_FIT_START */
+const FIT_PADDING = 1.12
+// 全国适配时扣除顶部年份卡/工具栏以及底部时间轴等覆盖控件占用的安全边距（像素）。
+const FIT_SAFE_TOP_PX = 100
+const FIT_SAFE_BOTTOM_PX = 88
+const FIT_SAFE_SIDE_PX = 18
+
+function unionBounds(a, b) {
+  if (!a) return b || null
+  if (!b) return a
+  const minX = Math.min(a.minX, b.minX)
+  const minY = Math.min(a.minY, b.minY)
+  const maxX = Math.max(a.maxX, b.maxX)
+  const maxY = Math.max(a.maxY, b.maxY)
+  return { minX, minY, maxX, maxY, w: maxX - minX, h: maxY - minY }
+}
+
+function nationalFitInsets(sizeW, sizeH) {
+  const top = Math.min(FIT_SAFE_TOP_PX, sizeH * 0.28)
+  const bottom = Math.min(FIT_SAFE_BOTTOM_PX, sizeH * 0.24)
+  const side = Math.min(FIT_SAFE_SIDE_PX, sizeW * 0.06)
+  return { top, right: side, bottom, left: side }
+}
+
+// 目标投影包围盒完整落入安全矩形并居中；返回 view 宽/中心（地图坐标）。
+function fitBoundsIntoSafeRect(target, sizeW, sizeH, insets) {
+  if (!target || !Number.isFinite(sizeW) || !Number.isFinite(sizeH) || sizeW <= 0 || sizeH <= 0) return null
+  const safeW = Math.max(1, sizeW - insets.left - insets.right)
+  const safeH = Math.max(1, sizeH - insets.top - insets.bottom)
+  if (!(target.w > 0) || !(target.h > 0)) return null
+  const scale = Math.min(safeW / target.w, safeH / target.h)
+  if (!Number.isFinite(scale) || scale <= 0) return null
+  const width = sizeW / scale
+  const targetCx = (target.minX + target.maxX) / 2
+  const targetCy = (target.minY + target.maxY) / 2
+  const safeCx = insets.left + safeW / 2
+  const safeCy = insets.top + safeH / 2
+  return {
+    width,
+    cx: targetCx + (sizeW / 2 - safeCx) / scale,
+    cy: targetCy + (sizeH / 2 - safeCy) / scale,
+    scale
+  }
+}
+
+function isNationalItemList(list) {
+  if (!Array.isArray(list) || !list.length) return false
+  if (list.some((item) => item && item.level === 'province')) return list.length > 1
+  const prefixes = new Set()
+  for (const item of list) {
+    const code = String(item?.code || '')
+    if (code.length >= 6) prefixes.add(code.slice(0, 2))
+    if (prefixes.size >= 8) return true
+  }
+  return false
+}
+/* PURE_FIT_END */
 
 const props = defineProps({
   items: { type: Array, default: () => [] },
   bbox: { type: Array, default: null },
   fitKey: { type: String, default: '' },
+  // 可选显式全国标记（Atlas 传入）；缺省时按 items 是否覆盖多省自动推断。
+  national: { type: Boolean, default: null },
   selectedId: { type: String, default: '' },
   hoverId: { type: String, default: '' },
   showRevisions: { type: Boolean, default: false },
@@ -14,7 +77,7 @@ const props = defineProps({
   nameOverrides: { type: Object, default: null }
 })
 
-const emit = defineEmits(['select', 'hover'])
+const emit = defineEmits(['select', 'hover', 'viewport-change'])
 
 const FILLS = ['#e9e3d5', '#e5dece', '#ede7da', '#e7e0d1', '#ebe4d5', '#e3dccb']
 
@@ -51,11 +114,145 @@ const minW = computed(() => baseFitW.value / 16)
 const maxW = computed(() => baseFitW.value * 1.15)
 const unitPerPx = computed(() => (size.w > 0 ? view.w / size.w : 1))
 
+// 十段线投影包围盒（用于全国初始适配纳入完整范围）。
+const maritimeBounds = computed(() => {
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  for (const segment of maritimeSegments) {
+    for (const point of segment) {
+      const [lon, lat] = point
+      const [x, y] = project(lon, lat)
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue
+      if (x < minX) minX = x
+      if (x > maxX) maxX = x
+      if (y < minY) minY = y
+      if (y > maxY) maxY = y
+    }
+  }
+  if (![minX, minY, maxX, maxY].every(Number.isFinite) || maxX <= minX || maxY <= minY) return null
+  return { minX, minY, maxX, maxY, w: maxX - minX, h: maxY - minY }
+})
+
+// 全国视图判定：优先采用显式 national prop，否则按要素是否覆盖多省推断。
+const isNationalView = computed(() => {
+  if (typeof props.national === 'boolean') return props.national
+  return isNationalItemList(props.items)
+})
+
+// 适配用包围盒：全国视图并入十段线投影范围；省/单区视图保持场景包围盒不变。
+const fitBounds = computed(() => {
+  const base = bounds.value
+  if (!base) return null
+  return isNationalView.value ? unionBounds(base, maritimeBounds.value) : base
+})
+
+// 数值反算当前地图投影（与 geo.js 的 project 保持一致），用于底图对齐与视野地理范围。
+function unproject(x, y) {
+  let lon = 105 + x / 95
+  let lat = Math.max(-89, Math.min(89, 35 - y / 111))
+  const h = 1e-3
+  for (let i = 0; i < 8; i++) {
+    const p = project(lon, lat)
+    const pLon = project(lon + h, lat)
+    const pLat = project(lon, lat + h)
+    const ex = x - p[0]
+    const ey = y - p[1]
+    if (!Number.isFinite(ex) || !Number.isFinite(ey)) return [NaN, NaN]
+    if (Math.hypot(ex, ey) < 1e-6) break
+    const a = (pLon[0] - p[0]) / h
+    const b = (pLat[0] - p[0]) / h
+    const c = (pLon[1] - p[1]) / h
+    const d = (pLat[1] - p[1]) / h
+    const det = a * d - b * c
+    if (!Number.isFinite(det) || Math.abs(det) < 1e-9) return [NaN, NaN]
+    lon += (d * ex - b * ey) / det
+    lat = Math.max(-89, Math.min(89, lat + (-c * ex + a * ey) / det))
+    if (!Number.isFinite(lon) || !Number.isFinite(lat)) return [NaN, NaN]
+  }
+  return [lon, lat]
+}
+
+const VIEWPORT_EMIT_INTERVAL = 150
+let viewportTimer = null
+let lastViewportEmitAt = 0
+
+function viewportPayload() {
+  if (!bounds.value || !hasFit.value || !size.w || !size.h || !Number.isFinite(baseFitW.value) || baseFitW.value <= 0) return null
+  let west = Infinity
+  let south = Infinity
+  let east = -Infinity
+  let north = -Infinity
+  const steps = 4
+  for (let j = 0; j <= steps; j++) {
+    for (let i = 0; i <= steps; i++) {
+      const x = viewMinX.value + view.w * (i / steps)
+      const y = viewMinY.value + viewH.value * (j / steps)
+      const [lon, lat] = unproject(x, y)
+      if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue
+      if (lon < west) west = lon
+      if (lon > east) east = lon
+      if (lat < south) south = lat
+      if (lat > north) north = lat
+    }
+  }
+  if (![west, south, east, north].every(Number.isFinite)) return null
+  return {
+    bbox: [
+      Math.max(-180, Math.min(180, west)),
+      Math.max(-90, Math.min(90, south)),
+      Math.max(-180, Math.min(180, east)),
+      Math.max(-90, Math.min(90, north))
+    ],
+    zoom: baseFitW.value / view.w
+  }
+}
+
+function emitViewportNow() {
+  const payload = viewportPayload()
+  if (!payload) return
+  lastViewportEmitAt = Date.now()
+  emit('viewport-change', payload)
+}
+
+function scheduleViewportEmit() {
+  if (viewportTimer) return
+  const wait = Math.max(0, VIEWPORT_EMIT_INTERVAL - (Date.now() - lastViewportEmitAt))
+  if (wait === 0) {
+    emitViewportNow()
+    return
+  }
+  viewportTimer = setTimeout(() => {
+    viewportTimer = null
+    emitViewportNow()
+  }, wait)
+}
+
 const selectedItem = computed(() => props.items.find((item) => item.id === props.selectedId) || null)
 const hoveredItem = computed(() => {
   if (!props.hoverId || props.hoverId === props.selectedId) return null
   return props.items.find((item) => item.id === props.hoverId) || null
 })
+
+const basemapOpen = ref(false)
+const basemapEnabled = ref(false)
+const basemapSourceId = ref(satelliteSources[0]?.id || '')
+const basemapOpacity = ref(0.75)
+const basemapError = ref('')
+const basemapSource = computed(() =>
+  satelliteSources.find((source) => source.id === basemapSourceId.value) || satelliteSources[0] || null
+)
+const basemapActive = computed(() => basemapEnabled.value && Boolean(basemapSource.value))
+
+watch([basemapSourceId, basemapEnabled], () => {
+  basemapError.value = ''
+})
+
+function onBasemapError(error) {
+  if (error?.sourceId && error.sourceId !== basemapSource.value?.id) return
+  basemapError.value = '部分底图瓦片加载失败，请检查网络或切换图源。'
+}
 
 function fillFor(item) {
   const text = String(item.code || item.id || '')
@@ -67,18 +264,37 @@ function fillFor(item) {
 function fit() {
   const b = bounds.value
   if (!b || !size.w || !size.h) return
-  const fitW = Math.max(b.w, b.h * aspect.value) * 1.12
-  if (!Number.isFinite(fitW) || fitW <= 0) return
-  baseFitW.value = fitW
-  view.w = fitW
-  view.cx = (b.minX + b.maxX) / 2
-  view.cy = (b.minY + b.maxY) / 2
+  const target = fitBounds.value || b
+  let nextW = NaN
+  let nextCx = NaN
+  let nextCy = NaN
+  if (isNationalView.value) {
+    // 全国视图：把十段线完整投影范围与时间轴/控件安全边距一并计入适配，
+    // 使全段（含最南端）落在可见安全区且不被时间轴遮挡。
+    const fitted = fitBoundsIntoSafeRect(target, size.w, size.h, nationalFitInsets(size.w, size.h))
+    if (fitted) {
+      nextW = fitted.width
+      nextCx = fitted.cx
+      nextCy = fitted.cy
+    }
+  }
+  if (!Number.isFinite(nextW) || nextW <= 0) {
+    // 省域/单区沿用原对称 FIT_PADDING 余量，不因十段线或安全边距被拉远。
+    nextW = Math.max(b.w, b.h * aspect.value) * FIT_PADDING
+    nextCx = (b.minX + b.maxX) / 2
+    nextCy = (b.minY + b.maxY) / 2
+  }
+  if (!Number.isFinite(nextW) || nextW <= 0) return
+  baseFitW.value = nextW
+  view.w = nextW
+  view.cx = nextCx
+  view.cy = nextCy
   hasFit.value = true
   isFitted = true
 }
 
 function clampView() {
-  const b = bounds.value
+  const b = fitBounds.value
   if (!b) return
   const marginX = b.w * 0.22
   const marginY = b.h * 0.22
@@ -164,7 +380,7 @@ function removeWindowListeners() {
 
 function onPointerDown(event) {
   if (event.pointerType === 'mouse' && event.button !== 0) return
-  if (event.pointerType === 'touch' && event.isPrimary === false && pointers.size > 0) return
+  if (pointers.size >= 2) return
   const el = rootEl.value
   if (!el) return
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
@@ -268,8 +484,8 @@ function onDblClick(event) {
 
 function onKeydown(event) {
   if (!bounds.value) return
-  const target = event.target
-  if (target && target !== rootEl.value && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return
+  // 仅地图画布自身获得焦点时处理快捷键，避免干扰底图控件/输入框键盘操作。
+  if (event.target && event.target !== rootEl.value) return
   const step = view.w * 0.12
   let handled = true
   if (event.key === 'ArrowLeft') view.cx -= step
@@ -298,6 +514,9 @@ function onEnter(id) {
 function onLeave(id) {
   if (props.hoverId === id) emit('hover', '')
 }
+
+// 十段线共享参考层：直接使用 geo.project 投影为 10 条独立 SVG path（不参与行政区拓扑/导出）。
+const maritimePathList = computed(() => maritimePaths(project))
 
 const graticulePath = computed(() => {
   let d = ''
@@ -441,7 +660,7 @@ watch(() => props.fitKey, () => {
   nextTick(() => fit())
 })
 
-watch(bounds, (value) => {
+watch(fitBounds, (value) => {
   if (!value) {
     hasFit.value = false
     return
@@ -450,6 +669,11 @@ watch(bounds, (value) => {
     nextTick(() => fit())
   }
 })
+
+watch(
+  [() => view.cx, () => view.cy, () => view.w, aspect, hasFit],
+  () => scheduleViewportEmit()
+)
 
 function applySize() {
   const el = rootEl.value
@@ -472,6 +696,10 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  if (viewportTimer) {
+    clearTimeout(viewportTimer)
+    viewportTimer = null
+  }
   resizeObserver?.disconnect()
   resizeObserver = null
   window.removeEventListener('resize', applySize)
@@ -488,7 +716,7 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
   <div
     ref="rootEl"
     class="map"
-    :class="{ 'is-dragging': dragging, 'is-empty': !bounds }"
+    :class="{ 'is-dragging': dragging, 'is-empty': !bounds, 'has-basemap': basemapActive }"
     role="application"
     aria-label="行政区划地图，可拖拽平移、滚轮缩放、点击选择区划"
     tabindex="0"
@@ -500,7 +728,19 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
   >
     <svg class="map__svg" :viewBox="viewBox" preserveAspectRatio="xMidYMid meet" aria-hidden="true" @click="onBackgroundClick">
       <g v-if="bounds" class="map__layer">
-        <path class="map__graticule" :d="graticulePath" />
+        <AtlasBasemap
+          v-if="basemapActive && basemapSource"
+          :source="basemapSource"
+          :opacity="basemapOpacity"
+          :cx="view.cx"
+          :cy="view.cy"
+          :width="view.w"
+          :height="viewH"
+          :viewport-width="size.w"
+          :viewport-height="size.h"
+          @tile-error="onBasemapError"
+        />
+        <path class="map__graticule" :d="graticulePath" vector-effect="non-scaling-stroke" />
         <g class="map__units">
           <path
             v-for="item in items"
@@ -548,6 +788,23 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
           />
         </g>
 
+        <g v-if="maritimePathList.length" class="map__maritime" aria-hidden="true" pointer-events="none">
+          <path
+            v-for="(maritimePath, index) in maritimePathList"
+            :key="`maritime-${index}`"
+            :d="maritimePath"
+            class="maritime-line"
+            fill="none"
+            stroke="#000"
+            stroke-width="1.4"
+            stroke-dasharray="none"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            vector-effect="non-scaling-stroke"
+            pointer-events="none"
+          />
+        </g>
+
         <g v-if="showRevisions && revisionMarkers.length" class="map__markers" aria-hidden="true">
           <circle
             v-for="marker in revisionMarkers"
@@ -577,6 +834,79 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
         </g>
       </g>
     </svg>
+
+    <div
+      class="basemap"
+      data-testid="basemap-control"
+      @pointerdown.stop
+      @pointermove.stop
+      @pointerup.stop
+      @pointercancel.stop
+      @dblclick.stop
+      @wheel.stop
+      @keydown.stop
+    >
+      <button
+        type="button"
+        class="basemap__toggle"
+        :class="{ 'is-open': basemapOpen, 'is-active': basemapActive }"
+        :aria-expanded="basemapOpen"
+        aria-controls="atlas-basemap-panel"
+        aria-label="底图"
+        title="底图"
+        @click="basemapOpen = !basemapOpen"
+      >
+        <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M8 2.2 14 5.4 8 8.6 2 5.4 8 2.2Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
+          <path d="m2.4 8.1 5.6 3 5.6-3M2.4 10.7l5.6 3 5.6-3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span>底图</span>
+        <i v-if="basemapActive" class="basemap__dot" aria-hidden="true"></i>
+      </button>
+
+      <div v-if="basemapOpen" id="atlas-basemap-panel" class="basemap__panel" role="group" aria-label="底图设置">
+        <div class="basemap__body" role="group" aria-label="底图">
+          <label class="basemap__row basemap__check" title="开启或关闭地图底图">
+            <input v-model="basemapEnabled" type="checkbox" :disabled="!satelliteSources.length" aria-label="启用底图" />
+            <span>启用底图</span>
+          </label>
+          <label class="basemap__row">
+            <span>图源</span>
+            <select v-model="basemapSourceId" aria-label="底图图源" :title="basemapSource?.label || ''">
+              <option v-for="source in satelliteSources" :key="source.id" :value="source.id">{{ source.label }}</option>
+            </select>
+          </label>
+          <label class="basemap__row basemap__range">
+            <span>不透明度 {{ Math.round(basemapOpacity * 100) }}%</span>
+            <input
+              v-model.number="basemapOpacity"
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
+              aria-label="底图不透明度"
+            />
+          </label>
+          <small class="basemap__note">底图仅作地理参考，不代表历史界线。</small>
+          <small v-if="basemapError" class="basemap__error" role="status">{{ basemapError }}</small>
+        </div>
+      </div>
+
+      <p
+        v-if="basemapActive && basemapSource?.attribution"
+        class="basemap__credit basemap__attribution"
+        :title="basemapSource.attribution"
+      >
+        <a
+          v-if="basemapSource?.attributionUrl"
+          :href="basemapSource.attributionUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+          @pointerdown.stop
+        >{{ basemapSource.attribution }}</a>
+        <template v-else>{{ basemapSource.attribution }}</template>
+      </p>
+    </div>
 
     <div v-if="scaleInfo" class="map__scale" aria-hidden="true">
       <span class="map__scale-bar" :style="{ width: `${scaleInfo.width}px` }"></span>
@@ -614,6 +944,7 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
   display: block;
   width: 100%;
   height: 100%;
+  shape-rendering: geometricPrecision;
 }
 
 .map__layer {
@@ -631,8 +962,23 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
 .map__units,
 .map__revisions,
 .map__outlines,
+.map__maritime,
 .map__markers,
 .map__labels {
+  pointer-events: none;
+}
+
+.map__maritime {
+  pointer-events: none;
+}
+
+.maritime-line {
+  fill: none;
+  stroke: #000;
+  stroke-width: 1.4;
+  stroke-dasharray: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
   pointer-events: none;
 }
 
@@ -643,7 +989,11 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
   stroke-linejoin: round;
   pointer-events: auto;
   cursor: pointer;
-  transition: fill 0.13s ease, stroke 0.13s ease;
+  transition: fill 0.13s ease, stroke 0.13s ease, fill-opacity 0.13s ease;
+}
+
+.map.has-basemap .unit {
+  fill-opacity: 0.34;
 }
 
 .unit.is-hover {
@@ -656,6 +1006,14 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
   fill: #bfe0da;
   stroke: #05635e;
   stroke-width: 1.3;
+}
+
+.map.has-basemap .unit.is-hover {
+  fill-opacity: 0.56;
+}
+
+.map.has-basemap .unit.is-selected {
+  fill-opacity: 0.64;
 }
 
 .map.is-dragging .unit {
@@ -741,6 +1099,223 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
 
 .map__scale-text {
   letter-spacing: 0.04em;
+}
+
+.basemap {
+  position: absolute;
+  top: 84px;
+  left: 16px;
+  z-index: 11;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: min(268px, calc(100% - 32px));
+  pointer-events: none;
+  font-family: var(--font-sans);
+  cursor: default;
+}
+
+.basemap > * {
+  pointer-events: auto;
+}
+
+.basemap__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid rgba(207, 199, 182, 0.8);
+  border-radius: var(--radius-control, 6px);
+  background: rgba(250, 249, 245, 0.9);
+  backdrop-filter: blur(8px);
+  color: var(--ink-soft, #3c5766);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.basemap__toggle svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+.basemap__toggle:hover,
+.basemap__toggle.is-open {
+  color: #05635e;
+  border-color: rgba(8, 127, 120, 0.45);
+  background: rgba(240, 250, 247, 0.96);
+}
+
+.basemap__toggle.is-active {
+  color: #05635e;
+}
+
+.basemap__toggle:focus-visible,
+.basemap__panel select:focus-visible,
+.basemap__panel input:focus-visible {
+  outline: 2px solid var(--teal, #087f78);
+  outline-offset: 2px;
+}
+
+.basemap__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #087f78;
+  flex: none;
+}
+
+.basemap__panel {
+  box-sizing: border-box;
+  width: min(256px, calc(100vw - 32px));
+  max-height: min(60vh, 360px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid rgba(207, 199, 182, 0.85);
+  border-radius: var(--radius-card, 10px);
+  background: rgba(250, 249, 245, 0.96);
+  backdrop-filter: blur(10px) saturate(130%);
+  box-shadow: 0 6px 20px rgba(20, 47, 64, 0.14);
+  color: #142f40;
+  font-size: 12px;
+  line-height: 1.35;
+  cursor: default;
+}
+
+.basemap__body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.basemap__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+
+.basemap__row > span {
+  flex: none;
+  color: #3c5766;
+}
+
+.basemap__check {
+  gap: 7px;
+  cursor: pointer;
+}
+
+.basemap__check input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: #087f78;
+  cursor: pointer;
+}
+
+.basemap__panel select {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 6px;
+  border: 1px solid #d7ded9;
+  border-radius: 6px;
+  background: #fff;
+  color: #142f40;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.basemap__range {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.basemap__range > span {
+  width: 100%;
+}
+
+.basemap__range input[type='range'] {
+  flex: 1;
+  min-width: 100px;
+  height: 26px;
+  margin: 0;
+  accent-color: #087f78;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.basemap__attribution,
+.basemap__credit,
+.basemap__note,
+.basemap__error {
+  display: block;
+  font-size: 10.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.basemap__attribution {
+  color: #3c5766;
+}
+
+/* 底图收起后署名仍可见（含来源链接），半透明底提升地图上可读性。 */
+.basemap__credit {
+  margin: 0;
+  max-width: 100%;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: rgba(250, 249, 245, 0.82);
+  color: #3c5766;
+  font-size: 10px;
+  pointer-events: auto;
+  backdrop-filter: blur(4px);
+}
+
+.basemap__attribution a,
+.basemap__credit a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: rgba(8, 127, 120, 0.5);
+  text-underline-offset: 2px;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.basemap__attribution a:hover,
+.basemap__credit a:hover {
+  color: #05635e;
+  text-decoration-color: #05635e;
+}
+
+.basemap__note {
+  color: #73858c;
+}
+
+.basemap__error {
+  color: #854b2b;
+}
+
+@media (max-width: 860px) {
+  .basemap {
+    top: 58px;
+    left: 8px;
+    max-width: calc(100% - 16px);
+  }
+
+  .basemap__panel {
+    width: min(224px, calc(100vw - 16px));
+  }
 }
 
 @media (max-width: 860px) {

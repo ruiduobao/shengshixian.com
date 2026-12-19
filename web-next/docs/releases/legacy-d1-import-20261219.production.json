@@ -1,0 +1,136 @@
+{
+  "schema": "ctamap.legacy_d1_import_public_final_receipt.v1",
+  "generated_utc": "2026-12-19T15:11:02.971010+00:00",
+  "manifest_sha256": "4fa0f23ec7353ade218473ca348e1ba7658a96e3388662ba687469fe71b56afe",
+  "plan_sha256": "e783d3b5304060cec632217b44af1ab12da014877f3ef4ece46580980e2277a1",
+  "previous_independent_plan_sha256": "c40f92ff384a94f0dbb1138d7f8674177a77def27ea9572ca0025c6d65248fc4",
+  "plan_shape": {
+    "batches": 2,
+    "batch_items": [
+      154,
+      154
+    ],
+    "batch_statements": [
+      308,
+      308
+    ],
+    "max_params_per_statement": 16
+  },
+  "batches": [
+    {
+      "batch": 1,
+      "items": 154,
+      "statements": 308,
+      "http_status": 200,
+      "top_success": true,
+      "result_count": 308,
+      "item_success_count": 308,
+      "changes": 154,
+      "rows_written": 925,
+      "readback_public_clues": 154,
+      "readback_private_web_clues": 0,
+      "readback_top_count": 79,
+      "readback_reply_count": 75,
+      "ok": true
+    },
+    {
+      "batch": 2,
+      "items": 154,
+      "statements": 308,
+      "http_status": 200,
+      "top_success": true,
+      "result_count": 308,
+      "item_success_count": 308,
+      "changes": 154,
+      "rows_written": 924,
+      "readback_public_clues": 308,
+      "readback_private_web_clues": 0,
+      "readback_top_count": 164,
+      "readback_reply_count": 144,
+      "ok": true
+    }
+  ],
+  "final_db_counts": {
+    "public_clues": 308,
+    "web_clues": 0,
+    "top_level": 164,
+    "replies": 144,
+    "bad_rows": 0,
+    "orphan_parent_links": 0,
+    "clue_id_non_null": 0,
+    "migration_004_objects": 4
+  },
+  "public_routes_checked": {
+    "pages": [
+      "https://shengshixian.com/clues/",
+      "https://www.shengshixian.com/clues/"
+    ],
+    "api": [
+      "https://shengshixian.com/api/clues/public",
+      "https://www.shengshixian.com/api/clues/public"
+    ],
+    "api_pagination": {
+      "limit": 100,
+      "offsets": [
+        0,
+        100,
+        200,
+        300
+      ],
+      "page_counts": [
+        100,
+        100,
+        100,
+        8
+      ],
+      "next_offset_sequence": [
+        100,
+        200,
+        300,
+        null
+      ]
+    }
+  },
+  "dual_domain_readback": {
+    "ok": true,
+    "domains": {
+      "shengshixian.com": {
+        "items_total": 308,
+        "unique_keys": 308,
+        "top_count": 164,
+        "reply_count": 144,
+        "whitelist_ok": true,
+        "parent_links_ok": true,
+        "pages_status": 200
+      },
+      "www.shengshixian.com": {
+        "items_total": 308,
+        "unique_keys": 308,
+        "top_count": 164,
+        "reply_count": 144,
+        "whitelist_ok": true,
+        "parent_links_ok": true,
+        "pages_status": 200
+      }
+    }
+  },
+  "private_anonymous_rejection": {
+    "routes": [
+      "/api/clues",
+      "/api/clues?review=1"
+    ],
+    "both_domains": {
+      "shengshixian.com": {
+        "api_clues_anon": 401,
+        "api_clues_review_anon": 401
+      },
+      "www.shengshixian.com": {
+        "api_clues_anon": 401,
+        "api_clues_review_anon": 401
+      }
+    },
+    "all_401_error_only_no_store_no_cookie": true
+  },
+  "no_db_id_params_content_or_credentials": true,
+  "ok": true
+}

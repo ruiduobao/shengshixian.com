@@ -1,0 +1,48 @@
+{
+  "schema": "ctamap.vector.1990-remark-narrow.source-pin.v1",
+  "created_local": "2026-12-19",
+  "rule_id": "VEC02_R1_1990_PREF80_COUNTY1371",
+  "source": {
+    "relative_path": "R1_GPKG/T1990.gpkg",
+    "bytes": 110579712,
+    "sha256": "27c2d180ad85ec423f8dabd055cc749052384fd2eb70ee381e4c36f76de58055",
+    "manifest": {
+      "file": "GPKG_MANIFEST.json",
+      "sha256": "48a01cbc98bc94b14a4cc2d01ac9ef702969f52906854e7a7ebeb75556b6bcd9",
+      "bytes": 82823,
+      "schema": "CTAMAP_VERIFIED_GPKG_DELIVERY_V1"
+    }
+  },
+  "backup_verification": {
+    "z_completion_status": "complete_verified",
+    "z_completion_receipt_sha256": "d3c0574cf44532cfcaf933c58b0c114604a50adf5d683d6bff37e7fc579a0f53",
+    "z_journal_row_seq": 3,
+    "z_journal_line_sha256": "9a93f724e1808f4a477af2c2d816f162911f5e7716e4b959d49562c4b8ff506f",
+    "z_row_status": "verified",
+    "z_copied_sha256": "27c2d180ad85ec423f8dabd055cc749052384fd2eb70ee381e4c36f76de58055",
+    "z_target_sha256": "27c2d180ad85ec423f8dabd055cc749052384fd2eb70ee381e4c36f76de58055",
+    "z_ts": "2026-12-19T22:25:33+0800",
+    "gate_sha256": "e4d775d8b7ce0af2f36de05f9621e37fc2280e4629bce860bb29aa8f4a600f5f"
+  },
+  "preimage": {
+    "rows": 98,
+    "digest_sha256": "bd151d1af2971a6d02b876503274d7b267f5c4a1e93876cc6cc6211d2aebfb18",
+    "geometry_columns_read_in_preflight": false,
+    "rtree_read_in_preflight": false
+  },
+  "guards": {
+    "known_zero_years": [
+      1991,
+      1992
+    ],
+    "verified_zero": true,
+    "predicates_per_year": 5,
+    "note": "Known-zero guard checks were run read-only against the verified Z R1 copies; 0 rows matched in 1991 and 1992."
+  },
+  "boundaries": {
+    "contains_local_absolute_paths": false,
+    "contains_private_items": false,
+    "z_written": false,
+    "source_modified": false
+  }
+}

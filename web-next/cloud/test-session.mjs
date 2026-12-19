@@ -161,7 +161,7 @@ test('Access 配置缺失或 JWKS 不可用时默认拒绝并返回 503', async 
   assert.deepEqual(r.data, { authenticated: false, role: null });
 });
 
-test('保留已有 Worker 会话：无 Access JWT 时回退 users/sessions，且不要求 Access 配置', async () => {
+test('保留已有 Worker 会话：非公开模式回退 users/sessions，公开模式旧会话不得携带审阅权限', async () => {
   const sql = new DatabaseSync(':memory:');
   sql.exec('CREATE TABLE users(id TEXT PRIMARY KEY,role TEXT,disabled INTEGER); CREATE TABLE sessions(hash TEXT PRIMARY KEY,user_id TEXT,expires_at TEXT);');
   const db = { prepare(query) { return { bind(...params) { return {
@@ -176,8 +176,14 @@ test('保留已有 Worker 会话：无 Access JWT 时回退 users/sessions，且
 
   const issuer = 'https://team-session-four.cloudflareaccess.com';
   stubJwks(issuer);
+  // With Access (public mode) configured, a legacy cookie still authenticates
+  // but must not provide independent reviewer authority.
   r = await session('/api/session', { DB: db, ...envFor(issuer) }, { cookie });
-  assert.deepEqual(r.data, { authenticated: true, role: 'reviewer' });
+  assert.deepEqual(r.data, { authenticated: true, role: 'user' });
+
+  // Ordinary public account login also counts as public mode.
+  r = await session('/api/session', { DB: db, GITHUB_CLIENT_ID: 'github-client-id', GITHUB_CLIENT_SECRET: 'github-client-secret' }, { cookie });
+  assert.deepEqual(r.data, { authenticated: true, role: 'user' });
 
   r = await session('/api/session', { DB: db, ...envFor(issuer) }, { cookie, jwtToken: 'invalid.jwt.value' });
   assert.deepEqual(r.data, { authenticated: false, role: null });

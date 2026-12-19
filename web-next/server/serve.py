@@ -11,7 +11,7 @@
   模块文件后出现也能被延迟加载（无需重启）；--reload 可在模块变动后热重载。
 * 新站只从 dist/ 提供以下页面与资源：
     /、/index.html
-    /atlas/、/download/、/edit/、/guide/、/review/、/compare/、/changes/（含无尾斜线与 /index.html）
+    /atlas/、/download/、/edit/、/guide/、/review/、/compare/、/changes/、/login/（含无尾斜线与 /index.html）
     /changes/index.json、/changes/diffs/YYYY.json（新站静态事件/差异文件，直接 200，不做目录规范化重定向）
     /years/YYYY/（直接 dist/years/YYYY/index.html，不做 SPA 兜底）
     /sitemap-years.xml、/favicon.*、/robots.txt、/sitemap.xml、/manifest*
@@ -63,18 +63,23 @@ LOOPBACK_HOST = "127.0.0.1"
 MAX_PATH_BYTES = 4096
 DEFAULT_MAX_BODY = 4 * 1024 * 1024
 PROBE_TIMEOUT = 0.6
+GITHUB_CALLBACK_PATH = "/api/auth/callback/github"
+GITHUB_LEGACY_CALLBACK_PATH = "/api/auth/github/callback"
+GITHUB_CALLBACK_PATHS = frozenset({GITHUB_CALLBACK_PATH, GITHUB_LEGACY_CALLBACK_PATH})
 
 SERVER_DIR_DEFAULT = Path(__file__).resolve().parent
 SITE_ROOT_DEFAULT = SERVER_DIR_DEFAULT.parent
 
 # 模块导入顺序（依赖在前）与请求分发顺序（更具体的 API 在前）。
-MODULE_IMPORT_ORDER = ("catalog", "proposals", "search", "review", "topology")
-MODULE_CALL_ORDER = ("topology", "review", "search", "catalog", "proposals")
+MODULE_IMPORT_ORDER = ("accounts", "catalog", "proposals", "search", "review", "topology", "native_features")
+MODULE_CALL_ORDER = ("accounts", "native_features", "topology", "review", "search", "catalog", "proposals")
+QUERY_HANDLE_MODULES = frozenset({"accounts"})
 MODULE_RETRY_SECONDS = 2.0
 
 NEW_PAGE_NAMES = frozenset(
-    {"atlas", "download", "edit", "guide", "review", "compare", "changes"}
+    {"atlas", "download", "edit", "guide", "review", "compare", "changes", "login", "clues"}
 )
+PRIVATE_NEW_PAGE_NAMES = frozenset({"review", "login", "clues"})
 ROOT_WHITELIST = frozenset(
     {
         "/favicon.svg",
@@ -302,6 +307,15 @@ class ModuleRegistry:
                     slot["last_error"] = None
                     self.log.write(f"[{_now_iso()}] module {name}: reloaded")
 
+    @staticmethod
+    def _query_module_matches(name: str, path: str) -> bool:
+        """新路由模块由 serve 控制 path：只在前缀命中时调用 handle(handler, query)。"""
+        if not isinstance(path, str):
+            return False
+        if name == "accounts":
+            return path == "/api/auth" or path.startswith("/api/auth/")
+        return True
+
     def dispatch(self, handler, path: str, query: dict[str, str]) -> str | None:
         """按 MODULE_CALL_ORDER 调用 handle；返回命中的模块名或 None。"""
         if self.disabled:
@@ -312,7 +326,12 @@ class ModuleRegistry:
             if module is None:
                 continue
             try:
-                handled = module.handle(handler, path, query)
+                if name in QUERY_HANDLE_MODULES:
+                    if not self._query_module_matches(name, path):
+                        continue
+                    handled = module.handle(handler, query)
+                else:
+                    handled = module.handle(handler, path, query)
             except (BrokenPipeError, ConnectionResetError):
                 handler.close_connection = True
                 return name
@@ -590,6 +609,12 @@ def _quote_path_for_location(path: str) -> str:
     return urllib.parse.quote(path, safe="/:@!$&'()*+,;=-._~")
 
 
+def _is_auth_path(path: str | None) -> bool:
+    return isinstance(path, str) and (
+        path == "/api/auth" or path.startswith("/api/auth/")
+    )
+
+
 # ---------------------------------------------------------------------------
 # HTTP 处理器
 # ---------------------------------------------------------------------------
@@ -615,6 +640,13 @@ class PreviewHandler(BaseHTTPRequestHandler):
         super().send_response(code, message)
 
     def send_header(self, keyword: str, value: str) -> None:
+        if _is_auth_path(getattr(self, "_ctamap_path", None)):
+            lower_key = keyword.lower()
+            # OAuth 回调 URL 携带 code/state；所有认证响应禁止缓存。
+            if lower_key == "cache-control":
+                value = "no-store"
+            elif lower_key == "pragma":
+                value = "no-cache"
         headers = getattr(self, "_ctamap_headers", None)
         if headers is not None:
             headers[keyword.lower()] = value
@@ -632,6 +664,11 @@ class PreviewHandler(BaseHTTPRequestHandler):
                 self.send_header("X-Frame-Options", "SAMEORIGIN")
             if "cross-origin-resource-policy" not in headers:
                 self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+            if _is_auth_path(getattr(self, "_ctamap_path", None)):
+                if "cache-control" not in headers:
+                    self.send_header("Cache-Control", "no-store")
+                if "pragma" not in headers:
+                    self.send_header("Pragma", "no-cache")
             if "x-request-id" not in headers:
                 request_id = getattr(self, "request_id", None)
                 if request_id:
@@ -755,7 +792,7 @@ class PreviewHandler(BaseHTTPRequestHandler):
         except Exception:  # noqa: BLE001
             self.server.log.write(
                 f"[{_now_iso()}] ERROR request={self.request_id} "
-                f"method={getattr(self, 'command', '?')} path={getattr(self, '_ctamap_path', '?')!r}\n"
+                f"method={getattr(self, 'command', '?')} path={self._safe_log_path()!r}\n"
                 f"{traceback.format_exc()}"
             )
             if not getattr(self, "_ctamap_response_started", False):
@@ -772,9 +809,19 @@ class PreviewHandler(BaseHTTPRequestHandler):
             route = self._ctamap_route or self._ctamap_module or "-"
             self.server.log.write(
                 f"[{_now_iso()}] {self.client_address[0]} {self.command} "
-                f"{getattr(self, '_ctamap_path', self.path)} {status} "
+                f"{self._safe_log_path()} {status} "
                 f"{elapsed:.1f}ms route={route} id={self.request_id}"
             )
+
+    def _safe_log_path(self) -> str:
+        """日志只记录解码后的路径，绝不包含 query（OAuth code/state 等）。"""
+        path = getattr(self, "_ctamap_path", None)
+        if isinstance(path, str) and path:
+            return path.split("?", 1)[0]
+        raw = getattr(self, "path", "-")
+        if isinstance(raw, str):
+            return raw.split("?", 1)[0]
+        return "-"
 
     # ---- 安全校验 --------------------------------------------------------
 
@@ -789,7 +836,21 @@ class PreviewHandler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def _is_oauth_callback_navigation(self) -> bool:
+        """仅 GET OAuth 回调的浏览器顶层导航允许来自外部站点的跳转。"""
+        if (getattr(self, "command", "") or "").upper() != "GET":
+            return False
+        path = getattr(self, "_ctamap_path", None)
+        if path not in GITHUB_CALLBACK_PATHS:
+            return False
+        mode = (self.headers.get("Sec-Fetch-Mode") or "").strip().lower()
+        dest = (self.headers.get("Sec-Fetch-Dest") or "").strip().lower()
+        return mode == "navigate" and dest == "document"
+
     def _check_cross_site(self) -> bool:
+        if self._is_oauth_callback_navigation():
+            # 回调依靠 state + 绑定 Cookie + PKCE 防护，不依赖同源 Origin。
+            return True
         site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
         if site == "cross-site":
             self._error_json(403, "拒绝跨站请求", "Sec-Fetch-Site 为 cross-site。")
@@ -942,7 +1003,8 @@ class PreviewHandler(BaseHTTPRequestHandler):
         result: dict[str, str] = {}
         for key, values in pairs.items():
             # 年度下载的 year/format 必须唯一；空值交给 catalog 统一报错。
-            if path.rstrip("/") == "/api/download" and key in ("year", "format") and len(values) > 1:
+            if ((path.rstrip("/") == "/api/download" and key in ("year", "format", "layer"))
+                    or (path.rstrip("/") == "/api/files" and key in ("year", "format", "layer"))) and len(values) > 1:
                 result[key] = ""
             else:
                 # 其余路由保留重复参数取第一个值的约定。
@@ -1056,7 +1118,7 @@ ul {{ padding-left:1.2rem; }}
 <p>{html.escape(detail)}</p>
 <p>请求路径：<code>{html.escape(request_path)}</code></p>
 <ul>
-<li>新站页面仅提供 <a href="/">/</a>、<a href="/atlas/">/atlas/</a>、<a href="/download/">/download/</a>、<a href="/edit/">/edit/</a>、<a href="/guide/">/guide/</a>、<a href="/review/">/review/</a>、<a href="/compare/">/compare/</a>、<a href="/changes/">/changes/</a> 与 <code>/years/YYYY/</code>。</li>
+<li>新站页面仅提供 <a href="/">/</a>、<a href="/atlas/">/atlas/</a>、<a href="/download/">/download/</a>、<a href="/edit/">/edit/</a>、<a href="/guide/">/guide/</a>、<a href="/review/">/review/</a>、<a href="/compare/">/compare/</a>、<a href="/changes/">/changes/</a>、<a href="/login/">/login/</a> 与 <code>/years/YYYY/</code>。</li>
 <li>旧网址按原路径到 <code>legacy/</code> 镜像查找；未知路径不会回退到首页。</li>
 <li>当前状态：dist={html.escape(dist_state)}，legacy={html.escape(legacy_state)}；modules: {html.escape(module_state)}</li>
 </ul>
@@ -1171,6 +1233,7 @@ ul {{ padding-left:1.2rem; }}
         resolved: Path,
         extra_headers: dict[str, str] | None = None,
         route: str = "static",
+        cache_control: str = "no-cache",
     ) -> None:
         try:
             stream = resolved.open("rb")
@@ -1198,7 +1261,7 @@ ul {{ padding-left:1.2rem; }}
                 self.send_response(304)
                 self.send_header("ETag", etag)
                 self.send_header("Last-Modified", last_modified)
-                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Cache-Control", cache_control)
                 if extra_headers:
                     for key, value in extra_headers.items():
                         self.send_header(key, value)
@@ -1212,7 +1275,7 @@ ul {{ padding-left:1.2rem; }}
             self.send_header("Content-Length", str(st.st_size))
             self.send_header("Last-Modified", last_modified)
             self.send_header("ETag", etag)
-            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Cache-Control", cache_control)
             if extra_headers:
                 for key, value in extra_headers.items():
                     self.send_header(key, value)
@@ -1336,10 +1399,15 @@ ul {{ padding-left:1.2rem; }}
             return True
         if self._rotate_to_index_dir(path):
             return True
+        private_page = page in PRIVATE_NEW_PAGE_NAMES
+        extra_headers = {"X-CTAmap-Site": "next"}
+        if private_page:
+            extra_headers["X-Robots-Tag"] = "noindex, nofollow"
         self._serve_resolved(
             target,
-            extra_headers={"X-CTAmap-Site": "next"},
+            extra_headers=extra_headers,
             route=f"new:{page or 'home'}",
+            cache_control="no-store" if private_page else "no-cache",
         )
         return True
 

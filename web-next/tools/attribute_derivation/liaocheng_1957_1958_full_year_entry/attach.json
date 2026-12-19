@@ -1,0 +1,114 @@
+{
+  "schema": "ctamap.liaocheng.full_year_entry.public_attach.v1",
+  "kind": "portable-rule-attach-and-recovery-contract",
+  "status": "portable_rule_ready_for_local_binding",
+  "rule": {
+    "file": "web-next/tools/attribute_derivation/liaocheng_1957_1958_full_year_entry/rule.json",
+    "sha256": "a7ade7f1c48333da3815469ce2f2e9a0b039c6bff0c60f1c2cf284a34f942efd",
+    "schema": "ctamap-attribute-derivation-config"
+  },
+  "verified_entry_contract": {
+    "file": "web-next/tools/attribute_derivation/liaocheng_1957_1958_full_year_entry/full_year_entry.py",
+    "sha256": "2ab263f1867fd9f5023bacb2e4e0d3d86d2d2320b8014853b146665001df8339",
+    "redistributed_here": true,
+    "attach_mode": "use the Git-tracked entry at the repository-relative file path; source bytes are unchanged"
+  },
+  "derived_from_verified_config": {
+    "sha256": "9716b6c1ec24e39de02b40c3f7cee29bb0ae1d3bb7a76ee71e3facb53e5433e0",
+    "note": "public rule preserves verified semantics; private/local paths removed from portable payload"
+  },
+  "source_locks": {
+    "1957": {
+      "file": "T1957.gpkg",
+      "bytes": 103510016,
+      "sha256": "6cbf052216756b825ccef8b889189d1b1b8e8a0e89a268391a312198d30557e1"
+    },
+    "1958": {
+      "file": "T1958.gpkg",
+      "bytes": 104497152,
+      "sha256": "5e93ff380642e964ae73f847cb66055eef0941bde0395bdd3cf40b2ecfcbe7a4"
+    }
+  },
+  "effect": {
+    "target_rows": 14,
+    "targets_per_year": {
+      "1957": 7,
+      "1958": 7
+    },
+    "fields": [
+      "地级码",
+      "code_2"
+    ],
+    "old_value": "373500",
+    "new_value": "372500",
+    "cells": 28,
+    "cells_per_year": {
+      "1957": 14,
+      "1958": 14
+    },
+    "scope_statement": "14 rows x 2 fields = 28 cells 373500 -> 372500 only; source geom BLOB and all non-target tables/rows/columns unchanged",
+    "geometry_changed": false,
+    "legal_original_code_proven": false,
+    "project_parent_code_only": true
+  },
+  "attach": {
+    "entry_compatibility": "full_year_entry.py load_config accepts rule.json directly as --config; entry checks entry SHA only when caller binds verified local file",
+    "local_bindings_required": [
+      "local_entry_path",
+      "local_rule_path",
+      "local_source_root_readonly",
+      "local_new_exclusive_release_root",
+      "local_version_name"
+    ],
+    "binding_rules": [
+      "local_entry_path must point to a local full_year_entry.py with SHA256 2ab263f1867fd9f5023bacb2e4e0d3d86d2d2320b8014853b146665001df8339",
+      "local_rule_path must point to this rule.json with SHA256 a7ade7f1c48333da3815469ce2f2e9a0b039c6bff0c60f1c2cf284a34f942efd",
+      "local_source_root_readonly must be a local read-only directory containing T1957.gpkg and T1958.gpkg with locked SHA256; never a write target",
+      "local_new_exclusive_release_root must be a new exclusive release root; local_version_name must not exist; outputs go only there",
+      "no private absolute paths are stored in rule.json or attach.json; bind them locally at invocation"
+    ],
+    "recovery_command_argv_template": [
+      "python",
+      "-I",
+      "-B",
+      "-X",
+      "utf8",
+      "{local_entry_path}",
+      "--config",
+      "{local_rule_path}",
+      "--source-root",
+      "{local_source_root_readonly}",
+      "--release-root",
+      "{local_new_exclusive_release_root}",
+      "--version",
+      "{local_version_name}",
+      "--authorize-full-year"
+    ],
+    "expected_output_files_in_version_dir": [
+      "T1957.gpkg",
+      "T1958.gpkg",
+      "candidate_manifest.json"
+    ],
+    "rebuild_or_recover_mode": "non-destructive re-derivation from read-only source into new exclusive release root; deterministic rule/locks/checks; raw SQLite file bytes may vary by SQLite build, so candidate manifest/entry logical stream checks are the contract",
+    "failure_protection": "normal exception removes own stage; old versions and sources unchanged; no one-sided version; version collision rejected"
+  },
+  "authority": {
+    "authority_status": "not_claimed_by_this_bundle",
+    "effective_requires": [
+      "actual_recovery_registration",
+      "independent_review"
+    ],
+    "r1_original_policy": "R1 originals are read-only and must never be overwritten; this bundle only targets a new exclusive release root",
+    "shared_or_authoritative_pointer": "not touched by this bundle or recovery command",
+    "publication": false
+  },
+  "reference_verified_run": {
+    "note": "Observed verified full-year run; informational lock, not a mandatory raw-byte assertion for a different SQLite build",
+    "version": "candidate-v1",
+    "candidate_manifest_sha256": "84e7648563aacc8c92936f9d75da565c2e8bf2f9ee68364c6ecce3be45b2db70",
+    "candidate_T1957_sha256": "c75178d69d49384a0627ea12fbe8d0df3d8af3f159eece2df28e94737b1f35b2",
+    "candidate_T1958_sha256": "0eb46b685a0f1892b733b5cfb0a4e7619ce27753c64a1c6489f30ec536db1f45",
+    "scope": "full_year",
+    "sample_only": false
+  }
+}

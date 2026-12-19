@@ -1,12 +1,21 @@
 /*
  * Atlas 数据访问层。
- * 仅依赖真实后端：/api/years、/api/catalog、/api/features、/api/reviews。
+ * 仅依赖真实后端：/api/years、/api/catalog、/api/features、
+ * /api/native-features、/api/reviews。
  * 所有请求支持外部 AbortSignal；小型 LRU 缓存降低重复年份切换的开销。
  */
 
 const API_BASE = '/api'
 const CATALOG_CACHE_MAX = 8
 const FEATURE_CACHE_MAX = 2
+// 密集视野可同时持有左右两侧最多各 4 个省级 scope（Compare NATIVE_BATCH_MAX_PROVINCES=4）；
+// 12 槽 + 固定 16MiB 总字节预算保留可见与刚离开范围，条目上限不放大总预算。
+const NATIVE_CACHE_MAX = 12
+// 原始精度要素可能达数十 MB：固定字节预算 + TTL 限制缓存，防止按条数误缓存大对象。
+const FEATURE_CACHE_BYTES = 8 * 1024 * 1024
+const NATIVE_CACHE_BYTES = 16 * 1024 * 1024
+// 原图快照有更新周期；缓存带 TTL，避免长期返回过期的原始精度结果。
+const NATIVE_CACHE_TTL = 5 * 60 * 1000
 const LEVELS = ['province', 'prefecture', 'county']
 
 export class ApiError extends Error {
@@ -43,6 +52,74 @@ function lruSet(cache, key, value, max) {
     const oldest = cache.keys().next().value
     cache.delete(oldest)
   }
+}
+
+// result 体积按节点粗估（避免对数十 MB 原图做 JSON.stringify）；节点过多直接视为不可缓存。
+const SIZE_ESTIMATE_NODE_LIMIT = 2_000_000
+function sizeOfResult(value) {
+  let bytes = 0
+  let nodes = 0
+  const stack = [value]
+  while (stack.length) {
+    const item = stack.pop()
+    nodes += 1
+    if (nodes > SIZE_ESTIMATE_NODE_LIMIT) return Number.POSITIVE_INFINITY
+    if (item == null) {
+      bytes += 4
+      continue
+    }
+    const type = typeof item
+    if (type === 'number') {
+      bytes += 8
+    } else if (type === 'string') {
+      bytes += item.length * 2 + 4
+    } else if (type === 'boolean') {
+      bytes += 4
+    } else if (Array.isArray(item)) {
+      bytes += 16
+      for (let i = 0; i < item.length; i++) stack.push(item[i])
+    } else if (type === 'object') {
+      bytes += 16
+      for (const key of Object.keys(item)) {
+        bytes += key.length * 2 + 4
+        stack.push(item[key])
+      }
+    }
+  }
+  return bytes
+}
+
+function cacheTotalBytes(cache) {
+  let total = 0
+  for (const entry of cache.values()) total += entry.size || 0
+  return total
+}
+
+function cacheSet(cache, key, result, { max, maxBytes, ttl = 0 } = {}) {
+  const size = sizeOfResult(result)
+  if (!Number.isFinite(size) || size > maxBytes) return false
+  if (cache.has(key)) cache.delete(key)
+  cache.set(key, { result, expiresAt: ttl ? Date.now() + ttl : 0, size })
+  while (
+    cache.size > max ||
+    (cache.size > 1 && cacheTotalBytes(cache) > maxBytes)
+  ) {
+    const oldestKey = cache.keys().next().value
+    cache.delete(oldestKey)
+  }
+  return true
+}
+
+function cacheGet(cache, key) {
+  if (!cache.has(key)) return undefined
+  const entry = cache.get(key)
+  if (entry.expiresAt && Date.now() > entry.expiresAt) {
+    cache.delete(key)
+    return undefined
+  }
+  cache.delete(key)
+  cache.set(key, entry)
+  return entry.result
 }
 
 async function requestJson(url, { signal, timeout = 20000 } = {}) {
@@ -82,12 +159,16 @@ async function requestJson(url, { signal, timeout = 20000 } = {}) {
       if (timedOut) throw new ApiError('请求超时，请稍后重试')
       body = null
     }
+    // Abort can win after body parsing but before the caller consumes data.
+    if (signal && signal.aborted) throw abortError()
 
     if (!response.ok) {
       const message = body && typeof body.error === 'string' && body.error
         ? body.error
         : `数据请求失败（HTTP ${response.status}）`
-      throw new ApiError(message, response.status)
+      const error = new ApiError(message, response.status)
+      if (body && typeof body.code === 'string' && body.code) error.code = body.code
+      throw error
     }
     if (!body || typeof body !== 'object') {
       throw new ApiError('数据服务返回了无法解析的内容')
@@ -107,6 +188,7 @@ function normalizeFeature(raw, fallback) {
   const featureId = p.featureId ?? p.feature_id ?? p.id ?? p.code
   if (featureId == null || String(featureId) === '') return null
   const yearValue = Number(p.year)
+  const geometry = raw.geometry && typeof raw.geometry === 'object' ? raw.geometry : null
   return {
     featureId: String(featureId),
     code: p.code == null ? '' : String(p.code),
@@ -117,20 +199,244 @@ function normalizeFeature(raw, fallback) {
     year: Number.isFinite(yearValue) ? yearValue : fallback.year,
     kind: p.kind == null ? '' : String(p.kind),
     properties: p,
-    geometry: raw.geometry && typeof raw.geometry === 'object' ? raw.geometry : null
+    geometry
   }
+}
+
+/*
+ * /api/native-features 的几何必须逐字节来自年度原始 GPKG。服务端会对
+ * featureId / year / level / province / 层级做校验；客户端回复也必须逐项核对，
+ * 否则缺失成员或错误范围不能被当作原图，只能明确降级并提示。
+ *
+ * 规则：
+ * - precision 必须是明确的 'native'；null/空/缺失一律不冒充原图；
+ * - featureId、year、level 为必须成员，缺失或与请求不一致即拒绝；
+ * - 地级/县级具体省码必须与请求一致；省级要素省码/代码须为有效六位；
+ * - 重复 featureId 视为冲突，整体拒绝；
+ * - 显式 null 的合法成员（如原始 GPKG 空几何、空属性）按原样保留并给出提示，
+ *   但绝不伪造几何或把缺失成员补成“原图”。
+ */
+const YEAR_MIN = 1949
+const YEAR_MAX = 2026
+const FEATURE_ID_RE = /^[^\s\x00-\x1f\x7f]{1,256}$/
+
+function hasMember(object, key) {
+  return Boolean(object) && Object.prototype.hasOwnProperty.call(object, key)
+}
+
+function trimmedText(value) {
+  return value == null ? '' : String(value).trim()
+}
+
+function validateNativeCollection(data, params) {
+  const { year, level, province, featureId } = params
+  const issues = []
+  const notices = []
+  const push = (message) => {
+    if (issues.length < 8) issues.push(message)
+  }
+
+  if (!data || data.type !== 'FeatureCollection' || !Array.isArray(data.features)) {
+    return { features: [], issues: ['原始精度要素数据格式不正确'], notices }
+  }
+  // 顶层回显成员若存在，必须与请求范围一致（null 视为未回显，不据此冒充）
+  if (data.year != null && Number(data.year) !== Number(year)) push('顶层年份与请求不一致')
+  if (data.level != null && String(data.level) !== String(level)) push('顶层层级与请求不一致')
+  if (data.province != null && String(data.province) !== String(province)) push('顶层范围与请求不一致')
+  if (featureId && data.featureId != null && String(data.featureId) !== String(featureId)) {
+    push('顶层 featureId 与请求不一致')
+  }
+
+  const features = []
+  const ids = new Set()
+  let nullGeometry = 0
+  let nullOptional = 0
+
+  for (let index = 0; index < data.features.length; index++) {
+    const raw = data.features[index]
+    if (!raw || raw.type !== 'Feature' || !raw.properties || typeof raw.properties !== 'object') {
+      push(`第 ${index + 1} 个要素不是标准 Feature`)
+      continue
+    }
+    const p = raw.properties
+
+    // featureId：必需、格式合法、与请求一致且不重复
+    const rawId = p.featureId ?? p.feature_id ?? p.id
+    if (typeof rawId !== 'string' || rawId.trim() === '') {
+      push(`第 ${index + 1} 个要素缺少 featureId`)
+      continue
+    }
+    const fid = rawId.trim()
+    if (!FEATURE_ID_RE.test(fid)) {
+      push(`第 ${index + 1} 个要素 featureId 格式无效`)
+      continue
+    }
+    if (featureId && fid !== featureId) {
+      push(`返回要素 ${fid} 与请求的 featureId 不一致`)
+      continue
+    }
+    if (ids.has(fid)) {
+      push(`返回要素 featureId 重复冲突：${fid}`)
+      continue
+    }
+    ids.add(fid)
+
+    // 年度：必需且与请求一致
+    if (p.year == null || trimmedText(p.year) === '') {
+      push(`要素 ${fid} 缺少年度`)
+      continue
+    }
+    if (Number(p.year) !== Number(year)) {
+      push(`要素 ${fid} 年度 ${p.year} 与请求 ${year} 不一致`)
+      continue
+    }
+
+    // 层级：必需且与请求一致
+    if (p.level == null || trimmedText(p.level) === '') {
+      push(`要素 ${fid} 缺少层级`)
+      continue
+    }
+    if (String(p.level) !== String(level)) {
+      push(`要素 ${fid} 层级 ${p.level} 与请求 ${level} 不一致`)
+      continue
+    }
+
+    // 省码：优先 provinceCode；为合法 null/空时允许由六位 code 推导（并提示）
+    const directCode = trimmedText(p.provinceCode)
+    const codeText = trimmedText(p.code)
+    let provinceCode = /^\d{6}$/.test(directCode) ? directCode : ''
+    if (directCode && !provinceCode) {
+      push(`要素 ${fid} 省码格式无效`)
+      continue
+    }
+    if (!provinceCode && /^\d{6}$/.test(codeText)) {
+      provinceCode = level === 'province' ? codeText : `${codeText.slice(0, 2)}0000`
+    }
+    if (!provinceCode) {
+      push(`要素 ${fid} 缺少有效省码`)
+      continue
+    }
+    if (province !== 'all' && provinceCode !== String(province)) {
+      push(`要素 ${fid} 不在请求的省份范围 ${province} 内`)
+      continue
+    }
+    if (level === 'province' && /^\d{6}$/.test(codeText) && provinceCode !== codeText) {
+      push(`要素 ${fid} 省码与省级代码不一致`)
+      continue
+    }
+    if (!directCode) nullOptional += 1
+
+    // 合法 null/空的可选属性保留原样并计数提示
+    for (const key of ['code', 'name', 'kind', 'provinceName']) {
+      if (p[key] == null || trimmedText(p[key]) === '') nullOptional += 1
+    }
+
+    // 几何：缺失成员（无该键）不算原图；显式 null 为原始空几何，保留并提示
+    if (!hasMember(raw, 'geometry')) {
+      push(`要素 ${fid} 缺少几何成员`)
+      continue
+    }
+    if (raw.geometry === null) {
+      nullGeometry += 1
+    } else if (
+      typeof raw.geometry !== 'object' ||
+      (raw.geometry.type !== 'Polygon' && raw.geometry.type !== 'MultiPolygon') ||
+      !Array.isArray(raw.geometry.coordinates)
+    ) {
+      push(`要素 ${fid} 几何类型或坐标不是原始面几何`)
+      continue
+    }
+
+    const feature = normalizeFeature(raw, { level, year: Number(year) })
+    if (!feature) {
+      push(`要素 ${fid} 无法规范化`)
+      continue
+    }
+    features.push(feature)
+  }
+
+  if (featureId && features.length > 1) push('单要素请求返回了多个要素')
+  if (!features.length && !issues.length) {
+    push(featureId ? `未找到请求的原始精度要素 ${featureId}` : '原始精度数据为空')
+  }
+  if (nullGeometry) {
+    notices.push(`${nullGeometry} 个要素无几何（原始 GPKG 空几何，按原样保留为 null，未补面）`)
+  }
+  if (nullOptional) notices.push(`${nullOptional} 个属性值为空或缺失（合法 null，按原样保留）`)
+  return { features, issues, notices }
 }
 
 export const FALLBACK_YEARS = Object.freeze(
   Array.from({ length: 2026 - 1949 + 1 }, (_, index) => 1949 + index)
 )
 
+// 已审协作修订叠加报告（服务端 reviewedOverlay）：保留 applied/status/count 供 Atlas/Compare/导出判断
+const OVERLAY_STATUSES = ['none', 'applied', 'legacy', 'conflict']
+function normalizeReviewedOverlay(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { applied: false, status: 'none', count: 0, scopeCount: 0 }
+  }
+  const status = OVERLAY_STATUSES.includes(String(raw.status)) ? String(raw.status) : 'none'
+  const toCount = (value) => {
+    const number = Number(value)
+    return Number.isFinite(number) && number > 0 ? Math.trunc(number) : 0
+  }
+  const report = {
+    applied: Boolean(raw.applied) && status === 'applied',
+    status,
+    count: toCount(raw.count),
+    scopeCount: toCount(raw.scopeCount)
+  }
+  if (raw.legacySource != null && String(raw.legacySource) !== '') {
+    report.legacySource = String(raw.legacySource)
+  }
+  return report
+}
+
+// 仅名录（catalogueOnlyIds）：只有名录/属性、边界待核，默认不当作真实边界绘制
+function normalizeCatalogueOnlyIds(raw) {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set()
+  const out = []
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+    const id = item.trim()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    out.push(id)
+  }
+  return out
+}
+
 const catalogCache = new Map()
 const featureCache = new Map()
+const nativeFeatureCache = new Map()
 const REVIEW_CACHE_TTL = 15000
 const REVIEW_CACHE_MAX = 4
 const reviewCache = new Map()
 const sharedTasks = new Map()
+// Overlay/privacy boundary: set from /api/native-features-meta before reads.
+// Cache and in-flight task keys include this root version so old/new roots
+// sharing identical year/level/province keys never reuse each other's data.
+let nativeRootVersion = ''
+const NATIVE_META_URL = `${API_BASE}/native-features-meta`
+// Short window to coalesce identical meta reads from concurrent views
+// (Atlas/Compare); expiry forces a fresh root-version check.
+const NATIVE_META_CACHE_TTL = 2000
+let nativeMetaCache = null
+// Monotonic epoch for root binding + meta cache state. External setNativeRootVersion,
+// drift invalidation, and meta commits advance it, so a late meta response from an
+// older epoch can never rebind the current root or overwrite the valid cache.
+let nativeMetaEpoch = 0
+export function setNativeRootVersion(versionId) {
+  const next = versionId == null ? '' : String(versionId).trim()
+  if (next !== nativeRootVersion) {
+    nativeRootVersion = next
+    // An external binding change makes any short-lived meta snapshot suspect.
+    nativeMetaCache = null
+    nativeMetaEpoch += 1
+  }
+}
 
 function reviewCacheGet(key) {
   const entry = reviewCache.get(key)
@@ -198,6 +504,183 @@ function sharedRequest(key, load, signal) {
   })
 }
 
+function copyNativeArrayFields(source, target, keys) {
+  for (const key of keys) {
+    if (Array.isArray(source[key])) target[key] = source[key].slice()
+  }
+  return target
+}
+
+function sanitizeNativeCoverage(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  return copyNativeArrayFields(raw, {
+    mode: raw.mode == null ? '' : String(raw.mode),
+    complete: raw.complete === true,
+    fullCoverage: raw.fullCoverage === true,
+    notNationwide: raw.notNationwide === true
+  }, ['years', 'levels', 'provinces', 'scopeIds', 'unsupported', 'completeScopeIds'])
+}
+
+export function nativeAvailableYears(meta) {
+  if (!meta || meta.fullCoverage !== false || meta.partial !== true) return []
+  const coverage = meta.coverage && typeof meta.coverage === 'object' ? meta.coverage : null
+  const raw = coverage && Array.isArray(coverage.years) ? coverage.years : []
+  return [...new Set(raw.map(Number).filter((year) =>
+    Number.isInteger(year) && year >= YEAR_MIN && year <= YEAR_MAX))].sort((a, b) => a - b)
+}
+
+// Partial roots may serve a nationwide province=all response only when the
+// contract explicitly attests that exact year/province/all scope as complete.
+export function nativeAllowsCompleteScopeAll(meta, year, level, province = 'all') {
+  if (!meta || meta.fullCoverage === true) return true
+  if (meta.partial !== true || String(province) !== 'all' || String(level) !== 'province') return false
+  const coverage = meta.coverage && typeof meta.coverage === 'object' ? meta.coverage : {}
+  const complete = Array.isArray(coverage.completeScopeIds) ? coverage.completeScopeIds : []
+  const y = Number(year)
+  return Number.isInteger(y) && complete.includes(`${y}/province/all`)
+}
+
+function sanitizeNativeOverlay(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  return copyNativeArrayFields(raw, {
+    kind: raw.kind == null ? '' : String(raw.kind),
+    notNationwide: raw.notNationwide === true
+  }, ['years', 'levels'])
+}
+
+function validateNativeMeta(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload) || payload.ok !== true) {
+    throw new ApiError('原精度要素根元数据无效：缺少 ok=true 或根版本锁')
+  }
+  const rootVersion = typeof payload.rootVersion === 'string' ? payload.rootVersion.trim() : ''
+  if (!rootVersion) throw new ApiError('原精度要素根元数据无效：缺少 rootVersion')
+  if (typeof payload.fullCoverage !== 'boolean') {
+    throw new ApiError('原精度要素根元数据无效：缺少完整覆盖标记')
+  }
+  const partial = payload.partial === true
+  if (payload.fullCoverage === true && partial) {
+    throw new ApiError('原精度要素根元数据无效：完整与局部覆盖标记矛盾')
+  }
+  if (payload.fullCoverage === false && !partial) {
+    throw new ApiError('原精度要素根元数据无效：局部覆盖缺少 partial 标记')
+  }
+  const previewOnly = payload.previewOnly === true
+  if (previewOnly && payload.fullCoverage === true) {
+    throw new ApiError('原精度要素根元数据无效：预览根不得声明完整覆盖')
+  }
+  const coverage = sanitizeNativeCoverage(payload.coverage)
+  if (payload.fullCoverage === false) {
+    if (!coverage) throw new ApiError('原精度要素根元数据无效：局部覆盖缺少 coverage')
+    if (coverage.complete === true || coverage.fullCoverage === true || coverage.notNationwide === false) {
+      throw new ApiError('原精度要素根元数据无效：局部覆盖标记矛盾')
+    }
+  } else if (coverage && (coverage.complete === false || coverage.fullCoverage === false)) {
+    throw new ApiError('原精度要素根元数据无效：完整覆盖与 coverage 标记矛盾')
+  }
+  // Sanitized meta only: never retain baselineDependency (incl. baselineDependency.root).
+  return {
+    ok: true,
+    rootVersion,
+    scope: payload.scope == null ? '' : String(payload.scope),
+    fullCoverage: payload.fullCoverage,
+    partial,
+    previewOnly,
+    coverage,
+    overlay: sanitizeNativeOverlay(payload.overlay)
+  }
+}
+
+function cloneNativeMetaBranch(branch) {
+  if (!branch || typeof branch !== 'object') return null
+  const out = {}
+  for (const [key, value] of Object.entries(branch)) {
+    out[key] = Array.isArray(value) ? value.slice() : value
+  }
+  return out
+}
+
+function cloneNativeMeta(meta) {
+  if (!meta) return meta
+  return {
+    ...meta,
+    coverage: cloneNativeMetaBranch(meta.coverage),
+    overlay: cloneNativeMetaBranch(meta.overlay)
+  }
+}
+
+function nativeMetaCacheGet() {
+  if (!nativeMetaCache) return null
+  if (Date.now() >= nativeMetaCache.expiresAt) {
+    nativeMetaCache = null
+    return null
+  }
+  return nativeMetaCache.meta
+}
+
+function invalidateStaleNativeMeta(observedRootVersion = '') {
+  if (nativeMetaCache && observedRootVersion && nativeMetaCache.meta.rootVersion === observedRootVersion) {
+    return
+  }
+  nativeMetaCache = null
+  nativeMetaEpoch += 1
+}
+
+function apiErrorWithCode(message, code) {
+  const error = new ApiError(message)
+  error.code = code
+  return error
+}
+
+function staleNativeMetaError() {
+  return apiErrorWithCode('原精度要素根版本在准备期间已变化，请重新获取根元数据', 'stale_root_version')
+}
+
+/**
+ * Shared native root-meta preparation contract (Atlas / Compare / Editor-compatible callers):
+ * 1) GET /api/native-features-meta; validate ok/rootVersion/fullCoverage/partial/previewOnly/coverage.
+ * 2) Bind the validated rootVersion via setNativeRootVersion on success.
+ * 3) Return a fresh sanitized meta object whose rootVersion is the validated value:
+ *    { ok, rootVersion, scope, fullCoverage, partial, previewOnly, coverage, overlay }.
+ * 4) Coalesce concurrent identical reads via sharedRequest for a short TTL; one cancelled
+ *    subscriber never aborts the shared task while another subscriber remains. Expired reads
+ *    (or cache invalidation after root drift) refetch.
+ * Callers should pass meta.rootVersion explicitly as fetchNativeFeatures({ ..., rootVersion }).
+ */
+export async function prepareNativeFeatures(signal) {
+  if (signal && signal.aborted) throw abortError()
+  const cached = nativeMetaCacheGet()
+  if (cached) return cloneNativeMeta(cached)
+  // Snapshot epoch + bound version synchronously at call time. Keying the shared
+  // task by epoch prevents a call issued after a root change from joining an
+  // obsolete in-flight meta read.
+  const observedEpoch = nativeMetaEpoch
+  const observedBinding = nativeRootVersion
+  const assertCurrent = (sharedSignal) => {
+    if (sharedSignal && sharedSignal.aborted) throw abortError()
+    if (nativeMetaEpoch !== observedEpoch || nativeRootVersion !== observedBinding) {
+      throw staleNativeMetaError()
+    }
+  }
+  const meta = await sharedRequest(`native-features-meta|${observedEpoch}`, async (sharedSignal) => {
+    assertCurrent(sharedSignal)
+    const again = nativeMetaCacheGet()
+    if (again) return again
+    const data = await requestJson(NATIVE_META_URL, { signal: sharedSignal, timeout: 15000 })
+    assertCurrent(sharedSignal)
+    const validated = validateNativeMeta(data)
+    assertCurrent(sharedSignal)
+    if (validated.rootVersion !== nativeRootVersion) {
+      setNativeRootVersion(validated.rootVersion)
+    }
+    nativeMetaCache = { meta: validated, expiresAt: Date.now() + NATIVE_META_CACHE_TTL }
+    // Advance epoch on commit so any older same-epoch task (e.g. one detached by
+    // a last-subscriber abort) cannot write afterwards.
+    nativeMetaEpoch += 1
+    return validated
+  }, signal)
+  return cloneNativeMeta(meta)
+}
+
 /** GET /api/years -> 排序后的年份数组 */
 export async function fetchYears(signal) {
   const data = await requestJson(`${API_BASE}/years`, { signal, timeout: 15000 })
@@ -259,15 +742,15 @@ export async function fetchFeatures({ year, level, province }, signal) {
   const safeLevel = LEVELS.includes(level) ? level : 'province'
   const safeProvince = safeLevel === 'province' ? 'all' : String(province || '')
   if (safeLevel !== 'province' && safeProvince !== 'all' && !/^\d{6}$/.test(safeProvince)) {
-    return { year: Number(year), level: safeLevel, province: safeProvince, features: [] }
+    return { year: Number(year), level: safeLevel, province: safeProvince, features: [], precision: '' }
   }
   const key = `${safeYear}|${safeLevel}|${safeProvince}`
   if (signal && signal.aborted) throw abortError()
-  const cached = lruGet(featureCache, key)
+  const cached = cacheGet(featureCache, key)
   if (cached) return cached
 
   return sharedRequest(`features|${key}`, async (sharedSignal) => {
-    const again = lruGet(featureCache, key)
+    const again = cacheGet(featureCache, key)
     if (again) return again
     const data = await requestJson(
       `${API_BASE}/features?${new URLSearchParams({ year: safeYear, level: safeLevel, province: safeProvince })}`,
@@ -282,9 +765,178 @@ export async function fetchFeatures({ year, level, province }, signal) {
       const feature = normalizeFeature(raw, fallback)
       if (feature) features.push(feature)
     }
-    const result = { year: Number(year), level: safeLevel, province: safeProvince, features }
-    // 仅在数据规模适中时缓存，避免长期占用内存
-    if (features.length <= 4000) lruSet(featureCache, key, result, FEATURE_CACHE_MAX)
+    const precision = data.precision == null ? '' : String(data.precision)
+    const result = { year: Number(year), level: safeLevel, province: safeProvince, features, precision }
+    // 按字节与 TTL 限制，避免按条数误缓存数十 MB 结果
+    cacheSet(featureCache, key, result, {
+      max: FEATURE_CACHE_MAX,
+      maxBytes: FEATURE_CACHE_BYTES,
+      ttl: NATIVE_CACHE_TTL
+    })
+    return result
+  }, signal)
+}
+
+/**
+ * GET /api/native-features?year=&level=&province=&featureId=（可选）
+ * 返回原始精度 FeatureCollection；返回结构与 fetchFeatures 一致并保留顶层 precision。
+ * precision 必须是明确的 'native'；否则不冒充原图（保留服务端原值/空串）。
+ *
+ * 版本锁：第一个参数对象可传明确 rootVersion（Atlas/Compare 应传 prepareNativeFeatures()
+ * 返回的 meta.rootVersion）；未传时在请求开始时同步快照 setNativeRootVersion 绑定值，
+ * 兼容 Editor 等旧调用方。版本在请求开始时固定，整个缓存/共享任务/校验过程只用局部固定值，
+ * 不回读可变的模块全局。需要版本时（显式或已绑定），响应缺 rootVersion 或版本漂移均抛
+ * ApiError 拒绝；无绑定（旧 GeoJSON 导出等单调用兼容路径）保留原有宽容行为。
+ */
+export async function fetchNativeFeatures({ year, level, province, featureId, rootVersion } = {}, signal) {
+  const requestedYear = Number(year)
+  const rawLevel = level == null ? '' : String(level).trim()
+  const rawProvince = province == null ? '' : String(province).trim()
+  const safeFeatureId = featureId == null ? '' : String(featureId).trim()
+  const explicitRootVersion = typeof rootVersion === 'string' ? rootVersion.trim() : ''
+  const invalidRootVersion = rootVersion != null && (typeof rootVersion !== 'string' || explicitRootVersion === '')
+  const invalidYear = !Number.isInteger(requestedYear) || requestedYear < YEAR_MIN || requestedYear > YEAR_MAX
+  const invalidLevel = !LEVELS.includes(rawLevel)
+  // 服务端规则：省级允许 province=all 或六位省码；地级/县级只允许具体六位省码（all 拒绝）
+  const invalidProvince = invalidLevel
+    ? true
+    : rawLevel === 'province'
+      ? !(rawProvince === 'all' || /^\d{6}$/.test(rawProvince))
+      : !/^\d{6}$/.test(rawProvince)
+  const invalidFeatureId = safeFeatureId !== '' && !FEATURE_ID_RE.test(safeFeatureId)
+  const rejection = (message) => ({
+    year: Number.isFinite(requestedYear) ? requestedYear : year,
+    level: rawLevel,
+    province: rawProvince,
+    features: [],
+    precision: '',
+    reviewedOverlay: normalizeReviewedOverlay(null),
+    catalogueOnlyIds: [],
+    warnings: [message],
+    historicalReference: false,
+    precisionNote: '',
+    rejected: true
+  })
+  // 非法取值拒绝请求，绝不把无效层级默认成 province 或把有效单省/省码静默改成 all
+  if (invalidYear) return rejection('请求参数无效，已拒绝：年份必须是 1949–2026 的四位年份')
+  if (invalidLevel) return rejection('请求参数无效，已拒绝：level 必须是 province、prefecture 或 county')
+  if (invalidProvince) return rejection('请求参数无效，已拒绝：province 必须是六位省级代码（省级可用 all）')
+  if (invalidFeatureId) return rejection('请求参数无效，已拒绝：featureId 格式无效')
+  if (invalidRootVersion) return rejection('请求参数无效，已拒绝：rootVersion 必须是非空字符串')
+  const safeLevel = rawLevel
+  const safeProvince = rawProvince
+  const safeYear = String(requestedYear)
+  // Pin the version at request start: explicit wins over the current binding.
+  // Never consult the mutable global after this point for this request.
+  const boundRootVersion = nativeRootVersion ? String(nativeRootVersion).trim() : ''
+  const pinnedRootVersion = explicitRootVersion || boundRootVersion
+  const rootKey = pinnedRootVersion || 'unset-root-version'
+  const key = `${rootKey}|${safeYear}|${safeLevel}|${safeProvince}|${safeFeatureId}`
+  if (signal && signal.aborted) throw abortError()
+  const cached = cacheGet(nativeFeatureCache, key)
+  if (cached) return cached
+
+  return sharedRequest(`native-features|${key}`, async (sharedSignal) => {
+    const again = cacheGet(nativeFeatureCache, key)
+    if (again) return again
+    const query = new URLSearchParams({
+      year: safeYear,
+      level: safeLevel,
+      province: safeProvince
+    })
+    if (safeFeatureId) query.set('featureId', safeFeatureId)
+    const data = await requestJson(
+      `${API_BASE}/native-features?${query}`,
+      { signal: sharedSignal, timeout: 60000 }
+    )
+    if (sharedSignal && sharedSignal.aborted) throw abortError()
+    if (!data || data.type !== 'FeatureCollection' || !Array.isArray(data.features)) {
+      throw new ApiError('原始精度要素数据格式不正确')
+    }
+    const responseRootVersion = typeof data.rootVersion === 'string' ? data.rootVersion.trim() : ''
+    if (pinnedRootVersion) {
+      if (!responseRootVersion) {
+        invalidateStaleNativeMeta()
+        throw apiErrorWithCode('原始精度数据缺少必需版本 rootVersion', 'missing_root_version')
+      }
+      if (responseRootVersion !== pinnedRootVersion) {
+        invalidateStaleNativeMeta(responseRootVersion)
+        throw apiErrorWithCode('原始精度数据版本与当前根不一致', 'stale_root_version')
+      }
+    }
+    const rawPrecision = typeof data.precision === 'string' ? data.precision.trim().toLowerCase() : ''
+    const params = {
+      year: requestedYear,
+      level: safeLevel,
+      province: safeProvince,
+      featureId: safeFeatureId
+    }
+    const serverWarnings = Array.isArray(data.warnings)
+      ? data.warnings.map((item) => String(item))
+      : []
+    let features = []
+    let warnings = [...serverWarnings]
+    if (rawPrecision === 'native') {
+      // 只有明确声明 native 才做严格原图校验；有问题整体拒绝，不冒充原图
+      const validation = validateNativeCollection(data, params)
+      if (validation.issues.length) {
+        throw new ApiError(`原始精度数据校验未通过：${validation.issues[0]}`)
+      }
+      features = validation.features
+      warnings = [...validation.notices, ...serverWarnings]
+    } else {
+      // 非 native 结果保留服务端精度，不重写为 native；按概览数据规范化
+      const fallback = { level: safeLevel, year: requestedYear }
+      for (const raw of data.features) {
+        const feature = normalizeFeature(raw, fallback)
+        if (feature) features.push(feature)
+      }
+      warnings = [
+        rawPrecision
+          ? `接口返回 precision=${rawPrecision}，未认定为原始精度`
+          : '接口未返回 precision 标记，未认定为原始精度',
+        ...serverWarnings
+      ]
+    }
+    const rawOverlay = data.reviewedOverlay
+    const reviewedOverlay = normalizeReviewedOverlay(rawOverlay)
+    if (rawOverlay != null && (typeof rawOverlay !== 'object' || Array.isArray(rawOverlay))) {
+      warnings = [...warnings, '接口返回的 reviewedOverlay 格式无效，已忽略']
+    }
+    const rawCatalogueOnly = data.catalogueOnlyIds
+    const catalogueOnlyIds = normalizeCatalogueOnlyIds(rawCatalogueOnly)
+    if (rawCatalogueOnly != null && !Array.isArray(rawCatalogueOnly)) {
+      warnings = [...warnings, '接口返回的 catalogueOnlyIds 格式无效，已忽略']
+    }
+    const result = {
+      year: requestedYear,
+      level: safeLevel,
+      province: safeProvince,
+      features,
+      precision: rawPrecision,
+      reviewedOverlay,
+      catalogueOnlyIds,
+      warnings,
+      historicalReference: Boolean(data.historicalReference),
+      precisionNote: data.precisionNote == null ? '' : String(data.precisionNote),
+      rejected: false,
+      rootVersion: responseRootVersion,
+      scope: data.scope == null ? '' : String(data.scope),
+      fullCoverage: typeof data.fullCoverage === 'boolean' ? data.fullCoverage : null,
+      partial: Boolean(data.partial),
+      previewOnly: Boolean(data.previewOnly),
+      coverage: data.coverage && typeof data.coverage === 'object' && !Array.isArray(data.coverage) ? data.coverage : null,
+      overlay: data.overlay && typeof data.overlay === 'object' && !Array.isArray(data.overlay) ? data.overlay : null
+    }
+    // 原始数据可能数十 MB：按字节与 TTL 限制缓存，绝不按条数随便缓存
+    // 仅缓存明确 native 且通过校验的结果，避免未确认精度的响应被再次当作有效结果返回
+    if (rawPrecision === 'native') {
+      cacheSet(nativeFeatureCache, key, result, {
+        max: NATIVE_CACHE_MAX,
+        maxBytes: NATIVE_CACHE_BYTES,
+        ttl: NATIVE_CACHE_TTL
+      })
+    }
     return result
   }, signal)
 }
@@ -332,4 +984,84 @@ export async function fetchReviews(year, signal) {
     lruSet(reviewCache, safeYear, { value: proposals, expiresAt: Date.now() + REVIEW_CACHE_TTL }, REVIEW_CACHE_MAX)
     return proposals
   }, signal)
+}
+
+/* ---------- 数据质量提示（Atlas / Compare / RegionExport 可共用的单一来源） ---------- */
+
+export const HISTORICAL_REFERENCE_YEARS = Object.freeze({ from: 1949, to: 1979 })
+
+export const BEIJING_1958_BOUNDARY_REVIEW = Object.freeze({
+  key: 'bj1958-boundary-review',
+  year: 1958,
+  level: 'county',
+  provinceCode: '110000'
+})
+
+function featureProvinceCode(feature) {
+  if (!feature || typeof feature !== 'object') return ''
+  const props = feature.properties && typeof feature.properties === 'object' ? feature.properties : feature
+  const direct = trimmedText(props.provinceCode ?? feature.provinceCode)
+  if (/^\d{6}$/.test(direct)) return direct
+  const code = trimmedText(props.code ?? feature.code)
+  if (!/^\d{6}$/.test(code)) return ''
+  const lv = String(props.level ?? feature.level ?? '')
+  return lv === 'province' ? code : `${code.slice(0, 2)}0000`
+}
+
+export function isBeijing1958BoundaryScope({ year, level, province, feature } = {}) {
+  if (Number(year) !== BEIJING_1958_BOUNDARY_REVIEW.year) return false
+  const lv = String(level || feature?.level || feature?.properties?.level || '')
+  const prov = trimmedText(province)
+  const featureProv = featureProvinceCode(feature)
+  const featureCode = trimmedText(feature?.properties?.code ?? feature?.code)
+  const isBeijing = prov === '110000' || featureProv === '110000' || featureCode === '110000' || /^1100\d{2}$/.test(featureCode)
+  if (!isBeijing) return false
+  if (lv === 'county' || String(feature?.level ?? feature?.properties?.level ?? '') === 'county') return true
+  if (lv === 'province') return prov === '110000' || featureProv === '110000' || featureCode === '110000'
+  return false
+}
+
+/**
+ * 数据质量提示契约（纯数据、无副作用；不改几何，也不表示疑点已修复）：
+ * qualityNotices({ year, level, province, feature }) -> Array<{
+ *   key: string,
+ *   tone: 'info' | 'warn',
+ *   title: string,
+ *   text: string,
+ *   mutable: false,
+ *   clue?: { year, level, province, featureId }
+ * }>
+ * - 1949–1979：历史参考重建；摄取原坐标不等于历史可靠（所有区域，info）。
+ * - 1958 北京县级及北京市相关区：多区边界错挂与直线切分，待同年资料核对（warn，附线索范围）。
+ * - 无关时间/地点返回空数组，调用方不渲染显眼警告。
+ */
+export function qualityNotices({ year, level, province, feature } = {}) {
+  const notices = []
+  const y = Number(year)
+  if (Number.isInteger(y) && y >= HISTORICAL_REFERENCE_YEARS.from && y <= HISTORICAL_REFERENCE_YEARS.to) {
+    notices.push({
+      key: 'historical-reference',
+      tone: 'info',
+      title: '历史参考重建',
+      text: '1949—1979 年为历史参考重建；摄取原始坐标不等同于该年份的历史可靠性，请结合同年资料核对。',
+      mutable: false
+    })
+  }
+  if (isBeijing1958BoundaryScope({ year, level, province, feature })) {
+    const featureId = feature?.featureId == null ? '' : String(feature.featureId)
+    notices.push({
+      key: BEIJING_1958_BOUNDARY_REVIEW.key,
+      tone: 'warn',
+      title: '1958 北京县级边界待核对',
+      text: '已发现多区边界错挂与直线切分痕迹，仍待 1958 年同年资料核对；当前仅原样展示，未作几何修正。',
+      mutable: false,
+      clue: {
+        year: 1958,
+        level: 'county',
+        province: BEIJING_1958_BOUNDARY_REVIEW.provinceCode,
+        featureId
+      }
+    })
+  }
+  return notices
 }

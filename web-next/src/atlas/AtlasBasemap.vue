@@ -1,0 +1,579 @@
+<script setup>
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { project } from './geo.js'
+
+const props = defineProps({
+  source: { type: Object, default: null },
+  opacity: { type: Number, default: 0.75 },
+  cx: { type: Number, required: true },
+  cy: { type: Number, required: true },
+  width: { type: Number, required: true },
+  height: { type: Number, required: true },
+  viewportWidth: { type: Number, default: 0 },
+  viewportHeight: { type: Number, default: 0 }
+})
+
+const emit = defineEmits(['tile-error'])
+
+/*
+ * 精确投影重采样：
+ * - 地图/矢量仍使用 geo.js 的 Albers 投影；
+ * - 卫星瓦片不按经纬度线性铺设，而是把瓦片细分为 MESH_STEPS×MESH_STEPS 小片，
+ *   每个小片三角按地图投影反算后的精确屏幕位置做仿射纹理映射；
+ * - 细分后单小片内投影非线性误差控制在亚像素级（见 qa/test_atlas_basemap.mjs）；
+ * - 低缩放（视野很宽）时单瓦片屏幕跨度大，固定 4×4 的非线性误差会超过 1px，
+ *   故按实测仿射偏差自适应加倍网格步长（同一批瓦片使用统一步长，保证相邻瓦片接缝一致）。
+ */
+/* PURE_PROJECTION_START */
+const ATLAS_DEG = Math.PI / 180
+const ATLAS_RADIUS = 6371.0088
+const ATLAS_LON0 = 105 * ATLAS_DEG
+const ATLAS_LAT0 = 35 * ATLAS_DEG
+const ATLAS_LAT1 = 25 * ATLAS_DEG
+const ATLAS_LAT2 = 47 * ATLAS_DEG
+const ATLAS_N = (Math.sin(ATLAS_LAT1) + Math.sin(ATLAS_LAT2)) / 2
+const ATLAS_C = Math.cos(ATLAS_LAT1) ** 2 + 2 * ATLAS_N * Math.sin(ATLAS_LAT1)
+const ATLAS_RHO0 = Math.sqrt(Math.max(0, ATLAS_C - 2 * ATLAS_N * Math.sin(ATLAS_LAT0))) / ATLAS_N
+const MESH_STEPS = 4
+const MAX_MESH_STEPS = 16
+const MESH_TARGET_PX = 0.4
+const SEAM_BLEED_PX = 1.25
+const MAX_MERCATOR_LAT = 85.0511287798066
+const MAX_TILES = 128
+
+function clampNumber(value, min, max) {
+  return Math.max(min, Math.min(max, value))
+}
+
+// 与 geo.js 的 project 严格互逆的 Albers 反算（只读，不改共享投影模块）。
+function atlasUnproject(x, y) {
+  const xn = x / ATLAS_RADIUS
+  const yn = y / ATLAS_RADIUS + ATLAS_RHO0
+  const rho = Math.hypot(xn, yn)
+  if (!Number.isFinite(rho) || rho <= 0) return [NaN, NaN]
+  const theta = Math.atan2(xn, yn)
+  const sinPhi = (ATLAS_C - (rho * ATLAS_N) ** 2) / (2 * ATLAS_N)
+  if (!Number.isFinite(sinPhi) || sinPhi < -1 || sinPhi > 1) return [NaN, NaN]
+  const lat = Math.asin(sinPhi) / ATLAS_DEG
+  const lon = (ATLAS_LON0 + theta / ATLAS_N) / ATLAS_DEG
+  if (!Number.isFinite(lon) || !Number.isFinite(lat)) return [NaN, NaN]
+  return [lon, lat]
+}
+
+function latFromTileY(worldY) {
+  const y = clampNumber(worldY, 0, 1)
+  return Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) / ATLAS_DEG
+}
+
+function yFromLatitude(lat) {
+  const clamped = clampNumber(lat, -MAX_MERCATOR_LAT, MAX_MERCATOR_LAT)
+  return (1 - Math.asinh(Math.tan(clamped * ATLAS_DEG)) / Math.PI) / 2
+}
+
+function tileLonLat(z, tx, ty, u, v) {
+  const n = 2 ** z
+  return [
+    ((tx + u) / n) * 360 - 180,
+    latFromTileY((ty + v) / n)
+  ]
+}
+
+function tilePointToMap(z, tx, ty, u, v) {
+  const [lon, lat] = tileLonLat(z, tx, ty, u, v)
+  return project(lon, lat)
+}
+
+// 由三个源点/目标点求仿射矩阵 [a,b,c,d,e,f]（canvas setTransform 约定）。
+function affineFromTriangle(s0, s1, s2, d0, d1, d2) {
+  const x1 = s1.x - s0.x
+  const y1 = s1.y - s0.y
+  const x2 = s2.x - s0.x
+  const y2 = s2.y - s0.y
+  const det = x1 * y2 - x2 * y1
+  if (!Number.isFinite(det) || Math.abs(det) < 1e-12) return null
+  const ux1 = d1.x - d0.x
+  const uy1 = d1.y - d0.y
+  const ux2 = d2.x - d0.x
+  const uy2 = d2.y - d0.y
+  if (![ux1, uy1, ux2, uy2].every(Number.isFinite)) return null
+  const a = (ux1 * y2 - ux2 * y1) / det
+  const c = (-ux1 * x2 + ux2 * x1) / det
+  const b = (uy1 * y2 - uy2 * y1) / det
+  const d = (-uy1 * x2 + uy2 * x1) / det
+  const e = d0.x - a * s0.x - c * s0.y
+  const f = d0.y - b * s0.x - d * s0.y
+  if (![a, b, c, d, e, f].every(Number.isFinite)) return null
+  return [a, b, c, d, e, f]
+}
+
+function applyAffine(affine, point) {
+  const [a, b, c, d, e, f] = affine
+  return { x: a * point.x + c * point.y + e, y: b * point.x + d * point.y + f }
+}
+
+// 用三角边中点的实测偏差估计该瓦片在给定网格步长下的最大仿射误差。
+// 实测（qa/test_atlas_basemap.mjs）表明边中点与密采样峰值之比约为 1.0，
+// 比只用重心更保守，且每个三角只需 3 次投影，开销可控。
+function meshDeviation(view, tile, steps) {
+  const { cw, ch } = view
+  const minX = view.minX
+  const minY = view.minY
+  const width = view.width
+  const height = view.height
+  const destOf = (u, v) => {
+    const [mx, my] = tilePointToMap(tile.z, tile.x, tile.y, u, v)
+    return { x: ((mx - minX) / width) * cw, y: ((my - minY) / height) * ch }
+  }
+  let worst = 0
+  for (let j = 0; j < steps; j++) {
+    for (let i = 0; i < steps; i++) {
+      const u0 = i / steps
+      const u1 = (i + 1) / steps
+      const v0 = j / steps
+      const v1 = (j + 1) / steps
+      const p00 = destOf(u0, v0)
+      const p10 = destOf(u1, v0)
+      const p11 = destOf(u1, v1)
+      const p01 = destOf(u0, v1)
+      const s00 = { x: u0 * 256, y: v0 * 256 }
+      const s10 = { x: u1 * 256, y: v0 * 256 }
+      const s11 = { x: u1 * 256, y: v1 * 256 }
+      const s01 = { x: u0 * 256, y: v1 * 256 }
+      const triangles = [
+        [affineFromTriangle(s00, s10, s01, p00, p10, p01), [s00, s10, s01]],
+        [affineFromTriangle(s10, s11, s01, p10, p11, p01), [s10, s11, s01]]
+      ]
+      for (const [affine, source] of triangles) {
+        if (!affine) continue
+        const edges = [[source[0], source[1]], [source[1], source[2]], [source[2], source[0]]]
+        for (const [a, b] of edges) {
+          const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+          const exact = destOf(mid.x / 256, mid.y / 256)
+          const predicted = applyAffine(affine, mid)
+          worst = Math.max(worst, Math.hypot(predicted.x - exact.x, predicted.y - exact.y))
+        }
+      }
+    }
+  }
+  return worst
+}
+
+// 为整批瓦片挑选统一的网格步长：从 4 起按 2 倍增，直到最差偏差低于目标。
+// 统一步长确保相邻瓦片共享边采用相同的三角剖分，不产生渲染缝隙。
+function chooseMeshSteps(tiles, view) {
+  let steps = MESH_STEPS
+  while (steps < MAX_MESH_STEPS) {
+    let worst = 0
+    for (const tile of tiles) {
+      worst = Math.max(worst, meshDeviation(view, tile, steps))
+      if (worst > MESH_TARGET_PX) break
+    }
+    if (worst <= MESH_TARGET_PX) return steps
+    steps *= 2
+  }
+  return steps
+}
+
+// 将三角形沿三边法线方向向外扩 bleed 像素：
+// 逐三角裁剪时边缘反走样会透出底色，微小外扩可让相邻三角重叠覆盖接缝。
+function expandTriangle(p0, p1, p2, bleed) {
+  const pts = [p0, p1, p2]
+  const cx = (p0.x + p1.x + p2.x) / 3
+  const cy = (p0.y + p1.y + p2.y) / 3
+  const lines = []
+  for (let i = 0; i < 3; i++) {
+    const a = pts[i]
+    const b = pts[(i + 1) % 3]
+    const ex0 = b.x - a.x
+    const ey0 = b.y - a.y
+    const len = Math.hypot(ex0, ey0)
+    if (!(len > 1e-9)) return [p0, p1, p2]
+    const ex = ex0 / len
+    const ey = ey0 / len
+    let nx = ey
+    let ny = -ex
+    const mx = (a.x + b.x) / 2
+    const my = (a.y + b.y) / 2
+    if (nx * (cx - mx) + ny * (cy - my) > 0) {
+      nx = -nx
+      ny = -ny
+    }
+    lines.push({ ax: a.x + nx * bleed, ay: a.y + ny * bleed, ex, ey })
+  }
+  const out = []
+  for (let i = 0; i < 3; i++) {
+    const l1 = lines[(i + 2) % 3]
+    const l2 = lines[i]
+    const det = l1.ex * l2.ey - l1.ey * l2.ex
+    if (!Number.isFinite(det) || Math.abs(det) < 1e-9) {
+      out.push({ x: pts[i].x, y: pts[i].y })
+      continue
+    }
+    const rx = l2.ax - l1.ax
+    const ry = l2.ay - l1.ay
+    const t = (rx * l2.ey - ry * l2.ex) / det
+    out.push({ x: l1.ax + l1.ex * t, y: l1.ay + l1.ey * t })
+  }
+  return out
+}
+
+function visibleLonLatBounds(cx, cy, width, height) {
+  let west = Infinity
+  let south = Infinity
+  let east = -Infinity
+  let north = -Infinity
+  const steps = 4
+  for (let j = 0; j <= steps; j++) {
+    for (let i = 0; i <= steps; i++) {
+      const x = cx - width / 2 + (width * i) / steps
+      const y = cy - height / 2 + (height * j) / steps
+      const [lon, lat] = atlasUnproject(x, y)
+      if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue
+      if (lon < west) west = lon
+      if (lon > east) east = lon
+      if (lat < south) south = lat
+      if (lat > north) north = lat
+    }
+  }
+  if (![west, south, east, north].every(Number.isFinite)) return null
+  const padLon = Math.max((east - west) * 0.01, 0.001)
+  const padLat = Math.max((north - south) * 0.01, 0.001)
+  return {
+    west: clampNumber(west - padLon, -180, 180),
+    south: clampNumber(south - padLat, -90, 90),
+    east: clampNumber(east + padLon, -180, 180),
+    north: clampNumber(north + padLat, -90, 90)
+  }
+}
+
+function selectTiles(input) {
+  const source = input?.source
+  const { cx, cy, width, height, viewportWidth } = input || {}
+  const maxTiles = input?.maxTiles
+  if (!source || typeof source.url !== 'function') return { tiles: [], bounds: null, z: 0 }
+  if (![cx, cy, width, height, viewportWidth].every(Number.isFinite) || width <= 0 || height <= 0 || viewportWidth <= 0) {
+    return { tiles: [], bounds: null, z: 0 }
+  }
+  const bounds = visibleLonLatBounds(cx, cy, width, height)
+  if (!bounds) return { tiles: [], bounds: null, z: 0 }
+  const [lon0, lat0] = atlasUnproject(cx, cy)
+  const [lonE, latE] = atlasUnproject(cx + width / viewportWidth, cy)
+  const degPerPx = Math.hypot(lonE - lon0, latE - lat0)
+  if (!Number.isFinite(degPerPx) || degPerPx <= 0) return { tiles: [], bounds, z: 0 }
+  const pxPerDeg = 1 / degPerPx
+  const maxZoom = Number.isFinite(source.maxZoom) ? clampNumber(Math.floor(source.maxZoom), 0, 22) : 19
+  let z = clampNumber(Math.ceil(Math.log2((360 * pxPerDeg) / 256)), 0, maxZoom)
+  const limit = Number.isFinite(maxTiles) ? clampNumber(Math.floor(maxTiles), 1, 256) : MAX_TILES
+  let tiles = []
+  while (true) {
+    const n = 2 ** z
+    const x0 = clampNumber(Math.floor(((bounds.west + 180) / 360) * n), 0, n - 1)
+    const x1 = clampNumber(Math.ceil(((bounds.east + 180) / 360) * n) - 1, 0, n - 1)
+    const y0 = clampNumber(Math.floor(yFromLatitude(bounds.north) * n), 0, n - 1)
+    const y1 = clampNumber(Math.ceil(yFromLatitude(bounds.south) * n) - 1, 0, n - 1)
+    const count = Math.max(0, x1 - x0 + 1) * Math.max(0, y1 - y0 + 1)
+    if (count <= limit || z === 0) {
+      tiles = []
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) tiles.push({ z, x, y })
+      break
+    }
+    z--
+  }
+  return { z, tiles, bounds }
+}
+/* PURE_PROJECTION_END */
+
+const canvasEl = ref(null)
+const version = ref(0)
+const cache = new Map()
+const MAX_CACHE = 384
+let mounted = false
+let rafTask = null
+
+const effectiveOpacity = computed(() => clampNumber(Number.isFinite(props.opacity) ? props.opacity : 0, 0, 1))
+const viewMinX = computed(() => props.cx - props.width / 2)
+const viewMinY = computed(() => props.cy - props.height / 2)
+const canvasTransform = computed(() => {
+  const { width, height, viewportWidth, viewportHeight } = props
+  if (![width, height, viewportWidth, viewportHeight].every(Number.isFinite) || viewportWidth <= 0 || viewportHeight <= 0) return ''
+  const sx = width / viewportWidth
+  const sy = height / viewportHeight
+  if (!Number.isFinite(sx) || !Number.isFinite(sy) || sx <= 0 || sy <= 0) return ''
+  return `translate(${viewMinX.value} ${viewMinY.value}) scale(${sx} ${sy})`
+})
+const resolution = computed(() => {
+  const w = Number(props.viewportWidth)
+  const h = Number(props.viewportHeight)
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return { w: 1, h: 1 }
+  const dpr = typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio)
+    ? Math.min(window.devicePixelRatio || 1, 1.5)
+    : 1
+  const scale = Math.max(0.25, Math.min(dpr, 1600 / Math.max(w, h)))
+  return { w: Math.max(1, Math.round(w * scale)), h: Math.max(1, Math.round(h * scale)) }
+})
+const canvasVisible = computed(() =>
+  effectiveOpacity.value > 0 &&
+  Boolean(props.source) &&
+  [props.cx, props.cy, props.width, props.height, props.viewportWidth, props.viewportHeight].every(Number.isFinite) &&
+  props.width > 0 && props.height > 0 && props.viewportWidth > 0 && props.viewportHeight > 0
+)
+
+function cleanupEntry(entry) {
+  if (!entry || !entry.img) return
+  entry.img.onload = null
+  entry.img.onerror = null
+  if (entry.status === 'loading') entry.img.src = ''
+}
+
+function clearImages() {
+  for (const entry of cache.values()) cleanupEntry(entry)
+  cache.clear()
+}
+
+function pruneImages(needed) {
+  if (cache.size <= MAX_CACHE) return
+  for (const [key, entry] of [...cache]) {
+    if (cache.size <= MAX_CACHE) break
+    if (needed.has(key)) continue
+    cleanupEntry(entry)
+    cache.delete(key)
+  }
+}
+
+function ensureImage(tile, source, needed) {
+  const key = `${source.id ?? ''}:${tile.z}/${tile.x}/${tile.y}`
+  needed.add(key)
+  const existing = cache.get(key)
+  if (existing) return existing
+  let url = ''
+  try {
+    url = source.url(tile.z, tile.x, tile.y)
+  } catch {
+    url = ''
+  }
+  const entry = { img: null, status: 'error', url: '' }
+  cache.set(key, entry)
+  if (typeof url !== 'string' || !url) {
+    emit('tile-error', { sourceId: source.id, z: tile.z, x: tile.x, y: tile.y, url: url || '' })
+    return entry
+  }
+  entry.url = url
+  entry.status = 'loading'
+  const img = new Image()
+  entry.img = img
+  // 遵循图源声明的 referrer 策略：OSM 要求发送 origin 级 Referer，
+  // 不能固定 no-referrer（见 satelliteSources.js 的 referrerPolicy 约定）。
+  const policy = source.referrerPolicy === 'origin' ? 'origin' : 'no-referrer'
+  img.referrerPolicy = policy
+  img.onload = () => {
+    if (cache.get(key) !== entry) return
+    if (!img.naturalWidth || !img.naturalHeight) {
+      entry.status = 'error'
+      emit('tile-error', { sourceId: source.id, z: tile.z, x: tile.x, y: tile.y, url })
+      return
+    }
+    entry.status = 'loaded'
+    version.value++
+  }
+  img.onerror = () => {
+    if (cache.get(key) !== entry) return
+    entry.status = 'error'
+    emit('tile-error', { sourceId: source.id, z: tile.z, x: tile.x, y: tile.y, url })
+  }
+  img.src = url
+  return entry
+}
+
+function drawTriangle(ctx, img, s0, s1, s2, d0, d1, d2) {
+  if (![d0.x, d0.y, d1.x, d1.y, d2.x, d2.y].every(Number.isFinite)) return
+  const affine = affineFromTriangle(s0, s1, s2, d0, d1, d2)
+  if (!affine) return
+  const minSx = Math.min(s0.x, s1.x, s2.x)
+  const minSy = Math.min(s0.y, s1.y, s2.y)
+  const maxSx = Math.max(s0.x, s1.x, s2.x)
+  const maxSy = Math.max(s0.y, s1.y, s2.y)
+  const sw = maxSx - minSx
+  const sh = maxSy - minSy
+  if (!(sw > 0) || !(sh > 0)) return
+  const nw = img.naturalWidth
+  const nh = img.naturalHeight
+  if (!nw || !nh) return
+  const [a, b, c, d, e, f] = affine
+  const [e0, e1, e2] = expandTriangle(d0, d1, d2, SEAM_BLEED_PX)
+  ctx.save()
+  ctx.beginPath()
+  ctx.moveTo(e0.x, e0.y)
+  ctx.lineTo(e1.x, e1.y)
+  ctx.lineTo(e2.x, e2.y)
+  ctx.closePath()
+  ctx.clip()
+  ctx.setTransform(a, b, c, d, e, f)
+  // 与裁剪外扩同步外扩源纹理矩形并夹取到图像范围：
+  // 若只绘制原三角包围矩形，外扩区域会缺纹理而再次透底。
+  const scale = Math.max(1e-6, Math.min(Math.hypot(a, b), Math.hypot(c, d)))
+  const srcPad = Math.min(16, Math.max(1, SEAM_BLEED_PX / scale + 1))
+  const srcX0 = Math.max(0, Math.floor(minSx - srcPad))
+  const srcY0 = Math.max(0, Math.floor(minSy - srcPad))
+  const srcX1 = Math.min(nw, Math.ceil(maxSx + srcPad))
+  const srcY1 = Math.min(nh, Math.ceil(maxSy + srcPad))
+  if (srcX1 > srcX0 && srcY1 > srcY0) {
+    ctx.drawImage(img, srcX0, srcY0, srcX1 - srcX0, srcY1 - srcY0, srcX0, srcY0, srcX1 - srcX0, srcY1 - srcY0)
+  }
+  ctx.restore()
+}
+
+function drawTile(ctx, img, tile, view, steps = MESH_STEPS) {
+  const nw = img.naturalWidth
+  const nh = img.naturalHeight
+  if (!nw || !nh) return
+  const span = steps + 1
+  const grid = new Array(span * span)
+  for (let j = 0; j <= steps; j++) {
+    for (let i = 0; i <= steps; i++) {
+      const [mx, my] = tilePointToMap(tile.z, tile.x, tile.y, i / steps, j / steps)
+      grid[j * span + i] = {
+        x: ((mx - view.minX) / view.width) * view.cw,
+        y: ((my - view.minY) / view.height) * view.ch
+      }
+    }
+  }
+  for (let j = 0; j < steps; j++) {
+    for (let i = 0; i < steps; i++) {
+      const p00 = grid[j * span + i]
+      const p10 = grid[j * span + i + 1]
+      const p11 = grid[(j + 1) * span + i + 1]
+      const p01 = grid[(j + 1) * span + i]
+      if (!p00 || !p10 || !p11 || !p01) continue
+      const sx0 = (i / steps) * nw
+      const sx1 = ((i + 1) / steps) * nw
+      const sy0 = (j / steps) * nh
+      const sy1 = ((j + 1) / steps) * nh
+      drawTriangle(
+        ctx, img,
+        { x: sx0, y: sy0 }, { x: sx1, y: sy0 }, { x: sx0, y: sy1 },
+        p00, p10, p01
+      )
+      drawTriangle(
+        ctx, img,
+        { x: sx1, y: sy0 }, { x: sx1, y: sy1 }, { x: sx0, y: sy1 },
+        p10, p11, p01
+      )
+    }
+  }
+}
+
+function draw() {
+  const canvas = canvasEl.value
+  if (!mounted || !canvas) return
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  const cw = canvas.width
+  const ch = canvas.height
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  ctx.clearRect(0, 0, cw, ch)
+  if (effectiveOpacity.value <= 0 || !props.source) return
+  const selection = selectTiles({
+    source: props.source,
+    cx: props.cx,
+    cy: props.cy,
+    width: props.width,
+    height: props.height,
+    viewportWidth: props.viewportWidth,
+    maxTiles: MAX_TILES
+  })
+  if (!selection.tiles.length) return
+  const needed = new Set()
+  for (const tile of selection.tiles) ensureImage(tile, props.source, needed)
+  pruneImages(needed)
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'high'
+  const view = { cw, ch, minX: viewMinX.value, minY: viewMinY.value, width: props.width, height: props.height }
+  // 步长按屏幕（CSS 像素）偏差选择，canvas 分辨率缩放不会放大屏上误差。
+  const measureView = {
+    cw: props.viewportWidth,
+    ch: props.viewportHeight,
+    minX: view.minX,
+    minY: view.minY,
+    width: view.width,
+    height: view.height
+  }
+  const meshSteps = chooseMeshSteps(selection.tiles, measureView)
+  for (const tile of selection.tiles) {
+    const key = `${props.source.id ?? ''}:${tile.z}/${tile.x}/${tile.y}`
+    const entry = cache.get(key)
+    if (entry && entry.status === 'loaded' && entry.img) drawTile(ctx, entry.img, tile, view, meshSteps)
+  }
+}
+
+function scheduleDraw() {
+  if (!mounted || rafTask) return
+  const run = () => {
+    rafTask = null
+    draw()
+  }
+  if (typeof requestAnimationFrame === 'function') {
+    rafTask = { raf: true, id: requestAnimationFrame(run) }
+  } else {
+    rafTask = { raf: false, id: setTimeout(run, 16) }
+  }
+}
+
+function cancelDraw() {
+  if (!rafTask) return
+  if (rafTask.raf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafTask.id)
+  else clearTimeout(rafTask.id)
+  rafTask = null
+}
+
+watch(
+  () => [
+    props.cx, props.cy, props.width, props.height,
+    props.viewportWidth, props.viewportHeight, props.opacity, props.source,
+    version.value, canvasEl.value, resolution.value.w, resolution.value.h
+  ],
+  () => { if (mounted) scheduleDraw() },
+  { flush: 'post' }
+)
+
+watch(
+  () => [props.source?.id, props.source?.url],
+  () => {
+    clearImages()
+    version.value++
+  }
+)
+
+onMounted(() => {
+  mounted = true
+  scheduleDraw()
+})
+
+onBeforeUnmount(() => {
+  mounted = false
+  cancelDraw()
+  clearImages()
+})
+</script>
+
+<template>
+  <g class="satellite-tiles atlas-basemap" :opacity="effectiveOpacity" pointer-events="none" aria-hidden="true">
+    <foreignObject
+      v-if="canvasVisible"
+      x="0"
+      y="0"
+      :width="viewportWidth"
+      :height="viewportHeight"
+      :transform="canvasTransform"
+      pointer-events="none"
+    >
+      <canvas
+        ref="canvasEl"
+        xmlns="http://www.w3.org/1999/xhtml"
+        :width="resolution.w"
+        :height="resolution.h"
+        class="atlas-basemap__canvas"
+        style="display: block; width: 100%; height: 100%; pointer-events: none;"
+      ></canvas>
+    </foreignObject>
+  </g>
+</template>

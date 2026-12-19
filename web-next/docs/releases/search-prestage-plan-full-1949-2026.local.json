@@ -1,0 +1,138 @@
+{
+  "schema": "ctamap.public-search-prestage-plan-registration.v1",
+  "registeredAtUtc": "2026-12-19T15:55:07Z",
+  "dataVersion": {
+    "composeIdentity": "a16917cf3a5c29178c8e38fe84b39d95c582cdbceaf69457fee934d58aca90bd",
+    "version": "full-1949-2026-macau-composed-v1"
+  },
+  "status": "plan_verified_not_executed",
+  "candidate": {
+    "role": "national-transfer-prefill-schema-compat",
+    "lineEnding": "LF",
+    "lfSha256": "dc2aa978c7e8e89c058c2285f213a02e2a928b33a1dac53c45a7d67a07e8afdb",
+    "rawSha256": "dc2aa978c7e8e89c058c2285f213a02e2a928b33a1dac53c45a7d67a07e8afdb"
+  },
+  "searchIndexDigest": {
+    "manifestKey": "search-index-manifest.json",
+    "manifestSha256": "6b237566265a666fb61a779185c14d5bef7ee3fcc6431e5cc46329a8d382fa68",
+    "packages": 78,
+    "packageKeyPattern": "packages/{year}/search.json",
+    "totalBytes": 52198137,
+    "preserved1999Pin": {
+      "key": "packages/1999/search.json",
+      "bytes": 700119,
+      "sha256": "4015b2d01565918c5256ea5105e1144d1c8f626b2d46defd0a56bbd07902ecaf"
+    },
+    "searchSupplementSha256": "fc4dacae79f0bf8aa1f861c46ce09cb229a020776c72d77d599c843cd133ee7d",
+    "searchSupplementObjects": 78
+  },
+  "searchOnlyPrefillPlan": {
+    "planVerified": true,
+    "mode": "prefill",
+    "planSha256": "aac37c5196f0d0156f2e74931bb655aa5aaf04114c5eb3633d1db6b34d455cc8",
+    "planFileSha256": "71d8b54a73b4f392e290c5668c5ff45f676dc683116a4d44932a9c8d0a85eca1",
+    "batchListSha256": "c463f5d8e87ccc54ac9416b81628dd911f280a22fbf7da2386966a912ea0ad07",
+    "entries": 78,
+    "bytes": 52198137,
+    "selection": {
+      "searchEntries": 78,
+      "nativeEntries": 0,
+      "catalogEntries": 0,
+      "activationRoots": 0,
+      "geometryEntries": 0,
+      "selectedKeyPattern": "packages/{year}/search.json"
+    },
+    "releasePins": {
+      "searchPins": 78,
+      "phasePins": 1,
+      "supplementObjectCount": 78
+    },
+    "reusePolicy": {
+      "year1999Key": "packages/1999/search.json",
+      "remoteGetSha256RequiredBeforeSkippingPut": true,
+      "etagUsedAsProof": false
+    }
+  },
+  "activateDryRunPlan": {
+    "planVerified": true,
+    "mode": "activate",
+    "planSha256": "dc086261b1f4c385243780a7722eeaec742f34dca6b4127532af87d92e39c66a",
+    "planFileSha256": "d2bfce4c81f489daf776a520bc75396fa95dc184a25f03b44accccb24d8e9545",
+    "batchListSha256": "10e7e574af11fab65267ffb72e02fd0c181f042507d8099b011eb30c99f82685",
+    "entries": 4,
+    "activationKeysOrdered": [
+      ".native-features-full-scope-registry.json",
+      "native-features/index.json",
+      ".native-features-manifest.json",
+      "manifest.json"
+    ],
+    "lastRootKey": "manifest.json",
+    "verifiedPlanClosure": {
+      "requiredDataEntries": 11763,
+      "requiredDataBytes": 20003967536,
+      "bytesBasis": "locked plan required-data closure; not uploaded bytes and not remote verification evidence"
+    },
+    "releasePins": {
+      "searchPins": 78,
+      "phasePins": 1,
+      "supplementObjectCount": 78
+    }
+  },
+  "executionState": {
+    "searchOnlyPrefillExecuted": false,
+    "activateExecuted": false,
+    "uploadedObjectsClaimed": null,
+    "remoteObjectsHeldClaimed": null,
+    "remoteStateAsserted": false,
+    "statement": "This registration records verified local/dry-run plans only. It does not claim that any object was uploaded, overwritten, activated, or is held remotely."
+  },
+  "schemaCompatibility": {
+    "id": "source-empty-code-kind-1980-1989",
+    "fields": [
+      "code",
+      "kind"
+    ],
+    "emptyRowCounts": {
+      "code": 280,
+      "kind": 2371
+    },
+    "yearRange": {
+      "count": 10,
+      "first": 1980,
+      "last": 1989
+    },
+    "emptyStringsFromOriginalInput": true,
+    "outputsModified": false,
+    "rowsDropped": false,
+    "rowsGuessedOrFilled": false,
+    "requiresRerun": false,
+    "candidateValidator": {
+      "relaxedOnlyForFields": [
+        "code",
+        "kind"
+      ],
+      "otherFieldsStillRequireNonEmptyString": true,
+      "negativeChecks": {
+        "numericCode": "search_content_invalid",
+        "controlCharCode": "search_content_invalid",
+        "emptyFeatureId": "search_content_invalid"
+      }
+    },
+    "statement": "Empty code/kind strings in 1980-1989 are original administrative input attributes preserved in the 78 search outputs; no values were guessed or filled, no rows were dropped, and only the candidate validator was narrowed for these two fields."
+  },
+  "cutover": {
+    "ready": false,
+    "stage": "plan_verified_not_executed",
+    "notReadyReason": "search-only prefill and activate are verified plans; this registration alone does not establish completed uploads or activation",
+    "readyWhen": [
+      "main data-only prefill completion evidence exists and its completion marker is verified",
+      "search-only prefill is executed and its 78 selected search objects have remote GET SHA-256 verification, with 1999 reused only after exact SHA verification",
+      "activate is executed in the registered 4-root order, all roots are readback-verified, and manifest.json is last"
+    ]
+  },
+  "pathPolicy": {
+    "pathsUseRepoDataKeysOnly": true,
+    "absoluteLocalPathsIncluded": false,
+    "deploymentTargetDetailsIncluded": false
+  }
+}

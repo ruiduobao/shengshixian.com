@@ -1,0 +1,9 @@
+research-public/*.json text eol=lf
+research-public-lock.json text eol=lf
+tools/build_public_research.py text eol=lf
+tools/test_public_research_anchor.py text eol=lf
+tools/attribute_derivation/liaocheng_1957_1958_full_year_entry/full_year_entry.py text eol=lf
+tools/attribute_derivation/liaocheng_1957_1958_full_year_entry/rule.json -text
+tools/attribute_derivation/fujian_1962_352400_full_year_entry/attach.json -text
+tools/attribute_derivation/fujian_1962_352400_full_year_entry/full_year_entry.py -text
+tools/attribute_derivation/fujian_1962_352400_full_year_entry/rule.json -text

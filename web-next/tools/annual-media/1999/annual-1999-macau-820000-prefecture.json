@@ -1,0 +1,153 @@
+{
+  "schema": "ctamap.annual_media_figures.media.v1",
+  "id": "1999-prefecture-820000-macau-original-precision",
+  "year": 1999,
+  "level": "prefecture",
+  "code": "820000",
+  "scope_id": "1999/prefecture/820000",
+  "precision": "native",
+  "simplified": false,
+  "release": {
+    "rootVersion": "693c3a52878d9bdc6bad7a0d3425f7f0e6890fd794081effdc03d67a2c326a3c",
+    "rootKey": "native-features/phase.json",
+    "rootSha256": "8a0b8767f3f7fe587fad8264a35d8deba57dbc1b5f9c754e3fdd66f03af1f79d",
+    "year": 1999,
+    "coverageMode": "1999-only",
+    "scope": "native-1999-preview",
+    "fullCoverage": false,
+    "nationwide": false,
+    "phase1999Online": true
+  },
+  "source": {
+    "bytes": 8382,
+    "sha256": "de1f630af99172927b88a6c5298aee1463397cfa051dbcd7805ecc2088373c19",
+    "featureId": "ebf16249f8158834a6bb7757218a8de118fdfdb3b2481e22eef8cf2a15441954",
+    "properties": {
+      "featureId": "ebf16249f8158834a6bb7757218a8de118fdfdb3b2481e22eef8cf2a15441954",
+      "code": "820000",
+      "name": "澳门地区",
+      "level": "prefecture",
+      "provinceCode": "820000",
+      "provinceName": "澳门地区",
+      "year": 1999,
+      "kind": "不统计"
+    },
+    "geometry": {
+      "type": "MultiPolygon",
+      "parts": 4,
+      "points": 203,
+      "ring_points": [
+        67,
+        77,
+        42,
+        17
+      ],
+      "bbox": [
+        113.52863097055813,
+        22.109814999964197,
+        113.59821871520911,
+        22.217036110316776
+      ],
+      "span_deg": [
+        0.06958774465098827,
+        0.10722111035257953
+      ],
+      "area_deg2_plane": 0.003025473137768131,
+      "geometry_canonical_sha256": "f56bec10b9458148b988048034cb3544593a92af3e4ea39436e3b4e316b11a2d",
+      "valid_ring_closure": true
+    }
+  },
+  "source_reference": {
+    "method": "GET",
+    "api_path": "/api/native-features?year=1999&level=prefecture&province=820000",
+    "scope_id": "1999/prefecture/820000",
+    "year": 1999,
+    "level": "prefecture",
+    "province": "820000",
+    "reader_label": "澳门地区（地级，820000，不统计）",
+    "featureId": "ebf16249f8158834a6bb7757218a8de118fdfdb3b2481e22eef8cf2a15441954",
+    "release_rootVersion": "693c3a52878d9bdc6bad7a0d3425f7f0e6890fd794081effdc03d67a2c326a3c",
+    "claim": "Public 1999 phase endpoint returns one feature (澳门地区 / prefecture / 820000 / 不统计) whose geometry matches the independently verified 8,382-byte 1999/prefecture/820000 shard.",
+    "html_escaping": "ampersands escaped as &amp; in HTML href/text"
+  },
+  "asset": {
+    "git_path": "web-next/public/img/years/1999/annual-1999-macau-820000-prefecture.png",
+    "public_src": "/img/years/1999/annual-1999-macau-820000-prefecture.png",
+    "page_embed_src": "/img/years/1999/annual-1999-macau-820000-prefecture.png",
+    "bytes": 320145,
+    "sha256": "1b9ad3c411187dbbdf657d5bceb93d6c19656bea11c412037ebe4ad9f1389e33",
+    "width_px": 1440,
+    "height_px": 1080,
+    "alt": "1999 年澳门地区（地级，代码 820000）原精度几何示意图：4 个分离面、203 个顶点，经度 113.528631 至 113.598219 度东，纬度 22.109815 至 22.217036 度北；右侧列出 1999 时点、源记录早期口径与现代十段线说明。",
+    "caption_title": "1999 年澳门地区（地级，820000）原精度几何（1999 年度研究图件）"
+  },
+  "display": {
+    "natural_px": [
+      1440,
+      1080
+    ],
+    "desktop_max_width_css_px": 720,
+    "desktop_height_at_max_width_css_px": 540,
+    "page_card_content_width_css_px": 704,
+    "page_card_height_at_content_width_css_px": 528,
+    "css_aspect_ratio": "4 / 3",
+    "pixel_density_at_desktop_max": 2.0,
+    "responsive_rule": "width:100%; max-width:720px; height:auto; aspect-ratio:4/3 (inside 1999 page card content width ~704px)",
+    "mobile": "container width at 100%, ratio preserved"
+  },
+  "wording": {
+    "early_period_wording": "保留 1999 源记录早期口径：名称“澳门地区”、层级“地级”、代码“820000”、类别“不统计”，不改写属性。",
+    "early_period_source_values": {
+      "name": "澳门地区",
+      "level": "prefecture",
+      "code": "820000",
+      "kind": "不统计"
+    },
+    "modern_ten_dash_line": {
+      "sentence": "十段线为现代参考示意，独立于年度数据，不代表任何历史年度行政边界。",
+      "note": "现代十段线为独立共享现代参考（shared=true、historicalUse=false、temporal=\"shared-modern-reference\"），不属于 1999 年度省/地/县三层，本图未嵌线。",
+      "embedded": false,
+      "shared": true,
+      "historicalUse": false,
+      "temporal": "shared-modern-reference",
+      "material_version": "maritime-v1-df79084baadc",
+      "annual_three_layers_only": true
+    }
+  },
+  "limits": {
+    "legal_boundary": false,
+    "historical_determination": false,
+    "national_map": false,
+    "replaces_source_data": false,
+    "published": false
+  },
+  "testing": {
+    "verified_on": "2026-12-19",
+    "source_shard_bytes": 8382,
+    "source_shard_sha256": "de1f630af99172927b88a6c5298aee1463397cfa051dbcd7805ecc2088373c19",
+    "source_geometry_verified": true,
+    "geometry_parts": 4,
+    "geometry_points": 203,
+    "geometry_ring_points": [
+      67,
+      77,
+      42,
+      17
+    ],
+    "geometry_bbox": [
+      113.52863097055813,
+      22.109814999964197,
+      113.59821871520911,
+      22.217036110316776
+    ],
+    "release_rootVersion": "693c3a52878d9bdc6bad7a0d3425f7f0e6890fd794081effdc03d67a2c326a3c",
+    "public_api_path": "/api/native-features?year=1999&level=prefecture&province=820000",
+    "public_api_verified_status": 200,
+    "public_api_geometry_equals_source": true,
+    "figure_pixels": [
+      1440,
+      1080
+    ],
+    "figure_sha256": "1b9ad3c411187dbbdf657d5bceb93d6c19656bea11c412037ebe4ad9f1389e33"
+  }
+}

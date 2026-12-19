@@ -1,0 +1,22 @@
+{
+  "schema": "ctamap.years_transform.v1",
+  "description": "Insert the single 1999 Macau original-precision research figure after the existing map/download links paragraph on the post-v2 1999 year page.",
+  "appliesTo": "years/1999/index.html",
+  "baseline": {
+    "year": 1999,
+    "afterImageSha256": "090e9b845775329710290986f7867c15aaacb6d638773fa1a92e15cc8659d015",
+    "afterImageBytes": 1509,
+    "sourcePath": "years/1999/index.html"
+  },
+  "replacements": [
+    {
+      "old": "<p><a href=\"/atlas/?year=1999\">查看 1999 年地图与变更入口</a> · <a href=\"/download/?year=1999\">查看 1999 年数据下载入口</a></p>",
+      "new": "<p><a href=\"/atlas/?year=1999\">查看 1999 年地图与变更入口</a> · <a href=\"/download/?year=1999\">查看 1999 年数据下载入口</a></p>\n<figure id=\"fig-1999-macau-820000\"\n        data-figure-version=\"1999-prefecture-820000-macau-original-precision-v1\"\n        data-source-year=\"1999\"\n        data-level=\"prefecture\"\n        data-code=\"820000\"\n        data-precision=\"native\"\n        data-simplified=\"false\"\n        data-release-root-version=\"693c3a52878d9bdc6bad7a0d3425f7f0e6890fd794081effdc03d67a2c326a3c\"\n        data-release-root-key=\"native-features/phase.json\"\n        data-source-bytes=\"8382\"\n        data-source-sha256=\"de1f630af99172927b88a6c5298aee1463397cfa051dbcd7805ecc2088373c19\"\n        data-api-path=\"/api/native-features?year=1999&amp;level=prefecture&amp;province=820000\"\n        data-image-sha256=\"1b9ad3c411187dbbdf657d5bceb93d6c19656bea11c412037ebe4ad9f1389e33\"\n        data-geometry-parts=\"4\"\n        data-geometry-points=\"203\"\n        data-display-width=\"720\"\n        data-display-height=\"540\"\n        style=\"margin:18px 0 0\">\n  <a class=\"figure-frame\" href=\"/img/years/1999/annual-1999-macau-820000-prefecture.png\" aria-label=\"打开 1999 年澳门地区地级原精度几何原图\" style=\"display:block\">\n    <img src=\"/img/years/1999/annual-1999-macau-820000-prefecture.png\" alt=\"1999 年澳门地区（地级，代码 820000）原精度几何示意图：4 个分离面、203 个顶点，经度 113.528631 至 113.598219 度东，纬度 22.109815 至 22.217036 度北；右侧列出 1999 时点、源记录早期口径与现代十段线说明。\" width=\"1440\" height=\"1080\" loading=\"lazy\" decoding=\"async\" style=\"display:block;width:100%;max-width:100%;height:auto;aspect-ratio:4/3\">\n  </a>\n  <figcaption style=\"margin-top:12px;color:#2a4743;font-size:.9rem;line-height:1.75\">\n    <p><strong>1999 年澳门地区（地级，820000）原精度几何（1999 年度研究图件）。</strong>本图时点为 <strong>1999 年</strong>，只绘制 1999 年地级 1 条要素（source scope <code>1999/prefecture/820000</code>）；几何来自已公开团队 1999 年<strong>原生原始精度</strong>数据（<code>native</code>，<strong>未简化</strong>），源分片 <code>8,382 B</code>、SHA256 <code>de1f630af99172927b88a6c5298aee1463397cfa051dbcd7805ecc2088373c19</code>，release 数据 <code>rootVersion</code> <code>693c3a52878d9bdc6bad7a0d3425f7f0e6890fd794081effdc03d67a2c326a3c</code>。几何为 MultiPolygon，<strong>4 个部件、203 个顶点</strong>（67 + 77 + 42 + 17），经度 113.528631°E–113.598219°E、纬度 22.109815°N–22.217036°N；图中逐顶点显示，未作简化或平滑。</p>\n    <p><strong>公开来源引用：</strong>公开读取入口 <a href=\"/api/native-features?year=1999&amp;level=prefecture&amp;province=820000\"><code>/api/native-features?year=1999&amp;level=prefecture&amp;province=820000</code></a>（GET，1999 年阶段，scope <code>1999/prefecture/820000</code>）返回本要素：<strong>澳门地区</strong>，层级<strong>地级</strong>，代码 <strong>820000</strong>，类别<strong>“不统计”</strong>。该公开要素与已独验 8,382 B 源分片几何一致，release <code>rootVersion</code> <code>693c3a52878d9bdc6bad7a0d3425f7f0e6890fd794081effdc03d67a2c326a3c</code>；本图直接使用该原精度几何，不引入旧研究 PNG 或未经许可底图。</p>\n    <p><strong>早期口径：</strong>保留 1999 源记录早期口径：名称“澳门地区”、层级“地级”、代码“820000”、类别“不统计”，不改写属性。 <strong>现代十段线说明：</strong>现代十段线为独立共享现代参考（shared=true、historicalUse=false、temporal=\"shared-modern-reference\"），不属于 1999 年度省/地/县三层，本图未嵌线。 十段线为现代参考示意，独立于年度数据，不代表任何历史年度行政边界。</p>\n    <p><strong>边界与用途：</strong>本图仅为 1999 年单要素年度研究图件，不是全国图，不替代数据文件或法定界线，不作史料确权。</p>\n    <p style=\"color:#5d736f;font-size:.82rem\">图件：<code>annual-1999-macau-820000-prefecture.png</code> · 1440×1080 px · SHA256 <code>1b9ad3c411187dbbdf657d5bceb93d6c19656bea11c412037ebe4ad9f1389e33</code>；本页按 1999 页卡片内容宽约 704×528 CSS px 自适应，小屏为容器 100% 宽并保持 4:3。</p>\n  </figcaption>\n</figure>",
+      "years": [
+        1999
+      ],
+      "required": true,
+      "expectedCount": 1
+    }
+  ]
+}

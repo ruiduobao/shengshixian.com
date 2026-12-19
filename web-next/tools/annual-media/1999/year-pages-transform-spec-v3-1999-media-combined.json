@@ -1,0 +1,1677 @@
+{
+  "schema": "ctamap.years_transform.v1",
+  "replacements": [
+    {
+      "old": "<p class=\"notice\">本年度新版原精度数据尚未在本站公开发布。本站拒绝以旧版简化数据替代新版原精度成果，旧简化版本不作为本年度公开数据提供。</p>",
+      "new": "<p class=\"notice\">查看本年度省、市、县行政区划。</p>",
+      "years": [
+        1949,
+        1950,
+        1951,
+        1952,
+        1953,
+        1954,
+        1955,
+        1956,
+        1957,
+        1958,
+        1959,
+        1960,
+        1961,
+        1962,
+        1963,
+        1964,
+        1965,
+        1966,
+        1967,
+        1968,
+        1969,
+        1970,
+        1971,
+        1972,
+        1973,
+        1974,
+        1975,
+        1976,
+        1977,
+        1978,
+        1979,
+        1980,
+        1981,
+        1982,
+        1983,
+        1984,
+        1985,
+        1986,
+        1987,
+        1988,
+        1989,
+        1990,
+        1991,
+        1992,
+        1993,
+        1994,
+        1995,
+        1996,
+        1997,
+        1998,
+        1999,
+        2000,
+        2001,
+        2002,
+        2003,
+        2004,
+        2005,
+        2006,
+        2007,
+        2008,
+        2009,
+        2010,
+        2011,
+        2012,
+        2013,
+        2014,
+        2015,
+        2016,
+        2017,
+        2018,
+        2019,
+        2020,
+        2021,
+        2022,
+        2023,
+        2024,
+        2025,
+        2026
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p class=\"sub\">中国行政区划地图 · 年度发布状态说明</p>",
+      "new": "<p class=\"sub\">中国行政区划地图 · 年度区划</p>",
+      "years": [
+        1949,
+        1950,
+        1951,
+        1952,
+        1953,
+        1954,
+        1955,
+        1956,
+        1957,
+        1958,
+        1959,
+        1960,
+        1961,
+        1962,
+        1963,
+        1964,
+        1965,
+        1966,
+        1967,
+        1968,
+        1969,
+        1970,
+        1971,
+        1972,
+        1973,
+        1974,
+        1975,
+        1976,
+        1977,
+        1978,
+        1979,
+        1980,
+        1981,
+        1982,
+        1983,
+        1984,
+        1985,
+        1986,
+        1987,
+        1988,
+        1989,
+        1990,
+        1991,
+        1992,
+        1993,
+        1994,
+        1995,
+        1996,
+        1997,
+        1998,
+        1999,
+        2000,
+        2001,
+        2002,
+        2003,
+        2004,
+        2005,
+        2006,
+        2007,
+        2008,
+        2009,
+        2010,
+        2011,
+        2012,
+        2013,
+        2014,
+        2015,
+        2016,
+        2017,
+        2018,
+        2019,
+        2020,
+        2021,
+        2022,
+        2023,
+        2024,
+        2025,
+        2026
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "年发布状态｜",
+      "new": "年行政区划｜",
+      "years": [
+        1949,
+        1950,
+        1951,
+        1952,
+        1953,
+        1954,
+        1955,
+        1956,
+        1957,
+        1958,
+        1959,
+        1960,
+        1961,
+        1962,
+        1963,
+        1964,
+        1965,
+        1966,
+        1967,
+        1968,
+        1969,
+        1970,
+        1971,
+        1972,
+        1973,
+        1974,
+        1975,
+        1976,
+        1977,
+        1978,
+        1979,
+        1980,
+        1981,
+        1982,
+        1983,
+        1984,
+        1985,
+        1986,
+        1987,
+        1988,
+        1989,
+        1990,
+        1991,
+        1992,
+        1993,
+        1994,
+        1995,
+        1996,
+        1997,
+        1998,
+        1999,
+        2000,
+        2001,
+        2002,
+        2003,
+        2004,
+        2005,
+        2006,
+        2007,
+        2008,
+        2009,
+        2010,
+        2011,
+        2012,
+        2013,
+        2014,
+        2015,
+        2016,
+        2017,
+        2018,
+        2019,
+        2020,
+        2021,
+        2022,
+        2023,
+        2024,
+        2025,
+        2026
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1949 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1949 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1949
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1950 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1950 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1950
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1951 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1951 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1951
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1952 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1952 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1952
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1953 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1953 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1953
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1954 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1954 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1954
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1955 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1955 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1955
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1956 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1956 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1956
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1957 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1957 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1957
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1958 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1958 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1958
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1959 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1959 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1959
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1960 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1960 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1960
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1961 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1961 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1961
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1962 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1962 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1962
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1963 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1963 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1963
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1964 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1964 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1964
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1965 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1965 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1965
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1966 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1966 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1966
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1967 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1967 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1967
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1968 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1968 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1968
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1969 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1969 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1969
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1970 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1970 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1970
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1971 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1971 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1971
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1972 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1972 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1972
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1973 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1973 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1973
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1974 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1974 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1974
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1975 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1975 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1975
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1976 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1976 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1976
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1977 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1977 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1977
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1978 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1978 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1978
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1979 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1979 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1979
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1980 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1980 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1980
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1981 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1981 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1981
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1982 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1982 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1982
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1983 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1983 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1983
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1984 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1984 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1984
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1985 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1985 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1985
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1986 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1986 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1986
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1987 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1987 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1987
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1988 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1988 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1988
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1989 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1989 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1989
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1990 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1990 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1990
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1991 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1991 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1991
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1992 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1992 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1992
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1993 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1993 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1993
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1994 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1994 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1994
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1995 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1995 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1995
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1996 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1996 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1996
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1997 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1997 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1997
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1998 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1998 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1998
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"1999 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 1999 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        1999
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"2000 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 2000 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        2000
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"2001 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 2001 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        2001
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"2002 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 2002 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        2002
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"2003 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 2003 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        2003
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"2004 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 2004 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        2004
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"2005 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 2005 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        2005
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"2006 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 2006 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        2006
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"2007 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 2007 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        2007
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"2008 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 2008 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        2008
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"2009 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 2009 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        2009
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"2010 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 2010 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        2010
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"2011 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 2011 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        2011
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"2012 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 2012 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        2012
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"2013 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 2013 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        2013
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"2014 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 2014 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        2014
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"2015 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 2015 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        2015
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"2016 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 2016 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        2016
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"2017 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 2017 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        2017
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"2018 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 2018 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        2018
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"2019 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 2019 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        2019
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"2020 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 2020 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        2020
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"2021 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 2021 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        2021
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"2022 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 2022 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        2022
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"2023 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 2023 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        2023
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"2024 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 2024 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        2024
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"2025 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 2025 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        2025
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<meta name=\"description\" content=\"2026 年新版原精度数据尚未在本站公开发布，本页为年度发布状态说明。\">",
+      "new": "<meta name=\"description\" content=\"查看 2026 年团队修订的中国行政区划和下载入口。\">",
+      "years": [
+        2026
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1949\">查看 1949 年地图与变更入口</a> · <a href=\"/download/?year=1949\">查看 1949 年数据下载入口</a></p>",
+      "years": [
+        1949
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1950\">查看 1950 年地图与变更入口</a> · <a href=\"/download/?year=1950\">查看 1950 年数据下载入口</a></p>",
+      "years": [
+        1950
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1951\">查看 1951 年地图与变更入口</a> · <a href=\"/download/?year=1951\">查看 1951 年数据下载入口</a></p>",
+      "years": [
+        1951
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1952\">查看 1952 年地图与变更入口</a> · <a href=\"/download/?year=1952\">查看 1952 年数据下载入口</a></p>",
+      "years": [
+        1952
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1953\">查看 1953 年地图与变更入口</a> · <a href=\"/download/?year=1953\">查看 1953 年数据下载入口</a></p>",
+      "years": [
+        1953
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1954\">查看 1954 年地图与变更入口</a> · <a href=\"/download/?year=1954\">查看 1954 年数据下载入口</a></p>",
+      "years": [
+        1954
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1955\">查看 1955 年地图与变更入口</a> · <a href=\"/download/?year=1955\">查看 1955 年数据下载入口</a></p>",
+      "years": [
+        1955
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1956\">查看 1956 年地图与变更入口</a> · <a href=\"/download/?year=1956\">查看 1956 年数据下载入口</a></p>",
+      "years": [
+        1956
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1957\">查看 1957 年地图与变更入口</a> · <a href=\"/download/?year=1957\">查看 1957 年数据下载入口</a></p>",
+      "years": [
+        1957
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1958\">查看 1958 年地图与变更入口</a> · <a href=\"/download/?year=1958\">查看 1958 年数据下载入口</a></p>",
+      "years": [
+        1958
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1959\">查看 1959 年地图与变更入口</a> · <a href=\"/download/?year=1959\">查看 1959 年数据下载入口</a></p>",
+      "years": [
+        1959
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1960\">查看 1960 年地图与变更入口</a> · <a href=\"/download/?year=1960\">查看 1960 年数据下载入口</a></p>",
+      "years": [
+        1960
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1961\">查看 1961 年地图与变更入口</a> · <a href=\"/download/?year=1961\">查看 1961 年数据下载入口</a></p>",
+      "years": [
+        1961
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1962\">查看 1962 年地图与变更入口</a> · <a href=\"/download/?year=1962\">查看 1962 年数据下载入口</a></p>",
+      "years": [
+        1962
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1963\">查看 1963 年地图与变更入口</a> · <a href=\"/download/?year=1963\">查看 1963 年数据下载入口</a></p>",
+      "years": [
+        1963
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1964\">查看 1964 年地图与变更入口</a> · <a href=\"/download/?year=1964\">查看 1964 年数据下载入口</a></p>",
+      "years": [
+        1964
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1965\">查看 1965 年地图与变更入口</a> · <a href=\"/download/?year=1965\">查看 1965 年数据下载入口</a></p>",
+      "years": [
+        1965
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1966\">查看 1966 年地图与变更入口</a> · <a href=\"/download/?year=1966\">查看 1966 年数据下载入口</a></p>",
+      "years": [
+        1966
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1967\">查看 1967 年地图与变更入口</a> · <a href=\"/download/?year=1967\">查看 1967 年数据下载入口</a></p>",
+      "years": [
+        1967
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1968\">查看 1968 年地图与变更入口</a> · <a href=\"/download/?year=1968\">查看 1968 年数据下载入口</a></p>",
+      "years": [
+        1968
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1969\">查看 1969 年地图与变更入口</a> · <a href=\"/download/?year=1969\">查看 1969 年数据下载入口</a></p>",
+      "years": [
+        1969
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1970\">查看 1970 年地图与变更入口</a> · <a href=\"/download/?year=1970\">查看 1970 年数据下载入口</a></p>",
+      "years": [
+        1970
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1971\">查看 1971 年地图与变更入口</a> · <a href=\"/download/?year=1971\">查看 1971 年数据下载入口</a></p>",
+      "years": [
+        1971
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1972\">查看 1972 年地图与变更入口</a> · <a href=\"/download/?year=1972\">查看 1972 年数据下载入口</a></p>",
+      "years": [
+        1972
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1973\">查看 1973 年地图与变更入口</a> · <a href=\"/download/?year=1973\">查看 1973 年数据下载入口</a></p>",
+      "years": [
+        1973
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1974\">查看 1974 年地图与变更入口</a> · <a href=\"/download/?year=1974\">查看 1974 年数据下载入口</a></p>",
+      "years": [
+        1974
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1975\">查看 1975 年地图与变更入口</a> · <a href=\"/download/?year=1975\">查看 1975 年数据下载入口</a></p>",
+      "years": [
+        1975
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1976\">查看 1976 年地图与变更入口</a> · <a href=\"/download/?year=1976\">查看 1976 年数据下载入口</a></p>",
+      "years": [
+        1976
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1977\">查看 1977 年地图与变更入口</a> · <a href=\"/download/?year=1977\">查看 1977 年数据下载入口</a></p>",
+      "years": [
+        1977
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1978\">查看 1978 年地图与变更入口</a> · <a href=\"/download/?year=1978\">查看 1978 年数据下载入口</a></p>",
+      "years": [
+        1978
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1979\">查看 1979 年地图与变更入口</a> · <a href=\"/download/?year=1979\">查看 1979 年数据下载入口</a></p>",
+      "years": [
+        1979
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1980\">查看 1980 年地图与变更入口</a> · <a href=\"/download/?year=1980\">查看 1980 年数据下载入口</a></p>",
+      "years": [
+        1980
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1981\">查看 1981 年地图与变更入口</a> · <a href=\"/download/?year=1981\">查看 1981 年数据下载入口</a></p>",
+      "years": [
+        1981
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1982\">查看 1982 年地图与变更入口</a> · <a href=\"/download/?year=1982\">查看 1982 年数据下载入口</a></p>",
+      "years": [
+        1982
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1983\">查看 1983 年地图与变更入口</a> · <a href=\"/download/?year=1983\">查看 1983 年数据下载入口</a></p>",
+      "years": [
+        1983
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1984\">查看 1984 年地图与变更入口</a> · <a href=\"/download/?year=1984\">查看 1984 年数据下载入口</a></p>",
+      "years": [
+        1984
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1985\">查看 1985 年地图与变更入口</a> · <a href=\"/download/?year=1985\">查看 1985 年数据下载入口</a></p>",
+      "years": [
+        1985
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1986\">查看 1986 年地图与变更入口</a> · <a href=\"/download/?year=1986\">查看 1986 年数据下载入口</a></p>",
+      "years": [
+        1986
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1987\">查看 1987 年地图与变更入口</a> · <a href=\"/download/?year=1987\">查看 1987 年数据下载入口</a></p>",
+      "years": [
+        1987
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1988\">查看 1988 年地图与变更入口</a> · <a href=\"/download/?year=1988\">查看 1988 年数据下载入口</a></p>",
+      "years": [
+        1988
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1989\">查看 1989 年地图与变更入口</a> · <a href=\"/download/?year=1989\">查看 1989 年数据下载入口</a></p>",
+      "years": [
+        1989
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1990\">查看 1990 年地图与变更入口</a> · <a href=\"/download/?year=1990\">查看 1990 年数据下载入口</a></p>",
+      "years": [
+        1990
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1991\">查看 1991 年地图与变更入口</a> · <a href=\"/download/?year=1991\">查看 1991 年数据下载入口</a></p>",
+      "years": [
+        1991
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1992\">查看 1992 年地图与变更入口</a> · <a href=\"/download/?year=1992\">查看 1992 年数据下载入口</a></p>",
+      "years": [
+        1992
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1993\">查看 1993 年地图与变更入口</a> · <a href=\"/download/?year=1993\">查看 1993 年数据下载入口</a></p>",
+      "years": [
+        1993
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1994\">查看 1994 年地图与变更入口</a> · <a href=\"/download/?year=1994\">查看 1994 年数据下载入口</a></p>",
+      "years": [
+        1994
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1995\">查看 1995 年地图与变更入口</a> · <a href=\"/download/?year=1995\">查看 1995 年数据下载入口</a></p>",
+      "years": [
+        1995
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1996\">查看 1996 年地图与变更入口</a> · <a href=\"/download/?year=1996\">查看 1996 年数据下载入口</a></p>",
+      "years": [
+        1996
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1997\">查看 1997 年地图与变更入口</a> · <a href=\"/download/?year=1997\">查看 1997 年数据下载入口</a></p>",
+      "years": [
+        1997
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1998\">查看 1998 年地图与变更入口</a> · <a href=\"/download/?year=1998\">查看 1998 年数据下载入口</a></p>",
+      "years": [
+        1998
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>1949–1999 年该年度成果正在研究校验中。校验完成前，本页不提供下载入口、数据文件或地图。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=1999\">查看 1999 年地图与变更入口</a> · <a href=\"/download/?year=1999\">查看 1999 年数据下载入口</a></p>",
+      "years": [
+        1999
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>2000–2026 年官方已出版。请通过 DOI <a href=\"https://doi.org/10.5281/zenodo.22179207\" rel=\"noopener noreferrer\">10.5281/zenodo.22179207</a> 或站内 <a href=\"/download/\">download 选择器</a> 查看已出版成果与获取方式。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=2000\">查看 2000 年地图与变更入口</a> · <a href=\"/download/?year=2000\">查看 2000 年数据下载入口</a></p>",
+      "years": [
+        2000
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>2000–2026 年官方已出版。请通过 DOI <a href=\"https://doi.org/10.5281/zenodo.22179207\" rel=\"noopener noreferrer\">10.5281/zenodo.22179207</a> 或站内 <a href=\"/download/\">download 选择器</a> 查看已出版成果与获取方式。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=2001\">查看 2001 年地图与变更入口</a> · <a href=\"/download/?year=2001\">查看 2001 年数据下载入口</a></p>",
+      "years": [
+        2001
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>2000–2026 年官方已出版。请通过 DOI <a href=\"https://doi.org/10.5281/zenodo.22179207\" rel=\"noopener noreferrer\">10.5281/zenodo.22179207</a> 或站内 <a href=\"/download/\">download 选择器</a> 查看已出版成果与获取方式。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=2002\">查看 2002 年地图与变更入口</a> · <a href=\"/download/?year=2002\">查看 2002 年数据下载入口</a></p>",
+      "years": [
+        2002
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>2000–2026 年官方已出版。请通过 DOI <a href=\"https://doi.org/10.5281/zenodo.22179207\" rel=\"noopener noreferrer\">10.5281/zenodo.22179207</a> 或站内 <a href=\"/download/\">download 选择器</a> 查看已出版成果与获取方式。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=2003\">查看 2003 年地图与变更入口</a> · <a href=\"/download/?year=2003\">查看 2003 年数据下载入口</a></p>",
+      "years": [
+        2003
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>2000–2026 年官方已出版。请通过 DOI <a href=\"https://doi.org/10.5281/zenodo.22179207\" rel=\"noopener noreferrer\">10.5281/zenodo.22179207</a> 或站内 <a href=\"/download/\">download 选择器</a> 查看已出版成果与获取方式。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=2004\">查看 2004 年地图与变更入口</a> · <a href=\"/download/?year=2004\">查看 2004 年数据下载入口</a></p>",
+      "years": [
+        2004
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>2000–2026 年官方已出版。请通过 DOI <a href=\"https://doi.org/10.5281/zenodo.22179207\" rel=\"noopener noreferrer\">10.5281/zenodo.22179207</a> 或站内 <a href=\"/download/\">download 选择器</a> 查看已出版成果与获取方式。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=2005\">查看 2005 年地图与变更入口</a> · <a href=\"/download/?year=2005\">查看 2005 年数据下载入口</a></p>",
+      "years": [
+        2005
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>2000–2026 年官方已出版。请通过 DOI <a href=\"https://doi.org/10.5281/zenodo.22179207\" rel=\"noopener noreferrer\">10.5281/zenodo.22179207</a> 或站内 <a href=\"/download/\">download 选择器</a> 查看已出版成果与获取方式。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=2006\">查看 2006 年地图与变更入口</a> · <a href=\"/download/?year=2006\">查看 2006 年数据下载入口</a></p>",
+      "years": [
+        2006
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>2000–2026 年官方已出版。请通过 DOI <a href=\"https://doi.org/10.5281/zenodo.22179207\" rel=\"noopener noreferrer\">10.5281/zenodo.22179207</a> 或站内 <a href=\"/download/\">download 选择器</a> 查看已出版成果与获取方式。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=2007\">查看 2007 年地图与变更入口</a> · <a href=\"/download/?year=2007\">查看 2007 年数据下载入口</a></p>",
+      "years": [
+        2007
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>2000–2026 年官方已出版。请通过 DOI <a href=\"https://doi.org/10.5281/zenodo.22179207\" rel=\"noopener noreferrer\">10.5281/zenodo.22179207</a> 或站内 <a href=\"/download/\">download 选择器</a> 查看已出版成果与获取方式。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=2008\">查看 2008 年地图与变更入口</a> · <a href=\"/download/?year=2008\">查看 2008 年数据下载入口</a></p>",
+      "years": [
+        2008
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>2000–2026 年官方已出版。请通过 DOI <a href=\"https://doi.org/10.5281/zenodo.22179207\" rel=\"noopener noreferrer\">10.5281/zenodo.22179207</a> 或站内 <a href=\"/download/\">download 选择器</a> 查看已出版成果与获取方式。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=2009\">查看 2009 年地图与变更入口</a> · <a href=\"/download/?year=2009\">查看 2009 年数据下载入口</a></p>",
+      "years": [
+        2009
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>2000–2026 年官方已出版。请通过 DOI <a href=\"https://doi.org/10.5281/zenodo.22179207\" rel=\"noopener noreferrer\">10.5281/zenodo.22179207</a> 或站内 <a href=\"/download/\">download 选择器</a> 查看已出版成果与获取方式。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=2010\">查看 2010 年地图与变更入口</a> · <a href=\"/download/?year=2010\">查看 2010 年数据下载入口</a></p>",
+      "years": [
+        2010
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>2000–2026 年官方已出版。请通过 DOI <a href=\"https://doi.org/10.5281/zenodo.22179207\" rel=\"noopener noreferrer\">10.5281/zenodo.22179207</a> 或站内 <a href=\"/download/\">download 选择器</a> 查看已出版成果与获取方式。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=2011\">查看 2011 年地图与变更入口</a> · <a href=\"/download/?year=2011\">查看 2011 年数据下载入口</a></p>",
+      "years": [
+        2011
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>2000–2026 年官方已出版。请通过 DOI <a href=\"https://doi.org/10.5281/zenodo.22179207\" rel=\"noopener noreferrer\">10.5281/zenodo.22179207</a> 或站内 <a href=\"/download/\">download 选择器</a> 查看已出版成果与获取方式。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=2012\">查看 2012 年地图与变更入口</a> · <a href=\"/download/?year=2012\">查看 2012 年数据下载入口</a></p>",
+      "years": [
+        2012
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>2000–2026 年官方已出版。请通过 DOI <a href=\"https://doi.org/10.5281/zenodo.22179207\" rel=\"noopener noreferrer\">10.5281/zenodo.22179207</a> 或站内 <a href=\"/download/\">download 选择器</a> 查看已出版成果与获取方式。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=2013\">查看 2013 年地图与变更入口</a> · <a href=\"/download/?year=2013\">查看 2013 年数据下载入口</a></p>",
+      "years": [
+        2013
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>2000–2026 年官方已出版。请通过 DOI <a href=\"https://doi.org/10.5281/zenodo.22179207\" rel=\"noopener noreferrer\">10.5281/zenodo.22179207</a> 或站内 <a href=\"/download/\">download 选择器</a> 查看已出版成果与获取方式。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=2014\">查看 2014 年地图与变更入口</a> · <a href=\"/download/?year=2014\">查看 2014 年数据下载入口</a></p>",
+      "years": [
+        2014
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>2000–2026 年官方已出版。请通过 DOI <a href=\"https://doi.org/10.5281/zenodo.22179207\" rel=\"noopener noreferrer\">10.5281/zenodo.22179207</a> 或站内 <a href=\"/download/\">download 选择器</a> 查看已出版成果与获取方式。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=2015\">查看 2015 年地图与变更入口</a> · <a href=\"/download/?year=2015\">查看 2015 年数据下载入口</a></p>",
+      "years": [
+        2015
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>2000–2026 年官方已出版。请通过 DOI <a href=\"https://doi.org/10.5281/zenodo.22179207\" rel=\"noopener noreferrer\">10.5281/zenodo.22179207</a> 或站内 <a href=\"/download/\">download 选择器</a> 查看已出版成果与获取方式。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=2016\">查看 2016 年地图与变更入口</a> · <a href=\"/download/?year=2016\">查看 2016 年数据下载入口</a></p>",
+      "years": [
+        2016
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>2000–2026 年官方已出版。请通过 DOI <a href=\"https://doi.org/10.5281/zenodo.22179207\" rel=\"noopener noreferrer\">10.5281/zenodo.22179207</a> 或站内 <a href=\"/download/\">download 选择器</a> 查看已出版成果与获取方式。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=2017\">查看 2017 年地图与变更入口</a> · <a href=\"/download/?year=2017\">查看 2017 年数据下载入口</a></p>",
+      "years": [
+        2017
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>2000–2026 年官方已出版。请通过 DOI <a href=\"https://doi.org/10.5281/zenodo.22179207\" rel=\"noopener noreferrer\">10.5281/zenodo.22179207</a> 或站内 <a href=\"/download/\">download 选择器</a> 查看已出版成果与获取方式。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=2018\">查看 2018 年地图与变更入口</a> · <a href=\"/download/?year=2018\">查看 2018 年数据下载入口</a></p>",
+      "years": [
+        2018
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>2000–2026 年官方已出版。请通过 DOI <a href=\"https://doi.org/10.5281/zenodo.22179207\" rel=\"noopener noreferrer\">10.5281/zenodo.22179207</a> 或站内 <a href=\"/download/\">download 选择器</a> 查看已出版成果与获取方式。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=2019\">查看 2019 年地图与变更入口</a> · <a href=\"/download/?year=2019\">查看 2019 年数据下载入口</a></p>",
+      "years": [
+        2019
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>2000–2026 年官方已出版。请通过 DOI <a href=\"https://doi.org/10.5281/zenodo.22179207\" rel=\"noopener noreferrer\">10.5281/zenodo.22179207</a> 或站内 <a href=\"/download/\">download 选择器</a> 查看已出版成果与获取方式。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=2020\">查看 2020 年地图与变更入口</a> · <a href=\"/download/?year=2020\">查看 2020 年数据下载入口</a></p>",
+      "years": [
+        2020
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>2000–2026 年官方已出版。请通过 DOI <a href=\"https://doi.org/10.5281/zenodo.22179207\" rel=\"noopener noreferrer\">10.5281/zenodo.22179207</a> 或站内 <a href=\"/download/\">download 选择器</a> 查看已出版成果与获取方式。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=2021\">查看 2021 年地图与变更入口</a> · <a href=\"/download/?year=2021\">查看 2021 年数据下载入口</a></p>",
+      "years": [
+        2021
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>2000–2026 年官方已出版。请通过 DOI <a href=\"https://doi.org/10.5281/zenodo.22179207\" rel=\"noopener noreferrer\">10.5281/zenodo.22179207</a> 或站内 <a href=\"/download/\">download 选择器</a> 查看已出版成果与获取方式。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=2022\">查看 2022 年地图与变更入口</a> · <a href=\"/download/?year=2022\">查看 2022 年数据下载入口</a></p>",
+      "years": [
+        2022
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>2000–2026 年官方已出版。请通过 DOI <a href=\"https://doi.org/10.5281/zenodo.22179207\" rel=\"noopener noreferrer\">10.5281/zenodo.22179207</a> 或站内 <a href=\"/download/\">download 选择器</a> 查看已出版成果与获取方式。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=2023\">查看 2023 年地图与变更入口</a> · <a href=\"/download/?year=2023\">查看 2023 年数据下载入口</a></p>",
+      "years": [
+        2023
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>2000–2026 年官方已出版。请通过 DOI <a href=\"https://doi.org/10.5281/zenodo.22179207\" rel=\"noopener noreferrer\">10.5281/zenodo.22179207</a> 或站内 <a href=\"/download/\">download 选择器</a> 查看已出版成果与获取方式。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=2024\">查看 2024 年地图与变更入口</a> · <a href=\"/download/?year=2024\">查看 2024 年数据下载入口</a></p>",
+      "years": [
+        2024
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>2000–2026 年官方已出版。请通过 DOI <a href=\"https://doi.org/10.5281/zenodo.22179207\" rel=\"noopener noreferrer\">10.5281/zenodo.22179207</a> 或站内 <a href=\"/download/\">download 选择器</a> 查看已出版成果与获取方式。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=2025\">查看 2025 年地图与变更入口</a> · <a href=\"/download/?year=2025\">查看 2025 年数据下载入口</a></p>",
+      "years": [
+        2025
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p>2000–2026 年官方已出版。请通过 DOI <a href=\"https://doi.org/10.5281/zenodo.22179207\" rel=\"noopener noreferrer\">10.5281/zenodo.22179207</a> 或站内 <a href=\"/download/\">download 选择器</a> 查看已出版成果与获取方式。</p>\n<p>本页仅说明发布状态，不包含地图、数据文件或文件下载链接。</p>",
+      "new": "<p><a href=\"/atlas/?year=2026\">查看 2026 年地图与变更入口</a> · <a href=\"/download/?year=2026\">查看 2026 年数据下载入口</a></p>",
+      "years": [
+        2026
+      ],
+      "required": true,
+      "expectedCount": 1
+    },
+    {
+      "old": "<p><a href=\"/atlas/?year=1999\">查看 1999 年地图与变更入口</a> · <a href=\"/download/?year=1999\">查看 1999 年数据下载入口</a></p>",
+      "new": "<p><a href=\"/atlas/?year=1999\">查看 1999 年地图与变更入口</a> · <a href=\"/download/?year=1999\">查看 1999 年数据下载入口</a></p>\n<figure id=\"fig-1999-macau-820000\"\n        data-figure-version=\"1999-prefecture-820000-macau-original-precision-v1\"\n        data-source-year=\"1999\"\n        data-level=\"prefecture\"\n        data-code=\"820000\"\n        data-precision=\"native\"\n        data-simplified=\"false\"\n        data-release-root-version=\"693c3a52878d9bdc6bad7a0d3425f7f0e6890fd794081effdc03d67a2c326a3c\"\n        data-release-root-key=\"native-features/phase.json\"\n        data-source-bytes=\"8382\"\n        data-source-sha256=\"de1f630af99172927b88a6c5298aee1463397cfa051dbcd7805ecc2088373c19\"\n        data-api-path=\"/api/native-features?year=1999&amp;level=prefecture&amp;province=820000\"\n        data-image-sha256=\"1b9ad3c411187dbbdf657d5bceb93d6c19656bea11c412037ebe4ad9f1389e33\"\n        data-geometry-parts=\"4\"\n        data-geometry-points=\"203\"\n        data-display-width=\"720\"\n        data-display-height=\"540\"\n        style=\"margin:18px 0 0\">\n  <a class=\"figure-frame\" href=\"/img/years/1999/annual-1999-macau-820000-prefecture.png\" aria-label=\"打开 1999 年澳门地区地级原精度几何原图\" style=\"display:block\">\n    <img src=\"/img/years/1999/annual-1999-macau-820000-prefecture.png\" alt=\"1999 年澳门地区（地级，代码 820000）原精度几何示意图：4 个分离面、203 个顶点，经度 113.528631 至 113.598219 度东，纬度 22.109815 至 22.217036 度北；右侧列出 1999 时点、源记录早期口径与现代十段线说明。\" width=\"1440\" height=\"1080\" loading=\"lazy\" decoding=\"async\" style=\"display:block;width:100%;max-width:100%;height:auto;aspect-ratio:4/3\">\n  </a>\n  <figcaption style=\"margin-top:12px;color:#2a4743;font-size:.9rem;line-height:1.75\">\n    <p><strong>1999 年澳门地区（地级，820000）原精度几何（1999 年度研究图件）。</strong>本图时点为 <strong>1999 年</strong>，只绘制 1999 年地级 1 条要素（source scope <code>1999/prefecture/820000</code>）；几何来自已公开团队 1999 年<strong>原生原始精度</strong>数据（<code>native</code>，<strong>未简化</strong>），源分片 <code>8,382 B</code>、SHA256 <code>de1f630af99172927b88a6c5298aee1463397cfa051dbcd7805ecc2088373c19</code>，release 数据 <code>rootVersion</code> <code>693c3a52878d9bdc6bad7a0d3425f7f0e6890fd794081effdc03d67a2c326a3c</code>。几何为 MultiPolygon，<strong>4 个部件、203 个顶点</strong>（67 + 77 + 42 + 17），经度 113.528631°E–113.598219°E、纬度 22.109815°N–22.217036°N；图中逐顶点显示，未作简化或平滑。</p>\n    <p><strong>公开来源引用：</strong>公开读取入口 <a href=\"/api/native-features?year=1999&amp;level=prefecture&amp;province=820000\"><code>/api/native-features?year=1999&amp;level=prefecture&amp;province=820000</code></a>（GET，1999 年阶段，scope <code>1999/prefecture/820000</code>）返回本要素：<strong>澳门地区</strong>，层级<strong>地级</strong>，代码 <strong>820000</strong>，类别<strong>“不统计”</strong>。该公开要素与已独验 8,382 B 源分片几何一致，release <code>rootVersion</code> <code>693c3a52878d9bdc6bad7a0d3425f7f0e6890fd794081effdc03d67a2c326a3c</code>；本图直接使用该原精度几何，不引入旧研究 PNG 或未经许可底图。</p>\n    <p><strong>早期口径：</strong>保留 1999 源记录早期口径：名称“澳门地区”、层级“地级”、代码“820000”、类别“不统计”，不改写属性。 <strong>现代十段线说明：</strong>现代十段线为独立共享现代参考（shared=true、historicalUse=false、temporal=\"shared-modern-reference\"），不属于 1999 年度省/地/县三层，本图未嵌线。 十段线为现代参考示意，独立于年度数据，不代表任何历史年度行政边界。</p>\n    <p><strong>边界与用途：</strong>本图仅为 1999 年单要素年度研究图件，不是全国图，不替代数据文件或法定界线，不作史料确权。</p>\n    <p style=\"color:#5d736f;font-size:.82rem\">图件：<code>annual-1999-macau-820000-prefecture.png</code> · 1440×1080 px · SHA256 <code>1b9ad3c411187dbbdf657d5bceb93d6c19656bea11c412037ebe4ad9f1389e33</code>；本页按 1999 页卡片内容宽约 704×528 CSS px 自适应，小屏为容器 100% 宽并保持 4:3。</p>\n  </figcaption>\n</figure>",
+      "years": [
+        1999
+      ],
+      "required": true,
+      "expectedCount": 1
+    }
+  ],
+  "description": "v2 public-year page transform (simplified-removal wording) plus the 1999 Macau figure insertion rule."
+}

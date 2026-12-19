@@ -1,0 +1,59 @@
+{
+  "schema": "ctamap.research_manifest.public_allowlist.v1",
+  "version": 1,
+  "status": "public_scope_approved_local",
+  "document_scope": {
+    "actual_years": {
+      "first": 1949,
+      "last": 2025
+    },
+    "compat_years": [
+      2026
+    ],
+    "first_year": 1949,
+    "last_year": 2026,
+    "year_count": 78
+  },
+  "authorized_summary": {
+    "allowed_fields": [
+      "schema",
+      "scope",
+      "counts",
+      "meaning",
+      "legitimate_null"
+    ],
+    "bytes": 3638,
+    "bytes_lf": 3502,
+    "line_endings_note": "Git blob is CRLF; LF-normalized checkout is accepted by sha256_lf without changing public output.",
+    "repo_relative_path": "tools/web-next-integration/topology-findings-disposition-public-aggregate-20261218/aggregate_v2.json",
+    "schema": "ctamap.topology.public-aggregate.v2",
+    "sha256": "7acb6b1efd880c334d4034c1602ef7885d9eb8683ba7f5e351f89f196aa90398",
+    "sha256_lf": "85c78c43c938179153b64e0871796b502f871a87856309112b83c256dcb82f23"
+  },
+  "allowed_summary_counts_keys": [
+    "findings",
+    "native_category",
+    "current_eligibility",
+    "source_version",
+    "supplement_effective",
+    "item_correction_proof",
+    "scan_status"
+  ],
+  "allowed_eligibility_statuses": [
+    "scanned",
+    "pending_adjudication",
+    "independently_attributed_unrepaired",
+    "closed_scan_compatibility"
+  ],
+  "public_scope": {
+    "authorized_categories": [],
+    "authorized_item_ids": {},
+    "status": "approved_public_scope_applied",
+    "status_note": "公开范围由本版控白名单与已核公开摘要确定，不依据界面现有条目自动批准。",
+    "unavailable": "未逐项授权的内部研究条目及待审、候选、未准字段不在公开范围；详细条目为 0，仅投影已核公开摘要。",
+    "years": {
+      "first": 1949,
+      "last": 2026
+    }
+  }
+}

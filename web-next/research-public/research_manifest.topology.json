@@ -1,0 +1,24 @@
+{
+  "category": "topology",
+  "content_sha256": "2ffb346e8a93d59f29815f07b9f19f30b14fa2c716d92d6854cdc6b3f1ce0279",
+  "public_scope": {
+    "authorized": false,
+    "item_count": 0,
+    "schema": "ctamap.research_manifest.public_scope.v1",
+    "status": "approved_public_scope_applied"
+  },
+  "reviewed_items": [],
+  "schema": "ctamap.research_manifest.category.v1",
+  "scope": {
+    "actual_years": {
+      "first": 1949,
+      "last": 2025
+    },
+    "compat_years": [
+      2026
+    ],
+    "first_year": 1949,
+    "last_year": 2026,
+    "year_count": 78
+  }
+}

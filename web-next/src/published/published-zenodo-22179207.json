@@ -1,0 +1,744 @@
+{
+  "schema": "ctamap.published-zenodo-layers.v1",
+  "record_id": 22179207,
+  "record_url": "https://zenodo.org/records/22179207",
+  "record_api_url": "https://zenodo.org/api/records/22179207",
+  "doi": "https://doi.org/10.5281/zenodo.22179207",
+  "record_license": "CC BY 4.0",
+  "version_label": "CTAmap v2.0 已出版版",
+  "version_note": "v2.0 为出版包 README 的版本称谓；Zenodo 记录未提供版本字符串。",
+  "snapshot_date": "2026-12-18",
+  "precision_note": "原样获取出版 GPKG 坐标与字段；原始发布精度不代表统一实测精度。",
+  "rights_note": "记录标注 CC BY 4.0；第三方村级输入衍生权利的既有审计仍未解决。",
+  "layers": [
+    {
+      "year": 2000,
+      "level": "province",
+      "format": "gpkg",
+      "filename": "T2000_province.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2000_province.gpkg/content",
+      "bytes": 11177984,
+      "record_md5": "a2944516a031c8a82fa875c0acfd0c2d"
+    },
+    {
+      "year": 2000,
+      "level": "prefecture",
+      "format": "gpkg",
+      "filename": "T2000_prefecture.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2000_prefecture.gpkg/content",
+      "bytes": 27770880,
+      "record_md5": "abf14c6bad0723c3904bc9b8c7b9d45a"
+    },
+    {
+      "year": 2000,
+      "level": "county",
+      "format": "gpkg",
+      "filename": "T2000_county.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2000_county.gpkg/content",
+      "bytes": 66453504,
+      "record_md5": "8c0bc6101ce8f8055852ec9dd9a1c5dd"
+    },
+    {
+      "year": 2001,
+      "level": "province",
+      "format": "gpkg",
+      "filename": "T2001_province.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2001_province.gpkg/content",
+      "bytes": 11177984,
+      "record_md5": "b9297e71b0051964db368eece22c54f3"
+    },
+    {
+      "year": 2001,
+      "level": "prefecture",
+      "format": "gpkg",
+      "filename": "T2001_prefecture.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2001_prefecture.gpkg/content",
+      "bytes": 27828224,
+      "record_md5": "df19e90e0cd7887a385903f3337e6c08"
+    },
+    {
+      "year": 2001,
+      "level": "county",
+      "format": "gpkg",
+      "filename": "T2001_county.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2001_county.gpkg/content",
+      "bytes": 66084864,
+      "record_md5": "a1abd784f225e71ceb3bfce48e563f28"
+    },
+    {
+      "year": 2002,
+      "level": "province",
+      "format": "gpkg",
+      "filename": "T2002_province.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2002_province.gpkg/content",
+      "bytes": 11177984,
+      "record_md5": "0d37dd2289c82b21860774812b04f6a0"
+    },
+    {
+      "year": 2002,
+      "level": "prefecture",
+      "format": "gpkg",
+      "filename": "T2002_prefecture.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2002_prefecture.gpkg/content",
+      "bytes": 27824128,
+      "record_md5": "8fd3bbc531607466db586cc8331dd71a"
+    },
+    {
+      "year": 2002,
+      "level": "county",
+      "format": "gpkg",
+      "filename": "T2002_county.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2002_county.gpkg/content",
+      "bytes": 65417216,
+      "record_md5": "0729bcd5cf4758c31bd91831baf8c7e5"
+    },
+    {
+      "year": 2003,
+      "level": "province",
+      "format": "gpkg",
+      "filename": "T2003_province.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2003_province.gpkg/content",
+      "bytes": 11177984,
+      "record_md5": "ea658a4e7887f8244a3f5cae47a45491"
+    },
+    {
+      "year": 2003,
+      "level": "prefecture",
+      "format": "gpkg",
+      "filename": "T2003_prefecture.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2003_prefecture.gpkg/content",
+      "bytes": 27713536,
+      "record_md5": "34163e6936ae050363742de3d0bc97ab"
+    },
+    {
+      "year": 2003,
+      "level": "county",
+      "format": "gpkg",
+      "filename": "T2003_county.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2003_county.gpkg/content",
+      "bytes": 64663552,
+      "record_md5": "ec81fb8dc97310a72fb888468bc96d4e"
+    },
+    {
+      "year": 2004,
+      "level": "province",
+      "format": "gpkg",
+      "filename": "T2004_province.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2004_province.gpkg/content",
+      "bytes": 11177984,
+      "record_md5": "d1790530ada9ccf9e6728d667b5c5900"
+    },
+    {
+      "year": 2004,
+      "level": "prefecture",
+      "format": "gpkg",
+      "filename": "T2004_prefecture.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2004_prefecture.gpkg/content",
+      "bytes": 27697152,
+      "record_md5": "3fec323764508bf79ee5c073d08341b1"
+    },
+    {
+      "year": 2004,
+      "level": "county",
+      "format": "gpkg",
+      "filename": "T2004_county.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2004_county.gpkg/content",
+      "bytes": 64237568,
+      "record_md5": "93ab53be8a71e9587ed3ee538075881e"
+    },
+    {
+      "year": 2005,
+      "level": "province",
+      "format": "gpkg",
+      "filename": "T2005_province.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2005_province.gpkg/content",
+      "bytes": 11177984,
+      "record_md5": "85c4b6db6098138f4c9e7fb9528fdc4e"
+    },
+    {
+      "year": 2005,
+      "level": "prefecture",
+      "format": "gpkg",
+      "filename": "T2005_prefecture.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2005_prefecture.gpkg/content",
+      "bytes": 27697152,
+      "record_md5": "8abab62e99d17bdb4c1ee8104879e4f9"
+    },
+    {
+      "year": 2005,
+      "level": "county",
+      "format": "gpkg",
+      "filename": "T2005_county.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2005_county.gpkg/content",
+      "bytes": 63737856,
+      "record_md5": "67c387675085b92956c73c7efeff864a"
+    },
+    {
+      "year": 2006,
+      "level": "province",
+      "format": "gpkg",
+      "filename": "T2006_province.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2006_province.gpkg/content",
+      "bytes": 11177984,
+      "record_md5": "08d7bc01be7f4f894d1b80792067fb29"
+    },
+    {
+      "year": 2006,
+      "level": "prefecture",
+      "format": "gpkg",
+      "filename": "T2006_prefecture.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2006_prefecture.gpkg/content",
+      "bytes": 27697152,
+      "record_md5": "d18376285eab791c27b5be96a3ae3dbf"
+    },
+    {
+      "year": 2006,
+      "level": "county",
+      "format": "gpkg",
+      "filename": "T2006_county.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2006_county.gpkg/content",
+      "bytes": 63045632,
+      "record_md5": "d32d40316165a8e027eb3843f2af1f19"
+    },
+    {
+      "year": 2007,
+      "level": "province",
+      "format": "gpkg",
+      "filename": "T2007_province.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2007_province.gpkg/content",
+      "bytes": 11177984,
+      "record_md5": "9a9f2775208afbd58aec2190fe3d0c77"
+    },
+    {
+      "year": 2007,
+      "level": "prefecture",
+      "format": "gpkg",
+      "filename": "T2007_prefecture.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2007_prefecture.gpkg/content",
+      "bytes": 27697152,
+      "record_md5": "e92dbb99b4aa238ced6c380fc3096944"
+    },
+    {
+      "year": 2007,
+      "level": "county",
+      "format": "gpkg",
+      "filename": "T2007_county.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2007_county.gpkg/content",
+      "bytes": 62861312,
+      "record_md5": "97173c9f48d8ce0cb5ec7669c969b52e"
+    },
+    {
+      "year": 2008,
+      "level": "province",
+      "format": "gpkg",
+      "filename": "T2008_province.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2008_province.gpkg/content",
+      "bytes": 11177984,
+      "record_md5": "60068d061090393da041265903a715b5"
+    },
+    {
+      "year": 2008,
+      "level": "prefecture",
+      "format": "gpkg",
+      "filename": "T2008_prefecture.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2008_prefecture.gpkg/content",
+      "bytes": 27660288,
+      "record_md5": "fe60691e02daef4754ce697d244a5bd6"
+    },
+    {
+      "year": 2008,
+      "level": "county",
+      "format": "gpkg",
+      "filename": "T2008_county.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2008_county.gpkg/content",
+      "bytes": 62799872,
+      "record_md5": "0a2d5f750be1f3dc69f026c2eba3634b"
+    },
+    {
+      "year": 2009,
+      "level": "province",
+      "format": "gpkg",
+      "filename": "T2009_province.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2009_province.gpkg/content",
+      "bytes": 11177984,
+      "record_md5": "6bd8be673db60c09886b35066448d4cc"
+    },
+    {
+      "year": 2009,
+      "level": "prefecture",
+      "format": "gpkg",
+      "filename": "T2009_prefecture.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2009_prefecture.gpkg/content",
+      "bytes": 27660288,
+      "record_md5": "303d39014f41bb972e69698d8d9983ca"
+    },
+    {
+      "year": 2009,
+      "level": "county",
+      "format": "gpkg",
+      "filename": "T2009_county.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2009_county.gpkg/content",
+      "bytes": 62840832,
+      "record_md5": "6737cfa51a59ede7b85519c1eed29b70"
+    },
+    {
+      "year": 2010,
+      "level": "province",
+      "format": "gpkg",
+      "filename": "T2010_province.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2010_province.gpkg/content",
+      "bytes": 11177984,
+      "record_md5": "8b8296e0dab20946bfe1d537fbd5d273"
+    },
+    {
+      "year": 2010,
+      "level": "prefecture",
+      "format": "gpkg",
+      "filename": "T2010_prefecture.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2010_prefecture.gpkg/content",
+      "bytes": 27660288,
+      "record_md5": "4e5ab56de3a954cb438659553d0a2e7a"
+    },
+    {
+      "year": 2010,
+      "level": "county",
+      "format": "gpkg",
+      "filename": "T2010_county.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2010_county.gpkg/content",
+      "bytes": 62844928,
+      "record_md5": "669aa2d79573731c4ed18209d80dcfdd"
+    },
+    {
+      "year": 2011,
+      "level": "province",
+      "format": "gpkg",
+      "filename": "T2011_province.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2011_province.gpkg/content",
+      "bytes": 11177984,
+      "record_md5": "9d275430ca6324e81a5d1d4b334cb123"
+    },
+    {
+      "year": 2011,
+      "level": "prefecture",
+      "format": "gpkg",
+      "filename": "T2011_prefecture.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2011_prefecture.gpkg/content",
+      "bytes": 27660288,
+      "record_md5": "eed141c3294c5adbed9a3ba494cfac9a"
+    },
+    {
+      "year": 2011,
+      "level": "county",
+      "format": "gpkg",
+      "filename": "T2011_county.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2011_county.gpkg/content",
+      "bytes": 62791680,
+      "record_md5": "ff544c500643a6a437449423d588b204"
+    },
+    {
+      "year": 2012,
+      "level": "province",
+      "format": "gpkg",
+      "filename": "T2012_province.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2012_province.gpkg/content",
+      "bytes": 11177984,
+      "record_md5": "0533d9143e1c787b65fb139cb836d971"
+    },
+    {
+      "year": 2012,
+      "level": "prefecture",
+      "format": "gpkg",
+      "filename": "T2012_prefecture.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2012_prefecture.gpkg/content",
+      "bytes": 27668480,
+      "record_md5": "6314febb10100ab6126914458f6d7c2b"
+    },
+    {
+      "year": 2012,
+      "level": "county",
+      "format": "gpkg",
+      "filename": "T2012_county.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2012_county.gpkg/content",
+      "bytes": 62722048,
+      "record_md5": "9a35e7501d22b0b5b3b86e83365a8ae9"
+    },
+    {
+      "year": 2013,
+      "level": "province",
+      "format": "gpkg",
+      "filename": "T2013_province.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2013_province.gpkg/content",
+      "bytes": 11177984,
+      "record_md5": "2c4e29f41edb026c0c000a3faf08b91a"
+    },
+    {
+      "year": 2013,
+      "level": "prefecture",
+      "format": "gpkg",
+      "filename": "T2013_prefecture.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2013_prefecture.gpkg/content",
+      "bytes": 27697152,
+      "record_md5": "5492a497cd4e8d2cbbc46541ec811b15"
+    },
+    {
+      "year": 2013,
+      "level": "county",
+      "format": "gpkg",
+      "filename": "T2013_county.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2013_county.gpkg/content",
+      "bytes": 62910464,
+      "record_md5": "30c6918d9577fa22aa3c89b19d53f5ec"
+    },
+    {
+      "year": 2014,
+      "level": "province",
+      "format": "gpkg",
+      "filename": "T2014_province.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2014_province.gpkg/content",
+      "bytes": 11177984,
+      "record_md5": "d1843b0c0bfc6dc44b69ca44e5b0cb35"
+    },
+    {
+      "year": 2014,
+      "level": "prefecture",
+      "format": "gpkg",
+      "filename": "T2014_prefecture.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2014_prefecture.gpkg/content",
+      "bytes": 27697152,
+      "record_md5": "1e76b9926e909451d9e5001b6dcea39a"
+    },
+    {
+      "year": 2014,
+      "level": "county",
+      "format": "gpkg",
+      "filename": "T2014_county.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2014_county.gpkg/content",
+      "bytes": 62926848,
+      "record_md5": "6f0d96c82c097bdf2f4d39916c1c75a1"
+    },
+    {
+      "year": 2015,
+      "level": "province",
+      "format": "gpkg",
+      "filename": "T2015_province.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2015_province.gpkg/content",
+      "bytes": 11177984,
+      "record_md5": "8ed0b22561d60ba198f93864b5a20ef8"
+    },
+    {
+      "year": 2015,
+      "level": "prefecture",
+      "format": "gpkg",
+      "filename": "T2015_prefecture.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2015_prefecture.gpkg/content",
+      "bytes": 27713536,
+      "record_md5": "2bbeb7a344191856ba60f4f39e78adeb"
+    },
+    {
+      "year": 2015,
+      "level": "county",
+      "format": "gpkg",
+      "filename": "T2015_county.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2015_county.gpkg/content",
+      "bytes": 62910464,
+      "record_md5": "5161c5d51918f0ff8bcd799c6d1d786e"
+    },
+    {
+      "year": 2016,
+      "level": "province",
+      "format": "gpkg",
+      "filename": "T2016_province.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2016_province.gpkg/content",
+      "bytes": 11177984,
+      "record_md5": "9aab8e97da230b3f9c3b5c92ed914428"
+    },
+    {
+      "year": 2016,
+      "level": "prefecture",
+      "format": "gpkg",
+      "filename": "T2016_prefecture.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2016_prefecture.gpkg/content",
+      "bytes": 27873280,
+      "record_md5": "6182f90630083a4e1bc747fefaad0ceb"
+    },
+    {
+      "year": 2016,
+      "level": "county",
+      "format": "gpkg",
+      "filename": "T2016_county.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2016_county.gpkg/content",
+      "bytes": 63066112,
+      "record_md5": "26855f6b06ada263335f16394a79c2cf"
+    },
+    {
+      "year": 2017,
+      "level": "province",
+      "format": "gpkg",
+      "filename": "T2017_province.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2017_province.gpkg/content",
+      "bytes": 11177984,
+      "record_md5": "056cead7e2428b513b5a7c0b8061d06b"
+    },
+    {
+      "year": 2017,
+      "level": "prefecture",
+      "format": "gpkg",
+      "filename": "T2017_prefecture.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2017_prefecture.gpkg/content",
+      "bytes": 27897856,
+      "record_md5": "51b6936e48e00e53b98a86b14bb36a5c"
+    },
+    {
+      "year": 2017,
+      "level": "county",
+      "format": "gpkg",
+      "filename": "T2017_county.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2017_county.gpkg/content",
+      "bytes": 63062016,
+      "record_md5": "3bda942d061b4cc906aa8493af68cd2e"
+    },
+    {
+      "year": 2018,
+      "level": "province",
+      "format": "gpkg",
+      "filename": "T2018_province.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2018_province.gpkg/content",
+      "bytes": 11177984,
+      "record_md5": "4b62d82ad967f69f290f1f95e80b9c36"
+    },
+    {
+      "year": 2018,
+      "level": "prefecture",
+      "format": "gpkg",
+      "filename": "T2018_prefecture.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2018_prefecture.gpkg/content",
+      "bytes": 27893760,
+      "record_md5": "571f7e4956edb9b041eec9f30256572c"
+    },
+    {
+      "year": 2018,
+      "level": "county",
+      "format": "gpkg",
+      "filename": "T2018_county.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2018_county.gpkg/content",
+      "bytes": 63066112,
+      "record_md5": "2cb32768e1bf75bf6d2c24046750c333"
+    },
+    {
+      "year": 2019,
+      "level": "province",
+      "format": "gpkg",
+      "filename": "T2019_province.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2019_province.gpkg/content",
+      "bytes": 11177984,
+      "record_md5": "db8658a196cb5688ad92b95645b68562"
+    },
+    {
+      "year": 2019,
+      "level": "prefecture",
+      "format": "gpkg",
+      "filename": "T2019_prefecture.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2019_prefecture.gpkg/content",
+      "bytes": 27885568,
+      "record_md5": "7dee28025d6153fca062faba11a25563"
+    },
+    {
+      "year": 2019,
+      "level": "county",
+      "format": "gpkg",
+      "filename": "T2019_county.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2019_county.gpkg/content",
+      "bytes": 63074304,
+      "record_md5": "0811f47af1ade97350711e6464246135"
+    },
+    {
+      "year": 2020,
+      "level": "province",
+      "format": "gpkg",
+      "filename": "T2020_province.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2020_province.gpkg/content",
+      "bytes": 11177984,
+      "record_md5": "f959f1d897e41ae425a6ad28bf5ee2b2"
+    },
+    {
+      "year": 2020,
+      "level": "prefecture",
+      "format": "gpkg",
+      "filename": "T2020_prefecture.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2020_prefecture.gpkg/content",
+      "bytes": 27885568,
+      "record_md5": "f33a33d570f1be531960f6c5efa4026d"
+    },
+    {
+      "year": 2020,
+      "level": "county",
+      "format": "gpkg",
+      "filename": "T2020_county.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2020_county.gpkg/content",
+      "bytes": 63053824,
+      "record_md5": "e5980e68b88df4e0407bb8e3da191f35"
+    },
+    {
+      "year": 2021,
+      "level": "province",
+      "format": "gpkg",
+      "filename": "T2021_province.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2021_province.gpkg/content",
+      "bytes": 11177984,
+      "record_md5": "ad44a165377eb303d742ac9e23fc17a2"
+    },
+    {
+      "year": 2021,
+      "level": "prefecture",
+      "format": "gpkg",
+      "filename": "T2021_prefecture.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2021_prefecture.gpkg/content",
+      "bytes": 27906048,
+      "record_md5": "129fcf87e09163465773e0897d0fb8f8"
+    },
+    {
+      "year": 2021,
+      "level": "county",
+      "format": "gpkg",
+      "filename": "T2021_county.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2021_county.gpkg/content",
+      "bytes": 63258624,
+      "record_md5": "58b27b78dd0438ba2c20079e508ab4f1"
+    },
+    {
+      "year": 2022,
+      "level": "province",
+      "format": "gpkg",
+      "filename": "T2022_province.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2022_province.gpkg/content",
+      "bytes": 11177984,
+      "record_md5": "3f2b400c17b30d886761fc1d439ff7e3"
+    },
+    {
+      "year": 2022,
+      "level": "prefecture",
+      "format": "gpkg",
+      "filename": "T2022_prefecture.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2022_prefecture.gpkg/content",
+      "bytes": 27910144,
+      "record_md5": "05ebfc464fd925a0112d843c87ffd02c"
+    },
+    {
+      "year": 2022,
+      "level": "county",
+      "format": "gpkg",
+      "filename": "T2022_county.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2022_county.gpkg/content",
+      "bytes": 63348736,
+      "record_md5": "bd222c797e4d413de8d3a84d973f1f70"
+    },
+    {
+      "year": 2023,
+      "level": "province",
+      "format": "gpkg",
+      "filename": "T2023_province.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2023_province.gpkg/content",
+      "bytes": 11177984,
+      "record_md5": "cbd18c39a811d172c496eb8e6e443496"
+    },
+    {
+      "year": 2023,
+      "level": "prefecture",
+      "format": "gpkg",
+      "filename": "T2023_prefecture.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2023_prefecture.gpkg/content",
+      "bytes": 27910144,
+      "record_md5": "7fc7acce8f2db8dc3135e3703f58dfd0"
+    },
+    {
+      "year": 2023,
+      "level": "county",
+      "format": "gpkg",
+      "filename": "T2023_county.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2023_county.gpkg/content",
+      "bytes": 63623168,
+      "record_md5": "5ee2fd1e180d8f92d8fa5d876307673d"
+    },
+    {
+      "year": 2024,
+      "level": "province",
+      "format": "gpkg",
+      "filename": "T2024_province.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2024_province.gpkg/content",
+      "bytes": 11177984,
+      "record_md5": "ebac97f8f0f1c95af3f0ca904b9f3349"
+    },
+    {
+      "year": 2024,
+      "level": "prefecture",
+      "format": "gpkg",
+      "filename": "T2024_prefecture.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2024_prefecture.gpkg/content",
+      "bytes": 27983872,
+      "record_md5": "9e18e990a4c7b173276c45c58c29bbcb"
+    },
+    {
+      "year": 2024,
+      "level": "county",
+      "format": "gpkg",
+      "filename": "T2024_county.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2024_county.gpkg/content",
+      "bytes": 63873024,
+      "record_md5": "3b4a7ecc33ac76b3506d262be4bd694c"
+    },
+    {
+      "year": 2025,
+      "level": "province",
+      "format": "gpkg",
+      "filename": "T2025_province.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2025_province.gpkg/content",
+      "bytes": 11177984,
+      "record_md5": "8c0737de36e0775a851b0a2df1b4957c"
+    },
+    {
+      "year": 2025,
+      "level": "prefecture",
+      "format": "gpkg",
+      "filename": "T2025_prefecture.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2025_prefecture.gpkg/content",
+      "bytes": 28041216,
+      "record_md5": "6cfb9360e608826a484a6897b32a46c3"
+    },
+    {
+      "year": 2025,
+      "level": "county",
+      "format": "gpkg",
+      "filename": "T2025_county.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2025_county.gpkg/content",
+      "bytes": 63979520,
+      "record_md5": "3ddd0050b10c9984fe4cf3e8532519b3"
+    },
+    {
+      "year": 2026,
+      "level": "province",
+      "format": "gpkg",
+      "filename": "T2026_province.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2026_province.gpkg/content",
+      "bytes": 11177984,
+      "record_md5": "d83c8cc972a17133b44f6008fc3c8598"
+    },
+    {
+      "year": 2026,
+      "level": "prefecture",
+      "format": "gpkg",
+      "filename": "T2026_prefecture.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2026_prefecture.gpkg/content",
+      "bytes": 28041216,
+      "record_md5": "2c935849e66db951eeb7cc368cbb563c"
+    },
+    {
+      "year": 2026,
+      "level": "county",
+      "format": "gpkg",
+      "filename": "T2026_county.gpkg",
+      "url": "https://zenodo.org/api/records/22179207/files/T2026_county.gpkg/content",
+      "bytes": 64118784,
+      "record_md5": "e2a74da75e0901e4fc06daada0dd5180"
+    }
+  ]
+}

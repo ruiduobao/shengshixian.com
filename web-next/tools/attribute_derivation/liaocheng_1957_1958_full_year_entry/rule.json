@@ -1,0 +1,160 @@
+{
+  "schemaVersion": 1,
+  "kind": "ctamap-attribute-derivation-config",
+  "level": "county",
+  "scope": "full_year",
+  "fields": [
+    "地级码",
+    "code_2"
+  ],
+  "old_value": "373500",
+  "new_value": "372500",
+  "project_parent_code_only": true,
+  "legal_original_code_proven": false,
+  "source_roster_limit": "七行名册自身父码373500，仅证父名，不证明372500法定原码；372500为项目父行码。",
+  "geometry_note": "同版 1957/1958 各 19 县 union 与父面双向差为 0（独立几何核验）；1958 德县、聊城县远端部件及混合时点几何保留，几何不改，不证明历史几何正确。",
+  "geometry_policy": "不改几何；1958为混合时点，几何保留待证。",
+  "expected": {
+    "target_rows": 14,
+    "cells": 28
+  },
+  "years": [
+    1957,
+    1958
+  ],
+  "targets": [
+    {
+      "year": 1957,
+      "table": "T1957_county",
+      "fid": 1189,
+      "name": "夏津县",
+      "qcode": "372522",
+      "geom_blob_sha256": "b3d9dbff0a380df4b836714d619b984ade4069106319a7fa359af7563a3016f4"
+    },
+    {
+      "year": 1957,
+      "table": "T1957_county",
+      "fid": 1191,
+      "name": "齐河县",
+      "qcode": "372524",
+      "geom_blob_sha256": "bcee5d17816850ccb62c888ba3281a79e9c4db6f4817f405cc12e486bbc3741d"
+    },
+    {
+      "year": 1957,
+      "table": "T1957_county",
+      "fid": 1192,
+      "name": "平原县",
+      "qcode": "372525",
+      "geom_blob_sha256": "13294740b41b740519987b4d53b8347c10ecb8c6defdcd6dcce8fde5163f37b6"
+    },
+    {
+      "year": 1957,
+      "table": "T1957_county",
+      "fid": 1196,
+      "name": "武城县",
+      "qcode": "372529",
+      "geom_blob_sha256": "ed230c3ee38b4c0fa9fb7e983a1d31fba3e90fa4eaa0a48cfe0ebef6dbe72058"
+    },
+    {
+      "year": 1957,
+      "table": "T1957_county",
+      "fid": 2213,
+      "name": "德州市",
+      "qcode": "372503",
+      "geom_blob_sha256": "282891c26e75e0aec0d2ad62ac9644c6cdf4ddf93851644a8788bead41e4b8e0"
+    },
+    {
+      "year": 1957,
+      "table": "T1957_county",
+      "fid": 2218,
+      "name": "禹城县",
+      "qcode": "372534",
+      "geom_blob_sha256": "02aa22962099104649902624c42d5784b84ca3d96bc48e2711c391fecc0aa53a"
+    },
+    {
+      "year": 1957,
+      "table": "T1957_county",
+      "fid": 2219,
+      "name": "德县",
+      "qcode": "372535",
+      "geom_blob_sha256": "e8fff17f0eb1a350f669e654c9f3f0c960fc59a83c2ecf2f5a184a3e7c912a01"
+    },
+    {
+      "year": 1958,
+      "table": "T1958_county",
+      "fid": 1189,
+      "name": "夏津县",
+      "qcode": "372522",
+      "geom_blob_sha256": "b3d9dbff0a380df4b836714d619b984ade4069106319a7fa359af7563a3016f4"
+    },
+    {
+      "year": 1958,
+      "table": "T1958_county",
+      "fid": 1191,
+      "name": "齐河县",
+      "qcode": "372524",
+      "geom_blob_sha256": "bcee5d17816850ccb62c888ba3281a79e9c4db6f4817f405cc12e486bbc3741d"
+    },
+    {
+      "year": 1958,
+      "table": "T1958_county",
+      "fid": 1192,
+      "name": "平原县",
+      "qcode": "372525",
+      "geom_blob_sha256": "fd2de8ad2749bb6a1588f06b79e3d6fe6fdd61d646c85d3d5f1af3d8d4f4ba7a"
+    },
+    {
+      "year": 1958,
+      "table": "T1958_county",
+      "fid": 1196,
+      "name": "武城县",
+      "qcode": "372529",
+      "geom_blob_sha256": "ed230c3ee38b4c0fa9fb7e983a1d31fba3e90fa4eaa0a48cfe0ebef6dbe72058"
+    },
+    {
+      "year": 1958,
+      "table": "T1958_county",
+      "fid": 2210,
+      "name": "德州市",
+      "qcode": "372503",
+      "geom_blob_sha256": "282891c26e75e0aec0d2ad62ac9644c6cdf4ddf93851644a8788bead41e4b8e0"
+    },
+    {
+      "year": 1958,
+      "table": "T1958_county",
+      "fid": 2215,
+      "name": "禹城县",
+      "qcode": "372534",
+      "geom_blob_sha256": "02aa22962099104649902624c42d5784b84ca3d96bc48e2711c391fecc0aa53a"
+    },
+    {
+      "year": 1958,
+      "table": "T1958_county",
+      "fid": 2216,
+      "name": "德县",
+      "qcode": "372535",
+      "geom_blob_sha256": "7f9a05d9d441b3551d0da5e5fcec823994f787eb95c4ce338b53e859095ba461"
+    }
+  ],
+  "source_files": {
+    "1957": "T1957.gpkg",
+    "1958": "T1958.gpkg"
+  },
+  "source_sha256": {
+    "1957": "6cbf052216756b825ccef8b889189d1b1b8e8a0e89a268391a312198d30557e1",
+    "1958": "5e93ff380642e964ae73f847cb66055eef0941bde0395bdd3cf40b2ecfcbe7a4"
+  },
+  "parent_rows": {
+    "1957": {
+      "fid": 179,
+      "name": "聊城专区",
+      "code": "372500"
+    },
+    "1958": {
+      "fid": 181,
+      "name": "聊城专区",
+      "code": "372500"
+    }
+  },
+  "note": "Portable public reconstruction rule for existing entry full_year_entry.py; bind source-root (read-only) and new exclusive release-root locally via CLI; no private absolute paths; no data-authority activation claim."
+}

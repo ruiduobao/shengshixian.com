@@ -1,8 +1,8 @@
 // CTAmap Cloudflare Pages Advanced Mode worker.
 // Public data objects live in the R2 binding env.DATA and are produced by
 // cloud/build_public.py (manifest.json + packages/YYYY/...). Download files are
-// a separate, explicitly indexed tree (downloads/index.json +
-// downloads/TYYYY.gpkg); missing downloads never fall back to research data.
+// served exclusively from the explicit native-annual/ tree; legacy simplified
+// downloads/ and annual-formats/ objects are never read or exposed.
 // Account/session and proposal handlers are loaded dynamically so the worker
 // can be bundled by esbuild while keeping those modules independently owned.
 import legacyRouteMap from '../compat/legacy-route-map.json' with { type: 'json' };
@@ -16,7 +16,8 @@ const SAFE_NAME_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const MAX_SEARCH_TERM = 64;
 const MAX_SEARCH_RESULTS = 50;
 
-const NEW_PAGES = new Set(['atlas', 'download', 'edit', 'guide', 'review', 'compare', 'changes']);
+const NEW_PAGES = new Set(['atlas', 'download', 'edit', 'guide', 'review', 'compare', 'changes', 'login', 'clues']);
+const PRIVATE_NEW_PAGES = new Set(['review', 'login', 'clues']);
 const ROOT_FILES = new Set([
   '/favicon.svg', '/favicon.ico', '/favicon.png', '/apple-touch-icon.png',
   '/robots.txt', '/sitemap.xml', '/manifest.webmanifest', '/site.webmanifest',
@@ -151,7 +152,37 @@ function parseJsonText(text, unavailableMessage) {
   }
 }
 
+function nativePhaseEnabled(env) {
+  const rawSha = typeof env?.NATIVE_FEATURES_PHASE_ROOT_SHA256 === 'string'
+    ? env.NATIVE_FEATURES_PHASE_ROOT_SHA256.trim() : '';
+  const rawKey = typeof env?.NATIVE_FEATURES_PHASE_ROOT_KEY === 'string'
+    ? env.NATIVE_FEATURES_PHASE_ROOT_KEY.trim() : '';
+  return rawSha !== '' || rawKey !== '';
+}
+
+async function nativePhaseYears(env) {
+  if (!nativePhaseEnabled(env)) return null;
+  const mod = await import('./native-features.mjs');
+  if (!mod || typeof mod.loadNativeRootContract !== 'function') {
+    throw new DataError(503, '目录暂不可用');
+  }
+  let contract;
+  try {
+    contract = await mod.loadNativeRootContract(env);
+  } catch (error) {
+    throw new DataError(error?.status || 503, error?.message || '目录暂不可用');
+  }
+  const years = Array.isArray(contract?.coverage?.years)
+    ? [...new Set(contract.coverage.years.map(Number).filter((year) =>
+      Number.isInteger(year) && year >= FIRST_YEAR && year <= LAST_YEAR))].sort((a, b) => a - b)
+    : [];
+  if (!years.length) throw new DataError(503, '目录暂不可用');
+  return years;
+}
+
 async function handleYears(env) {
+  const phaseYears = await nativePhaseYears(env);
+  if (phaseYears) return jsonResponse({ years: phaseYears });
   const text = await readR2Text(env, 'manifest.json', '目录暂不可用');
   if (text === null) throw new DataError(503, '目录暂不可用');
   const manifest = parseJsonText(text, '目录暂不可用');
@@ -171,6 +202,8 @@ async function handleYears(env) {
 async function handleCatalog(env, params) {
   const year = parseYearParam(params);
   if (year === null) return errorJson(400, 'year 必须是 1949 至 2026 的四位年份');
+  const phaseYears = await nativePhaseYears(env);
+  if (phaseYears && !phaseYears.includes(year)) return errorJson(404, '未找到该年份的目录');
   const text = await readR2Text(env, `packages/${year}/catalog.json`, '目录暂不可用');
   if (text === null) return errorJson(404, '未找到该年份的目录');
   const catalog = parseJsonText(text, '目录暂不可用');
@@ -186,186 +219,6 @@ async function handleCatalog(env, params) {
     return jsonResponse(catalog);
   }
   return jsonTextResponse(text);
-}
-
-async function applyEditLayerToFeatures(env, year, level, province, features) {
-  const editText = await readR2Text(env, `edit-layers/${year}/features/${level}/${province}.json`, '编辑底图暂不可用');
-  if (editText === null) return null;
-  const edit = parseJsonText(editText, '编辑底图暂不可用');
-  if (!edit || edit.type !== 'FeatureCollection' || !Array.isArray(edit.features)) throw new DataError(503, '编辑底图无效');
-  const indexed = new Map();
-  for (const f of edit.features) {
-    const p = f?.properties, id = p?.featureId;
-    if (f?.type !== 'Feature' || typeof id !== 'string' || !id || indexed.has(id) || Number(p.year) !== year || p.level !== level || !f.geometry || !['Polygon','MultiPolygon'].includes(f.geometry.type) || !Array.isArray(f.geometry.coordinates)) throw new DataError(503, '编辑底图无效');
-    indexed.set(id, f.geometry);
-  }
-  const seen = new Set();
-  const edited = features.map(f => {
-    const id = f?.properties?.featureId;
-    if (typeof id !== 'string' || seen.has(id) || !indexed.has(id) || Number(f.properties.year) !== year || f.properties.level !== level) throw new DataError(503, '编辑底图无效');
-    seen.add(id);
-    return { ...f, geometry: indexed.get(id) };
-  });
-  if (seen.size !== indexed.size) throw new DataError(503, '编辑底图无效');
-  return edited;
-}
-
-async function applyNationwideEditLayers(env, year, level, collection) {
-  if (env?.EDIT_LAYERS_ENABLED !== 'true') return collection;
-  const groups = new Map();
-  for (let index = 0; index < collection.features.length; index += 1) {
-    const code = collection.features[index]?.properties?.provinceCode;
-    if (typeof code !== 'string' || !PROVINCE_RE.test(code)) continue;
-    if (!groups.has(code)) groups.set(code, []);
-    groups.get(code).push(index);
-  }
-  if (!groups.size) return collection;
-  let features = collection.features;
-  let changed = false;
-  for (const code of [...groups.keys()].sort()) {
-    const indexes = groups.get(code);
-    const edited = await applyEditLayerToFeatures(env, year, level, code, indexes.map((index) => features[index]));
-    if (edited === null) continue;
-    if (!changed) {
-      features = collection.features.slice();
-      changed = true;
-    }
-    for (let i = 0; i < indexes.length; i += 1) features[indexes[i]] = edited[i];
-  }
-  return changed ? { ...collection, features } : collection;
-}
-
-async function applyEditLayers(env, year, level, province, collection) {
-  if (env?.EDIT_LAYERS_ENABLED !== 'true') return collection;
-  if (province === 'all' && level !== 'province') {
-    return applyNationwideEditLayers(env, year, level, collection);
-  }
-  const edited = await applyEditLayerToFeatures(env, year, level, province, collection.features);
-  return edited === null ? collection : { ...collection, features: edited };
-}
-
-function parseFeatureCollection(text) {
-  const collection = parseJsonText(text, '目录暂不可用');
-  if (!collection || collection.type !== 'FeatureCollection' || !Array.isArray(collection.features)) {
-    throw new DataError(503, '目录暂不可用');
-  }
-  return collection;
-}
-
-function catalogProvinceCodes(catalog, year, level) {
-  if (!catalog || typeof catalog !== 'object' || Array.isArray(catalog)
-    || !catalog.levels || typeof catalog.levels !== 'object' || Array.isArray(catalog.levels)) {
-    throw new DataError(503, '目录暂不可用');
-  }
-  if (catalog.year !== undefined && catalog.year !== year) throw new DataError(503, '目录暂不可用');
-  const entries = catalog.levels[level];
-  if (!Array.isArray(entries)) throw new DataError(503, '目录暂不可用');
-  const codes = new Set();
-  for (const entry of entries) {
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)
-      || typeof entry.code !== 'string' || !PROVINCE_RE.test(entry.code) || codes.has(entry.code)) {
-      throw new DataError(503, '目录暂不可用');
-    }
-    codes.add(entry.code);
-  }
-  return [...codes].sort();
-}
-
-async function loadFeaturesForScope(env, year, level, province) {
-  if (province !== 'all' || level === 'province') {
-    const key = level === 'province'
-      ? `packages/${year}/features/province/all.json`
-      : `packages/${year}/features/${level}/${province}.json`;
-    const text = await readR2Text(env, key, '目录暂不可用');
-    if (text === null) return null;
-    return { collection: parseFeatureCollection(text), text, nationwide: false };
-  }
-  // Nationwide prefecture/county: prefer the prebuilt all.json, otherwise
-  // merge per-province shards in catalogue order.
-  const allText = await readR2Text(env, `packages/${year}/features/${level}/all.json`, '目录暂不可用');
-  if (allText !== null) {
-    return { collection: parseFeatureCollection(allText), text: allText, nationwide: true };
-  }
-  const catalogText = await readR2Text(env, `packages/${year}/catalog.json`, '目录暂不可用');
-  if (catalogText === null) return null;
-  const catalog = parseJsonText(catalogText, '目录暂不可用');
-  const codes = catalogProvinceCodes(catalog, year, level);
-  const features = [];
-  for (const code of codes) {
-    const text = await readR2Text(env, `packages/${year}/features/${level}/${code}.json`, '目录暂不可用');
-    if (text === null) return null;
-    features.push(...parseFeatureCollection(text).features);
-  }
-  return { collection: { type: 'FeatureCollection', features }, text: null, nationwide: true };
-}
-
-async function overlayNationwide(overlay, db, year, level, collection) {
-  const groups = new Map();
-  for (let index = 0; index < collection.features.length; index += 1) {
-    const code = collection.features[index]?.properties?.provinceCode;
-    if (typeof code !== 'string' || !PROVINCE_RE.test(code)) continue;
-    if (!groups.has(code)) groups.set(code, []);
-    groups.get(code).push(index);
-  }
-  if (!groups.size) return collection;
-  const replaced = new Map();
-  const removed = new Set();
-  const extras = [];
-  for (const code of [...groups.keys()].sort()) {
-    const indexes = groups.get(code);
-    const group = indexes.map((index) => collection.features[index]);
-    const scoped = await overlay(db, { year, level, province: code }, { type: 'FeatureCollection', features: group }, false);
-    const byId = new Map();
-    for (const feature of scoped.features) {
-      const id = feature?.properties?.featureId;
-      if (typeof id === 'string' && !byId.has(id)) byId.set(id, feature);
-    }
-    for (const index of indexes) {
-      const id = collection.features[index]?.properties?.featureId;
-      if (typeof id === 'string' && byId.has(id)) {
-        replaced.set(index, byId.get(id));
-        byId.delete(id);
-      } else {
-        removed.add(index);
-      }
-    }
-    for (const feature of byId.values()) extras.push(feature);
-  }
-  const features = [];
-  for (let index = 0; index < collection.features.length; index += 1) {
-    if (removed.has(index)) continue;
-    features.push(replaced.get(index) ?? collection.features[index]);
-  }
-  features.push(...extras);
-  return { ...collection, features };
-}
-
-async function handleFeatures(env, params) {
-  const year = parseYearParam(params);
-  if (year === null) return errorJson(400, 'year 必须是 1949 至 2026 的四位年份');
-  const level = oneParam(params, 'level');
-  if (level === null || !LEVELS.includes(level)) {
-    return errorJson(400, 'level 必须是 province、prefecture 或 county');
-  }
-  const provinceValues = params.getAll('province');
-  if (provinceValues.length === 0 || provinceValues[0] === '') return errorJson(400, '缺少 province 参数');
-  if (provinceValues.length !== 1) return errorJson(400, 'province 必须是六位省级代码，或省级层的 all');
-  const province = provinceValues[0];
-  if (province !== 'all' && !PROVINCE_RE.test(province)) {
-    return errorJson(400, 'province 必须是六位省级代码，或省级层的 all');
-  }
-  if (level === 'province' && province !== 'all') return errorJson(400, '省级层仅支持 province=all');
-  const loaded = await loadFeaturesForScope(env, year, level, province);
-  if (loaded === null) return errorJson(404, '未找到对应要素数据');
-  const { collection, text, nationwide } = loaded;
-  const base = await applyEditLayers(env, year, level, province, collection);
-  if (!env?.DB) {
-    if (base === collection && text !== null) return jsonTextResponse(text);
-    return jsonResponse(base);
-  }
-  const { overlay } = await import('./topology.mjs');
-  if (nationwide) return jsonResponse(await overlayNationwide(overlay, env.DB, year, level, base));
-  return jsonResponse(await overlay(env.DB, { year, level, province }, base, false));
 }
 
 function compareBinary(a, b) {
@@ -387,6 +240,8 @@ async function handleSearch(env, params) {
   const term = rawTerm.trim();
   if (!term) return errorJson(400, '搜索关键词须为 1 至 64 个有效字符');
 
+  const phaseYears = await nativePhaseYears(env);
+  if (phaseYears && !phaseYears.includes(year)) return errorJson(404, '未找到该年份的搜索索引');
   const text = await readR2Text(env, `packages/${year}/search.json`, '目录暂不可用');
   if (text === null) return errorJson(404, '未找到该年份的搜索索引');
   const search = parseJsonText(text, '目录暂不可用');
@@ -422,161 +277,12 @@ async function handleSearch(env, params) {
   return jsonResponse({ results });
 }
 
-async function readDownloadsIndex(env) {
-  const text = await readR2Text(env, 'downloads/index.json', '下载服务暂不可用');
-  if (text === null) return { files: [], byYear: new Map() };
-  const parsed = parseJsonText(text, '下载索引暂不可用');
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Array.isArray(parsed.files)) {
-    throw new DataError(503, '下载索引暂不可用');
-  }
-  const seen = new Set();
-  const files = [];
-  for (const raw of parsed.files) {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new DataError(503, '下载索引暂不可用');
-    const year = raw.year;
-    if (!Number.isInteger(year) || year < FIRST_YEAR || year > LAST_YEAR || seen.has(year)) {
-      throw new DataError(503, '下载索引暂不可用');
-    }
-    const bytes = raw.bytes;
-    if (!Number.isInteger(bytes) || bytes < 0) throw new DataError(503, '下载索引暂不可用');
-    const version = raw.version;
-    if (typeof version !== 'string' || !SAFE_NAME_RE.test(version)) throw new DataError(503, '下载索引暂不可用');
-    const url = `/api/download?year=${year}`;
-    if (raw.url !== undefined && raw.url !== url) throw new DataError(503, '下载索引暂不可用');
-    const item = { year, bytes, version, url };
-    if (raw.sha256 !== undefined) {
-      if (typeof raw.sha256 !== 'string' || raw.sha256.length > 256 || /[\x00-\x1f\x7f]/.test(raw.sha256)) {
-        throw new DataError(503, '下载索引暂不可用');
-      }
-      item.sha256 = raw.sha256;
-    }
-    // Existing R2 indexes may carry an internal revision marker. Validate it
-    // so corrupt indexes still fail closed, but never expose it via the API.
-    if (raw.revision !== undefined && raw.revision !== null) {
-      if (typeof raw.revision !== 'string' || !SAFE_NAME_RE.test(raw.revision)) {
-        throw new DataError(503, '下载索引暂不可用');
-      }
-    }
-    seen.add(year);
-    files.push(item);
-  }
-  files.sort((a, b) => a.year - b.year);
-  return { files, byYear: new Map(files.map((item) => [item.year, item])) };
-}
-
-async function handleFiles(env) {
-  const { files } = await readDownloadsIndex(env);
-  if (!files.length) return jsonResponse({ files });
-  const text = await readR2Text(env, 'annual-formats/sizes.json', '下载索引暂不可用');
-  if (text === null) {
-    for (const file of files) file.formats = {};
-    return jsonResponse({ files });
-  }
-  const sizes = parseJsonText(text, '下载索引暂不可用');
-  if (!sizes || typeof sizes !== 'object' || Array.isArray(sizes)) throw new DataError(503, '下载索引暂不可用');
-  for (const file of files) {
-    const yearSizes = sizes[file.year];
-    if (!yearSizes || typeof yearSizes !== 'object' || Array.isArray(yearSizes)) throw new DataError(503, '下载索引暂不可用');
-    file.formats = {};
-    for (const format of ['kml', 'shp', 'geojson']) {
-      const size = yearSizes[format];
-      if (!Number.isSafeInteger(size) || size <= 0) throw new DataError(503, '下载索引暂不可用');
-      file.formats[format] = { size };
-    }
-  }
-  return jsonResponse({ files });
-}
-
-async function handleDownload(env, params, method = 'GET') {
-  const year = parseYearParam(params);
-  if (year === null) return errorJson(400, 'year 必须是 1949 至 2026 的四位年份');
-  const formats = params.getAll('format');
-  if (formats.length > 1 || (formats.length === 1 && !['gpkg', 'shp', 'kml', 'geojson'].includes(formats[0]))) {
-    return errorJson(400, 'format 必须是 gpkg、shp、kml 或 geojson');
-  }
-  const format = formats[0] ?? 'gpkg';
-  if (format !== 'gpkg') {
-    const label = format.toUpperCase();
-    const bucket = env?.DATA;
-    if (!bucket || typeof bucket.get !== 'function') throw new DataError(503, `${label} 文件暂不可读`);
-    let object;
-    try {
-      const key = `annual-formats/${year}/${format}.zip`;
-      object = method === 'HEAD' && typeof bucket.head === 'function' ? await bucket.head(key) : await bucket.get(key);
-    } catch {
-      throw new DataError(503, `${label} 文件暂不可读`);
-    }
-    if (object === null || object === undefined) return errorJson(404, `未找到 ${year} 年的 ${label} 文件`);
-    let body;
-    try {
-      if (method === 'HEAD') {
-        if (object.body && typeof object.body.cancel === 'function') await object.body.cancel();
-        body = null;
-      } else if (object.body !== undefined && object.body !== null) body = object.body;
-      else if (typeof object.arrayBuffer === 'function') body = await object.arrayBuffer();
-      else if (typeof object.text === 'function') body = await object.text();
-      else throw new Error('unreadable');
-    } catch {
-      throw new DataError(503, `${label} 文件暂不可读`);
-    }
-    const headers = {
-      'Content-Type': 'application/zip',
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-      'Content-Disposition': `attachment; filename="CTAmap_${year}_${label}.zip"`,
-      'X-CTAmap-Year': String(year),
-    };
-    if (Number.isInteger(object.size) && object.size >= 0) headers['Content-Length'] = String(object.size);
-    return new Response(body, { status: 200, headers });
-  }
-  const { byYear } = await readDownloadsIndex(env);
-  const entry = byYear.get(year);
-  if (!entry) return errorJson(404, `未找到 ${year} 年的 GPKG 文件`);
-
-  const bucket = env?.DATA;
-  if (!bucket || typeof bucket.get !== 'function') throw new DataError(503, 'GPKG 文件暂不可读');
-  let object;
-  try {
-    // Only the explicit, indexed public download key is ever read here.
-    const key = `downloads/T${year}.gpkg`;
-    object = method === 'HEAD' && typeof bucket.head === 'function' ? await bucket.head(key) : await bucket.get(key);
-  } catch {
-    throw new DataError(503, 'GPKG 文件暂不可读');
-  }
-  if (object === null || object === undefined) return errorJson(404, `未找到 ${year} 年的 GPKG 文件`);
-
-  let body;
-  let size;
-  try {
-    if (method === 'HEAD') {
-      if (object.body && typeof object.body.cancel === 'function') await object.body.cancel();
-      body = null;
-    } else if (object.body !== undefined && object.body !== null) body = object.body;
-    else if (typeof object.arrayBuffer === 'function') body = await object.arrayBuffer();
-    else if (typeof object.text === 'function') body = await object.text();
-    else throw new Error('unreadable');
-    size = Number.isInteger(object.size) && object.size >= 0 ? object.size : entry.bytes;
-  } catch {
-    throw new DataError(503, 'GPKG 文件暂不可读');
-  }
-
-  const headers = {
-    'Content-Type': 'application/geopackage+sqlite3',
-    'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff',
-    'Content-Disposition': `attachment; filename="CTAmap_${year}_${entry.version}.gpkg"`,
-    'X-CTAmap-Version': entry.version,
-    'X-CTAmap-Year': String(year),
-    'X-CTAmap-Layers': 'province,prefecture,county',
-  };
-  if (Number.isFinite(size) && size >= 0) headers['Content-Length'] = String(size);
-  return new Response(body, { status: 200, headers });
-}
-
 // ---- Account / proposals integration --------------------------------------
 
 let sessionModulePromise = null;
 let proposalsModulePromise = null;
+let accountsModulePromise = null;
+let cluesModulePromise = null;
 
 function loadSessionModule() {
   if (!sessionModulePromise) {
@@ -588,6 +294,16 @@ function loadSessionModule() {
   return sessionModulePromise;
 }
 
+function loadAccountsModule() {
+  if (!accountsModulePromise) {
+    accountsModulePromise = import('./accounts.mjs').catch((error) => {
+      accountsModulePromise = null;
+      throw error;
+    });
+  }
+  return accountsModulePromise;
+}
+
 function loadProposalsModule() {
   if (!proposalsModulePromise) {
     proposalsModulePromise = import('./proposals.mjs').catch((error) => {
@@ -596,6 +312,16 @@ function loadProposalsModule() {
     });
   }
   return proposalsModulePromise;
+}
+
+function loadCluesModule() {
+  if (!cluesModulePromise) {
+    cluesModulePromise = import('./clues.mjs').catch((error) => {
+      cluesModulePromise = null;
+      throw error;
+    });
+  }
+  return cluesModulePromise;
 }
 
 async function callSession(request, env, path) {
@@ -612,6 +338,115 @@ async function callSession(request, env, path) {
   }
 }
 
+function hardenPrivateResponse(response) {
+  const headers = new Headers(response.headers);
+  if (!/\bno-store\b/i.test(headers.get('Cache-Control') || '')) {
+    headers.set('Cache-Control', 'no-store');
+  }
+  headers.set('CDN-Cache-Control', 'no-store');
+  headers.set('Cloudflare-CDN-Cache-Control', 'no-store');
+  headers.set('Pragma', 'no-cache');
+  headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set('Referrer-Policy', 'no-referrer');
+  headers.delete('Access-Control-Allow-Origin');
+  headers.delete('Access-Control-Allow-Credentials');
+  headers.delete('Access-Control-Allow-Methods');
+  headers.delete('Access-Control-Allow-Headers');
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+async function callAuth(request, env, path) {
+  const route = normalizeRoutePath(path);
+  if (route !== '/api/auth' && !route.startsWith('/api/auth/')) return null;
+  try {
+    const mod = await loadAccountsModule();
+    if (!mod || typeof mod.handleAuth !== 'function') {
+      return hardenPrivateResponse(errorJson(503, '登录服务暂不可用'));
+    }
+    const response = await mod.handleAuth(request, env);
+    if (!(response instanceof Response)) return hardenPrivateResponse(errorJson(503, '登录服务暂不可用'));
+    return hardenPrivateResponse(response);
+  } catch {
+    return hardenPrivateResponse(errorJson(503, '登录服务暂不可用'));
+  }
+}
+
+async function callClues(request, env, path) {
+  const route = normalizeRoutePath(path);
+  if (route !== '/api/clues' && !route.startsWith('/api/clues/')) return null;
+  try {
+    const mod = await loadCluesModule();
+    if (!mod || typeof mod.handleClues !== 'function') {
+      return hardenPrivateResponse(errorJson(503, '线索服务暂不可用'));
+    }
+    const response = await mod.handleClues(request, env);
+    if (!(response instanceof Response)) return hardenPrivateResponse(errorJson(404, '接口不存在'));
+    return hardenPrivateResponse(response);
+  } catch {
+    return hardenPrivateResponse(errorJson(503, '线索服务暂不可用'));
+  }
+}
+
+async function callNativeFeatures(request, env, path, method, context) {
+  const route = normalizeRoutePath(path);
+  // Legacy /api/features callers (Home, ChangeMap, RegionExport, review and
+  // topology) are answered from the ambiguous-free native-features/ tree.
+  // Never fall back to the packaged simplified geometry.
+  if (route !== '/api/native-features' && route !== '/api/native-features-meta'
+    && route !== '/api/features') return null;
+  if (method !== 'GET') {
+    return hardenPrivateResponse(errorJson(405, '仅支持 GET 请求', { Allow: 'GET' }));
+  }
+  try {
+    const mod = await import('./native-features.mjs');
+    const handler = route === '/api/native-features-meta'
+      ? mod?.handleNativeFeaturesMeta
+      : mod?.handleNativeFeatures;
+    if (typeof handler !== 'function') {
+      return hardenPrivateResponse(errorJson(503, '原生要素服务暂不可用'));
+    }
+    let forwarded = request;
+    if (route === '/api/features') {
+      let target;
+      try {
+        target = new URL(request.url);
+      } catch {
+        return hardenPrivateResponse(errorJson(400, '请求无效'));
+      }
+      target.pathname = '/api/native-features';
+      forwarded = new Request(target.toString(), { method: 'GET', headers: request.headers });
+    }
+    const response = await handler(forwarded, env, context);
+    if (!(response instanceof Response)) return hardenPrivateResponse(errorJson(404, '接口不存在'));
+    return hardenPrivateResponse(response);
+  } catch {
+    return hardenPrivateResponse(errorJson(503, '原生要素服务暂不可用'));
+  }
+}
+
+async function callMapCatalog(request, env, path, method) {
+  const route = normalizeRoutePath(path);
+  if (route !== '/api/map-catalog') return null;
+  if (method !== 'GET' && method !== 'HEAD') {
+    return errorJson(405, '仅支持 GET、HEAD 请求', { Allow: 'GET, HEAD' });
+  }
+  try {
+    const mod = await import('./map-catalog.mjs');
+    if (!mod || typeof mod.handleMapCatalog !== 'function') {
+      return errorJson(503, '地图目录服务暂不可用');
+    }
+    const response = await mod.handleMapCatalog(request, env);
+    if (!(response instanceof Response)) return errorJson(404, '接口不存在');
+    return response;
+  } catch {
+    return errorJson(503, '地图目录服务暂不可用');
+  }
+}
+
 function makeLookupFeature(env) {
   return async (year, level, province, featureId) => {
     if (typeof year === 'string' && YEAR_RE.test(year)) year = Number(year);
@@ -619,16 +454,21 @@ function makeLookupFeature(env) {
     if (!LEVELS.includes(level)) return null;
     if (typeof province !== 'string' || !PROVINCE_RE.test(province)) return null;
     if (typeof featureId !== 'string' || !featureId || featureId.length > 256) return null;
-    const key = level === 'province'
-      ? `packages/${year}/features/province/all.json`
-      : `packages/${year}/features/${level}/${province}.json`;
-    const text = await readR2Text(env, key, '目录暂不可用');
-    if (text === null) return null;
-    const collection = parseJsonText(text, '目录暂不可用');
-    if (!collection || collection.type !== 'FeatureCollection' || !Array.isArray(collection.features)) {
-      throw new DataError(503, '目录暂不可用');
+    // Native-precision single source for proposals/reviews. Never read the
+    // packaged simplified geometry; missing/corrupt native roots throw so the
+    // caller reports a retryable 503 instead of silently degrading.
+    const { loadNativeFeatures } = await import('./native-features.mjs');
+    let features;
+    try {
+      features = await loadNativeFeatures(env, String(year), level, province, featureId);
+    } catch (error) {
+      // Preserve the old "missing scope/feature" 404 while keeping corrupt or
+      // unavailable native data visible as a retryable 503 upstream.
+      if (error && error.code === 'not_found') return null;
+      throw error;
     }
-    for (const feature of collection.features) {
+    if (!Array.isArray(features)) return null;
+    for (const feature of features) {
       if (!feature || feature.type !== 'Feature' || !feature.properties
         || typeof feature.properties !== 'object' || Array.isArray(feature.properties)) continue;
       const properties = feature.properties;
@@ -660,16 +500,59 @@ async function handleProposalRoutes(request, env, path) {
   }
 }
 
+// Native annual data exclusively owns /api/files and /api/download. Missing,
+// incomplete or corrupt native index fails closed and stays retryable; legacy
+// simplified downloads/ and annual-formats/ roots are never consulted.
+let nativeAnnualModulePromise = null;
+function loadNativeAnnualModule() {
+  if (!nativeAnnualModulePromise) {
+    nativeAnnualModulePromise = import('./native-annual.mjs').catch((error) => {
+      nativeAnnualModulePromise = null;
+      throw error;
+    });
+  }
+  return nativeAnnualModulePromise;
+}
+
+async function callNativeAnnual(request, env, route, method) {
+  if (route !== '/api/files' && route !== '/api/download') return null;
+  if (env?.NATIVE_ANNUAL_ENABLED !== 'true') {
+    const disabled = errorJson(503, '下载服务暂不可用');
+    return method === 'HEAD'
+      ? new Response(null, { status: 503, statusText: 'Service Unavailable', headers: disabled.headers })
+      : disabled;
+  }
+  let mod;
+  try {
+    mod = await loadNativeAnnualModule();
+  } catch {
+    return errorJson(503, '原生年度数据暂不可用');
+  }
+  if (!mod || typeof mod.handleNativeAnnual !== 'function') {
+    return errorJson(503, '原生年度数据暂不可用');
+  }
+  const response = await mod.handleNativeAnnual(request, env);
+  if (!(response instanceof Response)) return errorJson(503, '原生年度数据暂不可用');
+  const headers = new Headers(response.headers);
+  if (route === '/api/files') headers.set('X-CTAmap-Precision', 'native');
+  const init = { status: response.status, statusText: response.statusText, headers };
+  if (method === 'HEAD' || response.status === 204 || response.status === 304) {
+    return new Response(null, init);
+  }
+  return new Response(response.body, init);
+}
+
 async function handleApi(request, env, url, path, method) {
   const route = normalizeRoutePath(path);
+  const nativeAnnualResponse = await callNativeAnnual(request, env, route, method);
+  if (nativeAnnualResponse) return nativeAnnualResponse;
   if (route === '/api/topology' || route === '/api/topology/reviews') {
     try {
       const { handleTopology } = await import('./topology.mjs');
       return await handleTopology(request, env, async (year, level, province) => {
-        const params = new URLSearchParams({ year: String(year), level, province });
-        const response = await handleFeatures({ ...env, DB: undefined }, params);
-        if (!response.ok) throw new DataError(response.status, '未找到对应要素数据');
-        return await response.json();
+        const { loadNativeFeatures } = await import('./native-features.mjs');
+        const features = await loadNativeFeatures(env, String(year), level, province);
+        return { type: 'FeatureCollection', features };
       });
     } catch (error) {
       return errorJson(error.status || 503, error.status ? error.message : '拓扑服务暂不可用');
@@ -677,27 +560,13 @@ async function handleApi(request, env, url, path, method) {
   }
   const proposalResponse = await handleProposalRoutes(request, env, route);
   if (proposalResponse) return proposalResponse;
-  const ownRoutes = new Set(['/api/years', '/api/catalog', '/api/features', '/api/search', '/api/files', '/api/download']);
+  const ownRoutes = new Set(['/api/years', '/api/catalog', '/api/search']);
   if (!ownRoutes.has(route)) return errorJson(404, '接口不存在');
-  if (route === '/api/download' && method === 'HEAD') {
-    let response;
-    try {
-      response = await handleDownload(env, url.searchParams, method);
-    } catch (error) {
-      response = error instanceof DataError
-        ? errorJson(error.status, error.message)
-        : errorJson(500, '服务暂不可用');
-    }
-    return new Response(null, { status: response.status, statusText: response.statusText, headers: response.headers });
-  }
-  if (method !== 'GET') return errorJson(405, '仅支持 GET 请求', { Allow: route === '/api/download' ? 'GET, HEAD' : 'GET' });
+  if (method !== 'GET') return errorJson(405, '仅支持 GET 请求', { Allow: 'GET' });
   switch (route) {
     case '/api/years': return await handleYears(env);
     case '/api/catalog': return await handleCatalog(env, url.searchParams);
-    case '/api/features': return await handleFeatures(env, url.searchParams);
     case '/api/search': return await handleSearch(env, url.searchParams);
-    case '/api/files': return await handleFiles(env);
-    case '/api/download': return await handleDownload(env, url.searchParams);
     default: return errorJson(404, '接口不存在');
   }
 }
@@ -730,10 +599,14 @@ async function fetchAsset(request, env, url, assetPath, method) {
   }
 }
 
+function staticAssetOk(response) {
+  return response.ok || response.status === 304;
+}
+
 function withHeaders(response, extra) {
   const headers = new Headers(response.headers);
   for (const [name, value] of Object.entries(extra)) headers.set(name, value);
-  return new Response(response.body, {
+  return new Response(response.status === 304 ? null : response.body, {
     status: response.status,
     statusText: response.statusText,
     headers,
@@ -750,14 +623,19 @@ async function handleNewPage(request, env, url, path, method) {
   // Cloudflare Pages redirects /index.html to /; fetch the root path so the
   // SPA shell is returned without redirecting the browser away from /atlas/ etc.
   const response = await fetchAsset(request, env, url, '/', method);
-  if (!response.ok) return notFound(path);
-  return withHeaders(response, { 'X-CTAmap-Site': 'next' });
+  if (!staticAssetOk(response)) return notFound(path);
+  const privatePage = PRIVATE_NEW_PAGES.has(info.page);
+  return withHeaders(response, {
+    'X-CTAmap-Site': 'next',
+    'Cache-Control': privatePage ? 'no-store' : 'no-cache',
+    ...(privatePage ? { 'X-Robots-Tag': 'noindex, nofollow' } : {}),
+  });
 }
 
 async function handleChangesAsset(request, env, url, path, method) {
   if (path === '/changes/index.json') {
     const response = await fetchAsset(request, env, url, path, method);
-    if (!response.ok) return notFound(path);
+    if (!staticAssetOk(response)) return notFound(path);
     return withHeaders(response, { 'X-CTAmap-Site': 'next' });
   }
   if (path.startsWith('/changes/')) {
@@ -766,7 +644,7 @@ async function handleChangesAsset(request, env, url, path, method) {
       const year = Number(match[1]);
       if (year >= CHANGES_DIFF_FIRST_YEAR && year <= CHANGES_DIFF_LAST_YEAR) {
         const response = await fetchAsset(request, env, url, path, method);
-        if (!response.ok) return notFound(path);
+        if (!staticAssetOk(response)) return notFound(path);
         return withHeaders(response, { 'X-CTAmap-Site': 'next' });
       }
     }
@@ -780,12 +658,12 @@ async function handleSpecial(request, env, url, path, method) {
   if (changesResponse) return changesResponse;
   if (ROOT_FILES.has(path)) {
     const response = await fetchAsset(request, env, url, path, method);
-    if (!response.ok) return notFound(path);
+    if (!staticAssetOk(response)) return notFound(path);
     return withHeaders(response, { 'X-CTAmap-Site': 'next' });
   }
   if (path === '/years' || path === '/years/') {
     const response = await fetchAsset(request, env, url, '/years/', method);
-    if (!response.ok) return notFound(path);
+    if (!staticAssetOk(response)) return notFound(path);
     return withHeaders(response, { 'X-CTAmap-Site': 'next' });
   }
   const match = /^\/years\/(\d{4})(?:\/(.*))?$/.exec(path);
@@ -804,14 +682,14 @@ async function handleSpecial(request, env, url, path, method) {
     ref = `/years/${year}/${rest}`;
   }
   const response = await fetchAsset(request, env, url, ref, method);
-  if (!response.ok) return notFound(path);
+  if (!staticAssetOk(response)) return notFound(path);
   return withHeaders(response, { 'X-CTAmap-Site': 'next', 'X-CTAmap-Year': year });
 }
 
 async function probeDirectoryAsset(request, env, url, path) {
   try {
     const response = await fetchAsset(request, env, url, `${path}/`, 'HEAD');
-    return response.ok;
+    return staticAssetOk(response);
   } catch {
     return false;
   }
@@ -826,7 +704,7 @@ async function handleStatic(request, env, url, path, method) {
   }
   if (!STATIC_PREFIXES.some((prefix) => path.startsWith(prefix))) return notFound(path);
   const response = await fetchAsset(request, env, url, path, method);
-  if (!response.ok) return notFound(path);
+  if (!staticAssetOk(response)) return notFound(path);
   return response;
 }
 
@@ -844,7 +722,21 @@ export default {
     const method = (request.method || 'GET').toUpperCase();
     try {
       const sessionResponse = await callSession(request, env, path);
-      if (sessionResponse) return sessionResponse;
+      if (sessionResponse) {
+        const sessionRoute = normalizeRoutePath(path);
+        if (sessionRoute === '/api/auth' || sessionRoute.startsWith('/api/auth/')) {
+          return hardenPrivateResponse(sessionResponse);
+        }
+        return sessionResponse;
+      }
+      const authResponse = await callAuth(request, env, path);
+      if (authResponse) return authResponse;
+      const cluesResponse = await callClues(request, env, path);
+      if (cluesResponse) return cluesResponse;
+      const nativeResponse = await callNativeFeatures(request, env, path, method, ctx);
+      if (nativeResponse) return nativeResponse;
+      const mapCatalogResponse = await callMapCatalog(request, env, path, method);
+      if (mapCatalogResponse) return mapCatalogResponse;
 
       if (path === '/api' || path.startsWith('/api/')) {
         return await handleApi(request, env, url, path, method);

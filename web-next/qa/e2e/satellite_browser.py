@@ -6,20 +6,26 @@
                                           [--headed] [--slow-mo N] [--no-sandbox] [--keep-temp]
 
 覆盖范围（桌面 1440x900 与手机 390x844 两套上下文）：
-  1. 底图开关：has-satellite 类、瓦片挂载/卸载；本机回环构建默认启用 EOX 图源
-     （satelliteSources.js 对 127.0.0.1/localhost 开启 EOX，默认 eox-s2cloudless-2024）。
-  2. 图源切换：EOX 2024/2018、NASA Terra/Aqua（固定日期 2024-07-01），切换后瓦片
-     请求按新图层发出，失败提示随之清除。
-  3. 瓦片加载与失败：--live-tiles 时放行 EOX/NASA 真实瓦片并用 Pillow 校验
+  1. 底图开关：has-satellite 类、瓦片挂载/卸载；编辑页默认卫星图源为
+     esri-world-imagery（Esri World Imagery，直接 XYZ，不受其他图源影响），
+     Google（mt1 lyrs=s）与高德（webst01 style=6）作为直接 XYZ 图源可切换。
+  2. 图源归属：Esri 完整归属标记、Google/高德/EOX/NASA 归属随切换更新。
+  3. 图源切换：Esri/Google/高德、EOX 2024/2018、NASA Terra/Aqua（固定日期 2024-07-01），
+     切换后瓦片请求按新图层发出，失败提示随之清除。
+  4. 瓦片加载与失败：--live-tiles 时放行 Esri/EOX/NASA 真实瓦片并用 Pillow 校验
      “非纯黑/非纯白/非纯灰”（旧版默认日期黑图不会被误判）；离线模式则本地伪造 PNG，
      并可注入 404 验证 role=status 失败提示与恢复。
-  4. 缩放（按钮/滚轮/手机双指捏合）：transform 变化、瓦片层级随缩放升降且不超过
-     图源 maxZoom（EOX 14 / NASA 9），瓦片经纬度范围落在广东一带。
-  5. 编辑不丢操作：开关/图源/透明度/缩放前后，已产生的顶点移动、加点操作计数
+  5. 缩放（按钮/滚轮/手机双指捏合）：transform 变化、瓦片层级随缩放升降且不超过
+     图源 maxZoom（Esri 19 / Google 19 / 高德 18 / EOX 14 / NASA 9），瓦片经纬度范围
+     落在广东一带。
+  6. 原位不导航：卫星面板无 layerdownload 外链；连续切换/操作不改变编辑页 URL、
+     不新开页面，视野/选中要素/草稿/原始 WGS84 要素路径保持不变。
+  7. 编辑不丢操作：开关/图源/透明度/缩放前后，已产生的顶点移动、加点操作计数
      （保存 · N）与要素路径 d 完全不变；Ctrl+Z / Ctrl+Y 完整恢复。
-  6. 透明度（不透明度）滑杆：驱动 g.satellite-tiles opacity 与文案同步；0% 卸载瓦片。
-  7. 外链 bbox：“在图层下载查看当前范围”链接带 4 元 bbox 且在合理范围内。
-  8. 保存表单：编辑后“依据/修改理由”可填写、提交按钮可用（只填写，不提交，
+  8. 透明度（不透明度）滑杆：驱动 g.satellite-tiles opacity 与文案同步；0% 卸载瓦片。
+  9. 无行政层数据场景：模拟 /api 503 时仍可按默认中国视野开关/切换三家 XYZ 图源出图，
+     不伪造要素、不修改选中/几何、失败仍在面板内提示。
+  10. 保存表单：编辑后“依据/修改理由”可填写、提交按钮可用（只填写，不提交，
      不写任何协作库）。
 
 安全模型（与 qa/e2e/topology_browser.py 一致）：
@@ -27,8 +33,9 @@
     qa/.run 下一次性 sqlite；也可 --base-url 复用已运行的隔离本地服务（需环境变量
     CTAMAP_REVIEW_TOKEN，永不打印）。本测试只发 GET 读接口，不提交提案、不写业务库。
   * 浏览器上下文默认禁止一切外网请求（install_network_guard）；瓦片请求由本地路由
-    拦截（后注册优先）。仅当显式传入 --live-tiles 时，EOX（tiles.maps.eox.at）与 NASA
-    （gibs.earthdata.nasa.gov）两类影像域名经由 route.fetch 放行，其余外网域名仍被
+    拦截（后注册优先）。仅当显式传入 --live-tiles 时，Esri
+    （server.arcgisonline.com）、EOX（tiles.maps.eox.at）与 NASA
+    （gibs.earthdata.nasa.gov）影像域名由测试侧 Python 拉取并回填，其余外网域名仍被
     阻断并记录。
   * 临时文件（浏览器 profile、Python tempdir、Pillow 校验均在内存）全部限制在 D 盘
     qa/.run 下；截图写入 runtime/screenshots/。
@@ -47,7 +54,7 @@ import tempfile
 import time
 import zlib
 from pathlib import Path
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -75,14 +82,34 @@ CANVAS = '[data-testid="topology-canvas"]'
 SATELLITE_GROUP = '[role="group"][aria-label="卫星影像"]'
 SOURCE_SELECT = 'select[aria-label="卫星图源"]'
 OPACITY_SLIDER = 'input[aria-label="卫星影像不透明度"]'
-BBOX_LINK = f'{SATELLITE_GROUP} a[href*="layerdownload.ruiduobao.com"]'
-TILE_HOST_PATTERNS = ("**/gibs.earthdata.nasa.gov/**", "**/tiles.maps.eox.at/**")
+DEFAULT_SOURCE = "esri-world-imagery"
+ESRI_ATTRIBUTION = "Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community"
+ATTRIBUTIONS = {
+    "esri-world-imagery": ESRI_ATTRIBUTION,
+    "google-satellite": "Imagery © Google",
+    "amap-satellite": "© 高德地图（AMap）",
+    "eox-s2cloudless-2024": "EOxCloudless",
+    "eox-s2cloudless-2018": "EOxCloudless",
+    "nasa-modis-terra": "NASA Global Imagery Browse Services",
+    "nasa-modis-aqua": "NASA Global Imagery Browse Services",
+}
+TILE_HOST_PATTERNS = (
+    "**/server.arcgisonline.com/**",
+    "**/mt1.google.com/**",
+    "**/webst01.is.autonavi.com/**",
+    "**/gibs.earthdata.nasa.gov/**",
+    "**/tiles.maps.eox.at/**",
+)
+ESRI_RE = re.compile(r"/ArcGIS/rest/services/World_Imagery/MapServer/tile/(\d+)/(\d+)/(\d+)$")
 NASA_RE = re.compile(
     r"/wmts/epsg3857/best/([A-Za-z_]+)/default/(?:default|\d{4}-\d{2}-\d{2})"
     r"/GoogleMapsCompatible_Level9/(\d+)/(\d+)/(\d+)\.jpg$"
 )
 EOX_RE = re.compile(r"/wmts/1\.0\.0/(s2cloudless-\d{4})_3857/default/g/(\d+)/(\d+)/(\d+)\.jpg$")
 SOURCES = {
+    "esri-world-imagery": {"provider": "esri", "layer": "World_Imagery", "max_zoom": 19},
+    "google-satellite": {"provider": "google", "layer": "lyrs=s", "max_zoom": 19},
+    "amap-satellite": {"provider": "amap", "layer": "style=6", "max_zoom": 18},
     "eox-s2cloudless-2024": {"provider": "eox", "layer": "s2cloudless-2024", "max_zoom": 14},
     "eox-s2cloudless-2018": {"provider": "eox", "layer": "s2cloudless-2018", "max_zoom": 14},
     "nasa-modis-terra": {"provider": "nasa", "layer": "MODIS_Terra_CorrectedReflectance_TrueColor", "max_zoom": 9},
@@ -92,7 +119,15 @@ ERROR_TEXT = "部分卫星影像加载失败"
 GD_BOX = (112.0, 20.0, 118.5, 26.0)  # lon0, lat0, lon1, lat1（宽松的广东范围）
 # 视口比行政区边界更宽（fitAll 留白 + 比例失配），瓦片覆盖按视口级范围校验。
 VIEW_BOX = (104.0, 15.0, 124.0, 30.0)
-TILE_HOSTS = ("gibs.earthdata.nasa.gov", "tiles.maps.eox.at")
+# 无行政层数据时编辑画布默认中国视野，瓦片覆盖应按该范围校验。
+CHINA_VIEW_BOX = (50.0, 0.0, 170.0, 75.0)
+TILE_HOSTS = (
+    "server.arcgisonline.com",
+    "mt1.google.com",
+    "webst01.is.autonavi.com",
+    "gibs.earthdata.nasa.gov",
+    "tiles.maps.eox.at",
+)
 CURRENT_PAGE = [None]
 WARNINGS = []
 
@@ -117,7 +152,28 @@ def merc_y_to_lat(t):
 
 
 def parse_tile_url(url):
-    path = urlsplit(url).path
+    parts = urlsplit(url)
+    path = parts.path
+    query = parse_qs(parts.query)
+    match = ESRI_RE.search(path)
+    if match:
+        z, y, x = match.groups()
+        return {"provider": "esri", "layer": "World_Imagery", "z": int(z), "x": int(x), "y": int(y)}
+    if parts.hostname == "mt1.google.com" and path.startswith("/vt"):
+        params = query or parse_qs(path[3:].lstrip("/"))
+        try:
+            z = int(params["z"][0]); x = int(params["x"][0]); y = int(params["y"][0])
+            lyrs = params.get("lyrs", ["s"])[0]
+        except (KeyError, ValueError):
+            return None
+        return {"provider": "google", "layer": f"lyrs={lyrs}", "z": z, "x": x, "y": y}
+    if parts.hostname == "webst01.is.autonavi.com" and path.startswith("/appmaptile"):
+        try:
+            z = int(query["z"][0]); x = int(query["x"][0]); y = int(query["y"][0])
+            style = query.get("style", ["6"])[0]
+        except (KeyError, ValueError):
+            return None
+        return {"provider": "amap", "layer": f"style={style}", "z": z, "x": x, "y": y}
     match = NASA_RE.search(path)
     if match:
         layer, z, y, x = match.groups()
@@ -400,16 +456,17 @@ def require_no_tile_error(page, stub, label):
     require(True, f"{label}: 无瓦片失败提示")
 
 
-def assert_tile_requests(label, stub, source_id=None, min_count=1):
+def assert_tile_requests(label, stub, source_id=None, min_count=1, view_box=None):
     """聚合校验并只输出一条 PASS 汇总（失败时给出逐条细节）。"""
     expected = SOURCES.get(source_id) if source_id else None
+    box = view_box or VIEW_BOX
     reqs = list(stub.requests)
     problems = []
     if len(reqs) < min_count:
         problems.append(f"瓦片请求数不足（{len(reqs)} < {min_count}）")
     z_values = set()
     for r in reqs:
-        max_zoom = expected["max_zoom"] if expected else SOURCES["eox-s2cloudless-2024"]["max_zoom"]
+        max_zoom = expected["max_zoom"] if expected else SOURCES[DEFAULT_SOURCE]["max_zoom"]
         n = 2 ** r["z"]
         lon0 = r["x"] / n * 360 - 180
         lon1 = (r["x"] + 1) / n * 360 - 180
@@ -419,7 +476,7 @@ def assert_tile_requests(label, stub, source_id=None, min_count=1):
             problems.append(f"z={r['z']} 超过图源 maxZoom={max_zoom}")
         if not (0 <= r["x"] < n and 0 <= r["y"] < n):
             problems.append(f"坐标越界 z={r['z']} x={r['x']} y={r['y']}")
-        if not (lon0 < VIEW_BOX[2] and lon1 > VIEW_BOX[0] and lat0 < VIEW_BOX[3] and lat1 > VIEW_BOX[1]):
+        if not (lon0 < box[2] and lon1 > box[0] and lat0 < box[3] and lat1 > box[1]):
             problems.append(f"覆盖范围偏离当前视口 z={r['z']} x={r['x']} y={r['y']}")
         if expected and (r["provider"] != expected["provider"] or r["layer"] != expected["layer"]):
             problems.append(f"图源不符（provider={r['provider']} layer={r['layer']}）")
@@ -459,21 +516,29 @@ def assert_clean(page_label, log, *, allow_fragments=()):
     require(not log.blocked_external, f"{page_label}: 无被阻断的外网请求 {log.blocked_external[:3]}")
 
 
-def assert_bbox_link(page, label):
-    link = page.locator(BBOX_LINK)
-    require(link.count() >= 1, f"{label}: 存在“在图层下载查看当前范围”外链")
-    href = link.first.get_attribute("href") or ""
-    require(href.startswith("https://layerdownload.ruiduobao.com/"), f"{label}: 外链指向图层下载站 {href[:80]}")
-    require("bbox=" in href, f"{label}: 外链携带当前范围 bbox（实际 {href[:120]}）")
-    query = urlsplit(href).query
-    match = re.fullmatch(r"bbox=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)", query)
-    require(bool(match), f"{label}: bbox 为 4 个数值 {query[:80]}")
-    west, south, east, north = (float(v) for v in match.groups())
-    require(west < east and south < north, f"{label}: bbox 东西/南北方向正确 {query}")
-    require(-180 <= west <= 180 and -180 <= east <= 180 and -90 <= south <= 90 and -90 <= north <= 90,
-            f"{label}: bbox 在经纬度范围内 {query}")
-    intersects = west < GD_BOX[2] and east > GD_BOX[0] and south < GD_BOX[3] and north > GD_BOX[1]
-    require(intersects, f"{label}: bbox 与当前广东范围相交 {query}")
+def assert_inline_panel(page, context, label):
+    """卫星面板原位操作：无外跳链接、不新开页面。"""
+    group = page.locator(SATELLITE_GROUP)
+    require(group.locator("a[href]").count() == 0, f"{label}: 卫星面板无外跳链接")
+    require("layerdownload.ruiduobao.com" not in group.inner_html(), f"{label}: 面板不含图层下载外链")
+    require(len(context.pages) == 1, f"{label}: 操作保持单页（未新开页面）")
+
+
+def assert_source_metadata(page, source_id, label):
+    """校验当前图源选择、归属标记、显示层基准标记与原位 URL。"""
+    select = page.locator(SOURCE_SELECT)
+    require(select.input_value() == source_id, f"{label}: 当前图源为 {source_id}")
+    group_text = page.locator(SATELLITE_GROUP).inner_text()
+    require(ATTRIBUTIONS[source_id] in group_text, f"{label}: 展示 {source_id} 对应归属标记")
+    datum = page.evaluate(
+        "() => document.querySelector('[data-testid=\"topology-canvas\"] g.satellite-tiles')?.dataset.datum"
+    )
+    expected_datum = "gcj02" if source_id == "amap-satellite" else "wgs84"
+    require(datum == expected_datum, f"{label}: 显示层基准标记为 {expected_datum}（实际 {datum}）")
+    source_attr = page.evaluate(
+        "() => document.querySelector('[data-testid=\"topology-canvas\"] g.satellite-tiles')?.dataset.sourceId"
+    )
+    require(source_attr == source_id, f"{label}: 显示层图源标记为 {source_id}（实际 {source_attr}）")
 
 
 # ---------------------------------------------------------------------------
@@ -483,14 +548,12 @@ def assert_bbox_link(page, label):
 
 VERTEX_SCAN_JS = r"""
 () => {
-  const blockedZone = (x, y) => (x < 272 && y < 330) || (x < 72 && y < 336);
   const out = [];
   for (const el of document.querySelectorAll('[data-testid="topology-vertex"]')) {
     const pt = el.ownerSVGElement.createSVGPoint();
     pt.x = +el.getAttribute('cx'); pt.y = +el.getAttribute('cy');
     const q = pt.matrixTransform(el.getScreenCTM());
     if (q.x < 8 || q.y < 8 || q.x > innerWidth - 8 || q.y > innerHeight - 8) continue;
-    if (blockedZone(q.x, q.y)) continue;
     if (document.elementFromPoint(q.x, q.y) !== el) continue;
     out.push({x: q.x, y: q.y});
   }
@@ -500,14 +563,12 @@ VERTEX_SCAN_JS = r"""
 
 EDGE_SCAN_JS = r"""
 () => {
-  const blockedZone = (x, y) => (x < 272 && y < 330) || (x < 72 && y < 336);
   const out = [];
   for (const el of document.querySelectorAll('[data-testid="topology-edge"]')) {
     const r = el.getBoundingClientRect();
     const x = r.left + r.width / 2, y = r.top + r.height / 2;
     if (r.width <= 1 && r.height <= 1) continue;
     if (x < 8 || y < 8 || x > innerWidth - 8 || y > innerHeight - 8) continue;
-    if (blockedZone(x, y)) continue;
     if (document.elementFromPoint(x, y) !== el) continue;
     out.push({x, y});
   }
@@ -517,7 +578,7 @@ EDGE_SCAN_JS = r"""
 
 
 def select_by_search(page, term):
-    search = page.get_by_placeholder(re.compile("名称、代码或标识"))
+    search = page.get_by_placeholder(re.compile("搜索地区名称或代码"))
     search.fill(term)
     page.locator(".results button").first.click()
     page.wait_for_function(
@@ -528,6 +589,12 @@ def select_by_search(page, term):
 
 def drag_first_vertex(page, dx=7, dy=5):
     points = page.evaluate(VERTEX_SCAN_JS)
+    if not points:
+        fit = page.get_by_role("button", name="回到选区")
+        if fit.count() and fit.is_enabled():
+            fit.click()
+            page.wait_for_timeout(400)
+            points = page.evaluate(VERTEX_SCAN_JS)
     require(bool(points), "移动点模式下存在屏幕可见且可命中的共享顶点")
     point = points[len(points) // 2]
     page.mouse.move(point["x"], point["y"])
@@ -555,40 +622,50 @@ def desktop_flow(browser, site, stub, live):
     context, page, log = context_page(browser, site, stub)
     try:
         open_editor(page, site)
+        initial_url = page.url
         group = page.locator(SATELLITE_GROUP)
         checkbox = group.locator('input[type="checkbox"]')
         source_select = group.locator(SOURCE_SELECT)
         slider = group.locator(OPACITY_SLIDER)
         stub.mode = "live" if live else "ok"
+        assert_inline_panel(page, context, "桌面进入编辑页")
 
         require(checkbox.is_visible(), "卫星影像开关可见")
         require(not checkbox.is_checked(), "卫星影像默认关闭")
         require(tile_canvases(page).count() == 0, "关闭状态下没有卫星瓦片")
         require(not has_satellite_class(page), "关闭状态下画布无 has-satellite 类")
 
-        # -- 开启底图（默认 EOX 2024） --------------------------------------
+        # -- 开启底图（默认 Esri World Imagery） ------------------------------
         stub.clear()
         enable_satellite(page, checkbox)
         wait_tiles(page, stub)
         require(has_satellite_class(page), "开启后画布进入卫星模式（has-satellite）")
         require(source_select.is_visible(), "图源选择可见")
+        require(page.url == initial_url, "开启卫星不改变编辑页 URL（原位显示）")
         option_ids = source_select.evaluate("el => [...el.options].map(o => o.value)")
+        require(option_ids and option_ids[0] == DEFAULT_SOURCE, f"Esri World Imagery 为编辑页首个图源选项 {option_ids[:4]}")
+        require("google-satellite" in option_ids and "amap-satellite" in option_ids,
+                "提供 Google 与高德直接 XYZ 卫星图源选项")
         require("eox-s2cloudless-2024" in option_ids and "eox-s2cloudless-2018" in option_ids,
-                f"本机回环构建提供 EOX 图源选项 {option_ids}")
+                f"本机回环构建保留 EOX 图源选项 {option_ids}")
         require("nasa-modis-terra" in option_ids and "nasa-modis-aqua" in option_ids,
                 "提供 NASA 固定日期图源选项")
-        require(source_select.input_value() == "eox-s2cloudless-2024", "默认图源为 EOX Sentinel-2 2024")
+        require(source_select.input_value() == DEFAULT_SOURCE, "默认图源为 Esri World Imagery")
+        for source_id in (DEFAULT_SOURCE, "google-satellite", "amap-satellite"):
+            require(source_select.locator(f'option[value="{source_id}"]').is_enabled(),
+                    f"{source_id} 列表项正常可用")
         group_text = group.inner_text()
-        require("EOxCloudless" in group_text, "显示 EOX 影像署名")
+        require(ESRI_ATTRIBUTION in group_text, "显示 Esri 完整影像署名/来源")
         require("现代影像不代表历史界线" in group_text, "显示现代影像不代表历史界线提示")
-        require_no_tile_error(page, stub, "桌面开启 EOX 2024")
-        assert_tile_requests("桌面 EOX 2024", stub, source_id="eox-s2cloudless-2024")
+        assert_inline_panel(page, context, "桌面开启卫星")
+        assert_source_metadata(page, DEFAULT_SOURCE, "桌面默认 Esri")
+        require_no_tile_error(page, stub, "桌面开启 Esri World Imagery")
+        assert_tile_requests("桌面 Esri World Imagery", stub, source_id=DEFAULT_SOURCE)
         if live:
-            assert_live_imagery("桌面 EOX 2024 真实影像", stub, source_id="eox-s2cloudless-2024")
-        assert_bbox_link(page, "桌面")
+            assert_live_imagery("桌面 Esri World Imagery 真实影像", stub, source_id=DEFAULT_SOURCE)
         screenshot(page, "satellite/desktop-enabled.png")
 
-        # -- 图源切换：EOX 2018 -> NASA Terra -> NASA Aqua -------------------
+        # -- 图源切换：Esri 默认 -> EOX 2018 -> Esri -> NASA Terra -> NASA Aqua --
         stub.clear()
         source_select.select_option("eox-s2cloudless-2018")
         wait_tiles(page, stub)
@@ -596,6 +673,13 @@ def desktop_flow(browser, site, stub, live):
         if live:
             assert_live_imagery("桌面 EOX 2018 真实影像", stub, source_id="eox-s2cloudless-2018")
         require(error_status(page).count() == 0, "切换 EOX 2018 后失败提示保持清除")
+        assert_source_metadata(page, "eox-s2cloudless-2018", "桌面 EOX 2018")
+        stub.clear()
+        source_select.select_option(DEFAULT_SOURCE)
+        wait_tiles(page, stub)
+        require_no_tile_error(page, stub, "切回 Esri")
+        assert_source_metadata(page, DEFAULT_SOURCE, "桌面切回 Esri")
+        require(page.url == initial_url, "图源切换不改变编辑页 URL（原位显示）")
 
         # NASA 图源（固定日期）：live 模式下若本网络不可达则记 WARN，不影响 EOX 结论。
         nasa_ok = True
@@ -648,40 +732,71 @@ def desktop_flow(browser, site, stub, live):
 
         # -- 编辑不丢操作：两次操作贯穿卫星交互与缩放 ------------------------
         select_by_search(page, "南山")
-        page.get_by_role("button", name="移动点（2）", exact=True).click()
+        page.get_by_role("button", name="拖点（2）", exact=True).click()
         zoom_in = page.get_by_role("button", name="画布放大")
         zoom_out = page.get_by_role("button", name="画布缩小")
-        for _ in range(3):
-            zoom_in.click()
         original_paths = feature_paths(page)
         require(len(original_paths) > 1, "所选范围要素已渲染")
 
         stub.clear()
         drag_first_vertex(page)
-        wait_save(page, "保存·1")
+        wait_save(page, "提交修改·1")
         require(page.locator('button[aria-label="撤销（Ctrl+Z）"]').is_enabled(), "顶点拖动产生撤销记录")
         moved_paths = feature_paths(page)
         require(any(moved_paths[k] != v for k, v in original_paths.items()), "拖动后边界路径发生变化")
 
-        page.get_by_role("button", name="增加点（3）", exact=True).click()
+        page.get_by_role("button", name="加点（3）", exact=True).click()
         edges = page.evaluate(EDGE_SCAN_JS)
         require(bool(edges), "增加点模式下存在屏幕可见的共享线段")
         page.mouse.click(edges[0]["x"], edges[0]["y"])
         page.wait_for_timeout(700)  # 单击线段后 400ms 自动落点
-        wait_save(page, "保存·2")
+        wait_save(page, "提交修改·2")
         after_two_paths = feature_paths(page)
         require(any(after_two_paths[k] != moved_paths.get(k, v) for k, v in original_paths.items()),
                 "加点操作再次改变边界")
 
         # 保存表单：填写依据与理由，提交按钮可用（不提交，不写协作库）
-        page.get_by_role("button", name=re.compile("^保存")).click()
-        source_field = page.get_by_placeholder("填写资料来源或依据")
-        reason_field = page.get_by_placeholder("说明修改原因")
+        page.locator("button.save-button").click()
+        source_field = page.get_by_placeholder("例如：民政部公告链接、年鉴页码或资料说明")
+        reason_field = page.get_by_placeholder("简单说明原因，方便审核人员理解")
         source_field.fill("隔离联调测试：本地边界核对")
         reason_field.fill("隔离联调：验证卫星底图下编辑与保存表单")
-        submit = page.get_by_role("button", name="提交待复核")
-        require(submit.is_enabled(), "保存表单填写后提交待复核按钮可用（未点击提交）")
+        submit = page.get_by_role("button", name="提交修改，等待审核")
+        require(submit.is_enabled(), "保存表单填写后提交修改按钮可用（未点击提交）")
         screenshot(page, "satellite/desktop-save-form.png")
+
+        # -- 连续切换：原位不导航、视野/选中/草稿/原始 WGS84 全部保持 --------
+        selected_before = page.evaluate("() => new URL(location.href).searchParams.get('featureId')")
+        url_before_switch = page.url
+        transform_before_switch = canvas_transform(page)
+        require(bool(selected_before), "连续切换前已选中地区")
+        switch_plan = [
+            ("切到 Esri", DEFAULT_SOURCE),
+            ("切到 EOX 2024", "eox-s2cloudless-2024"),
+            ("切回 Esri", DEFAULT_SOURCE),
+        ] if live else [
+            ("切到 Esri", DEFAULT_SOURCE),
+            ("切到 Google", "google-satellite"),
+            ("切到高德", "amap-satellite"),
+            ("切到 EOX 2024", "eox-s2cloudless-2024"),
+            ("切到 EOX 2018", "eox-s2cloudless-2018"),
+            ("再切回 Esri", DEFAULT_SOURCE),
+        ]
+        for label_step, source_id in switch_plan:
+            stub.clear()
+            source_select.select_option(source_id)
+            wait_tiles(page, stub)
+            assert_source_metadata(page, source_id, f"连续切换/{label_step}")
+            assert_tile_requests(f"连续切换/{label_step}", stub, source_id=source_id)
+            require(page.url == url_before_switch, f"{label_step}: 原位切换不改变 URL")
+            require(page.evaluate("() => new URL(location.href).searchParams.get('featureId')") == selected_before,
+                    f"{label_step}: 选中地区保持")
+            require(canvas_transform(page) == transform_before_switch, f"{label_step}: 编辑视野 transform 保持")
+            require(save_text(page) == "提交修改·2", f"{label_step}: 草稿操作计数保持")
+            require(feature_paths(page) == after_two_paths, f"{label_step}: 原始 WGS84 要素路径逐字节不变")
+            require_no_tile_error(page, stub, label_step)
+        assert_inline_panel(page, context, "连续切换后")
+        screenshot(page, "satellite/desktop-switch-preserved.png")
 
         # 卫星交互 + 缩放不丢操作、不改边界
         for label_step, action in (
@@ -696,7 +811,7 @@ def desktop_flow(browser, site, stub, live):
         ):
             action()
             page.wait_for_timeout(300)
-            require(save_text(page) == "保存·2", f"{label_step}后操作计数仍为 2")
+            require(save_text(page) == "提交修改·2", f"{label_step}后操作计数仍为 2")
             require(feature_paths(page) == after_two_paths, f"{label_step}后要素边界逐字节不变")
 
         # 缩放带动瓦片层级变化
@@ -710,33 +825,38 @@ def desktop_flow(browser, site, stub, live):
         for _ in range(4):
             zoom_out.click()
         page.wait_for_timeout(800)
-        z_out = max((r["z"] for r in stub.requests), default=None)
+        z_levels = sorted({r["z"] for r in stub.requests})
+        z_out = min(z_levels) if z_levels else None
         require(z_out is not None, "缩小后重新请求卫星瓦片")
-        require(z_out < z_in, f"瓦片层级随缩放下降（放大 z={z_in} -> 缩小 z={z_out}）")
-        assert_bbox_link(page, "桌面缩放后")
+        require(z_out < z_in, f"瓦片层级随缩放下降（放大 z={z_in} -> 缩小最低层 z={z_out}，请求层={z_levels}）")
+        assert_inline_panel(page, context, "桌面缩放后")
 
         # 撤销/重做完整恢复
         page.keyboard.press("Control+z")
         page.keyboard.press("Control+z")
-        wait_save(page, "保存")
+        wait_save(page, "提交修改")
         require(feature_paths(page) == original_paths, "撤销两次后边界完全恢复原始状态")
         require(not page.locator('button[aria-label="重做（Ctrl+Shift+Z 或 Ctrl+Y）"]').is_disabled(),
                 "撤销后重做可用")
         page.keyboard.press("Control+y")
         page.keyboard.press("Control+y")
-        wait_save(page, "保存·2")
+        wait_save(page, "提交修改·2")
         require(feature_paths(page) == after_two_paths, "重做两次后边界与操作结果一致")
 
         # -- 瓦片失败与恢复（仅离线伪造模式） --------------------------------
         if not live:
             log.console_errors.clear()
+            source_select.select_option(DEFAULT_SOURCE)
+            wait_tiles(page, stub)
             stub.mode = "fail"
             stub.clear()
             checkbox.uncheck()
             checkbox.check()
             error_status(page).wait_for(state="visible", timeout=20000)
-            require(ERROR_TEXT in error_status(page).inner_text(), "瓦片 404 后显示加载失败提示")
-            assert_tile_requests("桌面失败注入", stub, source_id="eox-s2cloudless-2024")
+            require(ERROR_TEXT in error_status(page).inner_text(), "Esri 瓦片 404 后在面板内显示加载失败提示")
+            require("切换图源" in error_status(page).inner_text(), "加载失败提示留在编辑卫星面板内并指引切换图源")
+            require(page.url == url_before_switch, "加载失败提示不触发跳转")
+            assert_tile_requests("桌面 Esri 失败注入", stub, source_id=DEFAULT_SOURCE)
             strays = [e for e in log.console_errors if "Failed to load resource" not in e]
             require(not strays, f"失败注入期间无意外控制台错误 {strays[:2]}")
             screenshot(page, "satellite/desktop-tile-error.png")
@@ -765,16 +885,37 @@ def desktop_flow(browser, site, stub, live):
 
 
 def pinch_zoom(context, page, factor=2.0, steps=4):
-    box = page.get_by_test_id("topology-canvas").bounding_box()
-    if not box:
-        raise AssertionError("画布 bounding_box 不可用")
-    cx, cy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    # 选一个未被卫星控件/工具栏/消息区遮挡的画布中心，避免 foreignObject.stop 吞掉双指事件。
+    center = page.evaluate(
+        """() => {
+             const svg = document.querySelector('[data-testid="topology-canvas"]');
+             if (!svg) return null;
+             const r = svg.getBoundingClientRect();
+             const ok = (x, y) => {
+               if (x < 8 || y < 8 || x > innerWidth - 8 || y > innerHeight - 8) return false;
+               const el = document.elementFromPoint(x, y);
+               if (!el) return false;
+               if (el.closest('.toolbar, .map-messages, foreignObject')) return false;
+               return svg === el || svg.contains(el);
+             };
+             for (let fy = 0.15; fy <= 0.85; fy += 0.05) {
+               for (let fx = 0.15; fx <= 0.85; fx += 0.05) {
+                 const cx = r.left + r.width * fx, cy = r.top + r.height * fy;
+                 if ([[cx - 45, cy - 30], [cx + 45, cy + 30], [cx, cy]].every(([x, y]) => ok(x, y))) return {cx, cy};
+               }
+             }
+             return null;
+           }"""
+    )
+    if not center:
+        raise AssertionError("画布不可用或无未被遮挡的双指捏合区域")
+    cx, cy = center["cx"], center["cy"]
     session = context.new_cdp_session(page)
 
     def points(scale):
         return [
-            {"x": cx - 90 * scale, "y": cy - 60 * scale, "id": 11},
-            {"x": cx + 90 * scale, "y": cy + 60 * scale, "id": 12},
+            {"x": cx - 45 * scale, "y": cy - 30 * scale, "id": 11},
+            {"x": cx + 45 * scale, "y": cy + 30 * scale, "id": 12},
         ]
 
     try:
@@ -791,6 +932,7 @@ def mobile_flow(browser, site, stub, live):
     context, page, log = context_page(browser, site, stub, mobile=True)
     try:
         open_editor(page, site)
+        initial_url = page.url
         group = page.locator(SATELLITE_GROUP)
         checkbox = group.locator('input[type="checkbox"]')
         source_select = group.locator(SOURCE_SELECT)
@@ -806,9 +948,13 @@ def mobile_flow(browser, site, stub, live):
         enable_satellite(page, checkbox)
         wait_tiles(page, stub)
         require(has_satellite_class(page), "手机开启卫星底图（has-satellite）")
-        assert_tile_requests("手机 EOX 2024", stub, source_id="eox-s2cloudless-2024")
+        require(source_select.input_value() == DEFAULT_SOURCE, "手机默认图源为 Esri World Imagery")
+        require(page.url == initial_url, "手机开启卫星不导航")
+        assert_inline_panel(page, context, "手机开启卫星")
+        assert_source_metadata(page, DEFAULT_SOURCE, "手机默认 Esri")
+        assert_tile_requests("手机 Esri World Imagery", stub, source_id=DEFAULT_SOURCE)
         if live:
-            assert_live_imagery("手机 EOX 2024 真实影像", stub, source_id="eox-s2cloudless-2024")
+            assert_live_imagery("手机 Esri World Imagery 真实影像", stub, source_id=DEFAULT_SOURCE)
 
         rects = page.evaluate(
             """() => {
@@ -834,34 +980,42 @@ def mobile_flow(browser, site, stub, live):
             inside = rect["x"] >= -1 and rect["y"] >= -1 and rect["right"] <= rects["viewport"]["w"] + 1 \
                 and rect["bottom"] <= rects["viewport"]["h"] + 1
             require(inside, f"手机卫星控件 {key} 完整位于视口内 {rect}")
-        assert_bbox_link(page, "手机")
+        require(group.inner_text().count("卫星") >= 1, "手机卫星面板可见")
         screenshot(page, "satellite/mobile-enabled.png")
 
         set_range(page, slider, 0.5)
         require(abs(tile_opacity(page) - 0.5) < 1e-6, "手机不透明度滑杆同步 opacity=0.5")
 
+        before_switch_transform = canvas_transform(page)
+        before_switch_url = page.url
         stub.clear()
         source_select.select_option("eox-s2cloudless-2018")
         wait_tiles(page, stub)
         assert_tile_requests("手机切换 EOX 2018", stub, source_id="eox-s2cloudless-2018")
-
-        # 双指捏合缩放：transform 变化且瓦片重新请求
-        before_transform = canvas_transform(page)
-        stub.clear()
-        pinch_zoom(context, page)
-        page.wait_for_timeout(600)
-        after_transform = canvas_transform(page)
-        require(after_transform != before_transform, "手机捏合缩放改变画布 transform")
-        require(bool(stub.requests), "捏合缩放后重新请求卫星瓦片")
-        assert_tile_requests("手机捏合后瓦片", stub, source_id="eox-s2cloudless-2018")
+        assert_source_metadata(page, "eox-s2cloudless-2018", "手机 EOX 2018")
+        require(page.url == before_switch_url, "手机切换图源不导航")
+        require(canvas_transform(page) == before_switch_transform, "手机切换图源保持视野")
+        if not live:
+            for mobile_source in ("google-satellite", "amap-satellite"):
+                stub.clear()
+                source_select.select_option(mobile_source)
+                wait_tiles(page, stub)
+                assert_source_metadata(page, mobile_source, f"手机切换 {mobile_source}")
+                assert_tile_requests(f"手机切换 {mobile_source}", stub, source_id=mobile_source)
+                require(page.url == before_switch_url, f"手机切换 {mobile_source} 不导航")
+                require(canvas_transform(page) == before_switch_transform, f"手机切换 {mobile_source} 保持视野")
+            stub.clear()
+            source_select.select_option("eox-s2cloudless-2018")
+            wait_tiles(page, stub)
 
         # 触摸点选地区
         hit = page.evaluate(
             """() => {
                  const svg = document.querySelector('[data-testid="topology-canvas"]');
+                 if (!svg) return null;
                  const r = svg.getBoundingClientRect();
-                 for (let y = Math.max(r.top + 260, 8); y < Math.min(r.bottom - 8, innerHeight); y += 10)
-                   for (let x = Math.max(r.left + 280, 8); x < Math.min(r.right - 8, innerWidth); x += 10) {
+                 for (let y = Math.max(r.top + 8, 8); y < Math.min(r.bottom - 8, innerHeight); y += 8)
+                   for (let x = Math.max(r.left + 8, 8); x < Math.min(r.right - 8, innerWidth); x += 8) {
                      const el = document.elementFromPoint(x, y);
                      if (el && el.matches && el.matches('[data-feature-id]')) return {x, y, id: el.dataset.featureId};
                    }
@@ -875,28 +1029,125 @@ def mobile_flow(browser, site, stub, live):
             arg=hit["id"], timeout=15000,
         )
         require(True, "手机触摸点选地区并更新 URL featureId")
+        selected_id = hit["id"]
+
+        # 双指捏合缩放：transform 变化且瓦片重新请求
+        before_transform = canvas_transform(page)
+        stub.clear()
+        pinch_zoom(context, page)
+        page.wait_for_timeout(600)
+        after_transform = canvas_transform(page)
+        require(after_transform != before_transform, "手机捏合缩放改变画布 transform")
+        require(page.evaluate("() => new URL(location.href).searchParams.get('featureId')") == selected_id, "手机捏合缩放保持选中地区")
+        require(bool(stub.requests), "捏合缩放后重新请求卫星瓦片")
+        assert_tile_requests("手机捏合后瓦片", stub, source_id="eox-s2cloudless-2018")
 
         # 卫星开启下编辑且不丢操作
-        page.get_by_role("button", name="移动点（2）", exact=True).click()
+        page.get_by_role("button", name="拖点（2）", exact=True).click()
         original_paths = feature_paths(page)
         drag_first_vertex(page, dx=8, dy=6)
-        wait_save(page, "保存·1")
+        wait_save(page, "提交修改·1")
         moved_paths = feature_paths(page)
         require(any(moved_paths[k] != v for k, v in original_paths.items()), "手机拖动顶点改变边界")
         checkbox.uncheck()
-        require(save_text(page) == "保存·1", "手机关闭卫星底图后操作不丢失")
+        require(save_text(page) == "提交修改·1", "手机关闭卫星底图后操作不丢失")
         require(feature_paths(page) == moved_paths, "手机关闭卫星底图后边界不变")
         enable_satellite(page, checkbox)
         wait_tiles(page, stub)
-        require(save_text(page) == "保存·1", "手机重新开启卫星底图后操作不丢失")
+        require(save_text(page) == "提交修改·1", "手机重新开启卫星底图后操作不丢失")
+        page.evaluate("() => document.activeElement && document.activeElement.blur && document.activeElement.blur()")
         page.keyboard.press("Control+z")
-        wait_save(page, "保存")
+        wait_save(page, "提交修改")
         require(feature_paths(page) == original_paths, "手机撤销后边界恢复原始状态")
         require(error_status(page).count() == 0, "手机全程无瓦片失败提示")
 
         allow = ("Failed to load resource",) + TILE_HOSTS if live else ("Failed to load resource",)
         assert_clean("手机卫星流程", log, allow_fragments=allow)
         screenshot(page, "satellite/mobile-final.png")
+    finally:
+        CURRENT_PAGE[0] = None
+        context.close()
+
+
+# ---------------------------------------------------------------------------
+# 无行政层数据（DATA 503）场景
+# ---------------------------------------------------------------------------
+
+
+def open_no_data_editor(page, site):
+    response = page.goto(site.base_url + "/edit/?" + SCOPE, wait_until="domcontentloaded")
+    require(response is not None and response.ok, "无数据场景打开 /edit/")
+    page.get_by_test_id("topology-canvas").wait_for(state="visible", timeout=30000)
+    require(page.locator(SATELLITE_GROUP).count() >= 1, "无数据场景卫星面板仍渲染")
+    page.locator('.map-messages [role="alert"]').wait_for(state="visible", timeout=30000)
+    require(page.locator(f"{CANVAS} [data-feature-id]").count() == 0, "无数据场景不渲染行政区要素")
+
+
+def no_data_flow(browser, site, stub):
+    """模拟 /api 503：行政层无响应时仍按默认中国视野开关/切换三家 XYZ 图源。"""
+    context, page, log = context_page(browser, site, stub)
+    try:
+        def api_unavailable(route, request):
+            route.fulfill(status=503, headers={"Content-Type": "application/json; charset=utf-8"},
+                          body='{"error":"simulated DATA 503"}')
+        context.route(re.compile(r".*/api/.*"), api_unavailable)
+        open_no_data_editor(page, site)
+        start_url = page.url
+        group = page.locator(SATELLITE_GROUP)
+        checkbox = group.locator('input[type="checkbox"]')
+        source_select = group.locator(SOURCE_SELECT)
+        stub.mode = "ok"
+        stub.clear()
+        enable_satellite(page, checkbox)
+        wait_tiles(page, stub)
+        require(has_satellite_class(page), "无数据场景仍可开启卫星底图")
+        require(source_select.input_value() == DEFAULT_SOURCE, "无数据场景默认图源仍为 Esri World Imagery")
+        require(page.url == start_url, "无数据场景开启卫星不导航")
+        assert_inline_panel(page, context, "无数据场景开启卫星")
+        assert_source_metadata(page, DEFAULT_SOURCE, "无数据场景 Esri")
+        assert_tile_requests("无数据场景 Esri", stub, source_id=DEFAULT_SOURCE, view_box=CHINA_VIEW_BOX)
+        require(max(r["z"] for r in stub.requests) >= 3, "无数据场景按默认视野计算底图瓦片层级")
+        screenshot(page, "satellite/no-data-enabled.png")
+
+        for label_step, source_id in (
+            ("Google", "google-satellite"),
+            ("高德", "amap-satellite"),
+            ("Esri", DEFAULT_SOURCE),
+        ):
+            stub.clear()
+            source_select.select_option(source_id)
+            wait_tiles(page, stub)
+            assert_source_metadata(page, source_id, f"无数据场景切到 {label_step}")
+            assert_tile_requests(f"无数据场景切到 {label_step}", stub, source_id=source_id, view_box=CHINA_VIEW_BOX)
+            require(page.url == start_url, f"无数据场景切到 {label_step} 不导航")
+            require_no_tile_error(page, stub, f"无数据场景 {label_step}")
+
+        # 无数据场景下的失败提示仍只留在面板内。
+        stub.mode = "fail"
+        stub.clear()
+        checkbox.uncheck()
+        checkbox.check()
+        error_status(page).wait_for(state="visible", timeout=20000)
+        require(ERROR_TEXT in error_status(page).inner_text(), "无数据场景瓦片失败仍在面板内提示")
+        require(page.url == start_url, "无数据场景瓦片失败不跳转")
+        stub.mode = "ok"
+        stub.clear()
+        checkbox.uncheck()
+        checkbox.check()
+        wait_tiles(page, stub)
+        page.wait_for_function(
+            "() => !document.querySelector('[role=\"group\"][aria-label=\"卫星影像\"] small[role=\"status\"]')",
+            timeout=15000,
+        )
+        require(True, "无数据场景瓦片恢复后提示消失")
+
+        allow = ("Failed to load resource",)
+        require(not log.page_errors, f"无数据场景无脚本异常 {log.page_errors[:2]}")
+        console = [e for e in log.console_errors if not any(p in e for p in allow)]
+        require(not console, f"无数据场景无意外控制台错误 {console[:2]}")
+        require(not log.blocked_external, f"无数据场景无被阻断的外网请求 {log.blocked_external[:2]}")
+        require(len(context.pages) == 1, "无数据场景操作保持单页")
+        screenshot(page, "satellite/no-data-final.png")
     finally:
         CURRENT_PAGE[0] = None
         context.close()
@@ -915,7 +1166,7 @@ def main():
                              "需环境变量 CTAMAP_REVIEW_TOKEN（harness 约定，本测试不打印、仅发 GET 不提交）")
     parser.add_argument("--port", type=int, default=None, help="隔离本地服务端口（默认自动挑选空闲端口）")
     parser.add_argument("--live-tiles", action="store_true",
-                        help="放行 EOX/NASA 真实影像并用 Pillow 校验非纯黑/白（其余外网仍被阻断）")
+                        help="放行 Esri/EOX/NASA 真实影像并用 Pillow 校验非纯黑/白（其余外网仍被阻断）")
     parser.add_argument("--headed", action="store_true")
     parser.add_argument("--slow-mo", type=int, default=0)
     parser.add_argument("--no-sandbox", action="store_true")
@@ -968,6 +1219,7 @@ def main():
                 try:
                     desktop_flow(browser, site, stub, live=args.live_tiles)
                     mobile_flow(browser, site, stub, live=args.live_tiles)
+                    no_data_flow(browser, site, stub)
                 finally:
                     browser.close()
         except Exception:

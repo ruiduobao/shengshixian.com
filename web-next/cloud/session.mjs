@@ -11,9 +11,13 @@
 // /api/session receive the same signed JWT in the CF_Authorization cookie.
 // This module verifies either RS256 token against the team JWKS and enforces
 // issuer, audience, expiry, and nbf claims. No users or sessions table is
-// needed for Access identities. If no Access JWT is present, a legacy editor
-// ctamap_session cookie can still be verified against the optional DB
-// binding's users/sessions tables.
+// needed for Access identities. If no Access JWT is present, optional email/
+// GitHub account sessions from accounts.mjs are checked next (always role
+// 'user'), followed by a legacy editor ctamap_session cookie verified against
+// the optional DB binding's users/sessions tables. Reviewer/admin roles still
+// come only from the Access claims above.
+
+import { handleAuth, authenticateAccount } from './accounts.mjs';
 
 const enc = new TextEncoder();
 const TEAM = /^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/;
@@ -60,6 +64,19 @@ function emailSet(raw) {
 
 function accessConfigured(env) {
   return ACCESS_ENV_KEYS.some((key) => env[key] !== undefined && env[key] !== null && String(env[key]).trim() !== '');
+}
+
+// Public deployments enable Access and/or ordinary account login. In that
+// mode a legacy editor session may still authenticate, but it must not carry
+// reviewer/admin rights: independent review authority comes only from Access.
+function publicDeployment(env) {
+  if (!env || typeof env !== 'object') return false;
+  if (accessConfigured(env)) return true;
+  for (const key of ['GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET', 'RESEND_API_KEY', 'AUTH_EMAIL_FROM']) {
+    const value = env[key];
+    if (value !== undefined && value !== null && String(value).trim() !== '') return true;
+  }
+  return false;
 }
 
 function accessConfig(env) {
@@ -167,7 +184,15 @@ async function verifyAccessJwt(jwt, config, now) {
   }
 
   const role = config.admins.has(email) ? 'admin' : config.reviewers.has(email) ? 'reviewer' : 'user';
-  return { id: `access:${await sha256(`${config.issuer}\x00${claims.sub}`)}`, role, method: 'access' };
+  // Verified email is the canonical account identity across Access, email-code
+  // and (when separately verified) account logins. This keeps independent
+  // review checks meaningful when the same person switches login method,
+  // while remaining stable and non-reversible.
+  const id = `email:${await sha256(`email\x00${email}`)}`;
+  const name = (email.split('@')[0] || '').trim().slice(0, 80) || '用户';
+  return Object.defineProperty({ id, role, method: 'access' }, 'name', {
+    value: name, enumerable: false, configurable: true,
+  });
 }
 
 function accessCookie(request) {
@@ -180,7 +205,7 @@ function accessCookie(request) {
   return values.length === 1 ? values[0] : '';
 }
 
-async function legacyIdentity(request, db) {
+async function legacyIdentity(request, db, env) {
   if (!db || typeof db.prepare !== 'function') return null;
   const cookies = (request.headers.get('Cookie') || '').split(';')
     .map((item) => item.trim()).filter((item) => item.startsWith(`${SESSION_COOKIE}=`));
@@ -192,7 +217,12 @@ async function legacyIdentity(request, db) {
       WHERE s.hash=? AND s.expires_at>? AND u.disabled=0`)
       .bind(await sha256(token), new Date().toISOString()).first();
     if (!row || typeof row.id !== 'string' || !ROLES.has(row.role)) return null;
-    return { id: row.id, role: row.role, method: 'legacy' };
+    // In public mode legacy sessions keep authenticating but lose elevated
+    // reviewer/admin roles so they cannot supply independent review permission.
+    const role = publicDeployment(env) && row.role !== 'user' ? 'user' : row.role;
+    return Object.defineProperty({ id: row.id, role, method: 'legacy' }, 'name', {
+      value: row.id, enumerable: false, configurable: true,
+    });
   } catch {
     // A standalone deployment has no legacy users/sessions tables; that is not an error.
     return null;
@@ -209,12 +239,30 @@ export async function authenticate(request, env = {}, db = undefined) {
     if (!config) return null;
     return await verifyAccessJwt(accessJwt, config, Date.now());
   }
-  return await legacyIdentity(request, db);
+  const store = db ?? env?.DB;
+  const account = await authenticateAccount(request, env, store);
+  if (account) return account;
+  return await legacyIdentity(request, store, env);
 }
 
 export async function handleSession(request, env = {}) {
+  let path = '';
   try {
-    const path = new URL(request.url).pathname.replace(/\/$/, '');
+    path = new URL(request.url).pathname.replace(/\/+$/, '') || '/';
+    if (path === '/api/auth' || path.startsWith('/api/auth/')) {
+      if (path === '/api/auth/session' && (request.method || 'GET').toUpperCase() === 'GET') {
+        let identity = null;
+        try {
+          identity = await authenticate(request, env, env?.DB);
+        } catch {
+          // The auth-session probe still reports provider availability; invalid
+          // or unavailable Access credentials cannot authenticate the user.
+          identity = null;
+        }
+        return await handleAuth(request, env, { identity });
+      }
+      return await handleAuth(request, env);
+    }
     if (path !== '/api/session') return null;
     if (request.method !== 'GET') return json({ error: '不支持的请求方法' }, 405, { Allow: 'GET' });
     const account = await authenticate(request, env, env.DB);
@@ -222,6 +270,10 @@ export async function handleSession(request, env = {}) {
       ? { authenticated: true, role: account.role }
       : { authenticated: false, role: null });
   } catch (error) {
+    if (path === '/api/auth' || path.startsWith('/api/auth/')) {
+      if (error instanceof SessionUnavailable) return json({ error: error.message }, 503);
+      return json({ error: '认证服务暂不可用' }, 503);
+    }
     if (error instanceof SessionUnavailable) return json({ error: error.message }, 503);
     return json({ error: '会话服务暂不可用' }, 503);
   }

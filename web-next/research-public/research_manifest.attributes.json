@@ -1,0 +1,24 @@
+{
+  "category": "attributes",
+  "content_sha256": "521aa538453eafe19f060750d4919d3c6d43fda3331814515cf37ccee3a9d543",
+  "public_scope": {
+    "authorized": false,
+    "item_count": 0,
+    "schema": "ctamap.research_manifest.public_scope.v1",
+    "status": "approved_public_scope_applied"
+  },
+  "reviewed_items": [],
+  "schema": "ctamap.research_manifest.category.v1",
+  "scope": {
+    "actual_years": {
+      "first": 1949,
+      "last": 2025
+    },
+    "compat_years": [
+      2026
+    ],
+    "first_year": 1949,
+    "last_year": 2026,
+    "year_count": 78
+  }
+}

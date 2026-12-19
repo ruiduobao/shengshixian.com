@@ -1,0 +1,106 @@
+{
+  "completedAtUtc": "2026-12-19T15:02:56Z",
+  "dataVersion": {
+    "composeIdentity": "a16917cf3a5c29178c8e38fe84b39d95c582cdbceaf69457fee934d58aca90bd",
+    "rootIndex": {
+      "bytes": 11553,
+      "key": "native-features/index.json",
+      "sha256": "c475f8d3313c5c4e759b133d1ad8e6e48e1b1fb490bf5e78e6be09309a6d0f5c"
+    },
+    "version": "full-1949-2026-macau-composed-v1"
+  },
+  "execution": {
+    "errorYears": 0,
+    "generatedYears": 76,
+    "mode": "single_low_priority_serial",
+    "preservedReuseYears": 1,
+    "resume": true,
+    "returnCode": 0,
+    "skippedCompleteYears": 1,
+    "terminalState": "completed"
+  },
+  "fullOnline": false,
+  "localVerified": true,
+  "pathRedaction": {
+    "audit": "all object keys are manifest-relative",
+    "policy": "absolute_local_paths_omitted"
+  },
+  "registrationAcceptance": {
+    "items": [
+      {
+        "emptyStringsFromInput": true,
+        "fields": [
+          "code",
+          "kind"
+        ],
+        "id": "source-empty-code-kind-1980-1989",
+        "outputsModified": false,
+        "requiresRerun": false,
+        "rowsDropped": false,
+        "statement": "1980-1989 source records with empty code/kind are exact input values and were preserved in output; no rows were dropped and no rerun or modification is required.",
+        "status": "accepted",
+        "yearRange": {
+          "count": 10,
+          "first": 1980,
+          "last": 1989
+        }
+      }
+    ]
+  },
+  "schema": "ctamap.public-search-index-registration.v1",
+  "scope": {
+    "excludes": [
+      "national source archive receipts"
+    ],
+    "includes": [
+      "78 yearly public search index packages",
+      "search-index-manifest.json"
+    ],
+    "kind": "native-search-index-package-set",
+    "remote": null
+  },
+  "searchIndex": {
+    "manifest": {
+      "bytes": 54455,
+      "key": "search-index-manifest.json",
+      "sha256": "6b237566265a666fb61a779185c14d5bef7ee3fcc6431e5cc46329a8d382fa68"
+    },
+    "manifestSchema": "ctamap.native-search-index-manifest.v1",
+    "packageKeyPattern": "packages/{year}/search.json",
+    "packages": 78,
+    "preserved1999": {
+      "bytes": 700119,
+      "rows": 3253,
+      "sha256": "4015b2d01565918c5256ea5105e1144d1c8f626b2d46defd0a56bbd07902ecaf",
+      "year": 1999
+    },
+    "reused1949": {
+      "bytes": 680228,
+      "rows": 3206,
+      "sha256": "ae621cbb2d24ea3630c41e3f35e1c4f9f7c7b8770aee33f16cc22b73ad85df2f",
+      "year": 1949
+    },
+    "totalBytes": 52198137,
+    "yearRange": {
+      "count": 78,
+      "first": 1949,
+      "last": 2026
+    }
+  },
+  "status": "local_verified_not_full_online",
+  "tool": {
+    "gitBlob": "0362cc7458d00915ebc091a4ece4a372c2f134dc",
+    "laterVerifyHead": "3d39448cdb21454345547ff7c7075f860e174737",
+    "laterVerifyHeadAfterExport": true,
+    "path": "web-next/tools/export_native_search_index.py",
+    "runtimeHeadFieldCaptured": false,
+    "sha256": "aeb2b7bc5244842862e80fb3bbebdea07b30d376e66dc6f4ab17e498119b2c4e",
+    "toolCommit": "e347ac06b7d0b796f061d9efc25cb3a97178fa0c",
+    "toolVersionEvidence": [
+      "gitBlob",
+      "toolCommit",
+      "sha256"
+    ]
+  },
+  "verifiedAtUtc": "2026-12-19T15:13:24Z"
+}

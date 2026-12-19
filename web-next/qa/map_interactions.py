@@ -874,13 +874,14 @@ def browser_candidates() -> list:
                 reverse=True,
             )
         )
-    candidates.extend(
-        [
-            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-        ]
-    )
+    for key, relative in (
+        ("PROGRAMFILES(X86)", "Microsoft/Edge/Application/msedge.exe"),
+        ("PROGRAMFILES", "Microsoft/Edge/Application/msedge.exe"),
+        ("PROGRAMFILES", "Google/Chrome/Application/chrome.exe"),
+    ):
+        root = os.environ.get(key)
+        if root:
+            candidates.append(str(Path(root) / relative))
     seen = set()
     existing = []
     for path in candidates:

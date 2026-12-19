@@ -1,0 +1,211 @@
+{
+  "schema": "ctamap.data-release.source-derived-correction.v1",
+  "releaseRecordId": "ningguo-1973-parent-code-local-v1",
+  "createdLocal": "2026-12-19",
+  "status": "local_verified_candidate_not_published_not_git_committed",
+  "classification": "source-derived/local_verified",
+  "scope": {
+    "year": 1973,
+    "level": "county",
+    "table": "T1973_county",
+    "featureName": "宁国县",
+    "districtCode": "342729",
+    "sourceFid": 1447
+  },
+  "relativeObjects": {
+    "sourceObject": {
+      "path": "R1_GPKG/T1973.gpkg",
+      "bytes": 102334464,
+      "sha256": "9e6b082e49f8c67792eea7191e2dc590fbae81d38f2b013a745d175528572e18",
+      "role": "immutable R1 source preimage; untouched"
+    },
+    "derivedObject": {
+      "path": "derived/annual/T1973.gpkg",
+      "bytes": 102334464,
+      "sha256": "df1048f8a1c52226303b00bf7f50ff0a669580114a5b474058f1c736e4677097",
+      "role": "single new derived copy; one row two cells changed"
+    },
+    "ruleObject": {
+      "path": "rules/b61_1973_ningguo_parent_code/rule.json",
+      "sha256": "1a78c51eb621e09515f41c8b16ffc69f673d2349050b760e7bb468adc4927829",
+      "ruleId": "R1_B61_1973_FID1447"
+    },
+    "attachObject": {
+      "path": "rules/b61_1973_ningguo_parent_code/attach.json",
+      "sha256": "3cf64e2e4d03089bd163bcac24a198e225ea93f66af0126a2929fe0a24126f0d"
+    }
+  },
+  "officialHistoryAndParentMapAnchor": {
+    "basisKind": "locked_official_history_series_plus_same_year_internal_parent_map",
+    "snapshotProtocol": "year=1973 annual snapshot; project parent-code consistency rule; legal_original_code_proven=false",
+    "projectParentCodeOnly": true,
+    "legalOriginalCodeProven": false,
+    "historySeriesSummary": "1949-1952 482325/482300; 1953-1955 342629/342600; 1956 342929/342900; 1957-1961 342534/342500; 1962-1965 342729/342700; 1966-1970 342727/342700; 1971-1972 342729/342700; 1973 342729/342500 (target anomaly); 1974-1979 342729/342700; 1980-1997 342524; 1998-2000 342502/342500; 2001-2026 341881/341800.",
+    "sameYearParentMapping": {
+      "newParent": {
+        "fid": 108,
+        "name": "徽州地区",
+        "code": "342700"
+      },
+      "otherSameYearParent": {
+        "fid": 114,
+        "name": "芜湖地区",
+        "code": "342500"
+      },
+      "targetTextParent": "徽州地区",
+      "targetName2": "Huizhou",
+      "targetDistrictCode": "342729",
+      "adjacent1972Parent": "342700",
+      "adjacent1974Parent": "342700"
+    },
+    "officialChangeAnchors": [
+      {
+        "year": 1980,
+        "event": "1980-01-29 批准：芜湖地区更名宣城地区并将徽州地区宁国县划归宣城地区"
+      },
+      {
+        "year": 1997,
+        "event": "1997-03-11 撤宁国县设宁国市 342524→342502"
+      }
+    ],
+    "residualPolicy": "No geometry/neighbor/parent edits; unknown existing 15-part WKB residual under old 342500 parent is untouched."
+  },
+  "change": {
+    "kind": "attribute_parent_code_consistency",
+    "rowCount": 1,
+    "cellCount": 2,
+    "rowSelector": {
+      "fid": 1447,
+      "year": 1973,
+      "name": "宁国县",
+      "districtCode": "342729"
+    },
+    "fieldChanges": {
+      "地级码": {
+        "from": "342500",
+        "to": "342700"
+      },
+      "code_2": {
+        "from": "342500",
+        "to": "342700"
+      }
+    },
+    "sqliteChanges": 1,
+    "rowcount": 1,
+    "allOtherColumnsUnchanged": true,
+    "sameYearCounts": {
+      "before": {
+        "province_total": 32,
+        "prefecture_total": 308,
+        "county_total": 2616,
+        "huizhou_text_rows": 8,
+        "huizhou_name2_rows": 8,
+        "huizhou_code_342700_rows": 7,
+        "huizhou_any_342500_rows": 1,
+        "wuhu_text_rows": 8,
+        "county_code_342500_rows": 9,
+        "county_code_342700_rows": 7
+      },
+      "after": {
+        "province_total": 32,
+        "prefecture_total": 308,
+        "county_total": 2616,
+        "huizhou_text_rows": 8,
+        "huizhou_name2_rows": 8,
+        "huizhou_code_342700_rows": 8,
+        "huizhou_any_342500_rows": 0,
+        "wuhu_text_rows": 8,
+        "county_code_342500_rows": 8,
+        "county_code_342700_rows": 8
+      }
+    }
+  },
+  "geometryEquality": {
+    "unchanged": true,
+    "geomBlobLen": 14763,
+    "geomBlobSha256": "d0f18e1cd7410ffe1eddc747d00fd75cf9d4e1f99dd2afdc8e5b5a1402291b9b",
+    "wkbLen": 14723,
+    "wkbSha256": "4f1490e2e98e3f1a13e9858429d1477f988406131b9278fe481f9086b2fb10a8",
+    "beforeAfterIdentical": true,
+    "parentsUnchanged": true,
+    "neighborsUnchanged": true
+  },
+  "website8FieldModel": {
+    "unchanged": true,
+    "publicFields": [
+      "featureId",
+      "code",
+      "name",
+      "level",
+      "provinceCode",
+      "provinceName",
+      "year",
+      "kind"
+    ],
+    "changedPublicFields": [],
+    "exposedInternalFields": [],
+    "note": "地级码/code_2 are internal GPKG parent-code fields, not in the website 8-field model; no native-feature patch or changes-index edit is implied."
+  },
+  "receipts": {
+    "preflight": {
+      "sha256": "4ba42c0b47313358a5b698ba42910022fb2967c280472f3e657e5ad4217cb363",
+      "rc": 0
+    },
+    "applyReceipt": {
+      "sha256": "6feea7be9d878873271aee0a39d8a7ebd0098b0f95de8cdaa56da71a8b3a5ca2",
+      "rc": 0,
+      "status": "ok"
+    },
+    "applyStdout": {
+      "sha256": "0a72b62370f42238201c06976c5792a0b3f071bea14028f819e8ace819fddb8d",
+      "rc": 0
+    },
+    "independentVerify": {
+      "sha256": "0151eff14a4fdf4d66e19843e99f4553e4752f077f5477b7468aff598323bc77",
+      "rc": 0,
+      "all_ok": true
+    },
+    "seal": {
+      "sha256": "83cbeb6d889c95caebccbc53c758efb36f3377aab86a9906f07f41459b68b1a3",
+      "status": "SEALED_SUCCESS"
+    }
+  },
+  "annualAcquisitionIntegration": {
+    "action": "add source-derived/local_verified correction record and derived annual GPKG pin for year 1973",
+    "derivedObjectPin": {
+      "year": 1973,
+      "path": "derived/annual/T1973.gpkg",
+      "bytes": 102334464,
+      "sha256": "df1048f8a1c52226303b00bf7f50ff0a669580114a5b474058f1c736e4677097"
+    },
+    "preimageLineage": {
+      "sourcePath": "R1_GPKG/T1973.gpkg",
+      "sourceSha256": "9e6b082e49f8c67792eea7191e2dc590fbae81d38f2b013a745d175528572e18",
+      "retainImmutable": true
+    },
+    "reuseExistingMethod": "Use the existing clean-annual adapter/runner and manifest pin pattern; do not create a new environment. When the 1973 annual clean source is admitted next, point its source pin at the derived object and retain the old R1 object as provenance/preimage.",
+    "websiteImpact": "No website 8-field data version rebuild, changes-index edit, or native-feature patch is required for this record; native website model remains unchanged.",
+    "notPerformed": true
+  },
+  "nextZBackupRound": {
+    "action": "add a distinct new backup row for the source-derived 1973 annual object in the next Z cold-backup round",
+    "backupRelativePathProposal": "derived/annual/T1973.gpkg",
+    "bytes": 102334464,
+    "sha256": "df1048f8a1c52226303b00bf7f50ff0a669580114a5b474058f1c736e4677097",
+    "parentPreimageRelativePath": "R1_GPKG/T1973.gpkg",
+    "parentPreimageSha256": "9e6b082e49f8c67792eea7191e2dc590fbae81d38f2b013a745d175528572e18",
+    "doNotOverwriteExistingOriginalBackup": true,
+    "requiredVerification": "copied_sha256 == target_sha256 == expected_sha256 for the new derived row; original backup remains immutable preimage",
+    "kind": "source-derived/local_verified",
+    "performed": false
+  },
+  "boundaries": {
+    "sourceModified": false,
+    "geometryModified": false,
+    "gitWritten": false,
+    "cloudWritten": false,
+    "zWritten": false,
+    "publicWebsiteChanged": false,
+    "containsPrivatePaths": false
+  }
+}

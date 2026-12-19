@@ -1,6 +1,10 @@
 <script setup>
 import { computed, defineAsyncComponent, defineComponent, h, onMounted, onUnmounted, ref, watch } from 'vue'
 import QuickSearch from './components/QuickSearch.vue'
+import LoginView from './accounts/LoginView.vue'
+import AccountControl from './accounts/AccountControl.vue'
+import { loadAuthSession } from './accounts/store.js'
+import { sanitizeReturnTo } from './accounts/api.js'
 import { fetchSession, isReviewRole } from './review/api.js'
 
 /*
@@ -19,7 +23,8 @@ const routes = {
   '/edit': 'Editor',
   '/guide': 'Guide',
   '/review': 'Review',
-  '/compare': 'Compare'
+  '/compare': 'Compare',
+  '/clues': 'Clues'
 }
 
 const titles = {
@@ -30,7 +35,9 @@ const titles = {
   '/guide': '文档 · CTAmap',
   '/review': '修订审核 · CTAmap',
   '/compare': '双年对照 · CTAmap',
-  '/changes': '地图与变更 · CTAmap'
+  '/changes': '地图与变更 · CTAmap',
+  '/clues': '提供线索 · CTAmap',
+  '/login': '登录与注册 · CTAmap'
 }
 
 const viewModules = import.meta.glob('./views/*.vue')
@@ -107,21 +114,35 @@ const currentPath = ref(normalize(window.location.pathname))
 const menuOpen = ref(false)
 const headerEl = ref(null)
 const menuToggle = ref(null)
-const session = ref({ mode: 'checking', authenticated: false, role: null })
-const sessionController = new AbortController()
-const accountLabel = computed(() => {
-  if (session.value.mode === 'local') return '本机模式'
-  if (session.value.mode === 'checking') return '检测账户'
-  if (session.value.mode === 'error') return '账户不可用'
-  if (session.value.forbidden) return '无审阅权限'
-  if (!session.value.authenticated) return '登录'
-  if (isReviewRole(session.value.role)) return '进入审阅'
-  return '已登录 · 协作'
+// 视图（如 /compare 换年）用 history.replaceState 只改 query，pathname 不变时
+// popstate 不触发，loginReturnTo 会缓存旧 URL。由 popstate/hashchange 与视图
+// 派发的 ctamap:url-change 窄通知登记版本号强制刷新，不替换 history 原方法。
+const locationVersion = ref(0)
+const loginReturnTo = computed(() => {
+  locationVersion.value
+  const origin = window.location.origin
+  if (currentPath.value.toLowerCase() === '/login') {
+    const params = new URLSearchParams(window.location.search)
+    return sanitizeReturnTo(params.get('returnTo'), { origin })
+  }
+  return sanitizeReturnTo(
+    window.location.pathname + window.location.search + window.location.hash,
+    { origin }
+  )
 })
-const accountHref = computed(() =>
-  session.value.mode === 'cloud' && session.value.authenticated && isReviewRole(session.value.role)
-    ? '/review/' : '/edit/'
-)
+const loginHref = computed(() => `/login/?returnTo=${encodeURIComponent(loginReturnTo.value)}`)
+
+// 审核员导航沿用旧 /api/session 角色合同（review/api.js）：仅云端已认证且 role 为
+// reviewer/admin 时开放 /review/；不读取公众账户 user 字段，不扩大权限。
+// 回环本机模式由 fetchSession 固定返回 mode:'local'，不探测 /api/session，也不挂角色。
+const reviewSession = ref({ mode: 'checking', authenticated: false, role: null, forbidden: false, message: '' })
+const reviewLinkHref = computed(() => (
+  reviewSession.value.mode === 'cloud' &&
+  reviewSession.value.authenticated === true &&
+  isReviewRole(reviewSession.value.role)
+    ? '/review/'
+    : null
+))
 
 function toggleMenu() {
   menuOpen.value = !menuOpen.value
@@ -132,7 +153,10 @@ function closeMenu() {
 }
 
 function onNavClick(event) {
-  if (event.target.closest('a, button')) menuOpen.value = false
+  const trigger = event.target.closest('a, button')
+  if (!trigger) return
+  if (trigger.closest('[data-account-control]')) return
+  menuOpen.value = false
 }
 
 function onDocumentKey(event) {
@@ -148,7 +172,9 @@ function onViewportResize() {
 }
 
 const currentView = computed(() => {
-  const name = routes[currentPath.value.toLowerCase()]
+  const key = currentPath.value.toLowerCase()
+  if (key === '/login') return LoginView
+  const name = routes[key]
   return name ? lazyViews[name] : null
 })
 
@@ -158,7 +184,8 @@ const navItems = [
   { href: '/atlas/', label: '地图与变更', match: ['/atlas', '/changes'] },
   { href: '/compare/', label: '双年对照', match: ['/compare'] },
   { href: '/download/', label: '数据下载', match: ['/download'] },
-  { href: '/edit/', label: '协作修订', match: ['/edit'] }
+  { href: '/edit/', label: '协作修订', match: ['/edit'] },
+  { href: '/clues/', label: '提供线索', match: ['/clues'] }
 ]
 
 function isActive(item) {
@@ -168,6 +195,11 @@ function isActive(item) {
 
 function onPopState() {
   currentPath.value = normalize(window.location.pathname)
+  locationVersion.value += 1
+}
+
+function onLocationNotify() {
+  locationVersion.value += 1
 }
 
 watch(currentPath, (p) => {
@@ -176,10 +208,13 @@ watch(currentPath, (p) => {
 })
 
 onMounted(() => {
-  fetchSession({ signal: sessionController.signal }).then(result => { session.value = result }).catch(error => {
-    if (error.name !== 'AbortError') session.value = { mode: 'error', authenticated: false, role: null }
+  loadAuthSession()
+  fetchSession().then((result) => { reviewSession.value = result }).catch(() => {
+    reviewSession.value = { mode: 'error', authenticated: false, role: null, forbidden: false, message: '' }
   })
   window.addEventListener('popstate', onPopState)
+  window.addEventListener('hashchange', onLocationNotify)
+  window.addEventListener('ctamap:url-change', onLocationNotify)
   window.addEventListener('resize', onViewportResize)
   document.addEventListener('keydown', onDocumentKey)
   document.addEventListener('click', onDocumentClick)
@@ -187,8 +222,9 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  sessionController.abort()
   window.removeEventListener('popstate', onPopState)
+  window.removeEventListener('hashchange', onLocationNotify)
+  window.removeEventListener('ctamap:url-change', onLocationNotify)
   window.removeEventListener('resize', onViewportResize)
   document.removeEventListener('keydown', onDocumentKey)
   document.removeEventListener('click', onDocumentClick)
@@ -262,10 +298,13 @@ onUnmounted(() => {
             :aria-current="isActive(item) ? 'page' : undefined"
           >{{ item.label }}</a>
           <QuickSearch :fallback-focus="menuToggle" />
-          <a class="nav-account" :href="accountHref" :class="{ 'is-authenticated': session.mode === 'cloud' && session.authenticated }">
-            <span class="nav-account__dot" aria-hidden="true"></span>
-            <span>{{ accountLabel }}</span>
-          </a>
+          <AccountControl :login-href="loginHref" />
+          <a
+            v-if="reviewLinkHref"
+            class="nav-account account-nav__review"
+            :href="reviewLinkHref"
+            data-reviewer-nav
+          >进入审阅</a>
           <a
             class="nav-github"
             href="https://github.com/ruiduobao/shengshixian.com"

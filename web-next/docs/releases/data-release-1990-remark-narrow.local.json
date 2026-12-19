@@ -1,0 +1,289 @@
+{
+  "schema": "ctamap.data-release.source-derived-correction.v1",
+  "releaseRecordId": "1990-remark-narrow-local-v1",
+  "createdLocal": "2026-12-19",
+  "status": "local_preflight_verified_candidate_ready_for_D_apply_window_not_applied_not_published",
+  "classification": "source-derived/local_candidate",
+  "mainlineGuard": {
+    "masterCommitChecked": "81310593e7dcb15609ef45d4262865ae2caf631b",
+    "masterTreeChecked": "da4db84859156bf8b573bfca76023a5d26afdfe9",
+    "existingRuleOnMaster": false,
+    "duplicateRuleFoundInMainline": false,
+    "note": "Checked unique bare master before authoring; old web-integration branch commit is not mainline."
+  },
+  "relativeObjects": {
+    "ruleObject": {
+      "path": "web-next/tools/attribute_derivation/1990_r1_remark_narrow_entry/rule.json",
+      "sha256": "71363b22dd634e3c9e1cad19035dfd40e79067c2ba01ea0383ce5e8211ee2814",
+      "ruleId": "VEC02_R1_1990_PREF80_COUNTY1371",
+      "version": "1.0.0-r1"
+    },
+    "sourcePinObject": {
+      "path": "web-next/tools/attribute_derivation/1990_r1_remark_narrow_entry/source-pin.json",
+      "sha256": "0732e43e98507fdc8d67a826c918987d95109e831292ae0ce4903eb9dbb7a2da"
+    },
+    "sourceObject": {
+      "relative_path": "R1_GPKG/T1990.gpkg",
+      "bytes": 110579712,
+      "sha256": "27c2d180ad85ec423f8dabd055cc749052384fd2eb70ee381e4c36f76de58055",
+      "role": "immutable R1 source preimage; original untouched"
+    }
+  },
+  "scope": {
+    "year": 1990,
+    "levels": [
+      "prefecture",
+      "county"
+    ],
+    "tables": [
+      "T1990_prefecture",
+      "T1990_county"
+    ],
+    "prefecture": {
+      "changedRows": 80,
+      "preservedHainanRows": 17,
+      "preservedFids": [
+        78,
+        79,
+        80,
+        81,
+        82,
+        83,
+        84,
+        85,
+        86,
+        87,
+        88,
+        89,
+        90,
+        91,
+        92,
+        93,
+        94
+      ]
+    },
+    "county": {
+      "fid": 1371,
+      "name": "城区",
+      "districtCode": "330402",
+      "prefecture": "嘉兴市",
+      "prefectureCode": "330400",
+      "province": "浙江省"
+    },
+    "knownZeroGuardYears": [
+      1991,
+      1992
+    ]
+  },
+  "change": {
+    "kind": "attribute_remark_narrow_correction",
+    "fieldChanged": "备注",
+    "rowCount": 81,
+    "cellCount": 81,
+    "prefecture": {
+      "table": "T1990_prefecture",
+      "changedRows": 80,
+      "changedCells": 80,
+      "rule": "Rows with exact old template 设立省直辖县级行政区划（代码：469000） and 地级码 != 469000 replace only the 469000 token with each row's own 地级码.",
+      "oldTemplate": "设立省直辖县级行政区划（代码：469000）",
+      "newTemplate": "设立省直辖县级行政区划（代码：{地级码}）",
+      "preservedRule": "17 Hainan 469000 rows (fid 78..94) stay byte-identical."
+    },
+    "county": {
+      "table": "T1990_county",
+      "fid": 1371,
+      "changedRows": 1,
+      "changedCells": 1,
+      "oldValue": "2．撤销湖州市城区、郊区，实行市直接领导乡镇体制。（民政部1988年9月1日批准民[1988]行批21号）",
+      "newValue": "",
+      "preservedRule": "docref_legacy_raw, DOC_REF, 沿革摘要, 沿革事件JSON and all other columns stay byte-identical."
+    },
+    "allOtherColumnsUnchanged": true,
+    "geometryChanged": false,
+    "rtreeChanged": false,
+    "rowsAdded": 0,
+    "rowsDeleted": 0
+  },
+  "preimageEvidence": {
+    "rowsLocked": 98,
+    "digestSha256": "bd151d1af2971a6d02b876503274d7b267f5c4a1e93876cc6cc6211d2aebfb18",
+    "realCountsBefore": {
+      "province_total": 33,
+      "prefecture_total": 441,
+      "county_total": 2836,
+      "pref_template_exact": 97,
+      "pref_template_non469": 80,
+      "pref_template_469": 17,
+      "pref_preserved_hainan_469": 17,
+      "county_old_note_exact": 1,
+      "county_target_fid1371": 1
+    },
+    "realPreflightRowsRead": 98,
+    "geometryColumnsReadInPreflight": false,
+    "rtreeReadInPreflight": false
+  },
+  "geometryPolicy": {
+    "requiredRealApplyGate": "Real apply must prove all tables/rows/columns byte-identical except the 81 备注 cells, including all geometry BLOBs, RTree/schema/row counts, and both 17 preserved rows plus county evidence fields.",
+    "realGeometryVerificationStatus": "pending_D_apply_window; sample fixture uses sentinel geometry only",
+    "sampleFullTableDiff": {
+      "ok": true,
+      "mode": "full_stream_compare_all_tables_including_gpkg_metadata",
+      "tables_checked": [
+        "T1990_county",
+        "T1990_prefecture"
+      ],
+      "rows_compared": 102,
+      "geometry_blobs_compared": 102,
+      "geometry_blobs_identical": true,
+      "schema_identical": true,
+      "changed_rows_count": 81,
+      "changed_cells": 81,
+      "changed_tables": {
+        "T1990_prefecture": 80,
+        "T1990_county": 1
+      },
+      "changed_columns": [
+        "备注"
+      ],
+      "all_other_rows_columns_byte_identical": true
+    }
+  },
+  "sampleAndNegativeEvidence": {
+    "fixtureBytes": 94208,
+    "fixtureSha256": "1e3a5dae8a6d513fe33564fd8048417b7a47c106389344efd2441879b8724cf0",
+    "sampleOutputSha256": "59590c9dce1f27a8e15ffec51e7577858e032cf88e0bc0cc84bd5f2849615cf8",
+    "sampleOutputMatchesExistingCandidateSha": true,
+    "sampleChangedRows": 81,
+    "sampleChangedCells": 81,
+    "sampleRollbackAction": "renamed_inactive",
+    "sampleRollbackPreservedOutputSha": true,
+    "fixtureUnchangedSha": true,
+    "testSummary": {
+      "status": "PASS",
+      "passed": 17,
+      "total": 17
+    },
+    "negativeCases": [
+      "pref_old_note_mismatch",
+      "pref_identity_mismatch",
+      "preserved_hainan17_changed",
+      "extra_template_row",
+      "pref_other_field_change_digest",
+      "county_identity_mismatch",
+      "county_old_note_mismatch",
+      "county_docref_preserved_changed",
+      "sample_input_not_locked",
+      "output_exists",
+      "bad_backup_gate",
+      "sample_fail_after_copy_cleanup"
+    ]
+  },
+  "realPreflightOnly": {
+    "status": "ok",
+    "mode": "preflight_only_no_write_no_copy",
+    "writesPerformed": false,
+    "copied": false,
+    "sourceBytes": 110579712,
+    "sourceShaExpected": "27c2d180ad85ec423f8dabd055cc749052384fd2eb70ee381e4c36f76de58055",
+    "sourceShaVerifiedInPreflight": false,
+    "fullSourceRehashedInPreflight": false,
+    "rowsRead": 98,
+    "preimageDigestOk": true,
+    "outputExists": false,
+    "backupGateSha256": "e4d775d8b7ce0af2f36de05f9621e37fc2280e4629bce860bb29aa8f4a600f5f",
+    "preflightStdoutSha256": "f987f73e5846b326a53cded8fb6ac9741b57f8187e3d63a66988123e05a363ad"
+  },
+  "sourceBackupPin": {
+    "zJournalRowSeq": 3,
+    "zJournalLineSha256": "9a93f724e1808f4a477af2c2d816f162911f5e7716e4b959d49562c4b8ff506f",
+    "zCompletionStatus": "complete_verified",
+    "zCompletionReceiptSha256": "d3c0574cf44532cfcaf933c58b0c114604a50adf5d683d6bff37e7fc579a0f53",
+    "copiedSha256": "27c2d180ad85ec423f8dabd055cc749052384fd2eb70ee381e4c36f76de58055",
+    "targetSha256": "27c2d180ad85ec423f8dabd055cc749052384fd2eb70ee381e4c36f76de58055",
+    "expectedSha256": "27c2d180ad85ec423f8dabd055cc749052384fd2eb70ee381e4c36f76de58055",
+    "rowStatus": "verified"
+  },
+  "commands": {
+    "entryScriptPlaceholder": "<exclusive D leaf>/run_1990_single_copy_entry.py",
+    "preflightOnlyReal": [
+      "python",
+      "-I",
+      "-B",
+      "-X",
+      "utf8",
+      "<exclusive D leaf>/run_1990_single_copy_entry.py",
+      "preflight",
+      "--profile",
+      "real",
+      "--input",
+      "<read-only R1 T1990.gpkg>",
+      "--output-dir",
+      "<new exclusive D output dir>",
+      "--backup-gate",
+      "<backup-gate-1990.json>"
+    ],
+    "realApplyOnlyInDWindow": [
+      "python",
+      "-I",
+      "-B",
+      "-X",
+      "utf8",
+      "<exclusive D leaf>/run_1990_single_copy_entry.py",
+      "apply",
+      "--profile",
+      "real",
+      "--input",
+      "<read-only R1 T1990.gpkg>",
+      "--output-dir",
+      "<new exclusive D output dir>",
+      "--backup-gate",
+      "<backup-gate-1990.json>"
+    ],
+    "rollback": [
+      "python",
+      "-I",
+      "-B",
+      "-X",
+      "utf8",
+      "<exclusive D leaf>/run_1990_single_copy_entry.py",
+      "rollback",
+      "--profile",
+      "real",
+      "--output-dir",
+      "<new exclusive D output dir>",
+      "--keep-inactive"
+    ],
+    "sampleSimulation": [
+      "python",
+      "-I",
+      "-B",
+      "-X",
+      "utf8",
+      "<exclusive D leaf>/run_1990_single_copy_entry.py",
+      "preflight",
+      "--profile",
+      "sample-simulation",
+      "--input",
+      "<locked 94KB fixture.sqlite>",
+      "--output-dir",
+      "<new direct child of sample_runs>"
+    ]
+  },
+  "rollback": {
+    "sourceUntouched": true,
+    "sourceRestoreNeeded": false,
+    "action": "delete or mark-inactive the single new derivative copy; original R1 source and Z verified copy remain untouched",
+    "sourceSha256": "27c2d180ad85ec423f8dabd055cc749052384fd2eb70ee381e4c36f76de58055"
+  },
+  "boundaries": {
+    "sourceModified": false,
+    "geometryModified": false,
+    "rtreeModified": false,
+    "zWritten": false,
+    "cloudWritten": false,
+    "published": false,
+    "realApplyExecuted": false,
+    "containsPrivatePaths": false,
+    "containsPrivateItems": false
+  }
+}
