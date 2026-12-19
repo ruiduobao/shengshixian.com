@@ -278,56 +278,13 @@ test('years/catalog/features/search follow the local public API contract', async
     assert.equal((await json(res)).error, 'year 必须是 1949 至 2026 的四位年份');
   }
 
-  res = await call(env, '/api/features?year=2026&level=province&province=all');
-  assert.equal(res.status, 200);
-  let fc = await json(res);
-  assert.equal(fc.type, 'FeatureCollection');
-  assert.equal(fc.features.length, 2);
-  assertNoCors(res);
-
-  res = await call(env, '/api/features?year=2026&level=prefecture&province=110000');
-  assert.equal(res.status, 200);
-  fc = await json(res);
-  assert.equal(fc.features[0].properties.featureId, 'd-110100');
-
-  res = await call(env, '/api/features?year=2026&level=county&province=110000');
-  assert.equal(res.status, 200);
-  fc = await json(res);
-  assert.deepEqual(Object.keys(fc.features[0].properties), [
-    'featureId', 'code', 'name', 'level', 'provinceCode', 'provinceName', 'year', 'kind',
-  ]);
-
-  res = await call(env, '/api/features?year=2026&level=county&province=110000');
-  assert.equal(res.status, 200);
-  res = await call(env, '/api/features?year=2026&level=county&province=120000');
-  assert.equal(res.status, 404);
-
-  // Legal empty feature code (for example 1980) stays empty; never fabricated.
-  res = await call(env, '/api/features?year=2026&level=county&province=650000');
-  assert.equal(res.status, 200);
-  fc = await json(res);
-  assert.equal(fc.features[0].properties.code, '');
+  // Search metadata stays on the thin public index; geometry is never served here.
   res = await call(env, '/api/search?year=2026&q=' + encodeURIComponent('云林'));
   assert.equal(res.status, 200);
   const emptyCode = (await json(res)).results;
   assert.equal(emptyCode.length, 1);
   assert.equal(emptyCode[0].code, '');
   assert.equal(emptyCode[0].name, '云林县');
-
-  for (const [bad, error] of [
-    ['/api/features', 'year 必须是 1949 至 2026 的四位年份'],
-    ['/api/features?year=2026&level=town&province=all', 'level 必须是 province、prefecture 或 county'],
-    ['/api/features?year=2026&level=province&province=110000', '省级层仅支持 province=all'],
-    ['/api/features?year=2026&level=province&province=12345', 'province 必须是六位省级代码，或省级层的 all'],
-    ['/api/features?year=2026&level=province&province=', '缺少 province 参数'],
-    ['/api/features?year=2026&level=prefecture', '缺少 province 参数'],
-    ['/api/features?year=2026&level=county&province=allx', 'province 必须是六位省级代码，或省级层的 all'],
-    ['/api/features?year=2026&level=county&province=all&province=all', 'province 必须是六位省级代码，或省级层的 all'],
-  ]) {
-    res = await call(env, bad);
-    assert.equal(res.status, 400, bad);
-    assert.equal((await json(res)).error, error);
-  }
 
   // Search ranking: exact code, then exact name, then substring; stable binary ties.
   res = await call(env, '/api/search?year=2026&q=110101');
@@ -380,321 +337,6 @@ test('years/catalog/features/search follow the local public API contract', async
   res = await call(env, '/api/unknown');
   assert.equal(res.status, 404);
   assert.deepEqual(await json(res), { error: '接口不存在' });
-});
-
-test('files/download are gated by downloads/index.json and never expose research data', async () => {
-  const { env, data } = makeEnv();
-
-  let res = await call(env, '/api/files');
-  assert.equal(res.status, 200);
-  assertNoCors(res);
-  assert.deepEqual(await json(res), {
-    files: [{
-      year: 2026,
-      bytes: GPKG_2026.length,
-      version: 'public-simplified',
-      url: '/api/download?year=2026',
-      sha256: GPKG_SHA,
-      formats: { kml: { size: 111 }, shp: { size: 222 }, geojson: { size: 333 } },
-    }],
-  });
-  assert.equal(JSON.stringify(await call(env, '/api/files').then((r) => r.json())).includes('neilingding-island'), false);
-
-  data.reset();
-  res = await call(env, '/api/download?year=2026');
-  assert.equal(res.status, 200);
-  assert.equal(res.headers.get('content-type'), 'application/geopackage+sqlite3');
-  assert.equal(res.headers.get('content-length'), String(GPKG_2026.length));
-  assert.equal(res.headers.get('x-ctamap-version'), 'public-simplified');
-  assert.equal(res.headers.get('x-ctamap-year'), '2026');
-  assert.equal(res.headers.get('x-ctamap-revision'), null);
-  assert.equal(res.headers.get('x-ctamap-layers'), 'province,prefecture,county');
-  assert.equal(res.headers.get('content-disposition'), 'attachment; filename="CTAmap_2026_public-simplified.gpkg"');
-  const body = new Uint8Array(await res.arrayBuffer());
-  assert.deepEqual(body, GPKG_2026);
-  assert.equal(createHash('sha256').update(body).digest('hex'), GPKG_SHA);
-  for (const [name, value] of res.headers) {
-    assert.doesNotMatch(`${name}: ${value}`, /revision|neilingding/i);
-  }
-  assert.ok(data.calls.includes('downloads/index.json'));
-  assert.ok(data.calls.includes('downloads/T2026.gpkg'));
-
-  // Year not listed in index: 404 even though decoy gpkg objects exist.
-  data.reset();
-  res = await call(env, '/api/download?year=2025');
-  assert.equal(res.status, 404);
-  assert.equal((await json(res)).error, '未找到 2025 年的 GPKG 文件');
-  assert.equal(data.calls.includes('downloads/T2025.gpkg'), false);
-  assert.equal(data.calls.includes('T2026.gpkg'), false);
-
-  for (const bad of ['/api/download', '/api/download?year=1948', '/api/download?year=abcd']) {
-    res = await call(env, bad);
-    assert.equal(res.status, 400, bad);
-    assert.equal((await json(res)).error, 'year 必须是 1949 至 2026 的四位年份');
-  }
-
-  // Missing index: no files, and download refuses without touching gpkg keys.
-  const noIndexEntries = buildData();
-  delete noIndexEntries['downloads/index.json'];
-  const noIndex = new FakeR2(noIndexEntries);
-  const noIndexEnv = { DATA: noIndex, ASSETS: env.ASSETS };
-  res = await call(noIndexEnv, '/api/files');
-  assert.equal(res.status, 200);
-  assert.deepEqual(await json(res), { files: [] });
-  noIndex.reset();
-  res = await call(noIndexEnv, '/api/download?year=2026');
-  assert.equal(res.status, 404);
-  assert.equal(noIndex.calls.includes('downloads/T2026.gpkg'), false);
-
-  // Indexed year whose object is missing: 404, no fallback to research keys.
-  const missingObjectEntries = buildData();
-  missingObjectEntries['downloads/index.json'] = {
-    files: [{
-      year: 2025,
-      bytes: 10,
-      version: 'public-simplified',
-      url: '/api/download?year=2025',
-      sha256: '0'.repeat(64),
-    }],
-  };
-  delete missingObjectEntries['downloads/T2025.gpkg'];
-  const missingObject = new FakeR2(missingObjectEntries);
-  res = await call({ DATA: missingObject, ASSETS: env.ASSETS }, '/api/download?year=2025');
-  assert.equal(res.status, 404);
-  assert.equal((await json(res)).error, '未找到 2025 年的 GPKG 文件');
-
-  // Corrupt index fails closed.
-  const badIndex = new FakeR2({ 'downloads/index.json': '{broken' });
-  res = await call({ DATA: badIndex, ASSETS: env.ASSETS }, '/api/files');
-  assert.equal(res.status, 503);
-  assert.equal((await json(res)).error, '下载索引暂不可用');
-
-  const badRevision = new FakeR2({
-    'downloads/index.json': {
-      files: [{
-        year: 2026,
-        bytes: 1,
-        version: 'public-simplified',
-        url: '/api/download?year=2026',
-        revision: '../escape',
-      }],
-    },
-  });
-  res = await call({ DATA: badRevision, ASSETS: env.ASSETS }, '/api/files');
-  assert.equal(res.status, 503);
-  assert.equal((await json(res)).error, '下载索引暂不可用');
-});
-
-test('files reject invalid annual size indexes', async () => {
-  for (const sizes of ['{broken', {}, { 2026: { kml: 1, shp: 2 } },
-    { 2026: { kml: 1, shp: -1, geojson: 3 } },
-    { 2026: { kml: 1, shp: 2, geojson: '3' } }]) {
-    const entries = buildData();
-    entries['annual-formats/sizes.json'] = sizes;
-    const res = await call({ DATA: new FakeR2(entries) }, '/api/files');
-    assert.equal(res.status, 503);
-  }
-});
-
-test('legacy R2 without sizes preserves files, downloads, and other APIs', async () => {
-  const entries = buildData();
-  delete entries['annual-formats/sizes.json'];
-  entries['annual-formats/2026/kml.zip'] = encoder.encode('zip data');
-  const data = new FakeR2(entries);
-  const env = { DATA: data };
-  let res = await call(env, '/api/files');
-  assert.equal(res.status, 200);
-  assert.deepEqual((await res.json()).files, [{
-    year: 2026, bytes: GPKG_2026.length, version: 'public-simplified',
-    url: '/api/download?year=2026', sha256: GPKG_SHA, formats: {},
-  }]);
-  for (const path of ['/api/years', '/api/catalog?year=2026',
-    '/api/features?year=2026&level=province&province=all', '/api/search?year=2026&q=北京']) {
-    data.reset();
-    res = await call(env, path);
-    assert.equal(res.status, 200, path);
-    assert.equal(data.calls.includes('annual-formats/sizes.json'), false, path);
-  }
-  for (const format of ['gpkg', 'kml']) {
-    const path = `/api/download?year=2026&format=${format}`;
-    data.reset();
-    res = await call(env, path);
-    assert.equal(res.status, 200, path);
-    const expected = format === 'gpkg' ? GPKG_2026 : encoder.encode('zip data');
-    assert.deepEqual(new Uint8Array(await res.arrayBuffer()), expected);
-    assert.equal(data.calls.includes('annual-formats/sizes.json'), false);
-    res = await call(env, path, { method: 'HEAD' });
-    assert.equal(res.status, 200, path);
-    assert.equal(res.headers.get('content-length'), String(expected.length));
-    assert.equal((await res.arrayBuffer()).byteLength, 0);
-  }
-  res = await call(env, '/api/download?year=2025&format=kml', { method: 'HEAD' });
-  assert.equal(res.status, 404);
-  assert.equal((await res.arrayBuffer()).byteLength, 0);
-});
-
-test('download HEAD errors have no body and Allow advertises both methods', async () => {
-  const cases = [
-    [{}, '/api/download?year=2026'],
-    [{ DATA: new FakeR2({ 'downloads/index.json': '{broken' }) }, '/api/download?year=2026'],
-    [{ DATA: { async get() { throw new Error('unavailable'); } } }, '/api/download?year=2026&format=shp'],
-    [{ DATA: { async get() {}, async head() { throw new Error('unavailable'); } } }, '/api/download?year=2026&format=shp'],
-  ];
-  for (const [env, path] of cases) {
-    const res = await call(env, path, { method: 'HEAD' });
-    assert.equal(res.status, 503, path);
-    assert.match(res.headers.get('content-type'), /^application\/json/);
-    assert.equal(res.headers.get('cache-control'), 'no-store');
-    assert.equal(res.body, null);
-  }
-  const res = await call(makeEnv().env, '/api/download?year=2026', { method: 'POST' });
-  assert.equal(res.status, 405);
-  assert.equal(res.headers.get('allow'), 'GET, HEAD');
-});
-
-test('download HEAD uses R2 metadata without reading the ZIP body', async () => {
-  const calls = [];
-  const data = {
-    async head(key) { calls.push(['head', key]); return { size: 1234 }; },
-    async get(key) { calls.push(['get', key]); throw new Error('unexpected body read'); },
-  };
-  const res = await call({ DATA: data }, '/api/download?year=2026&format=shp', { method: 'HEAD' });
-  assert.equal(res.status, 200);
-  assert.equal(res.headers.get('content-length'), '1234');
-  assert.equal((await res.arrayBuffer()).byteLength, 0);
-  assert.deepEqual(calls, [['head', 'annual-formats/2026/shp.zip']]);
-});
-
-test('files report the actual ZIP sizes for all 78 release years', async (t) => {
-  const release = new URL('../runtime/cloud-release/', import.meta.url);
-  if (!existsSync(new URL('downloads/index.json', release)) || !existsSync(new URL('annual-formats/sizes.json', release))) {
-    t.skip('local release data is not available');
-    return;
-  }
-  const index = JSON.parse(readFileSync(new URL('downloads/index.json', release), 'utf8'));
-  const sizes = JSON.parse(readFileSync(new URL('annual-formats/sizes.json', release), 'utf8'));
-  const data = new FakeR2({ 'downloads/index.json': index, 'annual-formats/sizes.json': sizes });
-  const res = await call({ DATA: data }, '/api/files');
-  assert.equal(res.status, 200);
-  const { files } = await res.json();
-  assert.equal(files.length, 78);
-  assert.deepEqual(data.calls, ['downloads/index.json', 'annual-formats/sizes.json']);
-  for (let year = 1949; year <= 2026; year++) {
-    const file = files[year - 1949];
-    assert.equal(file.year, year);
-    for (const format of ['kml', 'shp', 'geojson']) {
-      assert.equal(file.formats[format].size, statSync(new URL(`annual-formats/${year}/${format}.zip`, release)).size);
-    }
-    const original = index.files.find((item) => item.year === year);
-    assert.equal(file.bytes, original.bytes);
-    assert.equal(file.version, original.version);
-    assert.equal(file.sha256, original.sha256);
-  }
-});
-
-test('download serves only the requested annual format and rejects invalid requests', async () => {
-  const { env, data } = makeEnv();
-  for (const format of ['shp', 'kml', 'geojson']) {
-    const bytes = encoder.encode(`zip content ${format}`);
-    data.put(`annual-formats/2025/${format}.zip`, bytes);
-    data.reset();
-    const res = await call(env, `/api/download?year=2025&format=${format}`);
-    assert.equal(res.status, 200);
-    assert.equal(res.headers.get('content-type'), 'application/zip');
-    assert.equal(res.headers.get('content-length'), String(bytes.length));
-    assert.equal(res.headers.get('content-disposition'), `attachment; filename="CTAmap_2025_${format.toUpperCase()}.zip"`);
-    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
-    assert.deepEqual(new Uint8Array(await res.arrayBuffer()), bytes);
-    assert.deepEqual(data.calls, [`annual-formats/2025/${format}.zip`]);
-  }
-  data.reset();
-  let res = await call(env, '/api/download?year=2026&format=gpkg');
-  assert.equal(res.status, 200);
-  assert.deepEqual(new Uint8Array(await res.arrayBuffer()), GPKG_2026);
-  assert.deepEqual(data.calls, ['downloads/index.json', 'downloads/T2026.gpkg']);
-
-  for (const query of ['format=', 'format=GPKG', 'format=pdf', 'format=../gpkg',
-    'format=shp&format=gpkg', 'format=gpkg&format=gpkg']) {
-    data.reset();
-    res = await call(env, `/api/download?year=2026&${query}`);
-    assert.equal(res.status, 400, query);
-    assert.deepEqual(data.calls, []);
-  }
-  for (const query of ['format=shp', 'format=kml', 'format=geojson']) {
-    data.reset();
-    res = await call(env, `/api/download?year=2026&${query}`);
-    assert.equal(res.status, 404, query);
-    assert.match(res.headers.get('content-type'), /^application\/json/);
-    assert.deepEqual(data.calls, [`annual-formats/2026/${query.slice(7)}.zip`]);
-  }
-  data.reset();
-  res = await call(env, '/api/download?year=2026&year=2025&format=shp');
-  assert.equal(res.status, 400);
-  assert.deepEqual(data.calls, []);
-  res = await call({}, '/api/download?year=2026&format=shp');
-  assert.equal(res.status, 503);
-  res = await call({ DATA: { async get() { throw new Error('secret'); } } }, '/api/download?year=2026&format=kml');
-  assert.equal(res.status, 503);
-  assert.doesNotMatch(JSON.stringify(await json(res)), /secret/);
-});
-
-test('island revision metadata is accepted internally but never exposed by API', async () => {
-  const { env } = makeEnv();
-
-  let res = await call(env, '/api/files');
-  assert.equal(res.status, 200);
-  const filesPayload = await json(res);
-  assert.equal(JSON.stringify(filesPayload).includes('neilingding-island'), false);
-  assert.deepEqual(Object.keys(filesPayload.files[0]), [
-    'year', 'bytes', 'version', 'url', 'sha256', 'formats',
-  ]);
-
-  res = await call(env, '/api/catalog?year=2026');
-  assert.equal(res.status, 200);
-  const catalog = await json(res);
-  assert.equal(Object.prototype.hasOwnProperty.call(catalog, 'revision'), false);
-
-  res = await call(env, '/api/download?year=2026');
-  assert.equal(res.status, 200);
-  assert.equal(res.headers.get('x-ctamap-revision'), null);
-  assert.equal(res.headers.get('content-disposition'),
-    'attachment; filename="CTAmap_2026_public-simplified.gpkg"');
-  assert.deepEqual(new Uint8Array(await res.arrayBuffer()), GPKG_2026);
-});
-
-test('missing or malformed R2 data fails closed without leaking details', async () => {
-  const { env, assets } = makeEnv();
-  const empty = { DATA: new FakeR2({}), ASSETS: assets };
-  let res = await call(empty, '/api/years');
-  assert.equal(res.status, 503);
-  assert.deepEqual(Object.keys(await json(res)), ['error']);
-  res = await call(empty, '/api/catalog?year=2026');
-  assert.equal(res.status, 404);
-  res = await call(empty, '/api/files');
-  assert.equal(res.status, 200);
-  assert.deepEqual(await json(res), { files: [] });
-  res = await call(empty, '/api/download?year=2026');
-  assert.equal(res.status, 404);
-
-  const broken = new FakeR2({
-    'manifest.json': '{not json',
-    'packages/2026/catalog.json': '[]',
-    'packages/2026/features/province/all.json': '{"type":"FeatureCollection"}',
-    'packages/2026/search.json': '{"results":{}}',
-  });
-  const brokenEnv = { DATA: broken, ASSETS: assets };
-  for (const path of ['/api/years', '/api/catalog?year=2026',
-    '/api/features?year=2026&level=province&province=all', '/api/search?year=2026&q=a']) {
-    const response = await call(brokenEnv, path);
-    assert.equal(response.status, 503, path);
-    const payload = await json(response);
-    assert.deepEqual(Object.keys(payload), ['error']);
-  }
-
-  res = await call({ ASSETS: assets }, '/api/years');
-  assert.equal(res.status, 503);
-  res = await call(env, '/api/catalog?year=2026');
-  assert.equal(res.status, 200);
 });
 
 test('new site routes use env.ASSETS, legacy aliases preserve query, unknown paths 404', async () => {
@@ -858,7 +500,9 @@ function setupDatabase() {
 }
 
 test('session.mjs and proposals.mjs are integrated via dynamic import with R2 feature lookup', async () => {
-  const { env } = makeEnv();
+  const { env, data } = makeEnv();
+  const native = nativeFeatureBulkFixture();
+  for (const [key, value] of Object.entries(native.entries)) data.put(key, value);
   const { sql, db, token } = setupDatabase();
   const authEnv = {
     ...env,
@@ -898,11 +542,12 @@ test('session.mjs and proposals.mjs are integrated via dynamic import with R2 fe
     reason: '公开资料核对',
     source: '民政部公报',
   };
+  data.reset();
   res = await postProposal(proposal);
   assert.equal(res.status, 201);
   let payload = await json(res);
-  assert.equal(payload.proposal.oldValue, '东城区');
-  assert.equal(payload.proposal.name, '东城区');
+  assert.equal(payload.proposal.oldValue, '团队原精度东城');
+  assert.equal(payload.proposal.name, '团队原精度东城');
   assert.equal(payload.proposal.newValue, '新东城');
   assert.equal(payload.proposal.status, 'pending');
 
@@ -933,248 +578,409 @@ test('session.mjs and proposals.mjs are integrated via dynamic import with R2 fe
   res = await call(authEnv, '/api/reviews?status=pending', { headers: cookie });
   assert.equal(res.status, 403);
   assert.ok(sql.prepare('SELECT count(*) n FROM web_proposals').get().n >= 3);
+  assert.ok(data.calls.includes(native.keys.county));
+  assert.ok(data.calls.includes(native.keys.province));
+  assert.equal(data.calls.some((key) => key.startsWith('packages/')), false);
 });
 
-test('nationwide prefecture/county features merge catalog shards in deterministic order', async () => {
+test('proposal lookup rejects old package-only DATA without reading packages', async () => {
+  const { env, data } = makeEnv();
+  const { sql, db, token } = setupDatabase();
+  const authEnv = {
+    ...env,
+    DB: db,
+    PUBLIC_ORIGIN: BASE,
+    PROPOSALS_POSTING_MODE: 'authenticated',
+  };
+  const cookie = { Cookie: `ctamap_session=${token}` };
+  data.reset();
+  const res = await call(authEnv, '/api/proposals', {
+    method: 'POST',
+    headers: { Origin: BASE, 'Content-Type': 'application/json', ...cookie },
+    body: JSON.stringify({
+      year: 2026, level: 'county', province: '110000', featureId: 'c-110101',
+      field: 'name', newValue: '新东城', reason: '公开资料核对', source: '民政部公报',
+    }),
+  });
+  assert.equal(res.status, 503);
+  assert.equal((await json(res)).error, '目录暂不可用');
+  assert.deepEqual(data.calls, ['native-features/index.json']);
+  assert.equal(data.calls.some((key) => key.startsWith('packages/')), false);
+  sql.close();
+});
+
+
+function nativeFeatureBulkFixture() {
+  const sha = (v) => createHash('sha256').update(v).digest('hex');
+  const bytesOf = (t) => encoder.encode(t).byteLength;
+  const year = 2026;
+  const makeFeature = (featureId, code, name, level, kind) => ({
+    type: 'Feature',
+    properties: {
+      featureId, code, name, level, provinceCode: '110000', provinceName: '北京市', year, kind,
+    },
+    geometry: { type: 'Polygon', coordinates: [[[115, 39], [117, 39], [117, 41], [115, 41], [115, 39]]] },
+  });
+  const makeShard = (level, province, feature) => {
+    const text = JSON.stringify({ type: 'FeatureCollection', features: [feature] });
+    const key = `native-features/shards/${year}/${level}/${province}.json`;
+    return {
+      key,
+      text,
+      entry: { key, bytes: bytesOf(text), sha256: sha(text), features: 1 },
+    };
+  };
+  const provinceShard = makeShard('province', 'all', makeFeature('p-110000', '110000', '北京市', 'province', '直辖市'));
+  const prefectureShard = makeShard('prefecture', '110000', makeFeature('d-110100', '110100', '北京市', 'prefecture', '地级市'));
+  const countyShard = makeShard('county', '110000', makeFeature('c-110101', '110101', '团队原精度东城', 'county', '市辖区'));
+  const yearIndex = {
+    schemaVersion: 1,
+    format: 'ctamap-native-features',
+    precision: 'native',
+    simplified: false,
+    year,
+    levels: {
+      province: { all: provinceShard.entry },
+      prefecture: { '110000': prefectureShard.entry },
+      county: { '110000': countyShard.entry },
+    },
+  };
+  const yearIndexText = JSON.stringify(yearIndex);
+  const yearIndexKey = `native-features/index/${year}.json`;
+  const scope = 'five-prefecture-layer-overlay';
+  const overlay = { kind: scope, notNationwide: true, years: [year], levels: ['province', 'prefecture', 'county'] };
+  const coverage = {
+    mode: scope, complete: false, fullCoverage: false, notNationwide: true,
+    years: [year], levels: ['province', 'prefecture', 'county'], provinces: ['110000'],
+  };
+  const root = {
+    schemaVersion: 1,
+    format: 'ctamap-native-features',
+    precision: 'native',
+    simplified: false,
+    version: 'native-proposals-test',
+    scope,
+    fullCoverage: false,
+    overlay,
+    coverage,
+    years: { [String(year)]: { key: yearIndexKey, bytes: bytesOf(yearIndexText), sha256: sha(yearIndexText) } },
+  };
+  const rootText = JSON.stringify(root);
+  const rootKey = 'native-features/index.json';
+  const manifest = {
+    schemaVersion: 1,
+    format: 'ctamap-native-features',
+    precision: 'native',
+    simplified: false,
+    version: 'native-proposals-test',
+    scope,
+    fullCoverage: false,
+    overlay,
+    coverage,
+    entryIndex: { key: rootKey, bytes: bytesOf(rootText), sha256: sha(rootText) },
+    baselineDependency: { stateSha256: 'a'.repeat(64), journalSha256: 'b'.repeat(64) },
+  };
   const entries = {
-    'packages/2026/catalog.json': {
-      year: 2026,
-      levels: {
-        province: [{ code: '110000' }],
-        prefecture: [{ code: '650000' }, { code: '110000' }],
-        county: [{ code: '650000' }, { code: '110000' }],
+    [rootKey]: rootText,
+    '.native-features-manifest.json': JSON.stringify(manifest),
+    [yearIndexKey]: yearIndexText,
+    [provinceShard.key]: provinceShard.text,
+    [prefectureShard.key]: prefectureShard.text,
+    [countyShard.key]: countyShard.text,
+  };
+  return { entries, keys: { province: provinceShard.key, prefecture: prefectureShard.key, county: countyShard.key } };
+}
+
+function nativeAnnualFixture() {
+  const fields = ['featureId', 'code', 'name', 'level', 'provinceCode', 'provinceName', 'year', 'kind'];
+  const md = (key, bytes, sha) => ({ key, bytes, sha256: sha });
+  const bytesMap = {};
+  const addObj = (key, text) => {
+    const bytes = encoder.encode(text);
+    bytesMap['native-annual/' + key] = bytes;
+    return md(key, bytes.length, createHash('sha256').update(bytes).digest('hex'));
+  };
+  const layerObjects = {
+    gpkg: addObj('layers/maritime/maritime-v1-df79084baadc/gpkg/maritime.gpkg', 'SQLite format 3\0maritime-native-gpkg'),
+    shp: addObj('layers/maritime/maritime-v1-df79084baadc/shp/maritime.shp.zip', 'maritime-native-shp'),
+    kml: addObj('layers/maritime/maritime-v1-df79084baadc/kml/maritime.kml.zip', 'maritime-native-kml'),
+    geojson: addObj('layers/maritime/maritime-v1-df79084baadc/geojson/maritime.geojson.zip', 'maritime-native-geojson'),
+  };
+  const layer = {
+    materialVersion: 'maritime-v1-df79084baadc',
+    sourceSha256: 'c'.repeat(64),
+    sourceVersion: 'R1',
+    shared: true,
+    temporal: 'shared-modern-reference',
+    historicalUse: false,
+    label: '十段线',
+    geometryType: 'MultiLineString',
+    objects: layerObjects,
+  };
+  const yearsEntries = [];
+  for (let year = 1949; year <= 2026; year += 1) {
+    const gpkg = year === 2026 ? addObj(`downloads/T${year}.gpkg`, 'SQLite format 3\0native-whole-2026') : md(`downloads/T${year}.gpkg`, 16, '1'.repeat(64));
+    const formats = {};
+    for (const fmt of ['shp', 'kml', 'geojson']) {
+      formats[fmt] = year === 2026
+        ? addObj(`annual-formats/${year}/${fmt}.zip`, `native-${fmt}-2026`)
+        : md(`annual-formats/${year}/${fmt}.zip`, 12, '2'.repeat(64));
+    }
+    yearsEntries.push({ year, gpkg, formats, layers: { maritime: layer } });
+  }
+  const index = {
+    schemaVersion: 1,
+    version: 'native-annual',
+    precision: 'native',
+    fields,
+    years: yearsEntries,
+  };
+  return { index, bytesMap };
+}
+
+function nativeFeatureFixture({ year = 2026, level = 'county', province = '110000', feature: fx } = {}) {
+  const sha = (v) => createHash('sha256').update(v).digest('hex');
+  const bytesOf = (t) => encoder.encode(t).byteLength;
+  const f = fx || {
+    type: 'Feature',
+    properties: {
+      featureId: 'c-110101', code: '110101', name: '团队修订原名', level, provinceCode: province,
+      provinceName: '北京市', year, kind: '市辖区',
+    },
+    geometry: { type: 'Polygon', coordinates: [[[115, 39], [117, 39], [117, 41], [115, 41], [115, 39]]] },
+  };
+  const shard = { type: 'FeatureCollection', features: [f] };
+  const shardText = JSON.stringify(shard);
+  const shardKey = `native-features/shards/${year}/${level}/${province}.json`;
+  const yearIndex = {
+    schemaVersion: 1,
+    format: 'ctamap-native-features',
+    precision: 'native',
+    simplified: false,
+    year,
+    levels: {
+      [level]: {
+        [province]: { key: shardKey, bytes: bytesOf(shardText), sha256: sha(shardText), features: 1 },
       },
     },
+  };
+  const yearIndexText = JSON.stringify(yearIndex);
+  const yearIndexKey = `native-features/index/${year}.json`;
+  const scope = 'five-prefecture-layer-overlay';
+  const overlay = { kind: scope, notNationwide: true, years: [year], levels: ['province', 'prefecture', 'county'] };
+  const coverage = {
+    mode: scope, complete: false, fullCoverage: false, notNationwide: true,
+    years: [year], levels: ['province', 'prefecture', 'county'], provinces: [province],
+  };
+  const root = {
+    schemaVersion: 1,
+    format: 'ctamap-native-features',
+    precision: 'native',
+    simplified: false,
+    version: 'native-test-version',
+    scope,
+    fullCoverage: false,
+    overlay,
+    coverage,
+    years: { [String(year)]: { key: yearIndexKey, bytes: bytesOf(yearIndexText), sha256: sha(yearIndexText) } },
+  };
+  const rootText = JSON.stringify(root);
+  const rootKey = 'native-features/index.json';
+  const manifest = {
+    schemaVersion: 1,
+    format: 'ctamap-native-features',
+    precision: 'native',
+    simplified: false,
+    version: 'native-test-version',
+    scope,
+    fullCoverage: false,
+    overlay,
+    coverage,
+    entryIndex: { key: rootKey, bytes: bytesOf(rootText), sha256: sha(rootText) },
+    baselineDependency: { stateSha256: 'a'.repeat(64), journalSha256: 'b'.repeat(64) },
+  };
+  const entries = {
+    [rootKey]: rootText,
+    '.native-features-manifest.json': JSON.stringify(manifest),
+    [yearIndexKey]: yearIndexText,
+    [shardKey]: shardText,
+  };
+  return { entries, feature: f, keys: { root: rootKey, year: yearIndexKey, shard: shardKey } };
+}
+
+test('legacy simplified downloads are never read or served, with or without the flag', async () => {
+  const { data, assets } = makeEnv();
+  const env = { DATA: data, ASSETS: assets };
+
+  for (const [path, method] of [
+    ['/api/files', 'GET'], ['/api/files?year=2026', 'GET'],
+    ['/api/download?year=2026', 'GET'], ['/api/download?year=2026&format=shp', 'GET'],
+    ['/api/download?year=2026&layer=maritime', 'GET'], ['/api/download?year=2026', 'HEAD'],
+  ]) {
+    data.reset();
+    const res = await call(env, path, { method });
+    assert.equal(res.status, 503, path);
+    if (method === 'HEAD') assert.equal(res.body, null);
+    else assert.equal((await json(res)).error, '下载服务暂不可用', path);
+    assert.deepEqual(data.calls, [], path);
+  }
+
+  // Enabled but index missing: explicit not-built 404, no fallback to simplified roots.
+  data.reset();
+  let res = await call({ ...env, NATIVE_ANNUAL_ENABLED: 'true' }, '/api/files');
+  assert.equal(res.status, 404);
+  assert.equal((await json(res)).error, '原生年度数据尚未构建');
+  assert.equal((await json(await call({ ...env, NATIVE_ANNUAL_ENABLED: 'true' }, '/api/files'))).code, 'not_built');
+  assert.deepEqual(data.calls, ['native-annual/index.json', 'native-annual/index.json']);
+
+  // Even corrupt native index fails closed and never reads legacy objects.
+  data.put('native-annual/index.json', '{broken');
+  data.reset();
+  res = await call({ ...env, NATIVE_ANNUAL_ENABLED: 'true' }, '/api/download?year=2026');
+  assert.equal(res.status, 503);
+  assert.deepEqual(data.calls, ['native-annual/index.json']);
+});
+
+test('native annual owns /api/files and /api/download including legacy no-layer URL and shared maritime', async () => {
+  const { data, assets } = makeEnv();
+  const fx = nativeAnnualFixture();
+  for (const [key, bytes] of Object.entries(fx.bytesMap)) data.put(key, bytes);
+  data.put('native-annual/index.json', fx.index);
+  const env = { DATA: data, ASSETS: assets, NATIVE_ANNUAL_ENABLED: 'true' };
+
+  data.reset();
+  let res = await call(env, '/api/files?year=2026');
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('x-ctamap-precision'), 'native');
+  assert.equal(res.headers.get('x-ctamap-version'), 'native-annual');
+  const payload = await json(res);
+  assert.equal(payload.precision, 'native');
+  assert.equal(payload.files.length, 1);
+  const file = payload.files[0];
+  assert.equal(file.version, 'native-annual');
+  assert.equal(file.url, '/api/download?year=2026');
+  assert.equal(file.formats.shp.size > 0, true);
+  assert.equal(file.layers.maritime.shared, true);
+  assert.equal(file.layers.maritime.temporal, 'shared-modern-reference');
+  assert.equal(file.layers.maritime.historicalUse, false);
+  assert.equal(JSON.stringify(payload).includes('public-simplified'), false);
+  assert.deepEqual(data.calls, ['native-annual/index.json']);
+
+  // Legacy no-layer whole-year URL remains valid and resolves to native R2.
+  data.reset();
+  res = await call(env, '/api/download?year=2026');
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('x-ctamap-precision'), 'native');
+  assert.equal(res.headers.get('x-ctamap-version'), 'native-annual');
+  assert.equal(res.headers.get('content-disposition'), 'attachment; filename="CTAmap_2026_native-annual.gpkg"');
+  assert.deepEqual(data.calls, ['native-annual/index.json', 'native-annual/downloads/T2026.gpkg']);
+
+  // Shared maritime layer is identical for 1949 and 2026 and uses its fixed key.
+  for (const year of [1949, 2026]) {
+    data.reset();
+    res = await call(env, `/api/download?year=${year}&format=gpkg&layer=maritime`);
+    assert.equal(res.status, 200, String(year));
+    assert.equal(res.headers.get('x-ctamap-layer'), 'maritime');
+    assert.equal(res.headers.get('x-ctamap-material-version'), 'maritime-v1-df79084baadc');
+    assert.equal(res.headers.get('x-ctamap-precision'), 'native');
+    assert.deepEqual(data.calls, [
+      'native-annual/index.json',
+      'native-annual/layers/maritime/maritime-v1-df79084baadc/gpkg/maritime.gpkg',
+    ]);
+  }
+
+  data.reset();
+  res = await call(env, '/api/download?year=2026&format=shp');
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'application/zip');
+  assert.equal(res.headers.get('content-disposition'), 'attachment; filename="CTAmap_2026_SHP.zip"');
+  assert.deepEqual(data.calls, ['native-annual/index.json', 'native-annual/annual-formats/2026/shp.zip']);
+
+  data.reset();
+  res = await call(env, '/api/download?year=2026', { method: 'HEAD' });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('x-ctamap-precision'), 'native');
+  assert.equal((await res.arrayBuffer()).byteLength, 0);
+});
+
+test('/api/features and /api/topology use native-features, never packaged simplified geometry', async () => {
+  const fx = nativeFeatureFixture();
+  const oldGeometry = { type: 'Polygon', coordinates: [[[0, 0], [1, 0], [1, 1], [0, 0]]] };
+  const entries = {
+    ...fx.entries,
     'packages/2026/features/county/110000.json': {
       type: 'FeatureCollection',
-      features: [feature('c-110101', '110101', '东城区', 'county', '110000', '北京市', '市辖区')],
-    },
-    'packages/2026/features/county/650000.json': {
-      type: 'FeatureCollection',
-      features: [feature('c-650000', '', '云林县', 'county', '650000', '新疆维吾尔自治区', '')],
-    },
-    'packages/2026/features/prefecture/110000.json': {
-      type: 'FeatureCollection',
-      features: [feature('d-110100', '110100', '北京市', 'prefecture', '110000', '北京市', '地级市')],
-    },
-    'packages/2026/features/prefecture/650000.json': {
-      type: 'FeatureCollection',
-      features: [feature('d-650000', '650100', '乌鲁木齐市', 'prefecture', '650000', '新疆维吾尔自治区', '地级市')],
+      features: [{
+        type: 'Feature',
+        properties: {
+          featureId: 'c-110101', code: '110101', name: '旧简化几何', level: 'county', provinceCode: '110000',
+          provinceName: '北京市', year: 2026, kind: '市辖区',
+        },
+        geometry: oldGeometry,
+      }],
     },
   };
   const data = new FakeR2(entries);
   const env = { DATA: data };
-  let res = await call(env, '/api/features?year=2026&level=county&province=all');
-  assert.equal(res.status, 200);
-  assert.match(res.headers.get('content-type'), /^application\/json/);
-  assert.equal(res.headers.get('cache-control'), 'no-store');
-  assertNoCors(res);
-  let fc = await json(res);
-  assert.deepEqual(Object.keys(fc), ['type', 'features']);
-  assert.equal(fc.type, 'FeatureCollection');
-  assert.deepEqual(fc.features.map((f) => f.properties.featureId), ['c-110101', 'c-650000']);
-  assert.ok(fc.features.every((f) => f.type === 'Feature'
-    && f.properties.level === 'county' && f.properties.year === 2026));
-  assert.deepEqual(data.calls, [
-    'packages/2026/features/county/all.json',
-    'packages/2026/catalog.json',
-    'packages/2026/features/county/110000.json',
-    'packages/2026/features/county/650000.json',
-  ]);
-  data.reset();
-  res = await call(env, '/api/features?year=2026&level=prefecture&province=all');
-  assert.equal(res.status, 200);
-  fc = await json(res);
-  assert.deepEqual(fc.features.map((f) => f.properties.featureId), ['d-110100', 'd-650000']);
-  assert.deepEqual(data.calls, [
-    'packages/2026/features/prefecture/all.json',
-    'packages/2026/catalog.json',
-    'packages/2026/features/prefecture/110000.json',
-    'packages/2026/features/prefecture/650000.json',
-  ]);
-});
 
-test('nationwide features prefer all.json and preserve response shape/order', async () => {
-  const collection = {
-    type: 'FeatureCollection',
-    features: [
-      feature('all-650000', '', '云林县', 'county', '650000', '新疆维吾尔自治区', ''),
-      feature('all-110101', '110101', '东城区', 'county', '110000', '北京市', '市辖区'),
-    ],
-  };
-  const data = new FakeR2({
-    'packages/2026/features/county/all.json': JSON.stringify(collection),
-    'packages/2026/catalog.json': '{broken',
+  data.reset();
+  let res = await call(env, '/api/features?year=2026&level=county&province=110000');
+  assert.equal(res.status, 200);
+  const fc = await json(res);
+  assert.equal(fc.precision, 'native');
+  assert.equal(fc.features.length, 1);
+  assert.equal(fc.features[0].properties.name, '团队修订原名');
+  assert.deepEqual(fc.features[0].geometry, fx.feature.geometry);
+  assert.deepEqual(Object.keys(fc.features[0].properties), [
+    'featureId', 'code', 'name', 'level', 'provinceCode', 'provinceName', 'year', 'kind',
+  ]);
+  assert.equal(data.calls.some((key) => key.startsWith('packages/')), false);
+  assert.ok(data.calls.includes(fx.keys.shard));
+
+  // Without native root: explicit 404 not_built, never fall back to packages.
+  const oldOnly = new FakeR2({
+    'packages/2026/features/county/110000.json': entries['packages/2026/features/county/110000.json'],
   });
-  let res = await call({ DATA: data }, '/api/features?year=2026&level=county&province=all');
-  assert.equal(res.status, 200);
-  const text = await res.text();
-  assert.equal(text, JSON.stringify(collection));
-  assert.deepEqual(JSON.parse(text).features.map((f) => f.properties.featureId), ['all-650000', 'all-110101']);
-  assert.deepEqual(data.calls, ['packages/2026/features/county/all.json']);
-
-  for (const badAll of ['{broken', '{"type":"FeatureCollection"}', '[]']) {
-    const bad = new FakeR2({
-      'packages/2026/features/county/all.json': badAll,
-      'packages/2026/catalog.json': { year: 2026, levels: { county: [{ code: '110000' }] } },
-    });
-    res = await call({ DATA: bad }, '/api/features?year=2026&level=county&province=all');
-    assert.equal(res.status, 503, badAll);
-    assert.deepEqual(await json(res), { error: '目录暂不可用' });
-    assert.deepEqual(bad.calls, ['packages/2026/features/county/all.json']);
-  }
-});
-
-test('nationwide features fail closed on missing or invalid catalog and shards', async () => {
-  let res = await call({ DATA: new FakeR2({}) }, '/api/features?year=2026&level=county&province=all');
+  res = await call({ DATA: oldOnly }, '/api/features?year=2026&level=county&province=110000');
   assert.equal(res.status, 404);
-  assert.deepEqual(await json(res), { error: '未找到对应要素数据' });
+  assert.deepEqual(oldOnly.calls, ['native-features/index.json']);
 
-  res = await call({}, '/api/features?year=2026&level=county&province=all');
-  assert.equal(res.status, 503);
-  assert.deepEqual(await json(res), { error: '目录暂不可用' });
-
-  for (const catalog of ['{broken', '[]', { year: 2026 }, { levels: { county: {} } },
-    { year: 2025, levels: { county: [] } },
-    { year: 2026, levels: { county: [{ code: '11000' }] } },
-    { year: 2026, levels: { county: [{ code: '110000' }, { code: '110000' }] } }]) {
-    const data = new FakeR2({ 'packages/2026/catalog.json': catalog });
-    res = await call({ DATA: data }, '/api/features?year=2026&level=county&province=all');
-    assert.equal(res.status, 503, JSON.stringify(catalog));
-    assert.deepEqual(await json(res), { error: '目录暂不可用' });
+  // Parameter validation keeps the unambiguous native contract.
+  for (const [path, status, error] of [
+    ['/api/features?year=2026&level=town&province=110000', 400, 'level 必须是 province、prefecture 或 county'],
+    ['/api/features?year=2026&level=county&province=allx', 400, 'province 必须是六位省级代码，或 all'],
+    ['/api/features?year=2026&level=county', 400, '缺少 province 参数'],
+  ]) {
+    res = await call(env, path);
+    assert.equal(res.status, status, path);
+    assert.equal((await json(res)).error, error, path);
   }
 
-  let data = new FakeR2({
-    'packages/2026/catalog.json': {
-      year: 2026,
-      levels: { county: [{ code: '110000' }, { code: '120000' }] },
-    },
-    'packages/2026/features/county/110000.json': {
-      type: 'FeatureCollection',
-      features: [feature('c-110101', '110101', '东城区', 'county', '110000', '北京市', '市辖区')],
-    },
-  });
-  res = await call({ DATA: data }, '/api/features?year=2026&level=county&province=all');
-  assert.equal(res.status, 404);
-  assert.deepEqual(await json(res), { error: '未找到对应要素数据' });
-
-  for (const shard of ['{broken', { type: 'FeatureCollection' }, []]) {
-    data = new FakeR2({
-      'packages/2026/catalog.json': { year: 2026, levels: { county: [{ code: '110000' }] } },
-      'packages/2026/features/county/110000.json': shard,
-    });
-    res = await call({ DATA: data }, '/api/features?year=2026&level=county&province=all');
-    assert.equal(res.status, 503, JSON.stringify(shard));
-    assert.deepEqual(await json(res), { error: '目录暂不可用' });
-  }
+  // Topology base loader now reads native features; packages shards are untouched.
+  data.reset();
+  res = await call(env, '/api/topology?year=2026&level=county&province=110000');
+  assert.equal(res.status, 200);
+  const topo = await json(res);
+  assert.equal(topo.type, 'FeatureCollection');
+  assert.equal(topo.features[0].properties.featureId, 'c-110101');
+  assert.deepEqual(topo.features[0].geometry, fx.feature.geometry);
+  assert.equal(data.calls.some((key) => key.startsWith('packages/')), false);
+  assert.ok(data.calls.includes(fx.keys.shard));
 });
 
-test('EDIT_LAYERS_ENABLED overlays edits per province nationwide and preserves single-province behavior', async () => {
-  const entries = buildData();
-  const editedGeometry = {
-    type: 'Polygon',
-    coordinates: [[[118, 30], [119, 30], [119, 31], [118, 31], [118, 30]]],
+test('static 304 asset responses pass through without SPA fallback', async () => {
+  const assets304 = {
+    async fetch() {
+      return new Response(null, { status: 304, headers: { ETag: '"v1"' } });
+    },
   };
-  entries['edit-layers/2026/features/county/110000.json'] = {
-    type: 'FeatureCollection',
-    features: [{
-      type: 'Feature',
-      properties: { featureId: 'c-110101', year: 2026, level: 'county' },
-      geometry: editedGeometry,
-    }],
-  };
-  const data = new FakeR2(entries);
-  const env = { DATA: data, EDIT_LAYERS_ENABLED: 'true' };
-
-  data.reset();
-  let res = await call(env, '/api/features?year=2026&level=county&province=all');
-  assert.equal(res.status, 200);
-  let fc = await json(res);
-  assert.deepEqual(fc.features.map((f) => f.properties.featureId), ['c-110101', 'c-empty-1980']);
-  assert.deepEqual(fc.features[0].geometry, editedGeometry);
-  assert.notDeepEqual(fc.features[1].geometry, editedGeometry);
-  assert.equal(data.calls[0], 'packages/2026/features/county/all.json');
-  assert.ok(data.calls.includes('edit-layers/2026/features/county/110000.json'));
-  assert.ok(data.calls.includes('edit-layers/2026/features/county/650000.json'));
-
-  data.reset();
-  res = await call(env, '/api/features?year=2026&level=county&province=110000');
-  assert.equal(res.status, 200);
-  fc = await json(res);
-  assert.deepEqual(fc.features[0].geometry, editedGeometry);
-  assert.deepEqual(data.calls, [
-    'packages/2026/features/county/110000.json',
-    'edit-layers/2026/features/county/110000.json',
-  ]);
-
-  data.remove('edit-layers/2026/features/county/110000.json');
-  data.reset();
-  res = await call(env, '/api/features?year=2026&level=county&province=110000');
-  assert.equal(res.status, 200);
-  fc = await json(res);
-  assert.notDeepEqual(fc.features[0].geometry, editedGeometry);
-
-  entries['edit-layers/2026/features/county/110000.json'] = {
-    type: 'FeatureCollection',
-    features: [{
-      type: 'Feature',
-      properties: { featureId: 'c-110101', year: 2026, level: 'county' },
-      geometry: null,
-    }],
-  };
-  const invalidEnv = { DATA: new FakeR2(entries), EDIT_LAYERS_ENABLED: 'true' };
-  for (const path of ['/api/features?year=2026&level=county&province=all',
-    '/api/features?year=2026&level=county&province=110000']) {
-    res = await call(invalidEnv, path);
-    assert.equal(res.status, 503, path);
-    assert.deepEqual(await json(res), { error: '编辑底图无效' });
+  const env = { ASSETS: assets304 };
+  for (const path of ['/', '/atlas/', '/assets/app.js']) {
+    const res = await call(env, path);
+    assert.equal(res.status, 304, path);
+    assert.equal(res.body, null, path);
   }
-
-  const disabled = new FakeR2(entries);
-  res = await call({ DATA: disabled, EDIT_LAYERS_ENABLED: 'false' }, '/api/features?year=2026&level=county&province=all');
-  assert.equal(res.status, 200);
-  assert.equal(disabled.calls.some((key) => key.startsWith('edit-layers/')), false);
-});
-
-test('nationwide topology overlay applies per-province revisions without leaking versions', async () => {
-  const { sql, db } = setupDatabase();
-  try {
-    const entries = buildData();
-    const baseGroup = {
-      type: 'FeatureCollection',
-      features: [feature('c-110101', '110101', '东城区', 'county', '110000', '北京市', '市辖区')],
-    };
-    const hash = createHash('sha256').update(JSON.stringify(baseGroup)).digest('hex');
-    sql.prepare('INSERT INTO topology_base_locks(year,level,province,base_hash) VALUES(?,?,?,?)')
-      .run(2026, 'county', '110000', hash);
-    const revised = feature('c-110101', '110101', '东城区', 'county', '110000', '北京市', '市辖区');
-    revised.geometry = {
-      type: 'Polygon',
-      coordinates: [[[118, 30], [119, 30], [119, 31], [118, 31], [118, 30]]],
-    };
-    sql.prepare('INSERT INTO topology_features(year,level,province,feature_id,feature,version) VALUES(?,?,?,?,?,?)')
-      .run(2026, 'county', '110000', 'c-110101', JSON.stringify(revised), 1);
-    const env = { DATA: new FakeR2(entries), DB: db };
-
-    let res = await call(env, '/api/features?year=2026&level=county&province=all');
-    assert.equal(res.status, 200);
-    let fc = await json(res);
-    assert.deepEqual(fc.features.map((f) => f.properties.featureId), ['c-110101', 'c-empty-1980']);
-    assert.deepEqual(fc.features[0].geometry, revised.geometry);
-    assert.equal(Object.prototype.hasOwnProperty.call(fc.features[0].properties, 'version'), false);
-    assert.notDeepEqual(fc.features[1].geometry, revised.geometry);
-    for (const item of fc.features) {
-      assert.deepEqual(Object.keys(item.properties), [
-        'featureId', 'code', 'name', 'level', 'provinceCode', 'provinceName', 'year', 'kind',
-      ]);
-    }
-
-    res = await call(env, '/api/features?year=2026&level=county&province=110000');
-    assert.equal(res.status, 200);
-    fc = await json(res);
-    assert.deepEqual(fc.features[0].geometry, revised.geometry);
-    assert.equal(Object.prototype.hasOwnProperty.call(fc.features[0].properties, 'version'), false);
-  } finally {
-    sql.close();
-  }
+  const res = await call(env, '/years/2026/');
+  assert.equal(res.status, 304);
+  assert.equal(res.headers.get('x-ctamap-year'), '2026');
 });

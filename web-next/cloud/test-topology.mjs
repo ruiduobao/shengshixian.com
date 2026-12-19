@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import { generateKeyPairSync, sign } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import worker from './worker.mjs';
 
 const origin = 'https://example.test';
@@ -30,17 +30,84 @@ test('Worker 拓扑共边、独立审阅、版本冲突、撤销和授权', asyn
     async run() { return sql.prepare(query).run(...params); },
   }; } }; } };
   const reads = [];
+  const sha = (value) => createHash('sha256').update(value).digest('hex');
+  const encoder = new TextEncoder();
+  const nativeEntries = new Map();
+  {
+    const yearKeys = {};
+    const shards = new Map();
+    for (const year of [1950, 1951, 1952]) {
+      const layer = features(year);
+      if (year === 1952) for (const f of layer) f.properties.name = '大'.repeat(200000);
+      const shardText = JSON.stringify({ type: 'FeatureCollection', features: layer });
+      const shardKey = `native-features/shards/${year}/county/110000.json`;
+      shards.set(shardKey, shardText);
+      const yearIndex = {
+        schemaVersion: 1,
+        format: 'ctamap-native-features',
+        precision: 'native',
+        simplified: false,
+        year,
+        levels: {
+          county: {
+            110000: { key: shardKey, bytes: encoder.encode(shardText).byteLength, sha256: sha(shardText), features: layer.length },
+          },
+        },
+      };
+      const yearIndexText = JSON.stringify(yearIndex);
+      const yearIndexKey = `native-features/index/${year}.json`;
+      nativeEntries.set(yearIndexKey, yearIndexText);
+      yearKeys[String(year)] = { key: yearIndexKey, bytes: encoder.encode(yearIndexText).byteLength, sha256: sha(yearIndexText) };
+    }
+    const scope = 'five-prefecture-layer-overlay';
+    const overlay = { kind: scope, notNationwide: true, years: [1950, 1951, 1952], levels: ['province', 'prefecture', 'county'] };
+    const coverage = {
+      mode: scope, complete: false, fullCoverage: false, notNationwide: true,
+      years: [1950, 1951, 1952], levels: ['province', 'prefecture', 'county'], provinces: ['110000'],
+    };
+    const root = {
+      schemaVersion: 1,
+      format: 'ctamap-native-features',
+      precision: 'native',
+      simplified: false,
+      version: 'topology-native-test',
+      scope,
+      fullCoverage: false,
+      overlay,
+      coverage,
+      years: yearKeys,
+    };
+    const rootText = JSON.stringify(root);
+    const rootKey = 'native-features/index.json';
+    nativeEntries.set(rootKey, rootText);
+    const manifest = {
+      schemaVersion: 1,
+      format: 'ctamap-native-features',
+      precision: 'native',
+      simplified: false,
+      version: 'topology-native-test',
+      scope,
+      fullCoverage: false,
+      overlay,
+      coverage,
+      entryIndex: { key: rootKey, bytes: encoder.encode(rootText).byteLength, sha256: sha(rootText) },
+      baselineDependency: { stateSha256: 'a'.repeat(64), journalSha256: 'b'.repeat(64) },
+    };
+    nativeEntries.set('.native-features-manifest.json', JSON.stringify(manifest));
+    for (const [key, text] of shards) nativeEntries.set(key, text);
+  }
   const env = {
     DB: db,
     DATA: { async get(key) {
       reads.push(key);
-      const match = /^packages\/(1950|1951|1952)\/features\/(county\/110000|province\/all)\.json$/.exec(key);
-      if (!match) return null;
-      const layer = features(Number(match[1]));
-      if (match[2] === 'province/all') for (const f of layer) f.properties.level = 'province';
-      if (match[1] === '1952') for (const f of layer) f.properties.name = '大'.repeat(200000);
-      const text = JSON.stringify({ type: 'FeatureCollection', features: layer });
-      return { async text() { return text; } };
+      const text = nativeEntries.get(key);
+      if (text === undefined) return null;
+      const bytes = encoder.encode(text);
+      return {
+        size: bytes.byteLength,
+        async arrayBuffer() { return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength); },
+        async text() { return text; },
+      };
     } },
     PUBLIC_ORIGIN: origin, PROPOSALS_POSTING_MODE: 'authenticated', ACCESS_ISSUER: issuer,
     ACCESS_AUD: audience, ACCESS_REVIEWER_EMAILS: 'reviewer@example.com,reviewer2@example.com',
@@ -129,12 +196,6 @@ test('Worker 拓扑共边、独立审阅、版本冲突、撤销和授权', asyn
     assert.equal(missingVersion.status, 409);
     assert.equal((await post('/api/topology', alice, { ...proposal, versions: { a: '1' } })).status, 400);
 
-    const provinceProposal = { ...proposal, level: 'province', province: 'all' };
-    const provinceLayer = await call('/api/topology?year=1950&level=province&province=all');
-    assert.equal(provinceLayer.status, 200);
-    assert.equal((await post('/api/topology', alice, provinceProposal)).status, 201);
-    assert.equal((await post('/api/topology', alice, { ...provinceProposal, province: '110000' })).status, 400);
-
     const beforeOversize = sql.prepare('SELECT COUNT(*) AS count FROM topology_proposals').get().count;
     const oversized = await post('/api/topology', alice, { ...proposal, year: 1952 });
     assert.equal(oversized.status, 413, JSON.stringify(oversized.data));
@@ -159,7 +220,8 @@ test('Worker 拓扑共边、独立审阅、版本冲突、撤销和授权', asyn
     assert.deepEqual(sql.prepare("SELECT feature_id,neighbor_id FROM topology_neighbors WHERE year=1950 AND level='county' AND province='110000' ORDER BY feature_id").all().map(r => ({ ...r })),
       [{ feature_id: 'a', neighbor_id: 'b' }, { feature_id: 'b', neighbor_id: 'a' }]);
     assert.equal((await review(reviewer2, stale.data.id, 'accept')).status, 409);
-    assert.ok(reads.includes('packages/1950/features/county/110000.json'));
+    assert.ok(reads.includes('native-features/shards/1950/county/110000.json'));
+    assert.equal(reads.some((key) => key.startsWith('packages/')), false);
   } finally {
     globalThis.fetch = originalFetch;
     sql.close();

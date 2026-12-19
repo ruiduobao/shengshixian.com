@@ -16,13 +16,13 @@ const files = computed(() => props.files.map(file => {
   const format = activeFormat.value
   const bytes = format === 'gpkg' ? file.bytes : file.formats?.[format]?.size ?? null
   const trustedNative = file.layer
-    ? (file.precision === 'native' && file.version !== 'public-simplified'
+    ? (file.precision === 'native'
       && SHA256_RE.test(file.sourceSha256 || '')
       && typeof file.materialVersion === 'string' && file.materialVersion.length > 0
       && (file.layer !== 'maritime'
         || (file.shared === true && file.historicalUse === false
           && file.temporal === 'shared-modern-reference')))
-    : (file.precision === 'native' && file.version !== 'public-simplified')
+    : (file.precision === 'native')
   const layerFormatReady = !file.layer || (format === 'gpkg'
     ? file.bytes !== null && SHA256_RE.test(file.sha256 || '')
     : file.formats?.[format]?.size != null && SHA256_RE.test(file.formats?.[format]?.sha256 || ''))
@@ -82,13 +82,12 @@ watch(working, async (busy) => {
   }
 })
 const percent = computed(() => progressTotal.value ? Math.min(100, Math.round(transferred.value / progressTotal.value * 100)) : 0)
-const allPublicSimplified = computed(() => files.value.length > 0 && files.value.every(file => file.version === 'public-simplified'))
 const allNative = computed(() => files.value.length > 0 && files.value.every(file => file.precision === 'native'))
 
 function batchVersionLabel(file) {
   const version = typeof file === 'string' ? file : (file && file.version)
-  if (version === 'public-simplified') return '公开简化版'
-  const base = version || '未知'
+  if (!version) return '未标明'
+  const base = version
   if (file && typeof file === 'object') {
     const source = typeof file.source === 'string' ? file.source.trim() : ''
     const corrected = file.corrected === true || /-corrected$/i.test(source)
@@ -355,8 +354,7 @@ onBeforeUnmount(() => { unmounted = true; calculationId++; controller?.abort() }
           <button class="batch-close" type="button" aria-label="关闭" :disabled="working" @click="close">×</button>
         </header>
         <div class="batch-body">
-          <p v-if="allNative" class="batch-version-note" role="note">当前为原始精度研究版本，几何保留原始顶点；来源见各年度标注。</p>
-          <p v-else-if="allPublicSimplified" class="batch-version-note" role="note">当前为公开简化版，适合浏览与一般制图，不是原始高精度包。</p>
+          <p v-if="allNative" class="batch-version-note" role="note">当前为团队修订后的原始精度研究版本，几何保留原始顶点；来源见各年度标注。</p>
           <p v-if="formatError" class="batch-state" role="alert">{{ formatError }}</p>
           <p v-else-if="!files.length" class="batch-state">当前没有可下载的年度文件。</p>
           <template v-else>

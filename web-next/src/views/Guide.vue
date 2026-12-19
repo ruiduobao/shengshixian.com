@@ -38,7 +38,7 @@ const annualDocs = [
     <header class="guide-head">
       <h1>资料目录与使用说明</h1>
       <aside class="scope-note" aria-label="使用范围说明">
-        <p>公开版边界经过简化，使用前请核对<a href="#notes">数据说明</a>与<a href="#citation">引用许可</a>。</p>
+        <p>本站年度数据为团队修订后的原始精度成果，几何保留原始顶点，不提供简化版；使用前请核对<a href="#notes">数据说明</a>与<a href="#citation">引用许可</a>。</p>
       </aside>
     </header>
 
@@ -306,7 +306,7 @@ const annualDocs = [
         <p class="license-box__label">许可提示</p>
         <p>
           公开版 CTAmap v2.0 采用 CC BY 4.0，转载、改编或再分发须署名，并以 Zenodo
-          存档页许可文本为准。公开简化版（<code>public-simplified</code>）边界经过简化，不是原始高精度包或本地私有研究镜像；本站 R1 / R2 整理批次与早期参考层仅供本地研究，不构成公开发布，也不得据此宣称可再分发。
+          存档页许可文本为准。本站年度地图与下载使用团队修订后的原始精度成果，几何保留原始顶点，不提供简化版；数据为研究参考，不替代法定界线或行政区划文件，引用与许可以原站及 Zenodo 存档为准。
         </p>
       </div>
     </section>

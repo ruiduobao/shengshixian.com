@@ -55,7 +55,7 @@ const formatLabels = { gpkg: 'GeoPackage', shp: 'Shapefile', kml: 'KML', geojson
 function downloadPrecisionValue(value) {
   return typeof value === 'string' && value.trim().toLowerCase() === 'native' ? 'native' : ''
 }
-// 只有成功读取的清单才参与判定；云端旧版（public-simplified / overview）保持简化标签。
+// 只有成功读取且明确标注 native 的清单才参与原精度判定；不再渲染任何简化版。
 function detectDownloadPrecision(payload, headerPrecision) {
   const rows = Array.isArray(payload && payload.files) ? payload.files : []
   if (
@@ -63,16 +63,11 @@ function detectDownloadPrecision(payload, headerPrecision) {
     downloadPrecisionValue(headerPrecision) === 'native' ||
     rows.some((row) => downloadPrecisionValue(row && row.precision) === 'native')
   ) return 'native'
-  const header = typeof headerPrecision === 'string' ? headerPrecision.trim().toLowerCase() : ''
-  const payloadPrecision = typeof (payload && payload.precision) === 'string' ? payload.precision.trim().toLowerCase() : ''
-  const simplified = rows.length > 0 && rows.every((row) => row && row.version === 'public-simplified')
-  if (simplified || header === 'overview' || payloadPrecision === 'overview') return 'simplified'
   return ''
 }
 function downloadPrecisionLabel(file) {
   if (!file) return '未标明'
   if (file.precision === 'native') return '原始精度'
-  if (file.precision === 'simplified' || file.version === 'public-simplified') return '公开简化版'
   return '未标明'
 }
 function validSha256(value) {
@@ -107,7 +102,6 @@ function sourceLabelFor(source, corrected, version) {
     const base = cleanSource.replace(/-corrected$/i, '')
     return base + (isCorrected ? ' · 已审核修正版' : ' · 原始研究包')
   }
-  if (version === 'public-simplified') return '公开简化版'
   if (isCorrected) return (version || '未标明') + ' · 已审核修正版'
   return version || '未标明'
 }
@@ -280,9 +274,8 @@ function calculateSelectedSize() {
 
 watch([selectedYear, selectedFormat, files], calculateSelectedSize)
 
-// 图层元数据按行规范化：精度由响应级判定 + 行内绑定共同决定；响应为
-// simplified（旧概览/公开简化）时一律标 simplified，显式非 native 也降为
-// simplified，绝不把简化数据当原精度图层。内部对象 key/path 不进入此处。
+// 图层元数据按行规范化：只有明确 native 的元数据才标原精度；其余不认定为
+// 可信原精度，绝不把旧简化数据当原精度图层。内部对象 key/path 不进入此处。
 function normalizeLayerRow(raw, year, code, listingPrecision) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const rawBytes = raw.bytes
@@ -290,11 +283,9 @@ function normalizeLayerRow(raw, year, code, listingPrecision) {
   const source = typeof raw.source === 'string' ? raw.source.trim() : ''
   const rawPrecision = typeof raw.precision === 'string' ? raw.precision.trim().toLowerCase() : ''
   let precision = ''
-  if (listingPrecision === 'simplified') precision = 'simplified'
-  else if (listingPrecision === 'native') precision = (rawPrecision && rawPrecision !== 'native') ? 'simplified' : 'native'
+  if (listingPrecision === 'native') precision = (rawPrecision && rawPrecision !== 'native') ? '' : 'native'
   else precision = rawPrecision === 'native' ? 'native' : ''
   const version = typeof raw.version === 'string' && raw.version.trim() ? raw.version.trim() : '未标明'
-  if (version === 'public-simplified') precision = 'simplified'
   return {
     year,
     layer: code,
@@ -332,11 +323,9 @@ function normalizeWholeRow(raw, year, listingPrecision) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const rawPrecision = typeof raw.precision === 'string' ? raw.precision.trim().toLowerCase() : ''
   let precision = ''
-  if (listingPrecision === 'simplified') precision = 'simplified'
-  else if (listingPrecision === 'native') precision = (rawPrecision && rawPrecision !== 'native') ? 'simplified' : 'native'
+  if (listingPrecision === 'native') precision = (rawPrecision && rawPrecision !== 'native') ? '' : 'native'
   else precision = rawPrecision === 'native' ? 'native' : ''
   const version = typeof raw.version === 'string' && raw.version.trim() ? raw.version.trim() : '未标明'
-  if (version === 'public-simplified') precision = 'simplified'
   const source = typeof raw.source === 'string' ? raw.source.trim() : ''
   const formats = Object.fromEntries(['gpkg', 'kml', 'shp', 'geojson'].map(format => {
     const meta = raw.formats?.[format] || {}
@@ -399,7 +388,7 @@ function normalizeFile(raw, listingPrecision = '') {
     year,
     bytes: validSize(bytes),
     version: typeof raw.version === 'string' && raw.version.trim() ? raw.version : '未标明',
-    precision: rowPrecision || (listingPrecision === 'native' ? 'native' : (listingPrecision === 'simplified' ? 'simplified' : '')),
+    precision: rowPrecision || (listingPrecision === 'native' ? 'native' : ''),
     source,
     corrected: raw?.corrected === true || /-corrected$/i.test(source),
     sha256,
@@ -427,7 +416,6 @@ const yearOptions = computed(() => years.value)
 function rowPrecisionKind(file) {
   if (!file) return ''
   if (downloadPrecisionValue(file.precision) === 'native') return 'native'
-  if (file.precision === 'simplified' || file.version === 'public-simplified') return 'simplified'
   return ''
 }
 
@@ -481,16 +469,14 @@ const visibleYears = computed(() => [...currentSegment.value.years].reverse().ma
 const selectedFile = computed(() => sortedFiles.value.find((file) => file.year === selectedYear.value) || null)
 
 // ---- Layer selection (layer=maritime|county|prefecture|province) ----
-// 无 layer：保留旧整年整包 URL 语义；但新版普通页只对可信原精度元数据出链
-// （旧版直接下载链接由服务端继续兼容）。有 layer：仅认该年该层的可信原精度
-// 元数据（含来源/物料版本绑定与所选格式 size+SHA），缺层/未知/非原精度/简化
-// 概览一律不出链、不回落整包或简化。
+// 无 layer：保留旧整年整包 URL 语义；新版普通页只对可信原精度元数据出链。
+// 有 layer：仅认该年该层的可信原精度元数据（含来源/物料版本绑定与所选格式
+// size+SHA），缺层/未知/非原精度一律不出链、不回落整包或简化。
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/
 
 function isTrustedNativeRow(file) {
   if (!file) return false
   if (rowPrecisionKind(file) !== 'native') return false
-  if (file.version === 'public-simplified') return false
   if (!Number.isInteger(file.year) || file.year < 1949 || file.year > 2026) return false
   if (file.layer) {
     if (!LAYER_CODES.includes(file.layer)) return false
@@ -584,7 +570,7 @@ const layerLinkAllowed = computed(() => layerMode.value
 const linkAllowed = computed(() => layerMode.value ? layerLinkAllowed.value : legacyLinkAllowed.value)
 const nonNativeLinkNotice = computed(() => {
   if (layerMode.value || selectionState.value !== 'ready' || !selectedFile.value || legacyLinkAllowed.value) return ''
-  return '当前年度清单不是可信原精度元数据，不提供下载链接；旧版直接下载链接仍兼容。'
+  return '当前年度清单不是可信原精度元数据，不提供下载链接。'
 })
 const batchFiles = computed(() => {
   if (!layerMode.value) {
@@ -626,12 +612,6 @@ const nativePrecision = computed(() => {
   return selectedFile.value
     ? rowPrecisionKind(selectedFile.value) === 'native'
     : files.value.length > 0 && files.value.every((file) => rowPrecisionKind(file) === 'native')
-})
-const simplifiedListing = computed(() => {
-  if (layerMode.value) return Boolean(activeFile.value) && rowPrecisionKind(activeFile.value) === 'simplified'
-  return selectedFile.value
-    ? rowPrecisionKind(selectedFile.value) === 'simplified'
-    : files.value.length > 0 && files.value.every((file) => rowPrecisionKind(file) === 'simplified')
 })
 
 const totalBytes = computed(() => sortedFiles.value.some((file) => fileSize(file) === null)
@@ -755,6 +735,8 @@ async function fetchFilesList(year = null) {
     ? response.headers.get('X-CTAmap-Precision')
     : ''
   const listingPrecision = detectDownloadPrecision(payload, headerPrecision)
+  // 仅接受明确标注 native 的年度清单；缺失或非原精度清单一律不渲染、不出链。
+  if (listingPrecision !== 'native') return { listingPrecision, entries: [] }
   const byYear = new Map()
   for (const raw of payload.files) {
     const file = normalizeFile(raw, listingPrecision)
@@ -1139,7 +1121,7 @@ onUnmounted(() => {
           <div class="page-notes__body">
             <template v-if="nativePrecision">
               <p>
-                当前年度包为原始精度研究数据，几何保留原始顶点；<template v-if="correctedYearsText">其中 {{ correctedYearsText }} 年已应用经审核的修正版（见“来源”标注）；</template>Shapefile、KML、GeoJSON 为同精度格式转换，不代表法定测绘精度。
+                当前年度包为团队修订后的原始精度研究数据，几何保留原始顶点；<template v-if="correctedYearsText">其中 {{ correctedYearsText }} 年已应用经审核的修正版（见“来源”标注）；</template>Shapefile、KML、GeoJSON 为同精度格式转换，不代表法定测绘精度。
               </p>
               <p v-if="hasLocalSource">
                 本地研究批次仅供本地研究，不代表已公开发布或授权再分发；引用与许可以原站及 Zenodo 存档为准；1949–1979 年早期数据存在已知问题，详见
@@ -1150,18 +1132,9 @@ onUnmounted(() => {
                 <a href="/guide/#early-data">早期数据说明</a>。也可<a href="/guide/">阅读完整资料与使用说明</a>。
               </p>
             </template>
-            <template v-else-if="simplifiedListing">
-              <p>
-                公开简化版边界经过简化，适合浏览与一般制图，不是原始高精度包；本地研究批次仅供本地研究，不代表已公开发布或授权再分发。
-              </p>
-              <p>
-                引用与许可以原站及 Zenodo 存档为准；1949 年为名义快照，详见
-                <a href="/guide/#early-data">早期数据说明</a>。也可<a href="/guide/">阅读完整资料与使用说明</a>。
-              </p>
-            </template>
             <template v-else>
               <p>
-                年度包来源与精度以页面标注为准：公开简化版并非原始高精度包；本地研究批次仅供本地研究，不代表已公开发布或授权再分发。
+                年度包来源与精度以页面标注为准：仅提供可信原精度年度包，不使用简化版替代；本地研究批次仅供本地研究，不代表已公开发布或授权再分发。
               </p>
               <p>
                 引用与许可以原站及 Zenodo 存档为准；1949 年为名义快照，详见
