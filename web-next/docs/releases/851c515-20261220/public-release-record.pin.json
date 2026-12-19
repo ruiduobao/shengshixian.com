@@ -1,0 +1,9 @@
+{
+  "schema": "ctamap.public-release-record.pin.v1",
+  "record_file": "public-release-record.json",
+  "record_version": "2026-12-20-r1",
+  "record_sha256": "1504ca06a8b2682ec5e67d6fa4253982d43f067f1a6e75ed4e04fa68786975d2",
+  "generated_at": "2026-12-20T00:18:20+0800",
+  "note": "Public release record pin for frozen package 851c515: preview/production exact IDs, manifest/Worker hashes, dual-domain cases, direct rollback 19a0240f. No local paths, account/database identifiers, or credentials.",
+  "contains_local_absolute_paths": false
+}
