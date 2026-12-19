@@ -1,0 +1,239 @@
+{
+ "schema": "ctamap.source-derivation-registration.v1",
+ "releaseRecordId": "source-derivation-registration-t2011-tongshan-suixian-wenshan-20261220-v1",
+ "createdLocal": "2026-12-20",
+ "revision": 1,
+ "status": "本地实际派生公开登记，待唯一主线登记",
+ "classification": "source-derived/local_independently_verified_candidate_not_promoted_not_national",
+ "recordScope": "Public-safe registration candidate bound to actual c016 physical acceptance PASS raw e55f0ae3b454a628d260d1de3755379a41e1e0d8df7c33726153e6bac8b96bb4. T2011 real single-copy derivative: T2011_county 3 rows / 5 research cells (铜山区 沿革摘要; 随县 曾用名/已核历史别名; 文山市 曾用名/已核历史别名). Local real derivative only; pending unique mainline registration; not promoted, not national, not source-switched.",
+ "pendingActions": [
+  "unique_git_owner_placement_and_commit"
+ ],
+ "containsLocalAbsolutePaths": false,
+ "containsPrivateItems": false,
+ "containsPersonalDataOrCredentials": false,
+ "containsRealFeatureIds": false,
+ "containsZCredentials": false,
+ "containsResearcherPrivateGeometryOrSamples": false,
+ "privacyPolicy": "Public-safe registration candidate bound to actual independent physical acceptance: public administrative geography facts, changed public research field names/values, artifact-level GPKG sizes and SHA-256 values, and explicit non-promotion/non-source-switch/local-real-derivative-only scope. Omitted: local/temp/executor paths, real feature IDs, internal row identifiers or hashes, private lock files or lock digests, Z credentials/journal evidence, researcher-private geometry or samples, and environment or credential data.",
+ "entries": [
+  {
+   "acceptance_item": "2011-tongshan-suixian-wenshan-summary-and-self-alias",
+   "year": 2011,
+   "layer": "county",
+   "table": "T2011_county",
+   "verification_verdict": "PASS",
+   "derivation_status": "verified_single_copy_derivative_candidate_not_promoted_not_national_not_enabled",
+   "changed_rows": 3,
+   "changed_cells": 5,
+   "targets": [
+    {
+     "code": "320312",
+     "name": "铜山区",
+     "level": "市辖区",
+     "prefecture": "徐州市",
+     "prefecture_code": "320300",
+     "province": "江苏省",
+     "province_code": "320000",
+     "changed_fields": [
+      "沿革摘要"
+     ],
+     "changed_cells": 1,
+     "old_values": {
+      "沿革摘要": "2010-09-05 国函〔2010〕90号 批准；九里区；徐州市；9月5日国务院同意；撤销徐州市九里区，将九里街道和庞庄街道的拾东村划归鼓楼区，其他部分划归泉山区和铜山县；无；国函〔2010〕90号；该研究快照采用后继状态；实施日未核定"
+     },
+     "new_values": {
+      "沿革摘要": "2010-09-05 国函〔2010〕90号 批准（日期/文号沿用原记录，未独立核）；铜山县；徐州市；9月5日国务院同意（沿用原记录，未独立核）；撤销铜山县，设立徐州市铜山区；铜山区；国函〔2010〕90号（沿用原记录）；该研究快照采用后继状态；实施日未核定"
+     },
+     "change_basis": {
+      "event": "纠正沿革摘要事件主体：铜山县撤销设立铜山区（非九里区撤销事件）",
+      "approval_reference_note": "2010-09-05/国函〔2010〕90号 沿用原记录并带未独立核括注；实施日期未核定；不新增实施日期。"
+     }
+    },
+    {
+     "code": "421321",
+     "name": "随县",
+     "level": "县",
+     "prefecture": "随州市",
+     "prefecture_code": "421300",
+     "province": "湖北省",
+     "province_code": "420000",
+     "changed_fields": [
+      "曾用名",
+      "已核历史别名"
+     ],
+     "changed_cells": 2,
+     "old_values": {
+      "曾用名": "随县",
+      "已核历史别名": "随县"
+     },
+     "new_values": {
+      "曾用名": null,
+      "已核历史别名": null
+     },
+     "change_basis": {
+      "event": "清除随县两列自指别名（传播年度）",
+      "note": "两列分别独立清空为 NULL；其他字段/几何不变。"
+     }
+    },
+    {
+     "code": "532601",
+     "name": "文山市",
+     "level": "县级市",
+     "prefecture": "文山壮族苗族自治州",
+     "prefecture_code": "532600",
+     "province": "云南省",
+     "province_code": "530000",
+     "changed_fields": [
+      "曾用名",
+      "已核历史别名"
+     ],
+     "changed_cells": 2,
+     "old_values": {
+      "曾用名": "文山市",
+      "已核历史别名": "文山市"
+     },
+     "new_values": {
+      "曾用名": "文山县",
+      "已核历史别名": "文山县"
+     },
+     "change_basis": {
+      "event": "两列自指别名改为真实前身名文山县",
+      "note": "两列分别独立更新；其他字段/几何不变。"
+     }
+    }
+   ],
+   "unchanged_public_8field_model": true,
+   "target_geometry_blobs_unchanged": true,
+   "source_artifact": {
+    "object_name": "T2011.gpkg",
+    "bytes": 102219776,
+    "sha256": "b2151356d5322bb52864fb75af8fe41d4ab946d67ffe0dd9e9ee04199bc6acaf",
+    "role": "verified parent preimage artifact; retained untouched; no local path recorded"
+   },
+   "derived_artifact": {
+    "object_name": "T2011.gpkg",
+    "bytes": 102260736,
+    "sha256": "f980a4005d7429489f80b86df5cd15dc11290a8e67524bdde3c31f3422610a49",
+    "role": "independently verified real single-copy derivative candidate; local real derivative only; not promoted/not national/not enabled/not source-switched"
+   },
+   "independentAcceptance": {
+    "verdict": "PASS",
+    "receiptSha256": "e55f0ae3b454a628d260d1de3755379a41e1e0d8df7c33726153e6bac8b96bb4",
+    "rowsCompared": 3260,
+    "geometryBlobsCompared": 3248,
+    "changedRows": 3,
+    "changedCells": 5,
+    "unrelatedCellsChanged": 0,
+    "allGeometryBlobsIdentical": true,
+    "allOtherRowsColumnsByteIdentical": true,
+    "scope": "actual c016 read-only physical acceptance of both real T2010/T2011 outputs"
+   },
+   "publicFieldReview": {
+    "pendingOtherGroupReview": false,
+    "finalReviewEvidence": "external_independent_receipt_outside_candidate",
+    "externalReceiptSelfReferenceInCandidate": false,
+    "public8FieldsChanged": false,
+    "publicModelChanged": false,
+    "targetGeometryBlobsUnchanged": true,
+    "containsRealFeatureIds": false
+   }
+  }
+ ],
+ "verificationAnchor": {
+  "required": true,
+  "bindingStatus": "BOUND_TO_ACTUAL_C016_PHYSICAL_ACCEPTANCE_PASS",
+  "receiptSha256": "e55f0ae3b454a628d260d1de3755379a41e1e0d8df7c33726153e6bac8b96bb4",
+  "verdict": "PASS",
+  "boundAtLocalDate": "2026-12-20",
+  "note": "已绑定 2026-12-20 实际 c016 物理验收回执 raw e55f0ae3...；未重跑流式核验，未提前写 F，也未声称产品源已切换。"
+ },
+ "authorRealCandidateStatus": {
+  "realSingleCopyTransactionApplied": true,
+  "authorReadbackStatus": "AUTHOR_READBACK_INDEPENDENTLY_VERIFIED_BY_C016_PHYSICAL_ACCEPTANCE",
+  "changedRows": 3,
+  "changedCells": 5,
+  "note": "作者真实单拷/单事务及作者回读已完成，并已由 c016 独立物理验收 PASS；登记仅绑定既有回执，未重复 stream。"
+ },
+ "nationalSourceAndPublicModel": {
+  "nationalOriginalPrecisionSourceReplaced": false,
+  "sourceSelectionChanged": false,
+  "sourceSwitched": false,
+  "derivedNationallyActivated": false,
+  "derivedNationallyEnabled": false,
+  "publicWebsite8FieldModelChanged": false,
+  "publicFeaturesChanged": false,
+  "targetGeometryBlobsUnchanged": true,
+  "productionPromoted": false,
+  "published": false,
+  "activatedOrEnabled": false,
+  "rollbackExecuted": false,
+  "annualScalarOverride": false,
+  "localRealDerivativeOnly": true
+ },
+ "licenseAndUseScope": {
+  "originalLicenseScopePreserved": true,
+  "licenseScopeChanged": false,
+  "note": "沿用原 CTAmap R1/团队修订年度数据的既有许可与署名范围；研究参考，不替代法定界线或行政区划文件。"
+ },
+ "promotionNote": "Actual c016 physical acceptance PASS is bound by external receipt raw e55f0ae3b454a628d260d1de3755379a41e1e0d8df7c33726153e6bac8b96bb4. This record registers a local real single-copy derivative only; formal source switching, activation, production promotion and production rollback require separate actual evidence. Public-field review and mainline registration are recorded by external independent verification and unique-Git receipts. Public 8-field model and geometry are unchanged; implementation date remains unverified.",
+ "boundaries": {
+  "sourceModified": false,
+  "geometryModified": false,
+  "annualSourceSelectionChanged": false,
+  "sourceSwitched": false,
+  "annualScalarOverride": false,
+  "publicWebsite8FieldChange": false,
+  "productionPackageModified": false,
+  "cloudWritten": false,
+  "activatedOrEnabled": false,
+  "derivedNationallyActivated": false,
+  "rollbackExecuted": false,
+  "extraGpkgCopyCreated": false,
+  "FWritten": false,
+  "independentVerificationCompleted": true,
+  "containsLocalAbsolutePaths": false,
+  "containsPrivateItems": false,
+  "containsPersonalDataOrCredentials": false,
+  "containsRealFeatureIds": false,
+  "containsZCredentials": false,
+  "containsResearcherPrivateGeometryOrSamples": false
+ },
+ "git_merge_hint": {
+  "relative_target_path": "web-next/docs/releases/source-derivation-registration-t2011-tongshan-suixian-wenshan-20261220.json",
+  "note": "Candidate only; actual independent physical acceptance PASS is bound by external receipt raw e55f0ae3...; public-field final review is evidenced by independent external receipt outside this candidate; placement and commit remain with the unique Git owner only. No F/Git write is performed by this candidate."
+ },
+ "independentVerification": {
+  "performedLocalDate": "2026-12-20",
+  "verificationKind": "independent_read_only_physical_verification_actual_files",
+  "verdict": "PASS",
+  "receiptSha256": "e55f0ae3b454a628d260d1de3755379a41e1e0d8df7c33726153e6bac8b96bb4",
+  "receiptSchema": "ctamap.independent-recheck.b405-combined-real-t2010-t2011.physical-acceptance.v1",
+  "scope": "Independent read-only physical verification of b405 real-window T2010 and T2011 combined derived outputs; one streaming full-table compare per year plus physical file SHA; no copy, no rerun, no rollback, no extra GIS.",
+  "tablesVerified": 7,
+  "rowsCompared": 3260,
+  "geometryBlobsCompared": 3248,
+  "geometryBlobsIdentical": true,
+  "changedRows": 3,
+  "changedCells": 5,
+  "unrelatedCellsChanged": 0,
+  "schemaIdentical": true,
+  "gpkgMetadataTablesIdentical": true,
+  "allOtherRowsColumnsByteIdentical": true,
+  "applyReceiptFullCompareMatchesIndependent": true,
+  "noRestreamPerformedByRegistration": true,
+  "note": "Registration binds the existing actual c016 physical-acceptance receipt raw SHA and does not repeat the streaming verification."
+ },
+ "dateAndDocumentUncertainty": {
+  "approval_date_and_document_note": "T2011 沿用原记录的全部日期/文号措辞：铜山相关 2010-09-05 / 国函〔2010〕90号（摘要中带日期/文号沿用原记录、未独立核括注）；文山市 2010-12-02 / 民函〔2010〕295号 亦沿用原记录、未独立核；以上日期/文号均未独立官方核证。",
+  "approval_date_document_independently_verified": false,
+  "implementation_date_unverified": true,
+  "no_fake_implementation_date": true,
+  "summary_wording_retained": "实施日未核定 / 日期文号沿用原记录未独立核",
+  "note": "原日期/文号未证状态保持；未新增实施日期。",
+  "additional_retained_unverified_metadata": "文山市 民函〔2010〕295号 / 2010-12-02 retained-unverified; implementation_date null."
+ },
+ "localRealDerivativeOnly": true,
+ "productSourceSwitched": false,
+ "nationalSourceOrProductionAuthorization": false
+}
