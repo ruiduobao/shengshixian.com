@@ -1,0 +1,349 @@
+{
+ "schema": "ctamap.annual-delivery-registration.candidate.v1",
+ "releaseRecordId": "annual-1960-delivery-sanitized-candidate-20261220",
+ "createdLocal": "2026-12-20",
+ "generatedAt": "2026-12-20T06:55:00+0800",
+ "status": "LOCAL_TECHNICAL_VERIFIED_PUBLIC_DELIVERY_PENDING_ACTUAL_CLOUD_WINDOW_NOT_ONLINE",
+ "candidateScope": {
+  "authoringOnly": true,
+  "writtenOnlyToExclusiveHandoffLeaf": true,
+  "changesOld1999LockOrPackage": false,
+  "changesFormalWebsiteConfig": false,
+  "containsLocalAbsolutePaths": false,
+  "containsPersonalDataOrCredentials": false,
+  "containsPrivateKeys": false,
+  "containsInternalStorageKeysOrBucketIds": false,
+  "cloudWritePerformed": false,
+  "uploadPerformed": false,
+  "online": false
+ },
+ "hygiene": {
+  "policy": "Public-safe annual delivery registration candidate: public scope/counts, file-level artifact sizes and SHA-256, public license wording/evidence pins, verification verdicts, and pending public cloud fields only. Omitted: local absolute paths, storage object keys, private bucket identifiers, deployment IDs/config secrets, internal row-level identifiers or hashes, credentials.",
+  "redacted": [
+   "local absolute paths",
+   "storage object keys and private bucket identifiers",
+   "deployment IDs and private config values",
+   "internal row-level identifiers/hashes",
+   "credentials/private keys"
+  ],
+  "included": [
+   "public year/scope/counts",
+   "file-level bytes/SHA-256",
+   "public license/attribution wording",
+   "verification status/pins",
+   "pending public delivery fields"
+  ]
+ },
+ "delivery": {
+  "year": 1960,
+  "product": "CTAmap team revised 1949-2026 original-precision dataset, year 1960 (one year of same team version full-1949-2026-macau-composed-v1)",
+  "sourceProvenance": {
+   "sourceVersion": "R1",
+   "sourceLabel": "R1",
+   "sourceBytes": 101003264,
+   "sourceSha256": "fd45adcf81bba40634afae48ad6d130148eef00be3de4bc23451d44bb338a998",
+   "note": "R1 is provenance trace only; 1960 is one year of team revised 1949-2026 version; old three-layer package independently verified 123/123 as existing material"
+  },
+  "precision": "native",
+  "layers": [
+   "province",
+   "prefecture",
+   "county",
+   "maritime"
+  ],
+  "formats": [
+   "gpkg",
+   "shp",
+   "kml",
+   "geojson"
+  ],
+  "counts": {
+   "province": 31,
+   "prefecture": 283,
+   "county": 2238,
+   "maritime": 10,
+   "catalogOnlyCounty": 205
+  },
+  "useScope": "site public download only; research reference; no reader redistribution/relicense; no independent CC BY for current team package; no standard map approval number; shared modern ten-dash-line is modern reference only"
+ },
+ "localArtifacts": {
+  "candidatePackageSummary": {
+   "files": 21,
+   "objects": 20,
+   "zips": 15,
+   "gpkgs": 5,
+   "sharedObjects": 4,
+   "newDataObjects": 16,
+   "totalObjectBytes": 729276510,
+   "allObjectsVerified": true
+  },
+  "staged1960Index": {
+   "bytes": 8247,
+   "sha256": "b3b0bbd8c3e8bc5dca2470c579e0547b86311dcd1efd0d5620861e78395c171e",
+   "years": [
+    1960
+   ]
+  },
+  "objects": [
+   {
+    "role": "whole_gpkg",
+    "bytes": 100880384,
+    "sha256": "00ba570fbb02a4cee5120db7456c1407ba5d711afe7739f8b38e93984fcdb2e2"
+   },
+   {
+    "role": "whole_shp",
+    "bytes": 74192808,
+    "sha256": "a93d895827e0ebcba15bfede3dcae63e1a0398658130203ae52df2a366e68135"
+   },
+   {
+    "role": "whole_kml",
+    "bytes": 94234626,
+    "sha256": "1b8f0415ad12da56c51dcaff2989a6d83599f6799c9b9e46da6e2a61061495ff"
+   },
+   {
+    "role": "whole_geojson",
+    "bytes": 95204019,
+    "sha256": "661edf3162c2eb14f741707fe6b02405ab2b95b49f75b2c9e9d63e05c409d057"
+   },
+   {
+    "role": "layer_province_gpkg",
+    "bytes": 11755520,
+    "sha256": "e34c35aba0f1274b22b3a41f688abea9d3454a58516b24a80c5204199e70350a"
+   },
+   {
+    "role": "layer_province_shp",
+    "bytes": 8921508,
+    "sha256": "6bfbd2346d122f38ffebb12541ba4fee913099e9622d21945802aaf27122f107"
+   },
+   {
+    "role": "layer_province_kml",
+    "bytes": 11130504,
+    "sha256": "11505dd6a0f7ba81c9a566ff1530c6aa66994d59b8de3516ec7b743d56d89b55"
+   },
+   {
+    "role": "layer_province_geojson",
+    "bytes": 11277487,
+    "sha256": "eee7ab37a976315808187140389b9f7a94f15965cbc66a06e77fb894908f517d"
+   },
+   {
+    "role": "layer_prefecture_gpkg",
+    "bytes": 29622272,
+    "sha256": "532923298cf6da844d748d83adda2f19c663715387355c6558ee9dc7579d8997"
+   },
+   {
+    "role": "layer_prefecture_shp",
+    "bytes": 22348030,
+    "sha256": "cb7fc980068cfe6a57396a4445d9c2e47ccd4538a9bac51fb4ea88a95eebc4c6"
+   },
+   {
+    "role": "layer_prefecture_kml",
+    "bytes": 28021475,
+    "sha256": "d20c4e688406523184895e664d3aa6eea54d2e9b60bf8250eef4fbd7fa76a22b"
+   },
+   {
+    "role": "layer_prefecture_geojson",
+    "bytes": 28356102,
+    "sha256": "1853f4bcfd914f33ec2ca2e8b4c16043f5a74fce61259508bfc9eeb1a3c56846"
+   },
+   {
+    "role": "layer_county_gpkg",
+    "bytes": 59621376,
+    "sha256": "38941b316d619150950541e1f0feb2795fe82cc3a6afc0cce3185efa92bb31be"
+   },
+   {
+    "role": "layer_county_shp",
+    "bytes": 42924333,
+    "sha256": "fcaa4bfd973291dd63c8a5485f684445375ec21893c961f879990e314f97140e"
+   },
+   {
+    "role": "layer_county_kml",
+    "bytes": 55082668,
+    "sha256": "c251d31a078b8047d85051971783e75af3958225ba63a6cd27cd3d2ce1a6d15f"
+   },
+   {
+    "role": "layer_county_geojson",
+    "bytes": 55570172,
+    "sha256": "79ddd12dd01f425c13fada7ff35e33ea9e4502aebf9ffa0147f330610e14fbe9"
+   },
+   {
+    "role": "layer_maritime_gpkg",
+    "bytes": 106496,
+    "sha256": "bea2930ef9e37b2485b213fa60375c30290d9d7c86bede4944fce917bd745ec5"
+   },
+   {
+    "role": "layer_maritime_shp",
+    "bytes": 8122,
+    "sha256": "8e43d7b71977d0889b0577ac5545adc9802c35e953b41c1eb575a6021bc308f8"
+   },
+   {
+    "role": "layer_maritime_kml",
+    "bytes": 9164,
+    "sha256": "ac983640213caaf8db590cf927fc7743e70398b3f9e7dfb4ba7b50e59b08d766"
+   },
+   {
+    "role": "layer_maritime_geojson",
+    "bytes": 9444,
+    "sha256": "04b74fc2d3fe2771df0e6e9e07568dbc070b6f1306c05067d617a039d52bd5a5"
+   }
+  ],
+  "sharedMaritime": {
+   "materialVersion": "maritime-v1-df79084baadc",
+   "manifestSha256": "906b5c3dbd31651531e918ef9cf06f59071e0c0f9bd38581bedb8c6d5822e719",
+   "sourceGpkgSha256": "bea2930ef9e37b2485b213fa60375c30290d9d7c86bede4944fce917bd745ec5",
+   "sourceLicense": "CC BY 4.0（CTAmap v2.0 数据集发布许可）",
+   "officialReviewStatus": "candidate-pending-standard-map-review",
+   "geometries": {
+    "featureCount": 10,
+    "vertexCount": 199,
+    "historicalUse": false
+   },
+   "objects": [
+    {
+     "role": "layer_maritime_gpkg",
+     "bytes": 106496,
+     "sha256": "bea2930ef9e37b2485b213fa60375c30290d9d7c86bede4944fce917bd745ec5"
+    },
+    {
+     "role": "layer_maritime_shp",
+     "bytes": 8122,
+     "sha256": "8e43d7b71977d0889b0577ac5545adc9802c35e953b41c1eb575a6021bc308f8"
+    },
+    {
+     "role": "layer_maritime_kml",
+     "bytes": 9164,
+     "sha256": "ac983640213caaf8db590cf927fc7743e70398b3f9e7dfb4ba7b50e59b08d766"
+    },
+    {
+     "role": "layer_maritime_geojson",
+     "bytes": 9444,
+     "sha256": "04b74fc2d3fe2771df0e6e9e07568dbc070b6f1306c05067d617a039d52bd5a5"
+    }
+   ],
+   "reuseNote": "4 shared maritime layer objects are read-only reused, same keys/bytes/SHA as old 1999; never overwrite/relabel; preserve accurate attribution/license wording"
+  },
+  "mergedIndexCandidateForDelivery": {
+   "bytes": 16336,
+   "sha256": "17ae5b999a02e77e7ac0922aa99115259c6fafb57a8ced0a32e42d124ccfeab9",
+   "years": [
+    1960,
+    1999
+   ],
+   "old1999EntryUnchanged": true,
+   "new1960EntryUnchanged": true,
+   "ordering": "new 1960 entry then old 1999 entry, ascending",
+   "note": "staged index is 1960-only; actual future upload must use this merged immutable index; new immutable index slot pending actual cloud window"
+  },
+  "preservedOld1999": {
+   "oldDefaultIndexBytes": 8339,
+   "oldDefaultIndexSha256": "65d278ac1e90b679b6156b5dabbfba0cd3e4903970edbb8af42ca2e65779d165",
+   "oldObjectsRetained": 21,
+   "unchanged": true
+  },
+  "futureUploadPlan": {
+   "newDataObjects": 16,
+   "reusedSharedObjectsReadOnly": 4,
+   "newImmutableIndexObjects": 1,
+   "expectedBucketObjectsAfterUpload": 38,
+   "expectedTotalBytes": 1504223481,
+   "uploaded": false
+  }
+ },
+ "licenseEvidence": {
+  "approvalId": "ctamap-1960-team-publisher-public-download-only-20261220-r1",
+  "authorizationCategory": "publisher-public-download-only",
+  "sourceVersion": "R1",
+  "effectiveSourceSha256": "fd45adcf81bba40634afae48ad6d130148eef00be3de4bc23451d44bb338a998",
+  "years": [
+   1960
+  ],
+  "useRights": [
+   "public-download"
+  ],
+  "readerRights": "not-declared-and-not-granted",
+  "license": "公开授权状态：依据项目方对本站公开团队修订 1949–2026 年数据（同一团队版本，含 1960 年 R1 早期参考源）的总体公开下载授权；署名：CTAmap 团队修订 1960 年度数据（R1 仅为来源追溯标识，产品为团队修订 1949–2026 年版本 full-1949-2026-macau-composed-v1 的一年）；仅限本站直接公开下载，不授予读者再分发/改许可，未套用或声明 CC BY 4.0 及其他独立许可标识，不声明标准地图审图号；1960 年数据为研究参考，县级仅名录（catalog_only）205 条；共享现代十段线仅作现代参考、非 1960 年历史边界，其现有准确许可/署名与待审说明保持不变；数据不替代法定界线或行政区划文件。",
+  "originalSource": "CTAmap 团队修订 1949–2026 年版本（full-1949-2026-macau-composed-v1）中的 1960 年；R1 仅为来源追溯标识，当前生产链选源为 R1 原生源 T1960.gpkg（bytes=101003264，sha256=fd45adcf81bba40634afae48ad6d130148eef00be3de4bc23451d44bb338a998），旧三层包已独立核验 123/123（回执 sha256=bc896c12fe74be9f09328010123849b1d783df9ee395fa299ebdfb3fb060856e），1960 年组合索引 sha256=6157d632c1e407edcc6397a9de6ba615859f17d25f95bfbafdbccb508dc903a6。",
+  "attribution": "CTAmap 团队修订年度数据（1960 年；R1 仅为来源追溯标识，产品为团队修订 1949–2026 年版本 full-1949-2026-macau-composed-v1 的一年；共享现代十段线为现代参考，保留其现有准确许可/署名；数据为研究参考，不替代法定界线或行政区划文件）。",
+  "sharedMaritimeLicense": "CC BY 4.0（CTAmap v2.0 数据集发布许可）",
+  "sharedMaritimeReviewStatus": "candidate-pending-standard-map-review",
+  "sharedMaritimeAttributionPreserved": true,
+  "thirdPartyLegalApproval": false,
+  "standardMapApprovalNumberAsserted": false,
+  "independentCcByLicense": false,
+  "evidencePins": {
+   "rawR1SourceSha256": "fd45adcf81bba40634afae48ad6d130148eef00be3de4bc23451d44bb338a998",
+   "formalTrustedManifestSha256": "401793a3bd1b337d7b7afa61d185d84c6958003288a4ae3428b5f407e3728471",
+   "formalEvidenceSha256": "c2cd7fea4b136be2098fc62b2081dea9ea1dd9bab07b9a036afb34daded1135b",
+   "legacyChainReceiptSha256": "007a143089f8050ac0f70435e0fb1eb97f3f945b570aebb9fad96d963acc7270",
+   "legacyChainReportSha256": "a00c9648d475f81082be11565304b49a7bc10cf8e8f8bcb0d4f1a3ab9fad670d",
+   "finalCandidateIndependentReceiptSha256": "b3121b1110a1693eb6ed20933739b27bfffd29dd34e5f29bf4154b972e7a85f1",
+   "finalCandidateVerificationReportSha256": "afe43a4edc48035a7679812b60d162cab53a77b25d942cafe9344032cc294320",
+   "sharedMaritimeManifestSha256": "906b5c3dbd31651531e918ef9cf06f59071e0c0f9bd38581bedb8c6d5822e719",
+   "releaseConfigSha256": "32dd838d246ac3eb7ea68f373e622e3309277be91ab7fd2020a9b531ab5db3ae",
+   "old1999DefaultIndexSha256": "65d278ac1e90b679b6156b5dabbfba0cd3e4903970edbb8af42ca2e65779d165"
+  }
+ },
+ "verificationSummary": {
+  "localTechnicalVerification": "PASS",
+  "finalAcceptanceChecks": {
+   "total": 43,
+   "passed": 43,
+   "failed": 0
+  },
+  "finalAcceptanceReceiptSha256": "b3121b1110a1693eb6ed20933739b27bfffd29dd34e5f29bf4154b972e7a85f1",
+  "finalVerificationReportSha256": "afe43a4edc48035a7679812b60d162cab53a77b25d942cafe9344032cc294320",
+  "old3LayerExistingVerification": {
+   "checks": 123,
+   "failed": 0,
+   "receiptSha256": "bc896c12fe74be9f09328010123849b1d783df9ee395fa299ebdfb3fb060856e",
+   "note": "existing legacy material only; not new 4-layer verification"
+  },
+  "new4Layer4FormatActualVerificationPassed": true,
+  "guardFailureRecoveryProven": true,
+  "stageRecovery": {
+   "initialStage4FailurePreserved": true,
+   "stage3PreservedUnchanged": true,
+   "stage4RecoveryPassed": true,
+   "stage5Passed": true,
+   "rawRc1Preserved": true
+  },
+  "sharedMaritimeReusedUnchanged": true,
+  "verificationBoundary": "Local technical verification PASS only; no upload, no cloud write, no public release/online claim; old 364MB legacy data not reread."
+ },
+ "publicDelivery": {
+  "status": "PENDING_ACTUAL_CLOUD_WINDOW_NOT_ONLINE",
+  "uploaded": false,
+  "cloudWritePerformed": false,
+  "deployed": false,
+  "online": false,
+  "publicUrl": null,
+  "actualCloudSlot": null,
+  "pendingActualCloudFields": [
+   "actual private independent annual bucket slot/key readback and upload receipts",
+   "actual immutable index key and config index-key + SHA-256 pair update together",
+   "actual dual-domain public HTTP/API readback acceptance after cloud window",
+   "actual public release record registration after cloud activation"
+  ],
+  "plannedPreservation": {
+   "old1999DefaultIndexSha256": "65d278ac1e90b679b6156b5dabbfba0cd3e4903970edbb8af42ca2e65779d165",
+   "old1999ObjectsRetained": 21,
+   "old1999Untouched": true
+  },
+  "rollback": {
+   "basis": "old1999 default index preserved; future activation switches index key+sha together and rollback restores prior pair; no action now"
+  },
+  "noNewBucketOrBindingChange": true
+ },
+ "limitations": [
+  "Local technical verification and sanitized delivery registration candidate only; public delivery remains pending actual cloud window and is not online.",
+  "1960 is R1 old 06 output reference-grade; research reference; county catalog-only 205 rows; shared modern ten-dash-line is modern reference not 1960 historical boundary; no map approval number; no reader redistribution.",
+  "Old Zenodo CC BY 4.0 applies only to old 2000-2026 record and is not mapped to current team package.",
+  "No local absolute paths, storage object keys/private bucket identifiers, deployment IDs/config secrets, internal row-level identifiers, or credentials included."
+ ],
+ "handoff": {
+  "candidateOnly": true,
+  "notPromoted": true,
+  "notOnline": true,
+  "purpose": "Sanitized annual delivery registration candidate for side-group/a34 handoff; not a final public release registration and must not be treated as online",
+  "ruleBasis": "Reuses existing release hygiene conventions: explicit record id/version/timestamp/status, scope note, contains-local-absolute-paths=false, contains-personal-data-or-credentials=false, component artifact hashes/sizes, verification summary, limitations; cloud slot fields explicit pending"
+ }
+}
