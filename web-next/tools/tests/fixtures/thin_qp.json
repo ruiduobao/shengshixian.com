@@ -1,0 +1,4 @@
+[
+  {"level": "province", "code": "120000", "name": "天津市", "kind": "直辖市"},
+  {"level": "county", "code": "120101", "name": "和平区", "kind": "市辖区"}
+]

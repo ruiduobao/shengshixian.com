@@ -1,0 +1,13 @@
+{
+  "results": [
+    {"level": "province", "code": "110000", "name": "北京市", "kind": "直辖市"},
+    {"level": "province", "code": "330000", "name": "浙江省", "kind": "省"},
+    {"level": "province", "code": "710000", "name": "台湾省", "kind": "省"},
+    {"level": "prefecture", "code": "330100", "name": "杭州市", "kind": "地级市"},
+    {"level": "prefecture", "code": "110100", "name": "市辖区", "kind": "市辖区"},
+    {"level": "county", "code": "330102", "name": "上城区", "kind": "市辖区"},
+    {"level": "county", "code": "330103", "name": "下城区", "kind": "市辖区"},
+    {"level": "county", "code": "441900", "name": "东莞市", "kind": "不统计"},
+    {"level": "county", "code": "0", "name": "中朝共有", "kind": "不统计"}
+  ]
+}
