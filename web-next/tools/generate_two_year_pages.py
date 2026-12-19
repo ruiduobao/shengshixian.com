@@ -30,6 +30,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -37,6 +38,10 @@ import tempfile
 from pathlib import Path
 
 PINNED_CONTRACT_SHA256 = "b680cfd09560a05bf7d0d0a930482eb2885db652ec7bc5fbdd5d0b0e78d3e977"
+YEAR_PAGE_CONTENT_DIR_REL = "web-next/tools/year_page_content"
+YEAR_PAGE_CONTENT_SCHEMA = "ctamap.year_page_content_card.v1"
+YEAR_PAGE_CONTENT_MAX_BYTES = 64 * 1024
+LEGACY_DETAIL_YEARS = frozenset({1949, 1999, 2006, 2010})
 
 # Commit/builder profiles this candidate can compose with. Detail pins are only
 # reused when the contract sha matches the profile's pinned contract; any other
@@ -188,6 +193,71 @@ def resolve_profile(actual_builder_sha: str, declared_pin: str | None, declared_
     return profile
 
 
+def load_year_page_content_cards(commit: str, repo: Path, temp_dir: Path, builder_source: bytes) -> list[dict]:
+    """Copy legal small year_page_content/YYYY.json blobs from the immutable commit."""
+    tree = subprocess.run(
+        ["git", "-C", str(repo), "ls-tree", "-r", "-z", commit, "--", YEAR_PAGE_CONTENT_DIR_REL],
+        capture_output=True,
+    )
+    if tree.returncode != 0:
+        fail(f"cannot list year_page_content at {commit}: {tree.stderr.decode('utf-8', 'replace')[:200]}")
+    entries = []
+    for raw in tree.stdout.split(b"\0"):
+        if not raw:
+            continue
+        try:
+            meta_b, path_b = raw.split(b"	", 1)
+            mode, typ, obj = meta_b.decode("ascii").split(" ")
+            path = path_b.decode("utf-8")
+        except Exception as exc:
+            fail(f"invalid year_page_content tree entry at {commit}: {exc}")
+        entries.append((mode, typ, obj, path))
+    expects_cards = b"YEAR_PAGE_CONTENT_DIR" in builder_source
+    if expects_cards and not entries:
+        fail(f"builder at {commit} expects year_page_content cards but commit has no legal JSON cards")
+    out_dir = temp_dir / "year_page_content"
+    loaded = []
+    seen_years = set()
+    for mode, typ, obj, path in entries:
+        if mode not in ("100644", "100755") or typ != "blob":
+            fail(f"illegal year_page_content entry (must be regular blob): {path} mode={mode} type={typ}")
+        prefix = YEAR_PAGE_CONTENT_DIR_REL + "/"
+        if not path.startswith(prefix) or "/" in path[len(prefix):]:
+            fail(f"illegal year_page_content path: {path}")
+        name = path[len(prefix):]
+        if not re.fullmatch(r"[0-9]{4}\.json", name):
+            fail(f"illegal year_page_content filename (expected YYYY.json): {path}")
+        year = int(name[:4])
+        if not (1949 <= year <= 2026):
+            fail(f"year_page_content year out of range: {path}")
+        if year in seen_years:
+            fail(f"duplicate year_page_content year: {year}")
+        seen_years.add(year)
+        blob = subprocess.run(
+            ["git", "-C", str(repo), "cat-file", "blob", obj],
+            capture_output=True,
+        )
+        if blob.returncode != 0:
+            fail(f"cannot read year_page_content blob at {commit}: {path}")
+        if len(blob.stdout) > YEAR_PAGE_CONTENT_MAX_BYTES:
+            fail(f"year_page_content JSON too large (>{YEAR_PAGE_CONTENT_MAX_BYTES} B): {path}")
+        try:
+            card = json.loads(blob.stdout.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as exc:
+            fail(f"year_page_content JSON invalid at {commit}: {path}: {exc}")
+        if not isinstance(card, dict) or card.get("schema") != YEAR_PAGE_CONTENT_SCHEMA:
+            fail(f"year_page_content schema mismatch at {commit}: {path}")
+        if isinstance(card.get("year"), bool) or card.get("year") != year:
+            fail(f"year_page_content year field mismatch at {commit}: {path}")
+        if not card.get("section_id") or not isinstance(card.get("figure"), dict):
+            fail(f"year_page_content missing section_id/figure at {commit}: {path}")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / name).write_bytes(blob.stdout)
+        loaded.append({"year": year, "path": path, "bytes": len(blob.stdout), "sha256": sha256_bytes(blob.stdout)})
+    loaded.sort(key=lambda item: item["year"])
+    return loaded
+
+
 def load_builder(commit: str, repo: Path, temp_dir: Path):
     blob = subprocess.run(
         ["git", "-C", str(repo), "show", f"{commit}:web-next/tools/build_year_pages.py"],
@@ -198,10 +268,13 @@ def load_builder(commit: str, repo: Path, temp_dir: Path):
     sha = sha256_bytes(blob.stdout)
     builder = temp_dir / "build_year_pages.py"
     builder.write_bytes(blob.stdout)
+    loaded_cards = load_year_page_content_cards(commit, repo, temp_dir, blob.stdout)
     spec = importlib.util.spec_from_file_location("ctamap_annual_builder", builder)
     mod = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     spec.loader.exec_module(mod)
+    mod._YEAR_PAGE_CONTENT_LOADED_YEARS = tuple(item["year"] for item in loaded_cards)
+    mod._YEAR_PAGE_CONTENT_LOADED_FILES = tuple(loaded_cards)
     return mod, sha
 
 
@@ -303,6 +376,11 @@ def main(argv: list[str] | None = None) -> int:
             profile, actual_contract_sha, detail_pins_json
         )
         detail_years = tuple(profile["detail_years"])
+        loaded_content_years = set(getattr(byp, "_YEAR_PAGE_CONTENT_LOADED_YEARS", ()))
+        required_card_years = sorted(y for y in detail_years if y not in LEGACY_DETAIL_YEARS)
+        missing_content_cards = sorted(set(required_card_years) - loaded_content_years)
+        if missing_content_cards:
+            fail(f"declared detail years missing year_page_content cards at commit: {missing_content_cards}")
         for year in detail_years:
             if year not in detail_pins:
                 fail(f"detail pins missing year {year}; refusing to skip detail pin checks")
