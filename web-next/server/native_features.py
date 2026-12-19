@@ -2020,8 +2020,135 @@ def _handle_root_native(handler, root, query):
         return _root_error_response(handler, exc.status, exc.code, exc.message, exc.context)
 
 
-def _handle_root_meta(handler):
+def _root_meta_scope_requested(query):
+    return isinstance(query, dict) and ("year" in query or "level" in query)
+
+
+def _root_meta_query_single(query, name):
+    if not isinstance(query, dict) or name not in query:
+        _root_fail(400, "invalid_request", f"缺少 {name} 参数")
+    raw = query.get(name)
+    if isinstance(raw, (list, tuple)):
+        if len(raw) == 0:
+            _root_fail(400, "invalid_request", f"缺少 {name} 参数")
+        if len(raw) > 1:
+            _root_fail(400, "invalid_request", f"{name} 参数重复")
+        raw = raw[0]
+    if not isinstance(raw, str):
+        return ""
+    return raw
+
+
+def _root_meta_validate_query(query):
+    year_raw = _root_meta_query_single(query, "year")
+    if not _YEAR_RE.fullmatch(year_raw):
+        _root_fail(400, "invalid_request", "year 必须是 1949 至 2026 的四位年份")
+    year = int(year_raw)
+    if not FIRST_YEAR <= year <= LAST_YEAR:
+        _root_fail(400, "invalid_request", "year 必须是 1949 至 2026 的四位年份")
+    level_raw = _root_meta_query_single(query, "level")
+    if level_raw not in LEVELS:
+        _root_fail(400, "invalid_request", "level 必须是 province、prefecture 或 county")
+    for key in query.keys():
+        if key not in ("year", "level"):
+            _root_fail(400, "invalid_request", f"未知参数 {key}")
+    return year, level_raw
+
+
+def _root_valid_scope_bbox(bbox):
+    if bbox is None:
+        return True
+    if not isinstance(bbox, list) or len(bbox) != 4:
+        return False
+    for value in bbox:
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(value)):
+            return False
+    min_lon, min_lat, max_lon, max_lat = bbox
+    return (min_lon >= -180 and max_lon <= 180
+            and min_lat >= -90 and max_lat <= 90
+            and min_lon <= max_lon and min_lat <= max_lat)
+
+
+def _root_load_year_index(root, contract, year):
+    root_data = contract.get("_rootData")
+    year_meta = (root_data.get("years") or {}).get(str(year)) if isinstance(root_data, dict) else None
+    if not isinstance(year_meta, dict):
+        _root_fail(404, "not_found", "未找到该年份的原生要素数据", contract)
+    expected_key = f"{ROOT_PREFIX}index/{year}.json"
+    if (year_meta.get("key") != expected_key or not _root_is_int(year_meta.get("bytes"))
+            or year_meta["bytes"] < 1 or year_meta["bytes"] > ROOT_MAX_INDEX_BYTES
+            or not isinstance(year_meta.get("sha256"), str)
+            or not ROOT_SHA_RE.fullmatch(year_meta["sha256"])):
+        _root_fail(503, "corrupt", "原生要素索引无效", contract)
+    yraw = _root_read_bytes(root, expected_key, ROOT_MAX_INDEX_BYTES, "原生要素索引")
+    if not yraw:
+        _root_fail(503, "unavailable", "原生要素索引暂不可用", contract)
+    if len(yraw) != year_meta["bytes"]:
+        _root_fail(503, "corrupt", "原生要素索引体积不一致", contract)
+    if _root_sha_bytes(yraw) != year_meta["sha256"]:
+        _root_fail(503, "corrupt", "原生要素索引校验失败", contract)
+    year_index = _root_parse_json(yraw, "原生要素索引")
+    _root_validate_header(year_index, "原生要素索引")
+    if year_index.get("year") != year or not isinstance(year_index.get("levels"), dict):
+        _root_fail(503, "corrupt", "原生要素索引无效", contract)
+    if contract.get("fullCoverage") is True:
+        contract["nationwideForYear"] = False
+        _root_verify_year(contract, year, year_index)
+    return year_index["levels"]
+
+
+def _root_scope_bboxes_payload(contract, levels, year, level):
+    entries = levels.get(level) if isinstance(levels, dict) else None
+    if not isinstance(entries, dict):
+        _root_fail(404, "not_found", "未找到对应原生要素数据", contract)
+    provinces = []
+    with_bbox = 0
+    without_bbox = 0
+    for code in sorted(entries.keys()):
+        if not isinstance(code, str) or not _PROVINCE_RE.fullmatch(code):
+            continue
+        try:
+            _root_ensure_scope_allowed(contract, year, level, code)
+        except RootContractError as exc:
+            if exc.status == 404:
+                continue
+            raise
+        if contract.get("fullCoverage") is not True:
+            cov = contract.get("coverage") if isinstance(contract.get("coverage"), dict) else {}
+            scope_id = f"{year}/{level}/{code}"
+            explicit_scope = isinstance(cov.get("scopeIds"), list) and scope_id in cov["scopeIds"]
+            explicit_product = (
+                isinstance(cov.get("years"), list)
+                and str(year) in {str(y) for y in cov["years"]}
+                and isinstance(cov.get("levels"), list) and level in cov["levels"]
+                and isinstance(cov.get("provinces"), list) and code in cov["provinces"]
+            )
+            if not explicit_scope and not explicit_product:
+                continue
+        raw = entries[code]
+        if not isinstance(raw, dict):
+            _root_fail(503, "corrupt", "原生要素分片索引无效", contract)
+        _root_parse_entry(raw, year, level, code, contract)
+        if "bbox" in raw:
+            if not _root_valid_scope_bbox(raw["bbox"]):
+                _root_fail(503, "corrupt", "原生要素范围 bbox 无效", contract)
+            bbox = raw["bbox"]
+            provinces.append({"code": code, "bbox": None if bbox is None else list(bbox)})
+            with_bbox += 1
+        else:
+            without_bbox += 1
+    state = "no-bbox" if with_bbox == 0 else ("complete" if without_bbox == 0 else "partial")
+    return {"year": year, "level": level, "state": state, "provinces": provinces}
+
+
+def _handle_root_meta(handler, query=None):
     try:
+        query = query if isinstance(query, dict) else {}
+        scope_requested = _root_meta_scope_requested(query)
+        year = level = None
+        if scope_requested:
+            year, level = _root_meta_validate_query(query)
         root = _root_dir_from_env()
         if root is None:
             payload = {
@@ -2041,10 +2168,18 @@ def _handle_root_meta(handler):
                 "manifestSha256": None,
                 "fullScopeRegistrySha256": None,
             }
+            if scope_requested:
+                payload["bboxScopes"] = {"year": year, "level": level,
+                                         "state": "no-bbox", "provinces": []}
             return _root_send_json(handler, 200, payload, None)
         contract = _root_load_contract(root)
-        contract["nationwideForYear"] = False
-        payload = {"ok": True, **_root_contract_payload(contract)}
+        if not scope_requested:
+            contract["nationwideForYear"] = False
+            payload = {"ok": True, **_root_contract_payload(contract)}
+            return _root_send_json(handler, 200, payload, contract)
+        levels = _root_load_year_index(root, contract, year)
+        bbox_scopes = _root_scope_bboxes_payload(contract, levels, year, level)
+        payload = {"ok": True, **_root_contract_payload(contract), "bboxScopes": bbox_scopes}
         return _root_send_json(handler, 200, payload, contract)
     except RootContractError as exc:
         error_contract = _root_error_contract_view(exc.context)
@@ -2077,7 +2212,7 @@ def handle(handler, query=None, *args):
     if method != "GET":
         return _error(handler, 405, "仅支持 GET 请求")
     if norm_path == API_PATH + "-meta":
-        return _handle_root_meta(handler)
+        return _handle_root_meta(handler, query)
     try:
         root = _root_dir_from_env()
     except RootContractError as exc:
