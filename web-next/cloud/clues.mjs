@@ -1,8 +1,10 @@
-// Private clues API. Mount from the worker/517 adapter and call only for
-// /api/clues* paths. Metadata lives in D1 (env.DB); attachments live in the
+// Clues API. Mount from the worker/517 adapter and call only for /api/clues*
+// paths. Private metadata lives in D1 (env.DB); attachments live in the
 // separate private R2 binding env.CLUE_FILES, never in the public DATA bucket.
-// Authentication reuses cloud/session.mjs. Review only changes clue status;
-// it never edits the map or published/base layers.
+// GET /api/clues/public is the only anonymous route and reads only the
+// public_clues projection table. Authentication reuses cloud/session.mjs.
+// Review only changes clue status; it never edits the map or published/base
+// layers. Historical private rows have no public_clues row and stay private.
 import { authenticate } from './session.mjs';
 import { independentReviewer } from './review-identity.mjs';
 
@@ -16,11 +18,23 @@ const MAX_NAME = 600;
 const MAX_PROVINCE = 300;
 const MAX_FEATURE_ID = 300;
 const MAX_REASON = 1000;
+const MAX_PUBLIC_BODY = 5000;
+const MAX_PUBLIC_AUTHOR = 120;
+const MAX_PUBLIC_TIME = 120;
+const MAX_PUBLIC_SOURCE = 1000;
+const MAX_PUBLIC_SOURCE_URL = 2000;
+const MAX_PUBLIC_MESSAGE_REQUEST = 32768;
+const PUBLIC_PAGE_DEFAULT = 20;
+const PUBLIC_PAGE_MAX = 100;
 const CREATE_LIMIT_PER_HOUR = 20;
 const REVIEW_LIMIT_PER_HOUR = 60;
 const REVIEW_ROLES = new Set(['reviewer', 'admin']);
 const LEVELS = new Set(['province', 'prefecture', 'county']);
-const FORM_FIELDS = new Set(['description', 'source', 'year', 'level', 'province', 'featureId', 'name']);
+const FORM_FIELDS = new Set([
+  'description', 'source', 'year', 'level', 'province', 'featureId', 'name',
+  'publicRelease', 'publicBody', 'publicAuthor', 'publicTime', 'publicSource',
+]);
+const PUBLIC_MESSAGE_FIELDS = new Set(['body', 'author', 'nickname', 'source', 'sourceUrl']);
 const GEOJSON_TYPES = new Set([
   'FeatureCollection', 'Feature', 'Point', 'MultiPoint', 'LineString',
   'MultiLineString', 'Polygon', 'MultiPolygon', 'GeometryCollection',
@@ -40,6 +54,27 @@ const json = (data, status = 200, headers = {}) => Response.json(data, {
   status,
   headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers },
 });
+
+function logServerEvent(event) {
+  try { console.error(JSON.stringify(event)); } catch { /* logging must not hide failures */ }
+}
+
+let lastGeneratedClueId = 0;
+// Explicit safe-integer row id for the atomic batch path. It avoids relying on
+// last_insert_rowid() across statements, stays chronological, and leaves the
+// historical private-only single INSERT path untouched.
+function nextClueRowId() {
+  const random = new Uint32Array(1);
+  crypto.getRandomValues(random);
+  let id = Date.now() * 1024 + (random[0] % 1024);
+  if (!Number.isSafeInteger(id) || id < 1) throw new Error('id generation failed');
+  if (id <= lastGeneratedClueId) {
+    id = lastGeneratedClueId + 1;
+    if (!Number.isSafeInteger(id)) throw new Error('id generation failed');
+  }
+  lastGeneratedClueId = id;
+  return id;
+}
 
 // ---- Request / field validation -------------------------------------------
 
@@ -115,6 +150,63 @@ function sourceCheck(request, env) {
   if (['cross-site', 'same-site'].includes((request.headers.get('Sec-Fetch-Site') || '').toLowerCase())) {
     fail(403, '请求来源无效');
   }
+}
+
+function normalizePublicMessageData(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) fail(400, '留言内容无效');
+  for (const key of Object.keys(data)) {
+    if (!PUBLIC_MESSAGE_FIELDS.has(key)) fail(400, '留言包含不支持的字段');
+  }
+  if (Object.hasOwn(data, 'author') && Object.hasOwn(data, 'nickname')) {
+    fail(400, '留言包含重复字段');
+  }
+  const body = cleanText(data.body, {
+    max: MAX_PUBLIC_BODY, label: 'body', required: true, multiline: true,
+  });
+  const authorRaw = Object.hasOwn(data, 'author') ? data.author : data.nickname;
+  const author = authorRaw === null || authorRaw === undefined
+    ? null
+    : cleanText(authorRaw, { max: MAX_PUBLIC_AUTHOR, label: 'author' });
+  const sourceRaw = data.source === null ? undefined : data.source;
+  const sourceUrlRaw = data.sourceUrl === null ? undefined : data.sourceUrl;
+  const source = sourceRaw === undefined
+    ? null
+    : cleanText(sourceRaw, { max: MAX_PUBLIC_SOURCE, label: 'source' });
+  const sourceUrl = sourceUrlRaw === undefined
+    ? null
+    : cleanText(sourceUrlRaw, { max: MAX_PUBLIC_SOURCE_URL, label: 'sourceUrl' });
+  return { body, author, source, sourceUrl };
+}
+
+async function parsePublicMessagePayload(request) {
+  const contentType = request.headers.get('Content-Type') || '';
+  const media = contentType.split(';')[0].trim().toLowerCase();
+  if (media === 'application/json') {
+    return normalizePublicMessageData(await jsonBody(request, 16384));
+  }
+  if (media === 'multipart/form-data') {
+    if (!/boundary\s*=/i.test(contentType)) fail(400, '留言数据无效');
+    const bytes = await readBytes(request, MAX_PUBLIC_MESSAGE_REQUEST);
+    let form;
+    try {
+      form = await new Request('https://clue.invalid/', {
+        method: 'POST',
+        headers: { 'Content-Type': contentType },
+        body: bytes,
+      }).formData();
+    } catch {
+      fail(400, '留言数据无效');
+    }
+    const fields = Object.create(null);
+    for (const [name, value] of form.entries()) {
+      if (typeof value !== 'string') fail(400, '留言不接受附件');
+      if (!PUBLIC_MESSAGE_FIELDS.has(name)) fail(400, '留言包含不支持的字段');
+      if (Object.hasOwn(fields, name)) fail(400, '留言包含重复字段');
+      fields[name] = value;
+    }
+    return normalizePublicMessageData(fields);
+  }
+  fail(415, '仅接受 application/json 或 multipart/form-data');
 }
 
 async function parseMultipart(request) {
@@ -383,14 +475,77 @@ function clueView(row) {
   };
 }
 
+function publicView(row) {
+  return {
+    sourceKey: row.source_key,
+    body: row.body,
+    author: row.author ?? null,
+    time: row.public_time ?? row.published_at ?? row.created_at ?? null,
+    source: row.source ?? null,
+    sourceUrl: row.source_url ?? null,
+    parentSourceKey: row.parent_source_key ?? null,
+  };
+}
+
 async function listClues(db, owner) {
-  const rows = owner === null
-    ? await db.prepare(`SELECT id,description,source,year,level,province,feature_id,name,created_at,
-        status,review_reason,file_key,file_name,file_size FROM web_clues ORDER BY id DESC LIMIT 1000`).bind().all()
-    : await db.prepare(`SELECT id,description,source,year,level,province,feature_id,name,created_at,
-        status,review_reason,file_key,file_name,file_size FROM web_clues
-        WHERE owner=? ORDER BY id DESC LIMIT 1000`).bind(owner).all();
+  if (owner === null) {
+    const rows = await db.prepare(`SELECT id,description,source,year,level,province,feature_id,name,created_at,
+        status,review_reason,file_key,file_name,file_size FROM web_clues ORDER BY id DESC LIMIT 1000`).bind().all();
+    // Read optional public projections separately so a database that has not
+    // applied migration 004 keeps the exact original private review list.
+    const publicByClue = new Map();
+    try {
+      const publicRows = await db.prepare(`SELECT clue_id,source_key,body,author,public_time,source,
+          source_url,parent_source_key,published_at FROM public_clues WHERE clue_id IS NOT NULL`).bind().all();
+      for (const row of publicRows.results || []) {
+        if (row && row.clue_id !== null && row.clue_id !== undefined) {
+          publicByClue.set(row.clue_id, publicView(row));
+        }
+      }
+    } catch { /* public_clues not migrated yet: preserve private behavior */ }
+    return json({
+      items: (rows.results || []).map((row) => {
+        const item = clueView(row);
+        const publicInfo = publicByClue.get(row.id);
+        if (publicInfo) item.public = publicInfo;
+        return item;
+      }),
+    });
+  }
+  const rows = await db.prepare(`SELECT id,description,source,year,level,province,feature_id,name,created_at,
+      status,review_reason,file_key,file_name,file_size FROM web_clues
+      WHERE owner=? ORDER BY id DESC LIMIT 1000`).bind(owner).all();
   return json({ items: (rows.results || []).map(clueView) });
+}
+
+async function listPublicClues(db, query) {
+  for (const key of query.keys()) {
+    if ((key !== 'limit' && key !== 'offset') || query.getAll(key).length !== 1) {
+      fail(400, '查询参数无效');
+    }
+  }
+  let limit = PUBLIC_PAGE_DEFAULT;
+  if (query.has('limit')) {
+    const raw = query.get('limit');
+    if (!/^[0-9]+$/.test(raw)) fail(400, '查询参数无效');
+    limit = Number(raw);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > PUBLIC_PAGE_MAX) fail(400, '查询参数无效');
+  }
+  let offset = 0;
+  if (query.has('offset')) {
+    const raw = query.get('offset');
+    if (!/^[0-9]+$/.test(raw)) fail(400, '查询参数无效');
+    offset = Number(raw);
+    if (!Number.isSafeInteger(offset) || offset < 0) fail(400, '查询参数无效');
+  }
+  const rows = await db.prepare(`SELECT source_key,body,author,public_time,source,source_url,
+      parent_source_key,published_at,created_at FROM public_clues
+      WHERE status='accepted' ORDER BY id DESC LIMIT ? OFFSET ?`)
+    .bind(limit + 1, offset).all();
+  const results = Array.isArray(rows?.results) ? rows.results : [];
+  const hasMore = results.length > limit;
+  const items = results.slice(0, limit).map(publicView);
+  return json({ items, nextOffset: hasMore ? offset + items.length : null });
 }
 
 // ---- Handlers -------------------------------------------------------------
@@ -408,6 +563,38 @@ async function createClue(request, env, account) {
   const featureId = cleanText(fields.featureId, { max: MAX_FEATURE_ID, label: 'featureId' });
   const year = parseYear(fields.year);
   const level = parseLevel(fields.level);
+
+  // Optional public projection fields. A submission without any public field
+  // keeps the exact historical private-only behavior. When public content is
+  // provided (or publicRelease=1), a linked public_clues row is created in
+  // pending status; the review trigger publishes it only on independent
+  // acceptance and never copies attachments, owner, or review metadata.
+  const publicContentKeys = ['publicBody', 'publicAuthor', 'publicTime', 'publicSource'];
+  const hasPublicContent = publicContentKeys.some((key) => {
+    const value = fields[key];
+    return value !== undefined && value.trim() !== '';
+  });
+  let publicRelease = false;
+  if (fields.publicRelease !== undefined) {
+    if (fields.publicRelease !== '0' && fields.publicRelease !== '1') {
+      fail(400, 'publicRelease 无效');
+    }
+    publicRelease = fields.publicRelease === '1';
+  }
+  if (!publicRelease && hasPublicContent) {
+    if (fields.publicRelease === '0') fail(400, '公开内容与 publicRelease 不一致');
+    publicRelease = true;
+  }
+  let publicItem = null;
+  if (publicRelease) {
+    const publicBody = cleanText(fields.publicBody, {
+      max: MAX_PUBLIC_BODY, label: 'publicBody', required: true, multiline: true,
+    });
+    const publicAuthor = cleanText(fields.publicAuthor, { max: MAX_PUBLIC_AUTHOR, label: 'publicAuthor' });
+    const publicTime = cleanText(fields.publicTime, { max: MAX_PUBLIC_TIME, label: 'publicTime' });
+    const publicSource = cleanText(fields.publicSource, { max: MAX_PUBLIC_SOURCE, label: 'publicSource' });
+    publicItem = { body: publicBody, author: publicAuthor, time: publicTime, source: publicSource };
+  }
 
   let attachment = null;
   if (file) {
@@ -448,8 +635,41 @@ async function createClue(request, env, account) {
     }
   }
 
+  const hasBatch = typeof env.DB.batch === 'function';
+  const writeMode = publicItem
+    ? (hasBatch ? 'd1_public_batch' : 'd1_public_fallback')
+    : 'private_single';
+  let fallbackClueId = null;
+  let batchClueId = null;
   try {
     const createdAt = new Date().toISOString();
+    if (publicItem && hasBatch) {
+      // D1 batch() runs both INSERTs in one transaction and rolls back both on
+      // any statement failure. The explicit id removes any cross-statement
+      // last_insert_rowid() dependency while keeping id ORDER BY chronological.
+      batchClueId = nextClueRowId();
+      const clueStmt = env.DB.prepare(`INSERT INTO web_clues(
+          id,owner,description,source,year,level,province,feature_id,name,status,created_at,
+          file_key,file_name,file_size,file_type
+        ) VALUES(?,?,?,?,?,?,?,?,?,'pending',?,?,?,?,?)`)
+        .bind(
+          batchClueId, account.id, description, source, year, level, province, featureId, name,
+          createdAt, fileKey, attachment ? attachment.fileName : null,
+          attachment ? attachment.size : null, attachment ? attachment.mime : null,
+        );
+      const publicStmt = env.DB.prepare(`INSERT INTO public_clues(
+          source_key,source_url,parent_source_key,clue_id,kind,body,author,public_time,source,status,created_at
+        ) VALUES(?,NULL,NULL,?,'clue',?,?,?,?,'pending',?)`)
+        .bind(
+          `clue:${batchClueId}`, batchClueId, publicItem.body, publicItem.author, publicItem.time,
+          publicItem.source, createdAt,
+        );
+      const results = await env.DB.batch([clueStmt, publicStmt]);
+      if (Array.isArray(results) && results.some((row) => row && row.success === false)) {
+        throw new Error('batch statement failed');
+      }
+      return json({ id: batchClueId }, 201);
+    }
     const row = await env.DB.prepare(`INSERT INTO web_clues(
         owner,description,source,year,level,province,feature_id,name,status,created_at,
         file_key,file_name,file_size,file_type
@@ -461,8 +681,55 @@ async function createClue(request, env, account) {
       )
       .first();
     if (!row || !Number.isSafeInteger(Number(row.id))) throw new Error('insert failed');
+    if (publicItem) {
+      const clueId = Number(row.id);
+      fallbackClueId = clueId;
+      await env.DB.prepare(`INSERT INTO public_clues(
+          source_key,source_url,parent_source_key,clue_id,kind,body,author,public_time,source,status,created_at
+        ) VALUES(?,NULL,NULL,?,'clue',?,?,?,?,'pending',?)`)
+        .bind(
+          `clue:${clueId}`, clueId, publicItem.body, publicItem.author, publicItem.time,
+          publicItem.source, createdAt,
+        )
+        .run();
+    }
     return json({ id: row.id }, 201);
   } catch (error) {
+    const cause = error && typeof error.name === 'string' ? error.name : 'Error';
+    let dbCleanup = writeMode === 'd1_public_batch' ? 'atomic_rollback' : 'not_needed';
+    let dbOrphanId = null;
+    if (fallbackClueId !== null) {
+      dbCleanup = 'delete_unavailable';
+      try {
+        await env.DB.prepare('DELETE FROM web_clues WHERE id=?').bind(fallbackClueId).run();
+        dbCleanup = 'deleted';
+      } catch {
+        dbCleanup = 'delete_failed';
+        dbOrphanId = fallbackClueId;
+      }
+    }
+    logServerEvent({
+      event: 'ctamap.clue_write_failed.v1',
+      boundary: writeMode,
+      atomic: writeMode === 'd1_public_batch',
+      clueId: batchClueId ?? fallbackClueId,
+      publicRowCreated: false,
+      cleanup: dbCleanup,
+      cause,
+    });
+    if (dbOrphanId !== null) {
+      // Degraded non-batch binding only: the private pending row remains, but
+      // no public_clues row was created and it stays invisible to the public
+      // projection. Operators can reconcile by clueId from this event.
+      logServerEvent({
+        event: 'ctamap.clue_write_orphan.v1',
+        boundary: writeMode,
+        clueId: dbOrphanId,
+        publicRowCreated: false,
+        cleanup: 'delete_failed',
+        cause,
+      });
+    }
     if (fileKey && bucket) {
       let cleanup = 'delete_unavailable';
       if (typeof bucket.delete === 'function') {
@@ -479,15 +746,13 @@ async function createClue(request, env, account) {
         // a guaranteed rollback; emit a structured server-side orphan event with
         // the private key so an operator can reconcile it, and return an explicit
         // cleanup-incomplete 503 without exposing the key in the client response.
-        try {
-          console.error(JSON.stringify({
-            event: 'ctamap.clue_attachment_orphan.v1',
-            boundary: 'private_clue_bucket',
-            key: fileKey,
-            cleanup,
-            cause: error && typeof error.name === 'string' ? error.name : 'Error',
-          }));
-        } catch { /* logging must not hide the failure boundary */ }
+        logServerEvent({
+          event: 'ctamap.clue_attachment_orphan.v1',
+          boundary: 'private_clue_bucket',
+          key: fileKey,
+          cleanup,
+          cause,
+        });
         const orphan = new HttpError(503, '附件存储清理未完成，请人工核对私有附件');
         orphan.orphanKey = fileKey;
         orphan.cleanup = cleanup;
@@ -496,6 +761,55 @@ async function createClue(request, env, account) {
     }
     throw error;
   }
+}
+
+async function createPublicMessage(request, env, account) {
+  sourceCheck(request, env);
+  const data = await parsePublicMessagePayload(request);
+  await rateLimit(env.DB, `clue:public:${account.id}`, CREATE_LIMIT_PER_HOUR);
+  const sourceKey = `message:${crypto.randomUUID()}`;
+  const createdAt = new Date().toISOString();
+  try {
+    await env.DB.prepare(`INSERT INTO public_clues(
+        source_key,source_url,parent_source_key,clue_id,kind,body,author,public_time,
+        source,status,created_at,published_at
+      ) VALUES(?,?,NULL,NULL,'clue',?,?,NULL,?,'accepted',?,?)`)
+      .bind(
+        sourceKey, data.sourceUrl, data.body, data.author, data.source, createdAt, createdAt,
+      )
+      .run();
+  } catch (error) {
+    logServerEvent({
+      event: 'ctamap.public_message_write_failed.v1',
+      boundary: 'public_clues',
+      cause: error && typeof error.name === 'string' ? error.name : 'Error',
+    });
+    fail(503, '留言服务暂不可用');
+  }
+  return json({ sourceKey }, 201);
+}
+
+async function removePublicClue(request, env, account, rawTarget) {
+  if (!REVIEW_ROLES.has(account.role)) fail(403, '需要审核权限');
+  sourceCheck(request, env);
+  let target;
+  try {
+    target = decodeURIComponent(rawTarget);
+  } catch {
+    fail(404, '留言不存在');
+  }
+  if (!target || target.length > 300 || SINGLE_LINE_CTRL.test(target)) fail(404, '留言不存在');
+  let row;
+  if (/^[1-9]\d{0,15}$/.test(target)) {
+    const id = parseId(target);
+    row = await env.DB.prepare(`UPDATE public_clues SET status='rejected'
+        WHERE id=? AND status='accepted' RETURNING id,source_key`).bind(id).first();
+  } else {
+    row = await env.DB.prepare(`UPDATE public_clues SET status='rejected'
+        WHERE source_key=? AND status='accepted' RETURNING id,source_key`).bind(target).first();
+  }
+  if (!row) fail(404, '留言不存在');
+  return json({ removed: true, sourceKey: row.source_key });
 }
 
 async function getFile(env, account, id) {
@@ -567,8 +881,18 @@ async function reviewClue(request, env, account, id) {
     .bind(status, reason || null, account.id, new Date().toISOString(), id, account.id)
     .first();
   if (!updated) fail(409, '线索状态已发生变化，请刷新后重试');
+  // The review trigger has already synchronised the optional public_projection
+  // row; return it for reviewer visibility without changing the private view.
+  let publicInfo = null;
+  try {
+    const publicRow = await env.DB.prepare(`SELECT source_key,body,author,public_time,source,source_url,
+        parent_source_key,published_at FROM public_clues WHERE clue_id=?`).bind(id).first();
+    if (publicRow) publicInfo = publicView(publicRow);
+  } catch { publicInfo = null; }
+  const item = clueView(updated);
+  if (publicInfo) item.public = publicInfo;
   // Intentionally no map, topology, edit-layer, or publication writes here.
-  return json({ item: clueView(updated) });
+  return json({ item });
 }
 
 function parseId(raw) {
@@ -586,6 +910,14 @@ export async function handleClues(request, env = {}) {
     if (!env?.DB || typeof env.DB.prepare !== 'function') fail(503, '线索库暂不可用');
 
     const method = (request.method || 'GET').toUpperCase();
+    // Anonymous public projection route: exact path only, GET only, reads only
+    // accepted public_clues rows. All other /api/clues* paths keep their
+    // existing authenticated route and no-store boundaries below.
+    if (path === '/api/clues/public') {
+      if (method === 'GET') return await listPublicClues(env.DB, url.searchParams);
+      if (method !== 'POST') return json({ error: '不支持的请求方法' }, 405, { Allow: 'GET, POST' });
+    }
+
     let account = null;
     try {
       account = await authenticate(request, env, env.DB);
@@ -593,6 +925,15 @@ export async function handleClues(request, env = {}) {
       fail(503, '登录服务暂不可用');
     }
     if (!account) fail(401, '请先登录');
+
+    if (path === '/api/clues/public') {
+      return await createPublicMessage(request, env, account);
+    }
+    const removeMatch = /^\/api\/clues\/public\/([^/]+)\/remove$/.exec(path);
+    if (removeMatch) {
+      if (method !== 'POST') return json({ error: '不支持的请求方法' }, 405, { Allow: 'POST' });
+      return await removePublicClue(request, env, account, removeMatch[1]);
+    }
 
     if (path === '/api/clues') {
       if (method === 'GET') {

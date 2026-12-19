@@ -78,6 +78,21 @@ function normalizeStatus(raw) {
   return key === 'pending' || key === 'accepted' || key === 'rejected' ? key : 'unknown'
 }
 
+function normalizePublicInfo(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const body = asText(raw.body, MAX_DESCRIPTION)
+  if (!body) return null
+  return {
+    sourceKey: asText(raw.sourceKey, 200),
+    body,
+    author: asText(raw.author, 120),
+    time: asText(raw.time, 120),
+    source: asText(raw.source, 1000),
+    sourceUrl: asText(raw.sourceUrl, 2000),
+    parentSourceKey: asText(raw.parentSourceKey, 200)
+  }
+}
+
 function normalizeClue(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const id = raw.id
@@ -100,7 +115,8 @@ function normalizeClue(raw) {
     status: normalizeStatus(statusRaw),
     statusRaw,
     file: normalizeFile(raw.file),
-    reviewReason: asText(raw.reviewReason, MAX_DESCRIPTION)
+    reviewReason: asText(raw.reviewReason, MAX_DESCRIPTION),
+    publicInfo: normalizePublicInfo(raw.public)
   }
 }
 
@@ -575,7 +591,8 @@ async function submit(action) {
             'featureId',
             'name',
             'createdAt',
-            'file'
+            'file',
+            'public'
           ].some(key => Object.prototype.hasOwnProperty.call(candidate, key))
           const existing = items.value.find(item => item.idText === normalized.idText)
           if (hasDetail) {
@@ -589,7 +606,10 @@ async function submit(action) {
               statusRaw: normalized.statusRaw || normalized.status,
               reviewReason: Object.prototype.hasOwnProperty.call(candidate, 'reviewReason')
                 ? normalized.reviewReason
-                : existing.reviewReason
+                : existing.reviewReason,
+              publicInfo: Object.prototype.hasOwnProperty.call(candidate, 'public')
+                ? normalized.publicInfo
+                : existing.publicInfo
             }
           }
         }
@@ -979,6 +999,37 @@ onBeforeUnmount(() => {
               <div>
                 <dt>线索 ID</dt>
                 <dd><code>{{ selected.idText }}</code></dd>
+              </div>
+            </dl>
+          </section>
+
+          <section v-if="selected.publicInfo" class="detail-section">
+            <h3 class="section-title">公开内容（审核通过后公开展示）</h3>
+            <p class="clue-description">{{ selected.publicInfo.body }}</p>
+            <dl class="meta-grid">
+              <div>
+                <dt>公开署名</dt>
+                <dd>{{ selected.publicInfo.author || '匿名' }}</dd>
+              </div>
+              <div>
+                <dt>公开时间</dt>
+                <dd>{{ selected.publicInfo.time || '未填写' }}</dd>
+              </div>
+              <div>
+                <dt>来源信息</dt>
+                <dd>{{ selected.publicInfo.source || '未填写' }}</dd>
+              </div>
+              <div v-if="selected.publicInfo.sourceUrl">
+                <dt>来源 URL（纯文本）</dt>
+                <dd class="source-value">{{ selected.publicInfo.sourceUrl }}</dd>
+              </div>
+              <div v-if="selected.publicInfo.parentSourceKey">
+                <dt>父回复来源键</dt>
+                <dd><code>{{ selected.publicInfo.parentSourceKey }}</code></dd>
+              </div>
+              <div v-if="selected.publicInfo.sourceKey">
+                <dt>独立来源键</dt>
+                <dd><code>{{ selected.publicInfo.sourceKey }}</code></dd>
               </div>
             </dl>
           </section>

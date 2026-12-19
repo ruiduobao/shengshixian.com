@@ -6,8 +6,12 @@
  *   GET  /api/clues        -> { items: [{ id, description, source, year, level, province,
  *                                         featureId, name, createdAt, status,
  *                                         file: null | { name, size }, reviewReason }] }
+ *   GET  /api/clues/public -> 匿名公开投影 { items: [{ sourceKey, body, author,
+ *                          time, source, sourceUrl, parentSourceKey }], nextOffset }
  *   POST /api/clues        multipart/form-data：description 必填，source/year/level/province/
- *                          featureId/name 可选，file 单个可选最大 16 MiB -> { id }
+ *                          featureId/name 可选，file 单个可选最大 16 MiB；
+ *                          主动公开时附带 publicRelease/publicBody/publicAuthor/
+ *                          publicTime/publicSource -> { id }
  *   GET  /api/clues/{id}/file -> 附件文件
  *   失败统一为 { error }。
  *
@@ -19,9 +23,12 @@ import {
   buildFormData,
   cleanText,
   normalizeClueItems,
+  normalizePublicClueList,
   sanitizeErrorText,
   validateAttachment,
-  validateClueForm
+  validateClueForm,
+  validatePublicFields,
+  validatePublicMessage
 } from './contract.js'
 
 export class ClueApiError extends Error {
@@ -232,8 +239,88 @@ export async function listClues({ fetchImpl, signal } = {}) {
   return items
 }
 
+/** 读取匿名公开线索投影；支持 limit/offset 分页。 */
+export async function listPublicClues({ limit, offset, fetchImpl, signal } = {}) {
+  const params = new URLSearchParams()
+  if (limit !== undefined && limit !== null) {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+      throw new ClueApiError('每页数量请控制在 1–100 条之间。', { kind: 'validation' })
+    }
+    params.set('limit', String(limit))
+  }
+  if (offset !== undefined && offset !== null) {
+    if (!Number.isSafeInteger(offset) || offset < 0) {
+      throw new ClueApiError('分页偏移量无效。', { kind: 'validation' })
+    }
+    params.set('offset', String(offset))
+  }
+  const query = params.toString()
+  const doFetch = resolveFetch(fetchImpl)
+  let response
+  try {
+    response = await doFetch(`/api/clues/public${query ? `?${query}` : ''}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      credentials: 'omit',
+      cache: 'no-store',
+      signal
+    })
+  } catch (error) {
+    if (isAbortError(error)) throw error
+    throw networkError('无法读取公开线索，请检查网络后重试。')
+  }
+  if (!response) throw new ClueApiError('公开线索服务未返回响应，请稍后重试。', { kind: 'invalid' })
+  if (!response.ok) throw await errorFromResponse(response)
+  const data = await parseSuccessJson(response)
+  const list = normalizePublicClueList(data)
+  if (!list) {
+    throw new ClueApiError('公开线索返回的数据格式不正确，请稍后重试。', {
+      status: response.status,
+      kind: 'invalid'
+    })
+  }
+  return list
+}
+
+/** 直接发表公开留言；成功仅返回 { sourceKey }，不进入私有审核队列。 */
+export async function submitPublicMessage({ body, author = '', fetchImpl, signal } = {}) {
+  const check = validatePublicMessage({ body, author })
+  if (!check.ok) {
+    throw new ClueApiError(check.message || '请检查留言内容后重试。', { kind: 'validation' })
+  }
+  const doFetch = resolveFetch(fetchImpl)
+  let response
+  try {
+    response = await doFetch('/api/clues/public', {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json'
+      },
+      credentials: 'same-origin',
+      cache: 'no-store',
+      body: JSON.stringify({ body: check.data.body, author: check.data.author }),
+      signal
+    })
+  } catch (error) {
+    if (isAbortError(error)) throw error
+    throw networkError('无法连接留言服务，请检查网络后重试。')
+  }
+  if (!response) throw new ClueApiError('留言服务未返回响应，请稍后重试。', { kind: 'invalid' })
+  if (!response.ok) throw await errorFromResponse(response, { kind: 'validation' })
+  const data = await parseSuccessJson(response)
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw new ClueApiError('留言结果无法确认，请稍后重试。', { status: response.status, kind: 'invalid' })
+  }
+  const sourceKey = cleanText(data.sourceKey, 200)
+  if (!sourceKey) {
+    throw new ClueApiError('留言结果无法确认，请稍后重试。', { status: response.status, kind: 'invalid' })
+  }
+  return { sourceKey }
+}
+
 /** 提交一条线索；成功仅返回 { id }。 */
-export async function submitClue({ fields, file = null, fetchImpl, signal } = {}) {
+export async function submitClue({ fields, file = null, publicFields = null, fetchImpl, signal } = {}) {
   const check = validateClueForm(fields || {})
   if (!check.ok) {
     throw new ClueApiError(check.message || '请检查填写内容后重试。', { kind: 'validation' })
@@ -242,8 +329,16 @@ export async function submitClue({ fields, file = null, fetchImpl, signal } = {}
     const fileCheck = validateAttachment(file)
     if (!fileCheck.ok) throw new ClueApiError(fileCheck.message, { kind: 'validation' })
   }
+  let publicData = null
+  if (publicFields && typeof publicFields === 'object' && publicFields.release === true) {
+    const publicCheck = validatePublicFields(publicFields, true)
+    if (!publicCheck.ok) {
+      throw new ClueApiError(publicCheck.message || '请检查公开内容后重试。', { kind: 'validation' })
+    }
+    publicData = { ...publicCheck.data, release: true }
+  }
 
-  const body = buildFormData(check.data, file || null)
+  const body = buildFormData(check.data, file || null, publicData)
   const doFetch = resolveFetch(fetchImpl)
   let response
   try {

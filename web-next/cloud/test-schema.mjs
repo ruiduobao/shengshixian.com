@@ -7,6 +7,7 @@ import { handleSession } from './session.mjs';
 import { handleProposals } from './proposals.mjs';
 
 const schema = readFileSync(new URL('./schema.sql', import.meta.url), 'utf8');
+const migration004 = readFileSync(new URL('./migrations/004_upgrade_public_clues.sql', import.meta.url), 'utf8');
 const origin = 'https://example.test';
 const accounts = [
   ['alice', 'user', 0, 'a', '2099-01-01T00:00:00.000Z'],
@@ -53,11 +54,58 @@ test('empty database: complete collaboration schema, idempotence, no fabricated 
     sql.exec(schema);
     assert.deepEqual(objects(sql), before);
     const tables = before.filter(x => x.type === 'table').map(x => x.name).sort();
-    assert.deepEqual(tables, ['review_identity_keys', 'topology_base_locks', 'topology_features', 'topology_neighbors',
-      'topology_proposals', 'topology_review_events', 'web_proposals', 'web_rate_limits', 'web_review_events']);
-    assert.equal(before.filter(x => x.type === 'trigger').length, 12);
+    assert.deepEqual(tables, ['clue_rate_limits', 'public_clues', 'review_identity_keys', 'topology_base_locks',
+      'topology_features', 'topology_neighbors', 'topology_proposals', 'topology_review_events', 'web_clues',
+      'web_proposals', 'web_rate_limits', 'web_review_events']);
+    assert.equal(before.filter(x => x.type === 'trigger').length, 14);
     assert.deepEqual(await session(binding(sql), 'a'), { authenticated: false, role: null });
     assert.equal((await proposal(binding(sql), '/api/proposals')).status, 401);
+    assert.equal(sql.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+  } finally { sql.close(); }
+});
+
+test('004 upgrade preserves historical private clues and R2 attachment metadata without publishing them', () => {
+  const sql = new DatabaseSync(':memory:');
+  try {
+    sql.exec(schema);
+    // Model a pre-004 13d baseline database: private web_clues exists, no public_clues.
+    sql.exec('DROP TRIGGER IF EXISTS web_clues_public_review_sync; DROP TABLE IF EXISTS public_clues;');
+    assert.equal(sql.prepare("SELECT count(*) n FROM sqlite_master WHERE type='table' AND name='public_clues'").get().n, 0);
+    sql.prepare(`INSERT INTO web_clues(
+        owner,description,source,year,level,province,feature_id,name,status,review_reason,
+        reviewed_by,reviewed_at,created_at,file_key,file_name,file_size,file_type
+      ) VALUES(?,?,?,?,?,?,?,?, 'accepted',?,?,?,?,?,?,?,?)`).run(
+      'alice', '历史私有正文', '历史来源', 1953, 'county', '110000', 'hist-1', '历史地名',
+      '历史审核理由', 'reviewer', '2025-01-02T00:00:00.000Z', '2025-01-01T00:00:00.000Z',
+      'clues/hist-private-token', '历史附件.pdf', 12, 'application/pdf',
+    );
+    const before = sql.prepare('SELECT * FROM web_clues WHERE id=1').get();
+
+    sql.exec(migration004);
+    sql.exec(migration004);
+    assert.equal(sql.prepare("SELECT count(*) n FROM sqlite_master WHERE type='table' AND name='public_clues'").get().n, 1);
+    assert.equal(sql.prepare('SELECT count(*) n FROM public_clues').get().n, 0,
+      'historical accepted private clue must not gain a public projection');
+    assert.deepEqual(sql.prepare('SELECT * FROM web_clues WHERE id=1').get(), before);
+
+    // New direct public message kind is accepted by the upgraded schema.
+    sql.prepare(`INSERT INTO public_clues(
+        source_key,source_url,parent_source_key,clue_id,kind,body,author,public_time,source,
+        status,created_at,published_at
+      ) VALUES(? ,NULL,NULL,NULL,'clue',?,?,NULL,NULL,'accepted',?,?)`).run(
+      'message:syn-upgrade', '迁移后直出留言', '合成昵称',
+      '2026-12-19T00:00:00.000Z', '2026-12-19T00:00:00.000Z',
+    );
+    assert.equal(sql.prepare("SELECT status FROM public_clues WHERE source_key='message:syn-upgrade'").get().status, 'accepted');
+
+    // Opt-in pending public projection still publishes only through review sync.
+    sql.prepare(`INSERT INTO web_clues(id,owner,description,status,created_at)
+      VALUES(2,'bob','待审私有','pending','2026-12-19T00:00:00.000Z')`).run();
+    sql.prepare(`INSERT INTO public_clues(source_key,clue_id,kind,body,status,created_at)
+      VALUES('clue:2',2,'clue','合成待审公开','pending','2026-12-19T00:00:00.000Z')`).run();
+    sql.prepare(`UPDATE web_clues SET status='accepted',review_reason='ok',reviewed_by='reviewer',
+      reviewed_at='2026-12-19T00:01:00.000Z' WHERE id=2`).run();
+    assert.equal(sql.prepare("SELECT status FROM public_clues WHERE source_key='clue:2'").get().status, 'accepted');
     assert.equal(sql.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
   } finally { sql.close(); }
 });

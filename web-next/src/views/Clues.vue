@@ -14,11 +14,13 @@ import {
   LEVEL_OPTIONS,
   MAP_FIELDS,
   MAX_FILE_LABEL,
+  PUBLIC_FIELD_MAX,
   STATUS_FILTERS,
   buildLoginHref,
   cleanFileName,
   cleanText,
   createEmptyFields,
+  createEmptyPublicFields,
   formatBytes,
   formatDate,
   hasFieldContent,
@@ -26,9 +28,19 @@ import {
   parseMapContext,
   statusLabel,
   validateAttachment,
-  validateClueForm
+  validateClueForm,
+  validatePublicFields,
+  validatePublicMessage
 } from '../clues/contract.js'
-import { ClueApiError, clueFileUrl, fetchAuthSession, listClues, submitClue } from '../clues/api.js'
+import {
+  ClueApiError,
+  clueFileUrl,
+  fetchAuthSession,
+  listClues,
+  listPublicClues,
+  submitClue,
+  submitPublicMessage
+} from '../clues/api.js'
 import {
   clearDraft,
   forgetAllDrafts,
@@ -80,6 +92,9 @@ const mapHref = (() => {
 })()
 
 const fields = reactive(createEmptyFields())
+const publicRelease = ref(false)
+const publicFields = reactive(createEmptyPublicFields())
+const publicError = ref('')
 const autoLinked = ref(false)
 
 const selectedFile = shallowRef(null)
@@ -89,7 +104,123 @@ const selectedFileName = computed(() => {
   if (!selectedFile.value) return ''
   return cleanFileName(selectedFile.value.name, 255) || '附件'
 })
-const hasContent = computed(() => hasFieldContent(fields) || Boolean(selectedFile.value))
+const hasPublicDraft = computed(() => publicRelease.value || Object.values(publicFields).some(value => {
+  return Boolean(cleanText(value, 0, { multiline: true }))
+}))
+const hasContent = computed(() => hasFieldContent(fields) || Boolean(selectedFile.value) || hasPublicDraft.value)
+
+function resetPublicForm() {
+  publicRelease.value = false
+  for (const key of Object.keys(publicFields)) publicFields[key] = ''
+  publicError.value = ''
+}
+
+/* ---------- 公开留言列表与直接发表（匿名可读） ---------- */
+
+const publicItems = ref([])
+const publicStatus = ref('loading')
+const publicListError = ref('')
+const publicNextOffset = ref(null)
+const publicLoadingMore = ref(false)
+let publicController = null
+let publicSeq = 0
+
+const messageForm = reactive({ author: '', body: '' })
+const messageErrors = reactive({ author: '', body: '' })
+const messageSubmitting = ref(false)
+const messageError = ref('')
+const messageSuccess = ref('')
+let messageController = null
+
+function resetMessageForm() {
+  messageForm.author = ''
+  messageForm.body = ''
+  messageErrors.author = ''
+  messageErrors.body = ''
+  messageError.value = ''
+  messageSuccess.value = ''
+}
+
+const publicDisplayItems = computed(() => {
+  const byKey = new Map(publicItems.value.map(item => [item.sourceKey, item]))
+  return publicItems.value.map(item => {
+    let parentLabel = ''
+    if (item.parentSourceKey) {
+      const parent = byKey.get(item.parentSourceKey)
+      parentLabel = parent
+        ? `回复 ${parent.author || '匿名'}`
+        : `回复 ${item.parentSourceKey}`
+    }
+    return { ...item, parentLabel }
+  })
+})
+
+function loadPublicClues({ append = false } = {}) {
+  if (publicController) publicController.abort()
+  publicController = new AbortController()
+  const controller = publicController
+  const seq = ++publicSeq
+  const offset = append ? publicItems.value.length : 0
+  if (!append) {
+    publicStatus.value = 'loading'
+    publicListError.value = ''
+  } else {
+    publicLoadingMore.value = true
+  }
+  return listPublicClues({ limit: 20, offset, signal: controller.signal })
+    .then(data => {
+      if (seq !== publicSeq || controller.signal.aborted) return
+      publicItems.value = append ? [...publicItems.value, ...data.items] : data.items
+      publicNextOffset.value = data.nextOffset
+      publicStatus.value = 'ready'
+    })
+    .catch(error => {
+      if (seq !== publicSeq || controller.signal.aborted || error?.name === 'AbortError') return
+      publicListError.value = error?.message || '读取公开线索失败，请稍后重试。'
+      if (!publicItems.value.length) publicStatus.value = 'error'
+    })
+    .finally(() => {
+      if (seq === publicSeq) publicLoadingMore.value = false
+    })
+}
+
+async function onPublicSubmit() {
+  if (messageSubmitting.value) return
+  messageError.value = ''
+  messageSuccess.value = ''
+  messageErrors.author = ''
+  messageErrors.body = ''
+  const check = validatePublicMessage(messageForm)
+  messageErrors.author = check.errors.author || ''
+  messageErrors.body = check.errors.body || ''
+  if (!check.ok) return
+
+  messageSubmitting.value = true
+  if (messageController) messageController.abort()
+  messageController = new AbortController()
+  const controller = messageController
+  try {
+    await submitPublicMessage({
+      body: check.data.body,
+      author: check.data.author,
+      signal: controller.signal
+    })
+    if (controller.signal.aborted) return
+    messageForm.body = ''
+    await loadPublicClues()
+    messageSuccess.value = '已发表，公开列表已更新。'
+  } catch (error) {
+    if (error?.name === 'AbortError' || controller.signal.aborted) return
+    if (error instanceof ClueApiError && error.kind === 'auth') {
+      expireSession(error?.message)
+      return
+    }
+    messageError.value = error?.message || '发表失败，请稍后重试。'
+  } finally {
+    if (messageController === controller) messageController = null
+    messageSubmitting.value = false
+  }
+}
 
 /* ---------- 登录会话 ---------- */
 
@@ -117,6 +248,8 @@ const providersMessage = computed(() => {
 function clearPrivateView() {
   activeDraftScope = null
   for (const key of FORM_FIELDS) fields[key] = ''
+  resetPublicForm()
+  resetMessageForm()
   selectedFile.value = null
   isDragging.value = false
   dragDepth = 0
@@ -154,6 +287,8 @@ function hydrateForUser(account) {
   pruneOtherUserDrafts(account)
   const draft = loadDraft(account, urlContext)
   for (const key of FORM_FIELDS) fields[key] = ''
+  resetPublicForm()
+  resetMessageForm()
   selectedFile.value = null
   isDragging.value = false
   dragDepth = 0
@@ -449,6 +584,7 @@ function resetForm() {
   const scope = activeDraftScope
   activeDraftScope = null
   for (const key of FORM_FIELDS) fields[key] = ''
+  resetPublicForm()
   selectedFile.value = null
   fileError.value = ''
   descriptionError.value = ''
@@ -483,11 +619,14 @@ async function onSubmit() {
   submitError.value = ''
   descriptionError.value = ''
   yearError.value = ''
+  publicError.value = ''
   if (!selectedFile.value) fileError.value = ''
 
   const check = validateClueForm(fields)
   descriptionError.value = check.errors.description || ''
   yearError.value = check.errors.year || ''
+  const publicCheck = validatePublicFields(publicFields, publicRelease.value)
+  if (!publicCheck.ok) publicError.value = publicCheck.message || '请检查公开内容。'
   let fileRejected = false
   if (selectedFile.value) {
     const fileCheck = validateAttachment(selectedFile.value)
@@ -503,8 +642,10 @@ async function onSubmit() {
     focusFirstError()
     return
   }
+  if (!publicCheck.ok) return
   if (fileRejected) return
 
+  const publicRequested = publicRelease.value
   submitting.value = true
   if (submitController) submitController.abort()
   submitController = new AbortController()
@@ -513,6 +654,7 @@ async function onSubmit() {
     const result = await submitClue({
       fields: { ...fields },
       file: selectedFile.value || null,
+      publicFields: publicRequested ? { ...publicFields, release: true } : null,
       signal: controller.signal
     })
     if (controller.signal.aborted) return
@@ -522,7 +664,7 @@ async function onSubmit() {
     statusFilter.value = 'all'
     // 等重置表单触发的 watch 清空旧消息后再写入成功提示，避免被误清。
     await nextTick()
-    submitSuccess.value = `提交成功，提交编号 ${id}。审核状态、反馈与附件下载已同步到“我的提交”。`
+    submitSuccess.value = `提交成功，提交编号 ${id}。审核状态、反馈与附件下载已同步到“我的提交”。${publicRequested ? '公开内容将在审核通过后展示在公开线索中。' : ''}`
     await nextTick()
     if (successEl.value && typeof successEl.value.focus === 'function') successEl.value.focus()
     // 提交完成后重新确认登录身份，避免账号已在其他标签页切换时把新账号记录显示在旧账号下。
@@ -557,111 +699,172 @@ watch(
 )
 
 onMounted(() => {
+  loadPublicClues()
   loadSession()
 })
 
 onBeforeUnmount(() => {
+  publicSeq += 1
   historyCheckSeq += 1
+  if (publicController) publicController.abort()
   if (sessionController) sessionController.abort()
   if (historyController) historyController.abort()
   if (submitController) submitController.abort()
+  if (messageController) messageController.abort()
 })
 </script>
 
 <template>
   <article class="clues-page wrap">
-    <header class="clues-head">
-      <div class="head-copy">
-        <p class="eyebrow">CTAmap · 反馈与修订</p>
-        <h1>提交区划修订线索</h1>
-        <p class="lede">
-          发现行政区划的名称、边界、隶属关系或年份对应有误？请描述问题并附上依据。
-          提交后，审核状态、反馈与附件会集中显示在本页“我的提交”中。
-        </p>
-        <p class="head-note">
-          从地图页跳转时会自动关联当前年份、层级、省份、要素与地名。
-          <a class="text-link head-map-link" :href="mapHref">返回地图</a>
-        </p>
-      </div>
-
-      <aside id="clue-privacy" class="privacy-card" aria-labelledby="clue-privacy-title">
-        <div class="privacy-card__head">
-          <svg class="privacy-card__icon" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
-            <path
-              d="M12 3.5 5.5 6v5.3c0 4.1 2.7 7.7 6.5 9.2 3.8-1.5 6.5-5.1 6.5-9.2V6L12 3.5Z"
-              stroke="currentColor"
-              stroke-width="1.5"
-              stroke-linejoin="round"
-            />
-            <path d="m9 12 2.1 2.1L15.2 10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
-          <div>
-            <p class="privacy-card__eyebrow">隐私与使用说明</p>
-            <h2 id="clue-privacy-title">线索仅用于审核与数据改进</h2>
-          </div>
-        </div>
-        <ul class="privacy-list">
-          <li>线索与附件不会公开展示，仅用于核实与改进 CTAmap 行政区划数据；本页历史只显示你本人的提交。</li>
-          <li>请勿上传身份证件、联系方式等个人敏感信息，或涉密、未授权材料；附件如含无关个人信息，请先遮盖或删除。</li>
-          <li>
-            文本草稿只暂存在当前标签页的会话存储中，并按登录账号与地图关联场景隔离，仅在确认登录后读取；附件不写入草稿。提交成功、清空草稿或退出登录后不会展示给其他账号。
-          </li>
-        </ul>
-        <p class="privacy-card__foot">提交即表示你已阅读并了解上述说明。</p>
-      </aside>
+    <header class="clues-head clues-head--compact">
+      <h1>留言</h1>
     </header>
 
-    <section v-if="sessionStatus === 'loading'" class="state-card" role="status" aria-live="polite">
-      <span class="state-dot" aria-hidden="true"></span>正在确认登录状态…
+    <section class="guestbook" aria-labelledby="guestbook-title">
+      <div class="guestbook-head">
+        <h2 id="guestbook-title">全部留言</h2>
+        <button
+          type="button"
+          class="text-button"
+          :disabled="publicStatus === 'loading' || publicLoadingMore"
+          @click="loadPublicClues()"
+        >
+          {{ publicStatus === 'loading' ? '刷新中…' : '刷新' }}
+        </button>
+      </div>
+      <p class="guestbook-hint">留言公开显示</p>
+      <div v-if="publicStatus === 'loading'" class="history-state" role="status" aria-live="polite">
+        正在加载留言…
+      </div>
+      <div v-else-if="publicStatus === 'error' && !publicItems.length" class="history-state history-state--error" role="alert">
+        <p>{{ publicListError || '留言加载失败，请稍后重试。' }}</p>
+        <button type="button" class="text-link" @click="loadPublicClues()">重试</button>
+      </div>
+      <template v-else>
+        <p v-if="publicListError" class="history-warning" role="alert">
+          {{ publicListError }}
+          <button type="button" class="text-button" @click="loadPublicClues()">重试</button>
+        </p>
+        <p v-if="!publicItems.length" class="empty-state__title">暂无留言</p>
+        <ul v-else class="public-clue-list">
+          <li v-for="item in publicDisplayItems" :key="item.sourceKey" class="public-clue-card">
+            <div class="public-clue-card__head">
+              <strong class="public-clue-card__author">{{ item.author || '匿名' }}</strong>
+              <span v-if="item.time" class="public-clue-card__time">{{ item.time }}</span>
+            </div>
+            <p class="public-clue-card__body">{{ item.body }}</p>
+            <p v-if="item.parentLabel" class="public-clue-card__parent">{{ item.parentLabel }}</p>
+            <p v-if="item.source" class="public-clue-card__meta">来源：{{ item.source }}</p>
+            <p v-if="item.sourceUrl" class="public-clue-card__meta">原链接：{{ item.sourceUrl }}</p>
+          </li>
+        </ul>
+        <div v-if="publicNextOffset !== null" class="state-actions state-actions--center">
+          <button
+            type="button"
+            class="btn-secondary"
+            :disabled="publicLoadingMore"
+            :aria-busy="publicLoadingMore ? 'true' : 'false'"
+            @click="loadPublicClues({ append: true })"
+          >
+            {{ publicLoadingMore ? '加载中…' : '加载更多' }}
+          </button>
+        </div>
+      </template>
     </section>
 
-    <section v-else-if="sessionStatus === 'error'" class="state-card state-card--error" role="alert">
-      <h2>暂时无法确认登录状态</h2>
-      <p>{{ sessionError }}</p>
-      <p>公开地图、数据查询与下载无需登录，可照常使用。</p>
+    <section v-if="sessionStatus === 'loading'" class="state-card state-card--compact" role="status" aria-live="polite">
+      正在确认登录状态…
+    </section>
+
+    <section v-else-if="sessionStatus === 'error'" class="state-card state-card--compact state-card--error" role="alert">
+      <p>{{ sessionError || '登录状态暂不可用。' }}</p>
       <div class="state-actions">
         <button type="button" class="btn-secondary" @click="loadSession">重试</button>
-        <a class="text-link" :href="loginHref">前往登录页</a>
+        <a class="text-link" :href="loginHref">登录</a>
         <a class="text-link" :href="mapHref">返回地图</a>
       </div>
     </section>
 
-    <section v-else-if="sessionStatus === 'unconfigured'" class="state-card state-card--warn" role="alert">
+    <section v-else-if="sessionStatus === 'unconfigured'" class="state-card state-card--compact state-card--warn" role="alert">
       <h2>登录与线索服务尚未配置</h2>
-      <p>{{ sessionError || '登录服务尚未配置或暂不可用。' }}</p>
-      <p>
-        可用操作：公开地图、数据查询与下载无需登录，可照常使用；提交线索与查看本人记录需等待站点管理员配置登录服务后使用。
-      </p>
+      <p>可用操作：公开地图、数据查询与下载无需登录，可照常使用。</p>
       <div class="state-actions">
         <button type="button" class="btn-secondary" @click="loadSession">重新检测</button>
-        <a class="text-link" :href="loginHref">前往登录页</a>
+        <a class="text-link" :href="loginHref">登录</a>
         <a class="text-link" :href="mapHref">返回地图</a>
       </div>
     </section>
 
     <section v-else-if="!user" class="login-gate" aria-labelledby="login-gate-title">
-      <p class="eyebrow">需登录 · 仅本人可查看记录</p>
-      <h2 id="login-gate-title">登录后提交线索并查看审核反馈</h2>
-      <p class="login-gate__lede">
-        提交线索和查看“我的提交”需要登录，以便只向你本人展示审核状态、审核反馈与附件下载。
-      </p>
+      <h2 id="login-gate-title">登录后发表留言</h2>
+      <p class="guestbook-hint">留言公开显示</p>
       <p v-if="authNotice" class="login-gate__notice" role="alert">{{ authNotice }}</p>
-      <p class="login-gate__providers">{{ providersMessage }}</p>
-      <a class="btn-primary login-gate__cta" :href="loginHref">登录后继续</a>
-      <p class="login-gate__return">
-        登录后会自动返回当前页面{{ urlContext.hasContext ? '，并保留地图链接中的关联信息' : '' }}。
-      </p>
+      <a class="btn-primary login-gate__cta" :href="loginHref">登录</a>
     </section>
 
     <div v-else class="clues-workspace">
-      <div class="account-bar">
-        <div class="account-bar__who">
-          <span class="avatar" aria-hidden="true">{{ userInitial }}</span>
-          <p>已登录 <strong>{{ user.name }}</strong></p>
+      <section class="panel guestbook-compose" aria-labelledby="guestbook-compose-title">
+        <div class="panel-head">
+          <h2 id="guestbook-compose-title">发表留言</h2>
+          <span class="guestbook-hint">留言公开显示</span>
         </div>
-        <p class="account-bar__hint">仅显示你本人提交的线索</p>
+        <form
+          class="guestbook-form"
+          novalidate
+          :aria-busy="messageSubmitting ? 'true' : 'false'"
+          @submit.prevent="onPublicSubmit"
+        >
+          <div class="field">
+            <label for="guestbook-author" class="field-label">昵称</label>
+            <input
+              id="guestbook-author"
+              v-model="messageForm.author"
+              class="control"
+              type="text"
+              :maxlength="PUBLIC_FIELD_MAX.publicAuthor"
+              :disabled="messageSubmitting"
+              autocomplete="nickname"
+              placeholder="选填，默认匿名"
+            />
+            <p v-if="messageErrors.author" class="field-error" role="alert">{{ messageErrors.author }}</p>
+          </div>
+          <div class="field">
+            <label for="guestbook-body" class="field-label">
+              留言内容 <span class="required" aria-hidden="true">*</span>
+            </label>
+            <textarea
+              id="guestbook-body"
+              v-model="messageForm.body"
+              class="control textarea"
+              rows="3"
+              :maxlength="PUBLIC_FIELD_MAX.publicBody"
+              required
+              :disabled="messageSubmitting"
+              placeholder="写下留言"
+            ></textarea>
+            <p v-if="messageErrors.body" class="field-error" role="alert">{{ messageErrors.body }}</p>
+          </div>
+          <p v-if="messageError" class="form-message form-message--error" role="alert">{{ messageError }}</p>
+          <p v-if="messageSuccess" class="form-message form-message--success" role="status">{{ messageSuccess }}</p>
+          <div class="form-actions">
+            <button
+              type="submit"
+              class="btn-primary"
+              :disabled="messageSubmitting"
+              :aria-busy="messageSubmitting ? 'true' : 'false'"
+            >
+              {{ messageSubmitting ? '发表中…' : '发表留言' }}
+            </button>
+          </div>
+        </form>
+      </section>
+      <div class="account-bar account-bar--compact">
+        <p>已登录 <strong>{{ user.name }}</strong></p>
+        <a class="text-link" :href="mapHref">返回地图</a>
       </div>
-
+      <details class="private-mode">
+        <summary>私有线索与附件（可选，仅审核，不公开）</summary>
+        <div class="private-mode__body">
       <div class="clues-grid">
         <section class="panel form-panel" aria-labelledby="clue-form-title">
           <div class="panel-head">
@@ -737,6 +940,74 @@ onBeforeUnmount(() => {
                 placeholder="如：民政部批复文号、地方志、新闻链接或测绘资料"
               />
             </div>
+
+            <fieldset class="public-fieldset">
+              <legend>公开内容 <span class="optional">选填</span></legend>
+              <p class="field-help">
+                勾选后，本线索经审核通过将公开展示以下字段：公开正文、公开署名、公开时间、来源信息。
+                审核理由、联系方式与附件不会公开；不勾选则整条线索保持私有。
+              </p>
+              <label class="checkbox-row">
+                <input type="checkbox" v-model="publicRelease" :disabled="submitting" />
+                <span>审核通过后公开展示以下内容</span>
+              </label>
+              <template v-if="publicRelease">
+                <div class="field">
+                  <label for="clue-public-body" class="field-label">
+                    公开正文 <span class="required" aria-hidden="true">*</span>
+                  </label>
+                  <textarea
+                    id="clue-public-body"
+                    v-model="publicFields.publicBody"
+                    class="control textarea"
+                    rows="4"
+                    :maxlength="PUBLIC_FIELD_MAX.publicBody"
+                    :disabled="submitting"
+                    placeholder="将公开展示的正文，请勿包含个人敏感信息"
+                  ></textarea>
+                </div>
+                <div class="field">
+                  <label for="clue-public-author" class="field-label">公开署名 <span class="optional">选填</span></label>
+                  <input
+                    id="clue-public-author"
+                    v-model="publicFields.publicAuthor"
+                    class="control"
+                    type="text"
+                    :maxlength="PUBLIC_FIELD_MAX.publicAuthor"
+                    :disabled="submitting"
+                    autocomplete="off"
+                    placeholder="将公开展示的署名"
+                  />
+                </div>
+                <div class="field">
+                  <label for="clue-public-time" class="field-label">公开时间 <span class="optional">选填</span></label>
+                  <input
+                    id="clue-public-time"
+                    v-model="publicFields.publicTime"
+                    class="control"
+                    type="text"
+                    :maxlength="PUBLIC_FIELD_MAX.publicTime"
+                    :disabled="submitting"
+                    autocomplete="off"
+                    placeholder="将公开展示的时间，如 2024年"
+                  />
+                </div>
+                <div class="field">
+                  <label for="clue-public-source" class="field-label">来源信息 <span class="optional">选填</span></label>
+                  <input
+                    id="clue-public-source"
+                    v-model="publicFields.publicSource"
+                    class="control"
+                    type="text"
+                    :maxlength="PUBLIC_FIELD_MAX.publicSource"
+                    :disabled="submitting"
+                    autocomplete="off"
+                    placeholder="将公开展示的来源信息，如 地方志名称"
+                  />
+                </div>
+              </template>
+              <p v-if="publicError" class="field-error" role="alert">{{ publicError }}</p>
+            </fieldset>
 
             <fieldset class="assoc-fieldset">
               <legend>关联地图要素 <span class="optional">选填</span></legend>
@@ -894,7 +1165,7 @@ onBeforeUnmount(() => {
             </div>
 
             <p class="form-privacy">
-              隐私提示：线索与附件仅用于审核及数据改进，不会公开展示；请勿提交个人敏感信息或涉密、未授权材料。
+              隐私提示：未勾选公开的线索与所有附件不会公开展示；只有主动填写并勾选“公开内容”的公开正文、公开署名、公开时间与来源信息会在审核通过后公开。请勿提交个人敏感信息或涉密、未授权材料。
               <a href="#clue-privacy">隐私说明</a>
             </p>
 
@@ -1057,6 +1328,8 @@ onBeforeUnmount(() => {
           </template>
         </section>
       </div>
+        </div>
+      </details>
     </div>
   </article>
 </template>
@@ -2430,5 +2703,182 @@ onBeforeUnmount(() => {
   .filter-chip {
     transition: none;
   }
+}
+
+/* ---------- 公开线索（纯文本展示） ---------- */
+
+.public-clues-panel {
+  margin-bottom: 20px;
+}
+
+.public-clue-list {
+  display: grid;
+  gap: 12px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.public-clue-card {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--paper-raised);
+}
+
+.public-clue-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.public-clue-card__author {
+  color: var(--ink);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.public-clue-card__time,
+.public-clue-card__meta,
+.public-clue-card__parent {
+  color: var(--ink-muted);
+  font-size: 12.5px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.public-clue-card__body {
+  margin-top: 8px;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.public-clue-card__parent,
+.public-clue-card__meta {
+  margin-top: 6px;
+}
+
+.public-fieldset {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+
+.public-fieldset legend {
+  padding: 0 6px;
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-soft);
+  font-size: 13.5px;
+  line-height: 1.6;
+  cursor: pointer;
+}
+
+.checkbox-row input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--teal);
+}
+
+/* ---------- R3 极简留言页 ---------- */
+
+.clues-head--compact {
+  display: block;
+  padding-bottom: 12px;
+  margin-bottom: 16px;
+}
+
+.clues-head--compact h1 {
+  font-size: 26px;
+  line-height: 1.3;
+}
+
+.guestbook {
+  margin-bottom: 18px;
+}
+
+.guestbook-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.guestbook-head h2 {
+  font-size: 18px;
+}
+
+.guestbook-hint {
+  color: var(--ink-muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.guestbook-compose {
+  margin-bottom: 16px;
+}
+
+.guestbook-form {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.guestbook-form .field {
+  display: grid;
+  gap: 6px;
+}
+
+.account-bar--compact {
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.private-mode {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: rgba(255, 255, 255, 0.45);
+}
+
+.private-mode > summary {
+  padding: 12px 16px;
+  color: var(--ink-soft);
+  font-size: 13.5px;
+  cursor: pointer;
+}
+
+.private-mode__body {
+  padding: 0 16px 16px;
+}
+
+.login-gate--compact,
+.state-card--compact {
+  padding: 16px 18px;
+  margin-bottom: 16px;
+}
+
+.login-gate--compact h2 {
+  font-size: 17px;
+  margin-bottom: 6px;
+}
+
+.login-gate--compact .guestbook-hint {
+  margin-bottom: 10px;
 }
 </style>

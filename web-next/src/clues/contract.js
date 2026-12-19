@@ -76,6 +76,16 @@ export const FIELD_MAX = Object.freeze({
   name: 200
 })
 
+export const PUBLIC_FIELD_MAX = Object.freeze({
+  publicBody: 5000,
+  publicAuthor: 120,
+  publicTime: 120,
+  publicSource: 1000,
+  sourceKey: 200,
+  sourceUrl: 2000,
+  parentSourceKey: 200
+})
+
 /** 清理任意文本：去掉控制字符，按需保留换行，并限制长度。 */
 export function cleanText(value, max = 0, options = {}) {
   const multiline = Boolean(options && options.multiline)
@@ -316,8 +326,80 @@ export function validateClueForm(raw) {
   return { ok, errors, data, message: firstKey ? errors[firstKey] : '' }
 }
 
+export function validatePublicMessage(raw) {
+  const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+  const errors = {}
+  const bodyRaw = typeof source.body === 'string' ? source.body.replace(/\r\n?/g, '\n').trim() : ''
+  if (!bodyRaw) errors.body = '请填写留言内容。'
+  else if (bodyRaw.length > PUBLIC_FIELD_MAX.publicBody) {
+    errors.body = `留言内容请控制在 ${PUBLIC_FIELD_MAX.publicBody} 字以内。`
+  }
+  const authorRaw = typeof source.author === 'string' ? source.author.trim() : ''
+  if (authorRaw.length > PUBLIC_FIELD_MAX.publicAuthor) {
+    errors.author = `昵称请控制在 ${PUBLIC_FIELD_MAX.publicAuthor} 字以内。`
+  }
+  const ok = Object.keys(errors).length === 0
+  const data = {
+    body: cleanText(bodyRaw, PUBLIC_FIELD_MAX.publicBody, { multiline: true }),
+    author: cleanText(authorRaw, PUBLIC_FIELD_MAX.publicAuthor)
+  }
+  const firstKey = Object.keys(errors)[0] || ''
+  return { ok, errors, data, message: firstKey ? errors[firstKey] : '' }
+}
+
+export function createEmptyPublicFields() {
+  return {
+    publicBody: '',
+    publicAuthor: '',
+    publicTime: '',
+    publicSource: ''
+  }
+}
+
+/**
+ * 公开内容校验：仅在主动勾选公开时要求公开正文；其余公开字段选填。
+ * 公开字段只包含可公开展示的数据，不包含联系方式、审核理由或附件。
+ */
+export function validatePublicFields(raw, release = false) {
+  const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+  const errors = {}
+  const enabled = release === true
+  const bodyRaw = typeof source.publicBody === 'string'
+    ? source.publicBody.replace(/\r\n?/g, '\n').trim()
+    : ''
+  const authorRaw = typeof source.publicAuthor === 'string' ? source.publicAuthor.trim() : ''
+  const timeRaw = typeof source.publicTime === 'string' ? source.publicTime.trim() : ''
+  const sourceRaw = typeof source.publicSource === 'string' ? source.publicSource.trim() : ''
+
+  if (enabled) {
+    if (!bodyRaw) errors.publicBody = '请填写公开正文。'
+    else if (bodyRaw.length > PUBLIC_FIELD_MAX.publicBody) {
+      errors.publicBody = `公开正文请控制在 ${PUBLIC_FIELD_MAX.publicBody} 字以内。`
+    }
+    if (authorRaw.length > PUBLIC_FIELD_MAX.publicAuthor) {
+      errors.publicAuthor = `公开署名请控制在 ${PUBLIC_FIELD_MAX.publicAuthor} 字以内。`
+    }
+    if (timeRaw.length > PUBLIC_FIELD_MAX.publicTime) {
+      errors.publicTime = `公开时间请控制在 ${PUBLIC_FIELD_MAX.publicTime} 字以内。`
+    }
+    if (sourceRaw.length > PUBLIC_FIELD_MAX.publicSource) {
+      errors.publicSource = `公开来源信息请控制在 ${PUBLIC_FIELD_MAX.publicSource} 字以内。`
+    }
+  }
+
+  const ok = Object.keys(errors).length === 0
+  const data = {
+    publicBody: cleanText(bodyRaw, PUBLIC_FIELD_MAX.publicBody, { multiline: true }),
+    publicAuthor: cleanText(authorRaw, PUBLIC_FIELD_MAX.publicAuthor),
+    publicTime: cleanText(timeRaw, PUBLIC_FIELD_MAX.publicTime),
+    publicSource: cleanText(sourceRaw, PUBLIC_FIELD_MAX.publicSource)
+  }
+  const firstKey = Object.keys(errors)[0] || ''
+  return { ok, errors, data, release: enabled, message: firstKey ? errors[firstKey] : '' }
+}
+
 /** 构造 multipart 请求体；空的选填字段不发送。 */
-export function buildFormData(data, file) {
+export function buildFormData(data, file, publicFields = null) {
   const source = data && typeof data === 'object' && !Array.isArray(data) ? data : {}
   const form = new FormData()
   form.append('description', cleanText(source.description, FIELD_MAX.description, { multiline: true }))
@@ -331,6 +413,21 @@ export function buildFormData(data, file) {
   }
   for (const key of ['source', 'year', 'level', 'province', 'featureId', 'name']) {
     if (values[key]) form.append(key, values[key])
+  }
+  const publicSource = publicFields && typeof publicFields === 'object' && !Array.isArray(publicFields)
+    ? publicFields
+    : null
+  if (publicSource && publicSource.release === true) {
+    form.append('publicRelease', '1')
+    const publicValues = {
+      publicBody: cleanText(publicSource.publicBody, PUBLIC_FIELD_MAX.publicBody, { multiline: true }),
+      publicAuthor: cleanText(publicSource.publicAuthor, PUBLIC_FIELD_MAX.publicAuthor),
+      publicTime: cleanText(publicSource.publicTime, PUBLIC_FIELD_MAX.publicTime),
+      publicSource: cleanText(publicSource.publicSource, PUBLIC_FIELD_MAX.publicSource)
+    }
+    for (const key of ['publicBody', 'publicAuthor', 'publicTime', 'publicSource']) {
+      if (publicValues[key]) form.append(key, publicValues[key])
+    }
   }
   if (file && typeof file === 'object') {
     form.append('file', file, cleanFileName(file.name, 255) || 'attachment')
@@ -381,6 +478,39 @@ export function normalizeClue(raw) {
 export function normalizeClueItems(data) {
   if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.items)) return null
   return data.items.map(normalizeClue).filter(Boolean)
+}
+
+/**
+ * 公开投影白名单归一化：只保留公开来源键、公开正文、署名、时间、来源信息、
+ * 来源 URL 与父回复键；不保留任何内部字段、联系方式或附件信息。
+ */
+export function normalizePublicClue(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const sourceKey = cleanText(raw.sourceKey, PUBLIC_FIELD_MAX.sourceKey)
+  const body = cleanText(raw.body, PUBLIC_FIELD_MAX.publicBody, { multiline: true })
+  if (!sourceKey || !body) return null
+  return {
+    sourceKey,
+    body,
+    author: cleanText(raw.author, PUBLIC_FIELD_MAX.publicAuthor),
+    time: cleanText(raw.time, PUBLIC_FIELD_MAX.publicTime),
+    source: cleanText(raw.source, PUBLIC_FIELD_MAX.publicSource),
+    sourceUrl: cleanText(raw.sourceUrl, PUBLIC_FIELD_MAX.sourceUrl),
+    parentSourceKey: cleanText(raw.parentSourceKey, PUBLIC_FIELD_MAX.parentSourceKey)
+  }
+}
+
+/** GET /api/clues/public 的 {items,nextOffset} 列表归一化；格式不对返回 null。 */
+export function normalizePublicClueList(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.items)) return null
+  const items = data.items.map(normalizePublicClue).filter(Boolean)
+  const rawNext = data.nextOffset
+  let nextOffset = null
+  if (rawNext !== null && rawNext !== undefined) {
+    if (!Number.isSafeInteger(rawNext) || rawNext < 0) return null
+    nextOffset = rawNext
+  }
+  return { items, nextOffset }
 }
 
 /** 清理服务端错误文本，避免换行、控制字符或超长内容破坏页面。 */

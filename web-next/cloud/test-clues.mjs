@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { handleClues } from './clues.mjs';
+import worker from './worker.mjs';
 
 const CLUES_SQL = readFileSync(new URL('./clues.sql', import.meta.url), 'utf8');
 const ORIGIN = 'https://example.test';
@@ -15,10 +16,12 @@ const PDF = new TextEncoder().encode('%PDF-1.4\n%%EOF\n');
 const GPKG = new TextEncoder().encode('SQLite format 3\0' + 'padding');
 const GEOJSON = new TextEncoder().encode('{"type":"FeatureCollection","features":[]}');
 
-function mockR2() {
+function mockR2({ failDelete = false } = {}) {
   const objects = new Map();
+  const state = { failDelete };
   return {
     objects,
+    state,
     async put(key, value, options = {}) {
       let bytes;
       if (value instanceof Uint8Array) bytes = new Uint8Array(value);
@@ -41,29 +44,79 @@ function mockR2() {
       };
     },
     async delete(key) {
+      if (state.failDelete) throw new Error('simulated private bucket delete failure');
       return objects.delete(key);
     },
   };
 }
 
-function setup() {
+function setup(options = {}) {
   const sql = new DatabaseSync(':memory:');
   sql.exec(`CREATE TABLE users(id TEXT PRIMARY KEY,role TEXT,disabled INTEGER);
     CREATE TABLE sessions(hash TEXT PRIMARY KEY,user_id TEXT,expires_at TEXT);`);
   // Applying the standalone clues schema twice must stay idempotent.
   sql.exec(CLUES_SQL);
   sql.exec(CLUES_SQL);
+  const state = {
+    failBatchAt: options.failBatchAt ?? null,
+    failPublicInsert: Boolean(options.failPublicInsert),
+    failDeleteClue: Boolean(options.failDeleteClue),
+    failClueInsert: Boolean(options.failClueInsert),
+  };
+  function checkFault(query) {
+    if (state.failClueInsert && query.includes('INSERT INTO web_clues')) {
+      throw new Error('simulated clue insert failure');
+    }
+    if (state.failPublicInsert && query.includes('INSERT INTO public_clues')) {
+      throw new Error('simulated public insert failure');
+    }
+    if (state.failDeleteClue && query.includes('DELETE FROM web_clues')) {
+      throw new Error('simulated clue delete failure');
+    }
+  }
   const db = {
     prepare(query) {
-      return {
-        bind(...params) {
-          return {
-            async first() { return sql.prepare(query).get(...params) ?? null; },
-            async all() { return { results: sql.prepare(query).all(...params) }; },
-            async run() { return sql.prepare(query).run(...params); },
-          };
+      const statement = {
+        query,
+        params: [],
+        bind(...params) { this.params = params; return this; },
+        async first() {
+          checkFault(query);
+          return sql.prepare(query).get(...this.params) ?? null;
+        },
+        async all() {
+          checkFault(query);
+          return { results: sql.prepare(query).all(...this.params) };
+        },
+        async run() {
+          checkFault(query);
+          return sql.prepare(query).run(...this.params);
         },
       };
+      return statement;
+    },
+    async batch(statements) {
+      if (!Array.isArray(statements)) throw new Error('batch statements required');
+      sql.exec('BEGIN');
+      try {
+        const results = [];
+        for (let index = 0; index < statements.length; index += 1) {
+          if (state.failBatchAt === index + 1) {
+            const error = new Error('simulated batch statement failure');
+            error.name = 'D1Error';
+            throw error;
+          }
+          const statement = statements[index];
+          checkFault(statement.query);
+          const result = sql.prepare(statement.query).run(...statement.params);
+          results.push({ success: true, meta: { changes: Number(result.changes) }, results: [] });
+        }
+        sql.exec('COMMIT');
+        return results;
+      } catch (error) {
+        try { sql.exec('ROLLBACK'); } catch { /* ignore rollback failure */ }
+        throw error;
+      }
     },
   };
   for (const [id, role, char] of [
@@ -79,7 +132,7 @@ function setup() {
   const env = {
     DB: db,
     PUBLIC_ORIGIN: ORIGIN,
-    CLUE_FILES: mockR2(),
+    CLUE_FILES: mockR2({ failDelete: Boolean(options.r2FailDelete) }),
     // The handler must only use the private CLUE_FILES binding.
     DATA: {
       async get() { throw new Error('public DATA bucket must not be used for clues'); },
@@ -129,7 +182,30 @@ function setup() {
     assert.ok(response instanceof Response);
     return response;
   }
-  return { sql, env, call, createClue, reviewClue, fileResponse };
+  return { sql, env, state, call, createClue, reviewClue, fileResponse };
+}
+
+async function captureServerErrors(fn) {
+  const logs = [];
+  const original = console.error;
+  console.error = (...args) => { logs.push(args.map((arg) => String(arg)).join(' ')); };
+  try {
+    const result = await fn();
+    return { result, logs };
+  } finally {
+    console.error = original;
+  }
+}
+
+function parseServerEvents(logs) {
+  return logs.flatMap((line) => {
+    try {
+      const value = JSON.parse(line);
+      return value && typeof value === 'object' ? [value] : [];
+    } catch {
+      return [];
+    }
+  });
 }
 
 test('匿名请求全部拒绝且错误体统一为 {error}', async () => {
@@ -276,7 +352,7 @@ test('审核列表与处理权限：普通用户拒绝、不可自审、仅状�
 
   // Reviewing changes only the clue row, never a map/topology table.
   const tables = sql.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map((r) => r.name);
-  assert.deepEqual(tables, ['clue_rate_limits', 'review_identity_keys', 'sessions', 'users', 'web_clues']);
+  assert.deepEqual(tables, ['clue_rate_limits', 'public_clues', 'review_identity_keys', 'sessions', 'users', 'web_clues']);
 });
 
 test('附件格式按扩展名与魔数校验，支持声明的格式且拒绝伪装文件', async () => {
@@ -547,6 +623,536 @@ test('提交限流按账号小时窗口生效', async () => {
   assert.equal(typeof limited.data.error, 'string');
   // alice's limit does not block bob.
   assert.equal((await createClue('bob', { description: '另一账号' })).status, 201);
+});
+
+test('匿名可见新公开：审核通过前不公开，通过后仅返回公开投影与分页', async () => {
+  const { call, createClue, reviewClue } = setup();
+  const publicFields = {
+    publicRelease: '1',
+    publicBody: '合成公开正文一',
+    publicAuthor: '合成公开署名',
+    publicTime: '合成公开时间 2024年',
+    publicSource: '合成公开来源',
+  };
+  const created = await createClue('alice', {
+    description: '私有线索描述不应公开',
+    source: '私有来源不应公开',
+    ...publicFields,
+  });
+  assert.equal(created.status, 201);
+  const id = created.data.id;
+
+  // Pending public opt-in rows are not anonymously visible yet.
+  let anon = await call('/api/clues/public');
+  assert.equal(anon.status, 200);
+  assert.deepEqual(anon.data, { items: [], nextOffset: null });
+  assert.equal(anon.headers.get('cache-control'), 'no-store');
+
+  // Reviewers can see the pending public projection before deciding.
+  const reviewList = await call('/api/clues?review=1', { who: 'reviewer' });
+  assert.equal(reviewList.status, 200);
+  const reviewItem = reviewList.data.items.find((item) => item.id === id);
+  assert.equal(reviewItem.public.body, '合成公开正文一');
+  assert.equal(reviewItem.public.author, '合成公开署名');
+  assert.equal(reviewItem.public.time, '合成公开时间 2024年');
+  assert.equal(reviewItem.public.source, '合成公开来源');
+
+  // Accepting publishes the public projection via the review trigger.
+  const accepted = await reviewClue('reviewer', id, 'accept', '合成审核理由');
+  assert.equal(accepted.status, 200);
+  assert.equal(accepted.data.item.public.body, '合成公开正文一');
+
+  anon = await call('/api/clues/public');
+  assert.equal(anon.status, 200);
+  assert.equal(anon.data.items.length, 1);
+  assert.equal(anon.data.nextOffset, null);
+  const item = anon.data.items[0];
+  assert.deepEqual(Object.keys(item).sort(), [
+    'author', 'body', 'parentSourceKey', 'source', 'sourceKey', 'sourceUrl', 'time',
+  ].sort());
+  assert.deepEqual(item, {
+    sourceKey: `clue:${id}`,
+    body: '合成公开正文一',
+    author: '合成公开署名',
+    time: '合成公开时间 2024年',
+    source: '合成公开来源',
+    sourceUrl: null,
+    parentSourceKey: null,
+  });
+  const serialized = JSON.stringify(anon.data);
+  assert.equal(serialized.includes('私有线索描述不应公开'), false);
+  assert.equal(serialized.includes('私有来源不应公开'), false);
+  assert.equal(serialized.includes('合成审核理由'), false);
+  assert.equal(serialized.includes('alice'), false);
+  assert.equal(serialized.includes('file'), false);
+
+  // Rejected public opt-in rows stay unpublished.
+  const rejectedCreated = await createClue('bob', {
+    description: '另一条线索',
+    publicBody: '合成未通过公开正文',
+    publicAuthor: '合成署名乙',
+  });
+  assert.equal(rejectedCreated.status, 201);
+  assert.equal((await reviewClue('reviewer', rejectedCreated.data.id, 'reject', '合成驳回')).status, 200);
+  assert.equal((await call('/api/clues/public')).data.items.length, 1);
+
+  // Pagination over accepted public rows only.
+  const second = await createClue('bob', {
+    description: '第二条公开线索',
+    publicRelease: '1',
+    publicBody: '合成公开正文二',
+    publicAuthor: '合成署名丙',
+  });
+  assert.equal(second.status, 201);
+  assert.equal((await reviewClue('reviewer', second.data.id, 'accept', '')).status, 200);
+  const page1 = await call('/api/clues/public?limit=1');
+  assert.equal(page1.status, 200);
+  assert.equal(page1.data.items.length, 1);
+  assert.equal(page1.data.items[0].body, '合成公开正文二');
+  assert.equal(page1.data.nextOffset, 1);
+  const page2 = await call('/api/clues/public?limit=1&offset=1');
+  assert.equal(page2.status, 200);
+  assert.equal(page2.data.items.length, 1);
+  assert.equal(page2.data.items[0].body, '合成公开正文一');
+  assert.equal(page2.data.nextOffset, null);
+  assert.equal((await call('/api/clues/public?limit=0')).status, 400);
+  assert.equal((await call('/api/clues/public?limit=101')).status, 400);
+  assert.equal((await call('/api/clues/public?offset=-1')).status, 400);
+  assert.equal((await call('/api/clues/public?status=accepted')).status, 400);
+  assert.equal((await call('/api/clues/public?limit=1&limit=2')).status, 400);
+  assert.equal((await call('/api/clues/public', { method: 'POST' })).status, 401);
+  assert.equal((await call('/api/clues/public', { method: 'DELETE' })).status, 405);
+});
+
+test('旧私有不泄露：历史已采纳私有线索不出现在匿名公开投影', async () => {
+  const { call, createClue, reviewClue, sql } = setup();
+  const created = await createClue('alice', {
+    description: '历史私有承诺正文',
+    source: '历史私有来源',
+    publicAuthor: '',
+  });
+  assert.equal(created.status, 201);
+  assert.equal((await reviewClue('reviewer', created.data.id, 'accept', '历史采纳')).status, 200);
+  assert.equal(sql.prepare('SELECT status FROM web_clues WHERE id=?').get(created.data.id).status, 'accepted');
+  assert.equal(sql.prepare('SELECT count(*) n FROM public_clues').get().n, 0);
+
+  const anon = await call('/api/clues/public');
+  assert.equal(anon.status, 200);
+  assert.deepEqual(anon.data.items, []);
+  assert.equal(JSON.stringify(anon.data).includes('历史私有'), false);
+
+  // Existing private endpoints still require login and retain their owner scope.
+  assert.equal((await call('/api/clues')).status, 401);
+  const own = await call('/api/clues', { who: 'alice' });
+  assert.equal(own.status, 200);
+  assert.equal(own.data.items[0].description, '历史私有承诺正文');
+  assert.equal((await call('/api/clues', { who: 'bob' })).data.items.length, 0);
+});
+
+test('附件权限：公开线索附件仍仅本人和审核可取，公开投影不含附件', async () => {
+  const { call, createClue, reviewClue, fileResponse, env } = setup();
+  const created = await createClue('alice', {
+    description: '带私有附件的公开线索',
+    publicBody: '合成公开正文',
+    publicAuthor: '合成署名',
+  }, { name: '证据.png', bytes: PNG, type: 'image/png' });
+  assert.equal(created.status, 201);
+  const id = created.data.id;
+  assert.equal((await reviewClue('reviewer', id, 'accept', '合成采纳')).status, 200);
+
+  const anon = await call('/api/clues/public');
+  assert.equal(anon.status, 200);
+  assert.equal(anon.data.items.length, 1);
+  assert.equal(JSON.stringify(anon.data).includes('证据.png'), false);
+  assert.equal(JSON.stringify(anon.data).includes('clues/'), false);
+
+  assert.equal((await fileResponse(undefined, id)).status, 401);
+  assert.equal((await fileResponse('bob', id)).status, 403);
+  const owner = await fileResponse('alice', id);
+  assert.equal(owner.status, 200);
+  assert.deepEqual(new Uint8Array(await owner.arrayBuffer()), PNG);
+  const reviewer = await fileResponse('reviewer', id);
+  assert.equal(reviewer.status, 200);
+  assert.equal(env.CLUE_FILES.objects.size, 1);
+});
+
+test('重复来源和父子：独立唯一来源键与父回复投影保持可展示', async () => {
+  const { call, sql } = setup();
+  const insert = sql.prepare(`INSERT INTO public_clues(
+      source_key,source_url,parent_source_key,clue_id,kind,body,author,public_time,source,status,created_at,published_at
+    ) VALUES(?,?,?,NULL,'legacy',?,?,?,?,'accepted',?,?)`);
+  insert.run(
+    'legacy:syn-parent', 'https://example.invalid/article/1', null, '合成父正文',
+    '合成署名甲', '2024-01-01 10:00', '合成来源', '2024-01-01T00:00:00.000Z', '2024-01-01T00:00:00.000Z',
+  );
+  insert.run(
+    'legacy:syn-child', 'https://example.invalid/article/1', 'legacy:syn-parent', '合成子回复',
+    '合成署名乙', '2024-01-01 10:05', '合成来源', '2024-01-01T00:01:00.000Z', '2024-01-01T00:01:00.000Z',
+  );
+  assert.throws(() => insert.run(
+    'legacy:syn-parent', null, null, '重复来源不应写入', null, null, null,
+    '2024-01-01T00:02:00.000Z', '2024-01-01T00:02:00.000Z',
+  ));
+  assert.throws(() => insert.run(
+    'legacy:self', null, 'legacy:self', '自引用不应写入', null, null, null,
+    '2024-01-01T00:03:00.000Z', '2024-01-01T00:03:00.000Z',
+  ));
+
+  const anon = await call('/api/clues/public');
+  assert.equal(anon.status, 200);
+  assert.equal(anon.data.items.length, 2);
+  const byKey = Object.fromEntries(anon.data.items.map((item) => [item.sourceKey, item]));
+  assert.equal(byKey['legacy:syn-parent'].parentSourceKey, null);
+  assert.equal(byKey['legacy:syn-parent'].sourceUrl, 'https://example.invalid/article/1');
+  assert.equal(byKey['legacy:syn-child'].parentSourceKey, 'legacy:syn-parent');
+  assert.equal(byKey['legacy:syn-child'].body, '合成子回复');
+  assert.equal(sql.prepare('SELECT count(*) n FROM public_clues').get().n, 2);
+});
+
+test('公开写入 D1 batch 原子提交：显式 id 与 source_key 对应且保持顺序', async () => {
+  const { sql, createClue, reviewClue, call } = setup();
+  const created = await createClue('alice', {
+    description: '私有描述',
+    publicBody: '合成公开正文',
+    publicAuthor: '合成署名',
+  });
+  assert.equal(created.status, 201);
+  const id = created.data.id;
+  assert.ok(Number.isSafeInteger(id) && id > 0);
+  const clue = sql.prepare('SELECT id,status FROM web_clues WHERE id=?').get(id);
+  assert.equal(clue.status, 'pending');
+  const publicRow = sql.prepare(
+    'SELECT source_key,clue_id,status,body FROM public_clues WHERE clue_id=?',
+  ).get(id);
+  assert.equal(publicRow.source_key, `clue:${id}`);
+  assert.equal(publicRow.status, 'pending');
+  assert.equal(publicRow.body, '合成公开正文');
+
+  const next = await createClue('alice', { description: '后续私有线索' });
+  assert.equal(next.status, 201);
+  assert.ok(next.data.id > id, 'explicit batch id must keep later AUTOINCREMENT ids ordered');
+
+  assert.equal((await reviewClue('reviewer', id, 'accept', '合成采纳')).status, 200);
+  const anon = await call('/api/clues/public');
+  assert.equal(anon.status, 200);
+  assert.equal(anon.data.items.length, 1);
+  assert.equal(anon.data.items[0].sourceKey, `clue:${id}`);
+});
+
+test('公开写入单语句失败：D1 batch 原子回滚并清理私有附件', async () => {
+  for (const failBatchAt of [1, 2]) {
+    const { sql, env, createClue } = setup({ failBatchAt });
+    const { result, logs } = await captureServerErrors(() => createClue(
+      'alice',
+      { description: '原子失败私有', publicBody: '合成公开正文' },
+      { name: '证据.png', bytes: PNG, type: 'image/png' },
+    ));
+    assert.equal(result.status, 503, `fail at statement ${failBatchAt}`);
+    assert.equal(sql.prepare('SELECT count(*) n FROM web_clues').get().n, 0);
+    assert.equal(sql.prepare('SELECT count(*) n FROM public_clues').get().n, 0);
+    assert.equal(env.CLUE_FILES.objects.size, 0, 'R2 compensation must remove uploaded object');
+
+    const events = parseServerEvents(logs);
+    const failed = events.find((event) => event.event === 'ctamap.clue_write_failed.v1');
+    assert.ok(failed, 'batch failure must emit a structured event');
+    assert.equal(failed.boundary, 'd1_public_batch');
+    assert.equal(failed.atomic, true);
+    assert.equal(failed.publicRowCreated, false);
+    assert.equal(failed.cleanup, 'atomic_rollback');
+    assert.ok(Number.isSafeInteger(failed.clueId));
+    assert.equal(events.some((event) => event.event === 'ctamap.clue_attachment_orphan.v1'), false);
+  }
+});
+
+test('公开写入失败且 R2 清理失败：无公开部分并输出可追踪 orphan 日志', async () => {
+  const { sql, env, createClue, call } = setup({ failBatchAt: 2, r2FailDelete: true });
+  const { result, logs } = await captureServerErrors(() => createClue(
+    'alice',
+    { description: '清理失败私有', publicBody: '合成公开正文' },
+    { name: '证据.png', bytes: PNG, type: 'image/png' },
+  ));
+  assert.equal(result.status, 503);
+  assert.match(result.data.error, /附件存储清理未完成/);
+  assert.equal(sql.prepare('SELECT count(*) n FROM web_clues').get().n, 0);
+  assert.equal(sql.prepare('SELECT count(*) n FROM public_clues').get().n, 0);
+  assert.equal(env.CLUE_FILES.objects.size, 1);
+  const publicList = await call('/api/clues/public');
+  assert.equal(publicList.status, 200);
+  assert.deepEqual(publicList.data.items, []);
+
+  const events = parseServerEvents(logs);
+  const failed = events.find((event) => event.event === 'ctamap.clue_write_failed.v1');
+  assert.ok(failed);
+  assert.equal(failed.boundary, 'd1_public_batch');
+  assert.equal(failed.atomic, true);
+  assert.equal(failed.publicRowCreated, false);
+  const orphan = events.find((event) => event.event === 'ctamap.clue_attachment_orphan.v1');
+  assert.ok(orphan, 'R2 cleanup failure must emit existing orphan event');
+  assert.equal(orphan.boundary, 'private_clue_bucket');
+  assert.equal(orphan.cleanup, 'delete_failed');
+  assert.match(orphan.key, /^clues\//);
+});
+
+test('无 batch 降级路径：正常兼容与失败清理均明确记录，遗留仅私有 pending', async () => {
+  {
+    const { sql, env, createClue } = setup();
+    const savedBatch = env.DB.batch;
+    delete env.DB.batch;
+    try {
+      const ok = await createClue('alice', {
+        description: '降级正常私有', publicBody: '合成公开正文',
+      });
+      assert.equal(ok.status, 201);
+      const rows = sql.prepare('SELECT source_key,clue_id,status FROM public_clues').all();
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].source_key, `clue:${ok.data.id}`);
+      assert.equal(rows[0].clue_id, ok.data.id);
+      assert.equal(rows[0].status, 'pending');
+    } finally {
+      env.DB.batch = savedBatch;
+    }
+  }
+  {
+    const { sql, env, createClue } = setup({ failPublicInsert: true });
+    const savedBatch = env.DB.batch;
+    delete env.DB.batch;
+    try {
+      const { result, logs } = await captureServerErrors(() => createClue('alice', {
+        description: '降级单步失败私有', publicBody: '合成公开正文',
+      }));
+      assert.equal(result.status, 503);
+      assert.equal(sql.prepare('SELECT count(*) n FROM web_clues').get().n, 0);
+      assert.equal(sql.prepare('SELECT count(*) n FROM public_clues').get().n, 0);
+      const events = parseServerEvents(logs);
+      const failed = events.find((event) => event.event === 'ctamap.clue_write_failed.v1');
+      assert.ok(failed);
+      assert.equal(failed.boundary, 'd1_public_fallback');
+      assert.equal(failed.cleanup, 'deleted');
+      assert.equal(events.some((event) => event.event === 'ctamap.clue_write_orphan.v1'), false);
+    } finally {
+      env.DB.batch = savedBatch;
+    }
+  }
+  {
+    const { sql, env, call, createClue } = setup({ failPublicInsert: true, failDeleteClue: true });
+    const savedBatch = env.DB.batch;
+    delete env.DB.batch;
+    try {
+      const { result, logs } = await captureServerErrors(() => createClue('alice', {
+        description: '降级清理失败私有', publicBody: '合成公开正文',
+      }));
+      assert.equal(result.status, 503);
+      assert.equal(sql.prepare('SELECT count(*) n FROM web_clues').get().n, 1);
+      assert.equal(sql.prepare('SELECT status FROM web_clues').get().status, 'pending');
+      assert.equal(sql.prepare('SELECT count(*) n FROM public_clues').get().n, 0);
+      const publicList = await call('/api/clues/public');
+      assert.equal(publicList.status, 200);
+      assert.deepEqual(publicList.data.items, []);
+
+      const events = parseServerEvents(logs);
+      const failed = events.find((event) => event.event === 'ctamap.clue_write_failed.v1');
+      assert.ok(failed);
+      assert.equal(failed.boundary, 'd1_public_fallback');
+      assert.equal(failed.atomic, false);
+      assert.equal(failed.publicRowCreated, false);
+      assert.equal(failed.cleanup, 'delete_failed');
+      const orphan = events.find((event) => event.event === 'ctamap.clue_write_orphan.v1');
+      assert.ok(orphan, 'DB delete failure must emit traceable orphan event');
+      assert.equal(orphan.boundary, 'd1_public_fallback');
+      assert.equal(orphan.publicRowCreated, false);
+      assert.equal(orphan.cleanup, 'delete_failed');
+      assert.equal(sql.prepare('SELECT id FROM web_clues').get().id, orphan.clueId);
+    } finally {
+      env.DB.batch = savedBatch;
+    }
+  }
+});
+
+test('公开留言直出：登录选择公开后立即可见，不进入私有审核队列', async () => {
+  const { sql, call } = setup();
+  const created = await call('/api/clues/public', {
+    method: 'POST', who: 'alice',
+    data: { body: '合成公开留言正文', author: '合成公开昵称' },
+  });
+  assert.equal(created.status, 201);
+  assert.deepEqual(Object.keys(created.data), ['sourceKey']);
+  assert.match(created.data.sourceKey, /^message:/);
+
+  const row = sql.prepare(`SELECT kind,status,clue_id,body,author,source_key,published_at,created_at
+      FROM public_clues WHERE source_key=?`).get(created.data.sourceKey);
+  assert.equal(row.kind, 'clue');
+  assert.equal(row.status, 'accepted');
+  assert.equal(row.clue_id, null);
+  assert.equal(row.body, '合成公开留言正文');
+  assert.equal(row.author, '合成公开昵称');
+  assert.ok(row.published_at);
+  assert.equal(sql.prepare('SELECT count(*) n FROM web_clues').get().n, 0,
+    'direct public message must not enter the private/review clue table');
+
+  const first = await call('/api/clues/public');
+  assert.equal(first.status, 200);
+  assert.equal(first.data.items.length, 1);
+  const item = first.data.items[0];
+  assert.equal(item.sourceKey, created.data.sourceKey);
+  assert.equal(item.body, '合成公开留言正文');
+  assert.equal(item.author, '合成公开昵称');
+  assert.ok(item.time);
+  assert.deepEqual(Object.keys(item).sort(), [
+    'author', 'body', 'parentSourceKey', 'source', 'sourceKey', 'sourceUrl', 'time',
+  ].sort());
+
+  const second = await call('/api/clues/public');
+  assert.deepEqual(second.data, first.data, 'refresh / another browser sees the published message');
+
+  const reviewList = await call('/api/clues?review=1', { who: 'reviewer' });
+  assert.equal(reviewList.status, 200);
+  assert.equal(reviewList.data.items.length, 0, 'admin clue queue stays separate');
+
+  // Multipart short form also works and accepts nickname alias.
+  const form = new FormData();
+  form.append('body', '合成表单留言');
+  form.append('nickname', '合成表单昵称');
+  const viaForm = await call('/api/clues/public', { method: 'POST', who: 'bob', form });
+  assert.equal(viaForm.status, 201);
+  const list = await call('/api/clues/public');
+  assert.equal(list.data.items.length, 2);
+  assert.equal(list.data.items[0].body, '合成表单留言');
+  assert.equal(list.data.items[0].author, '合成表单昵称');
+});
+
+test('公开留言输入校验：登录、来源、字段与附件边界', async () => {
+  const { call } = setup();
+  assert.equal((await call('/api/clues/public', {
+    method: 'POST', data: { body: '匿名直出' },
+  })).status, 401);
+  assert.equal((await call('/api/clues/public', {
+    method: 'POST', who: 'alice', origin: 'https://evil.test', data: { body: '错误来源' },
+  })).status, 403);
+  assert.equal((await call('/api/clues/public', {
+    method: 'POST', who: 'alice', origin: null, data: { body: '缺少来源' },
+  })).status, 403);
+  assert.equal((await call('/api/clues/public', {
+    method: 'POST', who: 'alice', headers: { 'Sec-Fetch-Site': 'cross-site' }, data: { body: '跨站' },
+  })).status, 403);
+
+  for (const body of [
+    {},
+    { body: '   ' },
+    { body: 'x'.repeat(5001) },
+    { body: '合法', author: 'y'.repeat(121) },
+    { body: '合法', author: '昵称', nickname: '重复昵称' },
+    { body: '合法', owner: 'alice' },
+    { body: '合法', status: 'accepted' },
+    { body: '合法', sourceUrl: 'a\nb' },
+  ]) {
+    const response = await call('/api/clues/public', { method: 'POST', who: 'alice', data: body });
+    assert.equal(response.status, 400, JSON.stringify(body));
+    assert.equal(typeof response.data.error, 'string');
+  }
+
+  const withFile = new FormData();
+  withFile.append('body', '合成公开留言');
+  withFile.append('file', new Blob([PNG], { type: 'image/png' }), '证据.png');
+  const fileRes = await call('/api/clues/public', { method: 'POST', who: 'alice', form: withFile });
+  assert.equal(fileRes.status, 400);
+  assert.match(fileRes.data.error, /不接受附件/);
+
+  const unknownForm = new FormData();
+  unknownForm.append('body', '合成公开留言');
+  unknownForm.append('owner', 'alice');
+  assert.equal((await call('/api/clues/public', {
+    method: 'POST', who: 'alice', form: unknownForm,
+  })).status, 400);
+
+  assert.equal((await call('/api/clues/public', { method: 'DELETE', who: 'alice' })).status, 405);
+  assert.equal((await call('/api/clues/public', { method: 'GIVE', who: 'alice' })).status, 405);
+});
+
+test('审核员可撤下公开留言与公开投影，私有审核状态与历史私有不被改动', async () => {
+  const { sql, call, createClue, reviewClue } = setup();
+  const direct = await call('/api/clues/public', {
+    method: 'POST', who: 'alice',
+    data: { body: '合成直出留言', author: '合成昵称' },
+  });
+  const directKey = encodeURIComponent(direct.data.sourceKey);
+  assert.equal((await call(`/api/clues/public/${directKey}/remove`, { method: 'POST' })).status, 401);
+  assert.equal((await call(`/api/clues/public/${directKey}/remove`, {
+    method: 'POST', who: 'alice',
+  })).status, 403);
+  const removed = await call(`/api/clues/public/${directKey}/remove`, {
+    method: 'POST', who: 'reviewer',
+  });
+  assert.equal(removed.status, 200);
+  assert.equal(removed.data.removed, true);
+  assert.equal(sql.prepare('SELECT status FROM public_clues WHERE source_key=?')
+    .get(direct.data.sourceKey).status, 'rejected');
+  assert.equal((await call('/api/clues/public')).data.items.length, 0);
+
+  // Remove by numeric public row id as well.
+  const direct2 = await call('/api/clues/public', {
+    method: 'POST', who: 'alice', data: { body: '按编号撤下' },
+  });
+  const publicId = sql.prepare('SELECT id FROM public_clues WHERE source_key=?')
+    .get(direct2.data.sourceKey).id;
+  assert.equal((await call(`/api/clues/public/${publicId}/remove`, {
+    method: 'POST', who: 'reviewer',
+  })).status, 200);
+  assert.equal((await call('/api/clues/public')).data.items.length, 0);
+
+  // Accepted opt-in private clue becomes public; reviewer remove hides only the
+  // public projection while the private clue remains accepted and owned.
+  const created = await createClue('alice', {
+    description: '私有线索正文', publicBody: '合成公开线索正文', publicAuthor: '合成署名',
+  });
+  const id = created.data.id;
+  assert.equal((await reviewClue('reviewer', id, 'accept', '合成采纳')).status, 200);
+  assert.equal((await call('/api/clues/public')).data.items.length, 1);
+  const clueKey = encodeURIComponent(`clue:${id}`);
+  assert.equal((await call(`/api/clues/public/${clueKey}/remove`, {
+    method: 'POST', who: 'reviewer',
+  })).status, 200);
+  assert.equal((await call('/api/clues/public')).data.items.length, 0);
+  assert.equal(sql.prepare('SELECT status FROM web_clues WHERE id=?').get(id).status, 'accepted');
+  assert.equal((await call('/api/clues', { who: 'alice' })).data.items[0].status, 'accepted');
+
+  // Rejecting a pending opt-in clue never publishes it.
+  const pending = await createClue('bob', {
+    description: '待审私有', publicBody: '合成待审公开正文',
+  });
+  assert.equal((await reviewClue('reviewer', pending.data.id, 'reject', '合成驳回')).status, 200);
+  assert.equal((await call('/api/clues/public')).data.items.length, 0);
+});
+
+test('worker 挂载：匿名公开列表与登录公开发言经真实 worker 路由', async () => {
+  const { env, sql } = setup();
+  const initial = await worker.fetch(new Request(`${ORIGIN}/api/clues/public`), env);
+  assert.equal(initial.status, 200);
+  assert.equal(initial.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await initial.json(), { items: [], nextOffset: null });
+
+  const post = await worker.fetch(new Request(`${ORIGIN}/api/clues/public`, {
+    method: 'POST',
+    headers: {
+      Cookie: cookieFor('alice'),
+      Origin: ORIGIN,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ body: '挂载公开留言', author: '挂载昵称' }),
+  }), env);
+  assert.equal(post.status, 201);
+  const postData = await post.json();
+  assert.match(postData.sourceKey, /^message:/);
+  assert.equal(sql.prepare('SELECT count(*) n FROM web_clues').get().n, 0);
+
+  const after = await worker.fetch(new Request(`${ORIGIN}/api/clues/public`), env);
+  assert.equal(after.status, 200);
+  const list = await after.json();
+  assert.equal(list.items.length, 1);
+  assert.equal(list.items[0].body, '挂载公开留言');
+  assert.equal(list.items[0].author, '挂载昵称');
+
+  const privateAnon = await worker.fetch(new Request(`${ORIGIN}/api/clues`), env);
+  assert.equal(privateAnon.status, 401);
 });
 
 test('切换认证方式的同人拒绝，不同验证人允许，无关联github拒绝且错误不放行', async () => {

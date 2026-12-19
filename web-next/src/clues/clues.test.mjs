@@ -13,6 +13,7 @@ import {
   cleanFileName,
   cleanText,
   createEmptyFields,
+  createEmptyPublicFields,
   fileExtension,
   formatBytes,
   formatDate,
@@ -21,20 +22,26 @@ import {
   normalizeClue,
   normalizeClueItems,
   normalizeLevel,
+  normalizePublicClue,
+  normalizePublicClueList,
   normalizeYear,
   parseMapContext,
   sanitizeErrorText,
   sanitizeFields,
   statusLabel,
   validateAttachment,
-  validateClueForm
+  validateClueForm,
+  validatePublicFields,
+  validatePublicMessage
 } from './contract.js'
 import {
   ClueApiError,
   clueFileUrl,
   fetchAuthSession,
   listClues,
-  submitClue
+  listPublicClues,
+  submitClue,
+  submitPublicMessage
 } from './api.js'
 import {
   DRAFT_PREFIX,
@@ -709,6 +716,194 @@ test('clueFileUrl：附件地址对 id 进行编码', () => {
   assert.equal(clueFileUrl(null), '')
 })
 
+/* ---------- 公开线索契约与匿名列表 ---------- */
+
+test('validatePublicMessage：公开留言正文必填、昵称可选并清理文本', () => {
+  assert.equal(validatePublicMessage({}).ok, false)
+  assert.equal(validatePublicMessage({ body: '  ' }).ok, false)
+  assert.equal(validatePublicMessage({ body: 'x'.repeat(5001) }).ok, false)
+  assert.equal(validatePublicMessage({ body: '合法', author: 'y'.repeat(121) }).ok, false)
+  const ok = validatePublicMessage({ body: ' 合成留言\n第二行 ', author: ' 合成昵称 ' })
+  assert.equal(ok.ok, true)
+  assert.deepEqual(ok.data, { body: '合成留言\n第二行', author: '合成昵称' })
+  const anon = validatePublicMessage({ body: '仅正文' })
+  assert.equal(anon.ok, true)
+  assert.equal(anon.data.author, '')
+})
+
+test('submitPublicMessage：POST JSON 公开留言，成功仅返回 sourceKey', async () => {
+  const fetchImpl = mockFetch(() => jsonResponse({ sourceKey: 'message:syn-1', id: 'drop' }, 201))
+  const result = await submitPublicMessage({
+    body: ' 合成留言 ', author: ' 合成昵称 ', fetchImpl
+  })
+  assert.deepEqual(result, { sourceKey: 'message:syn-1' })
+  assert.equal(fetchImpl.calls.length, 1)
+  const { url, options } = fetchImpl.calls[0]
+  assert.equal(url, '/api/clues/public')
+  assert.equal(options.method, 'POST')
+  assert.equal(options.credentials, 'same-origin')
+  assert.equal(options.cache, 'no-store')
+  assert.equal(options.headers['Content-Type'], 'application/json')
+  assert.deepEqual(JSON.parse(options.body), { body: '合成留言', author: '合成昵称' })
+
+  const invalidFetch = mockFetch(() => jsonResponse({}))
+  const invalid = await submitPublicMessage({ body: ' ', fetchImpl: invalidFetch })
+    .then(() => null).catch(error => error)
+  assert.equal(invalid.kind, 'validation')
+  assert.equal(invalidFetch.calls.length, 0)
+
+  const authError = await submitPublicMessage({
+    body: '合法', fetchImpl: mockFetch(() => jsonResponse({ error: '请先登录' }, 401))
+  }).then(() => null).catch(error => error)
+  assert.equal(authError.kind, 'auth')
+  assert.equal(authError.status, 401)
+})
+
+test('validatePublicFields：默认私有、勾选公开后公开正文必填并清理字段', () => {
+  assert.deepEqual(createEmptyPublicFields(), {
+    publicBody: '', publicAuthor: '', publicTime: '', publicSource: ''
+  })
+  const disabled = validatePublicFields({ publicBody: '未勾选内容' }, false)
+  assert.equal(disabled.ok, true)
+  assert.equal(disabled.release, false)
+
+  const missing = validatePublicFields({ publicBody: '   ' }, true)
+  assert.equal(missing.ok, false)
+  assert.match(missing.errors.publicBody, /公开正文/)
+
+  const valid = validatePublicFields({
+    publicBody: ' 合成公开正文\n第二行 ',
+    publicAuthor: ' 合成署名 ',
+    publicTime: ' 2024年 ',
+    publicSource: ' 合成来源 '
+  }, true)
+  assert.equal(valid.ok, true)
+  assert.equal(valid.release, true)
+  assert.deepEqual(valid.data, {
+    publicBody: '合成公开正文\n第二行',
+    publicAuthor: '合成署名',
+    publicTime: '2024年',
+    publicSource: '合成来源'
+  })
+})
+
+test('buildFormData：仅主动公开时发送 publicRelease 与公开字段', () => {
+  const plain = buildFormData({ description: '仅私有' }, null)
+  assert.equal(plain.has('publicRelease'), false)
+  assert.equal(plain.has('publicBody'), false)
+
+  const published = buildFormData(
+    { description: '私有描述' },
+    null,
+    {
+      release: true,
+      publicBody: ' 公开正文 ',
+      publicAuthor: ' 署名 ',
+      publicTime: ' 2024年 ',
+      publicSource: ' 来源 '
+    }
+  )
+  assert.equal(published.get('description'), '私有描述')
+  assert.equal(published.get('publicRelease'), '1')
+  assert.equal(published.get('publicBody'), '公开正文')
+  assert.equal(published.get('publicAuthor'), '署名')
+  assert.equal(published.get('publicTime'), '2024年')
+  assert.equal(published.get('publicSource'), '来源')
+})
+
+test('normalizePublicClue：匿名公开投影白名单，丢弃内部字段与附件信息', () => {
+  const item = normalizePublicClue({
+    sourceKey: ' legacy:syn-1 ',
+    body: ' 合成正文 ',
+    author: ' 合成署名 ',
+    time: ' 2024年 ',
+    source: ' 合成来源 ',
+    sourceUrl: ' https://example.invalid/a ',
+    parentSourceKey: ' legacy:syn-0 ',
+    owner: 'private-owner',
+    status: 'accepted',
+    file: { name: 'secret.pdf' },
+    reviewReason: 'internal'
+  })
+  assert.deepEqual(Object.keys(item).sort(), [
+    'author', 'body', 'parentSourceKey', 'source', 'sourceKey', 'sourceUrl', 'time'
+  ])
+  assert.equal(item.author, '合成署名')
+  assert.equal(item.sourceUrl, 'https://example.invalid/a')
+  assert.equal(item.parentSourceKey, 'legacy:syn-0')
+  assert.equal(JSON.stringify(item).includes('private-owner'), false)
+  assert.equal(JSON.stringify(item).includes('secret.pdf'), false)
+  assert.equal(normalizePublicClue({ sourceKey: 'x' }), null)
+  assert.equal(normalizePublicClue({ body: 'x' }), null)
+  assert.equal(normalizePublicClue(null), null)
+
+  assert.deepEqual(normalizePublicClueList({ items: [], nextOffset: null }), { items: [], nextOffset: null })
+  assert.equal(normalizePublicClueList({ items: [], nextOffset: -1 }), null)
+  assert.equal(normalizePublicClueList({ items: 'bad' }), null)
+})
+
+test('listPublicClues：匿名 GET 公开列表支持分页并归一化白名单', async () => {
+  const fetchImpl = mockFetch(() => jsonResponse({
+    items: [{
+      sourceKey: 'legacy:syn-1',
+      body: '合成正文',
+      author: '合成署名',
+      time: '2024年',
+      source: '合成来源',
+      sourceUrl: 'https://example.invalid/a',
+      parentSourceKey: null,
+      owner: 'must-drop'
+    }],
+    nextOffset: 20
+  }))
+  const result = await listPublicClues({ limit: 20, offset: 0, fetchImpl })
+  assert.equal(fetchImpl.calls.length, 1)
+  const { url, options } = fetchImpl.calls[0]
+  assert.equal(url, '/api/clues/public?limit=20&offset=0')
+  assert.equal(options.method, 'GET')
+  assert.equal(options.credentials, 'omit')
+  assert.equal(options.cache, 'no-store')
+  assert.equal(result.nextOffset, 20)
+  assert.equal(result.items.length, 1)
+  assert.equal('owner' in result.items[0], false)
+
+  const invalid = await listPublicClues({ limit: 101, fetchImpl })
+    .then(() => null)
+    .catch(error => error)
+  assert.equal(invalid.kind, 'validation')
+  assert.equal(fetchImpl.calls.length, 1)
+})
+
+test('submitClue：公开字段随 multipart 提交，缺少公开正文时不发请求', async () => {
+  const fetchImpl = mockFetch(() => jsonResponse({ id: 'clue-2' }, 201))
+  await submitClue({
+    fields: { description: '私有描述' },
+    publicFields: {
+      release: true,
+      publicBody: ' 合成公开正文 ',
+      publicAuthor: ' 合成署名 ',
+      publicTime: ' 2024年 ',
+      publicSource: ' 合成来源 '
+    },
+    fetchImpl
+  })
+  const form = fetchImpl.calls[0].options.body
+  assert.equal(form.get('publicRelease'), '1')
+  assert.equal(form.get('publicBody'), '合成公开正文')
+  assert.equal(form.get('publicAuthor'), '合成署名')
+  assert.equal(form.get('publicTime'), '2024年')
+  assert.equal(form.get('publicSource'), '合成来源')
+
+  const badFetch = mockFetch(() => jsonResponse({ id: 'x' }))
+  const invalid = await submitClue({
+    fields: { description: '私有描述' },
+    publicFields: { release: true, publicBody: ' ' },
+    fetchImpl: badFetch
+  }).then(() => null).catch(error => error)
+  assert.equal(invalid.kind, 'validation')
+  assert.equal(badFetch.calls.length, 0)
+})
+
 /* ---------- SFC 编译冒烟 ---------- */
 
 test('Clues.vue 可通过 Vue SFC 编译（脚本、模板与 scoped 样式）', () => {
@@ -861,6 +1056,46 @@ test('Clues.vue：未配置说明可用操作、返回地图与仅登录后显�
   assert.ok(historyIndex > workspaceIndex, '私人记录只在登录后的工作区内渲染')
   assert.match(source.slice(0, gateIndex), /v-else-if="!user"/)
   assert.doesNotMatch(source, /historyItems\.value\s*=\s*\[[\s\S]*?\]\s*(\n|;)?\s*loadHistory/)
+})
+
+test('Clues.vue：R3 极简留言页公开优先，私有模式收起且仅安全文本展示', () => {
+  const source = readFileSync(`${ROOT}/src/views/Clues.vue`, 'utf8')
+  assert.match(source, /<h1>留言<\/h1>/)
+  assert.match(source, /留言公开显示/)
+  assert.match(source, /id="guestbook-title"/)
+  assert.match(source, /id="guestbook-author"/)
+  assert.match(source, /id="guestbook-body"/)
+  assert.match(source, /v-model="messageForm\.author"/)
+  assert.match(source, /v-model="messageForm\.body"/)
+  assert.match(source, /@submit\.prevent="onPublicSubmit"/)
+  assert.match(source, /@click="loadPublicClues\(\)"/)
+  assert.match(source, /loadPublicClues\(\)[\s\S]*?loadSession\(\)/)
+  assert.match(source, /<details class="private-mode">/)
+  assert.match(source, /listClues/)
+  assert.match(source, /@click="refreshHistory"/)
+  // Old verbose header/privacy copy is gone; private mode is collapsed/optional.
+  assert.equal(source.includes('隐私与使用说明'), false)
+  assert.equal(source.includes('线索审核、公开范围与隐私'), false)
+  assert.equal(source.includes('历史私有线索（即使状态为已采纳）仍按原说明不公开展示'), false)
+
+  // Public list precedes login gate and workspace; private history stays in workspace.
+  const publicIndex = source.indexOf('id="guestbook-title"')
+  const gateIndex = source.indexOf('class="login-gate"')
+  const composeIndex = source.indexOf('id="guestbook-compose-title"')
+  const workspaceIndex = source.indexOf('class="clues-workspace"')
+  const historyIndex = source.indexOf('id="clue-history-title"')
+  assert.ok(publicIndex > 0 && gateIndex > publicIndex, '公开列表应在登录门禁之前匿名可见')
+  assert.ok(composeIndex > publicIndex, '简短发布表单在公开列表之后')
+  assert.ok(workspaceIndex > gateIndex && historyIndex > workspaceIndex, '旧私有列表保留在工作区内')
+  assert.match(source, /<p class="public-clue-card__body">\{\{ item\.body \}\}<\/p>/)
+  assert.match(source, /\{\{ item\.author \|\| '匿名' \}\}/)
+  assert.match(source, /v-if="item\.parentLabel"/)
+  assert.match(source, /原链接：\{\{ item\.sourceUrl \}\}/)
+  assert.equal(source.includes('v-html'), false)
+  assert.equal(source.includes(':href="item.sourceUrl"'), false)
+  // Retained private form still submits through authenticated clue flow.
+  assert.match(source, /submitPublicMessage/)
+  assert.match(source, /submitClue\(\{[\s\S]*?publicFields:/)
 })
 
 test('ClueReview.vue：审核响应不完整时合并保留详情/附件，附件按二进制另存且不内联', () => {
