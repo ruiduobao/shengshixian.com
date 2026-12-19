@@ -1,0 +1,133 @@
+{
+  "canonical": {
+    "changed": true,
+    "current": "19a0240f-3afe-45fa-99ae-4007911c86c2",
+    "previous": "fed8fac9-d0dd-491d-a5cf-167dc58472bd"
+  },
+  "dataActivation": {
+    "activatedDataVersion": null,
+    "fullDataOnline": false,
+    "phase1999Online": true
+  },
+  "deployedAtUtc": "2026-12-19T14:21:58.53785Z",
+  "environment": "production",
+  "independentVerification": {
+    "checkedAtUtc": "2026-12-19T14:25:34Z",
+    "passed": 15,
+    "receiptSha256": "460ac8167174ccca2f903819aeed8f82030cc6777166a1f11950c9bd6cc1b4e5",
+    "status": "PASS",
+    "total": 15
+  },
+  "nationalArchive": {
+    "archiveStatus": "sealed_archive_verified",
+    "bytes": 19952848446,
+    "files": 11611,
+    "online": false,
+    "receiptSha256": "4f187129239b944bd43af8f6e21e439a5630f16db42a48267f92f629b1aaa6d5",
+    "restoreSample": {
+      "exclusionOk": true,
+      "methods": [
+        "A",
+        "B"
+      ],
+      "receiptSha256": "5ae3b4c3d1b655aff1285f39df245fbc3b94f759a8fd685a51e33796f2e56741",
+      "sampleIntegrityOk": true,
+      "status": "PASS"
+    },
+    "status": "PASS"
+  },
+  "package": {
+    "buildReceiptSha256": "48c9d60a9a9ae143ad4b608f79ce86af6e3d3464f04ff6d8980840263d5ec69e",
+    "bytes": 316107345,
+    "files": 1072,
+    "manifestSha256": "3e499d5b81f6cf2889daf3f14a1b47b00aba0837103446d9b190f5eddc1b952e",
+    "workerSha256": "e8ba22cf5576a0b12fb05102e15a6ff93a35e4704e3df2b51d6265febf1e6195"
+  },
+  "phase": {
+    "coverageMode": "1999-only",
+    "downloadsClaimed": false,
+    "fullCoverage": false,
+    "fullNationalClaimed": false,
+    "manifestBytes": 286079559,
+    "manifestEntries": 166,
+    "manifestSha256": "78f68057e66c7c869254a890515b85723384c8d29a0b8cc08f80655928fe7876",
+    "otherYearsClaimed": false,
+    "previewOnly": false,
+    "rootKey": "native-features/phase.json",
+    "rootSha256": "8a0b8767f3f7fe587fad8264a35d8deba57dbc1b5f9c754e3fdd66f03af1f79d",
+    "rootVersion": "693c3a52878d9bdc6bad7a0d3425f7f0e6890fd794081effdc03d67a2c326a3c",
+    "year": 1999
+  },
+  "readback": {
+    "allChecksPassed": true,
+    "browserWww": {
+      "featurePaths": 35,
+      "maritime": 10,
+      "nonEmptyPaths": 35,
+      "pageErrors": 0,
+      "provinceAllRequests": 1,
+      "screenshotBytes": 322482,
+      "year": 1999
+    },
+    "checkedAtUtc": "2026-12-19T14:25:34Z",
+    "domains": {
+      "shengshixian.com": {
+        "entryAssetSha256": "9175543e187a64061a551a725be3b0636f3b804488db2079fd730dff06644012",
+        "macau1999Http": 200,
+        "macauFeatures": 1,
+        "macauGeometryEqualsSealedRaw": true,
+        "macauOldCarrierAbsent": true,
+        "matches3aManifest": true,
+        "metaHttp": 200,
+        "otherYear2000Http": 404,
+        "otherYear2026Http": 404,
+        "years": [
+          1999
+        ],
+        "yearsHttp": 200
+      },
+      "www.shengshixian.com": {
+        "entryAssetSha256": "9175543e187a64061a551a725be3b0636f3b804488db2079fd730dff06644012",
+        "macau1999Http": 200,
+        "macauFeatures": 1,
+        "macauGeometryEqualsSealedRaw": true,
+        "macauOldCarrierAbsent": true,
+        "matches3aManifest": true,
+        "metaHttp": 200,
+        "otherYear2000Http": 404,
+        "otherYear2026Http": 404,
+        "years": [
+          1999
+        ],
+        "yearsHttp": 200
+      }
+    },
+    "independentReceiptSha256": "460ac8167174ccca2f903819aeed8f82030cc6777166a1f11950c9bd6cc1b4e5",
+    "productionReceiptSha256": "53e4f7933b4cc149cc3ac7298e83b0bbeb570939dec1e3d2a3727baa4abb8522",
+    "smokeReceiptSha256": "3eee0ad64e9f7f1b836832523eb0d48cfe400ce7e6e2577af189ccf9877acaa7"
+  },
+  "receiptFinishedAtUtc": "2026-12-19T14:22:02.028576+00:00",
+  "releaseId": "19a0240f-3afe-45fa-99ae-4007911c86c2",
+  "rollback": {
+    "commit": "f5fc7333fe5eab3d03b454cce89efaa4ded59855",
+    "kind": "code_only_deployment",
+    "profile": "f5",
+    "releaseId": "fed8fac9-d0dd-491d-a5cf-167dc58472bd"
+  },
+  "rollbackName": "1999-stage-direct-code-config-rollback-fed8fac9",
+  "rollbackProfile": "f5",
+  "rollbackVersion": null,
+  "schema": "ctamap.public-production-registration.v1",
+  "source": {
+    "commit": "3a518051be54b2b4cd1d4725bb3496bc734230ec",
+    "docBlobSha1": "9db5bfdb806f503d1c65b958b6729a2b13128d3b",
+    "docCommit": "3c59acb6103396e98685173556d8db4f2290fc4a",
+    "docPath": "web-next/docs/native-feature-publish-ops.md",
+    "docSha256": "a40a852cf6b355cc2eb059760efd37bb467a0896049a589ed6df694501a80127",
+    "patchBaseCommit": "b29d4b04f8324681040c1422ce55576dbaef4ad3",
+    "patchFinalSha256": "9a4e16e078a3f34faf01817ae208aece6fbd02ad851108cbcf8b19a240e2cb35",
+    "tree": "873e34c779bbbe8cc9c412ac313cbf5b35991788"
+  },
+  "status": "production_verified",
+  "verifiedAtUtc": "2026-12-19T14:23:01.493214+00:00"
+}
