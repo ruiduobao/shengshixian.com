@@ -191,6 +191,55 @@ TAIYUAN_1997_RAW_SPECS = (
     (ID_TAIYUAN_XIAODIAN_1998, EXPECTED_RAW_TAIYUAN_XIAODIAN, TAIYUAN_SOURCE_FIX_XIAODIAN),
 )
 
+ID_FUJIAN_2021_004 = "modern-EVT-2021-004"
+FUJIAN_2021_004_EXPECTED = {
+    "year": 2021,
+    "title": "三元区 撤销；设立 三元区",
+    "type": "撤销设立",
+    "province": "福建省",
+    "name": "三元区",
+    "code": "350404",
+    "level": "county",
+    "source": "国函〔2021〕9号（国务院，2021）；http://xzqh.mca.gov.cn/description?dcpid=2021",
+    "beforeName": "三元区",
+    "beforeCode": "350403",
+    "afterName": "三元区",
+    "afterCode": "350404",
+}
+
+
+def apply_fujian_2021_004_year_correction(modern: list) -> tuple[list, list]:
+    """Reviewed pre-link year correction for modern-EVT-2021-004 only.
+
+    The event is approved in 2021 but first appears in the T2022 snapshot, so
+    the display-year contract requires year=2022 (before=T2021, after=T2022).
+    Only the raw ``year`` field changes, before link_changes.py runs; all other
+    raw fields (eventId/title/type/province/name/code/level/source/before*/
+    after*) are protected. Retryable: already-corrected year=2022 is a no-op.
+    """
+    _require(isinstance(modern, list), "modern events must be a JSON array")
+    idxs = [i for i, event in enumerate(modern) if isinstance(event, dict) and event.get("id") == ID_FUJIAN_2021_004]
+    _require(len(idxs) == 1, f"target id not unique/present: {ID_FUJIAN_2021_004}")
+    corrected = [dict(event) for event in modern]
+    idx = idxs[0]
+    target = corrected[idx]
+    _require(set(target) == (set(FUJIAN_2021_004_EXPECTED) | {"id"}), f"{ID_FUJIAN_2021_004}: raw keys mismatch")
+    for key, value in FUJIAN_2021_004_EXPECTED.items():
+        if key == "year":
+            continue
+        _require(target.get(key) == value,
+                 f"{ID_FUJIAN_2021_004}: raw {key} mismatch (expected {value!r}, got {target.get(key)!r})")
+    year = target.get("year")
+    _require(year in (2021, 2022), f"{ID_FUJIAN_2021_004}: raw year mismatch (expected 2021 or 2022, got {year!r})")
+    if year == 2021:
+        corrected[idx]["year"] = 2022
+        return corrected, [{
+            "id": ID_FUJIAN_2021_004,
+            "changed_fields": {"year": {"from": 2021, "to": 2022}},
+        }]
+    return corrected, []
+
+
 EARLY_2000_SPECS = (
     ('early-2000-cc0a92dccb', {
         'year': 2000,
@@ -326,7 +375,7 @@ RAW_SPECS = (
     *EARLY_2000_SPECS,
     *TAIYUAN_1997_RAW_SPECS,
 )
-EXPECTED_CORRECTED_IDS = {ID_1973, ID_1984, ID_MODERN, ID_ZIGONG, ID_YUHANG_2002, ID_TAIYUAN_NANCHENG_1998, ID_TAIYUAN_XIAODIAN_1998, *(spec[0] for spec in EARLY_2000_SPECS)}
+EXPECTED_CORRECTED_IDS = {ID_1973, ID_1984, ID_MODERN, ID_ZIGONG, ID_YUHANG_2002, ID_TAIYUAN_NANCHENG_1998, ID_TAIYUAN_XIAODIAN_1998, ID_FUJIAN_2021_004, *(spec[0] for spec in EARLY_2000_SPECS)}
 
 ALLOWED_FIELDS = {
     ID_1973: {"province", "name", "code", "afterName", "afterCode", "after"},
@@ -334,6 +383,7 @@ ALLOWED_FIELDS = {
     ID_MODERN: {"source"},
     ID_ZIGONG: {"source"},
     ID_YUHANG_2002: {"source"},
+    ID_FUJIAN_2021_004: {"year", "before", "after"},
     ID_TAIYUAN_NANCHENG_1998: {"title", "source"},
     ID_TAIYUAN_XIAODIAN_1998: {"title", "source"},
     **{
@@ -444,6 +494,8 @@ def apply_modern_event_corrections(modern: list) -> tuple[list, list]:
                     "source": {"from": old_source, "to": new_source}
                 },
             })
+    corrected, fujian_changed = apply_fujian_2021_004_year_correction(corrected)
+    changed.extend(fujian_changed)
     return corrected, changed
 
 
@@ -458,7 +510,7 @@ def prepare_corrected_changes(changes_dir: Path, out_dir: Path) -> dict:
     corrected_early, changed = apply_raw_event_corrections(early)
     modern = load_json(modern_path)
     has_modern_target = isinstance(modern, list) and any(
-        isinstance(event, dict) and event.get("id") in (ID_MODERN, ID_ZIGONG, ID_YUHANG_2002)
+        isinstance(event, dict) and event.get("id") in (ID_MODERN, ID_ZIGONG, ID_YUHANG_2002, ID_FUJIAN_2021_004)
         for event in modern
     )
 
