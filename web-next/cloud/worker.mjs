@@ -737,6 +737,10 @@ export default {
       if (nativeResponse) return nativeResponse;
       const mapCatalogResponse = await callMapCatalog(request, env, path, method);
       if (mapCatalogResponse) return mapCatalogResponse;
+      if (path === '/api/basemap' || path.startsWith('/api/basemap/')) {
+        const { handleBasemap } = await import('./basemap-tiles.mjs');
+        return await handleBasemap(request, env);
+      }
 
       if (path === '/api' || path.startsWith('/api/')) {
         return await handleApi(request, env, url, path, method);

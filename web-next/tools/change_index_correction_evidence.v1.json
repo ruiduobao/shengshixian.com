@@ -1,9 +1,9 @@
 {
  "schema": "ctamap.change_index_correction_evidence.v1",
- "version": "v2-zigong-011",
+ "version": "v3-a01-a07-2000",
  "items_total": 2447,
- "items_changed": 4,
- "unchanged_items": 2443,
+ "items_changed": 11,
+ "unchanged_items": 2436,
  "original": {
   "label": "public/changes/index.json",
   "sha256": "b43813458e7caf0e12a951857a13f61f8fb335daa9829557f864b88130b96df5",
@@ -11,8 +11,8 @@
  },
  "corrected": {
   "label": "chain_corrected/index.json",
-  "sha256": "8d70caf843d971d3e3a105da62c441190147e4655089d8a86d863acb55868ffa",
-  "bytes": 2019318
+  "sha256": "522cea4608b5db72f0cb8eb89c0760d26b5f25729cc91cd63a798e03630f2994",
+  "bytes": 2020761
  },
  "unlocated": {
   "label": "chain_corrected/unlocated.json",
@@ -63,6 +63,101 @@
     "公开转载正文第一条：自贡市大安区红旗乡及沿滩区仲权镇等划归自流井区，落款2005年6月",
     "R1 T2006 county FID2679 already DOC_REF/关联文号/沿革摘要 52号; T2005 unchanged; Xuzhou 320323/320302 41号 belongs 国函〔2005〕41号 and is preserved"
    ]
+  },
+  "2000": {
+   "ids": [
+    "early-2000-cc0a92dccb",
+    "early-2000-5c53161492",
+    "early-2000-96c167bb87",
+    "early-2000-05c0418309",
+    "early-2000-59c446a31a",
+    "early-2000-0a45003348",
+    "early-2000-0677476c00"
+   ],
+   "before_year": 1999,
+   "after_year": 2000,
+   "event_year_unchanged": 2000,
+   "rule": "1999 approval dates lie between T1999(1999-01-01) and T2000(2000-01-01); event year remains 2000",
+   "approval_sources": [
+    {
+     "id": "early-2000-cc0a92dccb",
+     "from": "青浦县 310229",
+     "to": "青浦区 310118",
+     "approval": "国函〔1999〕113号 1999-09-16",
+     "gazette": "国务院公报1999年第36号",
+     "urls": [
+      "https://www.gov.cn/gongbao/shuju/1999/gwyb199936.pdf"
+     ]
+    },
+    {
+     "id": "early-2000-5c53161492",
+     "from": "石拐矿区 150205",
+     "to": "石拐区 150205",
+     "approval": "民发〔1999〕22号 1999-08-10",
+     "gazette": "国务院公报2000年第6号",
+     "urls": [
+      "https://www.gov.cn/gongbao/content/2000/content_60615.htm"
+     ]
+    },
+    {
+     "id": "early-2000-96c167bb87",
+     "from": "包头市郊区 150207",
+     "to": "九原区 150207",
+     "approval": "民发〔1999〕22号 1999-08-10",
+     "gazette": "国务院公报2000年第6号",
+     "urls": [
+      "https://www.gov.cn/gongbao/content/2000/content_60615.htm"
+     ],
+     "same_name_guard": "T1999 150207 parent 包头市 150200; other 郊区 peers untouched"
+    },
+    {
+     "id": "early-2000-05c0418309",
+     "from": "昌平县 110221",
+     "to": "昌平区 110114",
+     "approval": "国函〔1999〕112号 1999-09-16",
+     "gazette": "国务院公报1999年第36号",
+     "urls": [
+      "https://www.gov.cn/gongbao/shuju/1999/gwyb199936.pdf",
+      "https://www.beijing.gov.cn/zhengce/zfwj/zfwj/szfwj/201905/t20190523_72069.html"
+     ],
+     "note": "Beijing 京政发〔1999〕33号 1999-10-29 is implementation notice; approval date stays 1999-09-16"
+    },
+    {
+     "id": "early-2000-59c446a31a",
+     "from": "嘉兴市郊区 330411",
+     "to": "秀洲区 330411",
+     "approval": "民行批〔1999〕44号 1999-06-21",
+     "gazette": "国务院公报2000年第5号",
+     "urls": [
+      "https://zjdy.zjdafw.gov.cn/zjzb/ZJZB-1999-21-16.pdf"
+     ],
+     "same_name_guard": "T1999 330411 parent 嘉兴市 330400; other 郊区 peers untouched",
+     "note": "annual doc line 184's 民发[1999]44号 is a transcription typo; official text is 民行批〔1999〕44号"
+    },
+    {
+     "id": "early-2000-0a45003348",
+     "from": "南山矿区 650107",
+     "to": "南泉区 650107",
+     "approval": "民发〔1999〕23号 1999-08-10",
+     "gazette": "国务院公报2000年第6号",
+     "urls": [
+      "https://zh.wikisource.org/zh-hans/%E6%B0%91%E6%94%BF%E9%83%A8%E5%85%B3%E4%BA%8E%E6%96%B0%E7%96%86%E7%BB%B4%E5%90%BE%E5%B0%94%E8%87%AA%E6%B2%BB%E5%8C%BA%E4%B9%8C%E9%B2%81%E6%9C%A8%E9%BD%90%E5%B8%82%E5%8D%97%E5%B1%B1%E7%9F%BF%E5%8C%BA%E6%9B%B4%E5%90%8D%E4%B8%BA%E5%8D%97%E6%B3%89%E5%8C%BA%E7%9A%84%E6%89%B9%E5%A4%8D"
+     ]
+    },
+    {
+     "id": "early-2000-0677476c00",
+     "from": "盘县特区 520202",
+     "to": "盘县 520222",
+     "approval": "民行批〔1999〕16号 1999-02-28",
+     "gazette": "国务院公报1999年第9号",
+     "urls": [
+      "https://www.gov.cn/gongbao/shuju/1999/gwyb199909.pdf"
+     ],
+     "note": "same territory; county seat moved 城关镇->红果镇"
+    }
+   ],
+   "same_name_guard": "T1999 郊区 peers disambiguated by code+parent+FID: 150207=包头市 150200; 330411=嘉兴市 330400",
+   "guards": "modern-EVT-2005-011=52号 and modern-EVT-2005-010=41号 preserved; only 7 delta records change vs 8d70"
   }
  },
  "corrections": [
@@ -143,8 +238,282 @@
      "to": "国函〔2005〕52号（国务院）；http://xzqh.mca.gov.cn/description?dcpid=2005"
     }
    }
+  },
+  {
+   "id": "early-2000-cc0a92dccb",
+   "year": 2000,
+   "changed_fields": {
+    "after": {
+     "from": null,
+     "to": {
+      "featureId": "b98f47785c100d41f4299e112b3611d9a20def8b9544f3db4d13aa401603aeb4",
+      "code": "310118",
+      "name": "青浦区",
+      "level": "county",
+      "provinceCode": "310000",
+      "provinceName": "上海市",
+      "year": 2000,
+      "kind": "市辖区"
+     }
+    },
+    "afterCode": {
+     "from": "",
+     "to": "310118"
+    },
+    "afterName": {
+     "from": "",
+     "to": "青浦区"
+    },
+    "code": {
+     "from": "310229",
+     "to": "310118"
+    },
+    "name": {
+     "from": "青浦县",
+     "to": "青浦区"
+    },
+    "source": {
+     "from": "国函〔1999〕113号；1999-09-16；后继名称待核",
+     "to": "国函〔1999〕113号；1999-09-16"
+    }
+   }
+  },
+  {
+   "id": "early-2000-5c53161492",
+   "year": 2000,
+   "changed_fields": {
+    "after": {
+     "from": null,
+     "to": {
+      "featureId": "b1d2b9a9112ced76257904ebe8c78e74ca13dd5df035b159e8cdf9b71a997d3e",
+      "code": "150205",
+      "name": "石拐区",
+      "level": "county",
+      "provinceCode": "150000",
+      "provinceName": "内蒙古自治区",
+      "year": 2000,
+      "kind": "市辖区"
+     }
+    },
+    "afterCode": {
+     "from": "",
+     "to": "150205"
+    },
+    "afterName": {
+     "from": "",
+     "to": "石拐区"
+    },
+    "name": {
+     "from": "石拐矿区",
+     "to": "石拐区"
+    },
+    "source": {
+     "from": "民发〔1999〕22号；1999-08-10；后继名称待核",
+     "to": "民发〔1999〕22号；1999-08-10"
+    }
+   }
+  },
+  {
+   "id": "early-2000-96c167bb87",
+   "year": 2000,
+   "changed_fields": {
+    "after": {
+     "from": null,
+     "to": {
+      "featureId": "32ff55d9123a84e7cd0bb19618616ca89c0a91e7c59d6559f8d04e798da0a399",
+      "code": "150207",
+      "name": "九原区",
+      "level": "county",
+      "provinceCode": "150000",
+      "provinceName": "内蒙古自治区",
+      "year": 2000,
+      "kind": "市辖区"
+     }
+    },
+    "afterCode": {
+     "from": "",
+     "to": "150207"
+    },
+    "afterName": {
+     "from": "",
+     "to": "九原区"
+    },
+    "name": {
+     "from": "郊区",
+     "to": "九原区"
+    },
+    "source": {
+     "from": "民发〔1999〕22号；1999-08-10；后继名称待核",
+     "to": "民发〔1999〕22号；1999-08-10"
+    }
+   }
+  },
+  {
+   "id": "early-2000-05c0418309",
+   "year": 2000,
+   "changed_fields": {
+    "after": {
+     "from": null,
+     "to": {
+      "featureId": "ac610418f0649830c210e923f041b509def88274bf7eb55bd6aa1f79eb3aa9f7",
+      "code": "110114",
+      "name": "昌平区",
+      "level": "county",
+      "provinceCode": "110000",
+      "provinceName": "北京市",
+      "year": 2000,
+      "kind": "市辖区"
+     }
+    },
+    "afterCode": {
+     "from": "",
+     "to": "110114"
+    },
+    "afterName": {
+     "from": "",
+     "to": "昌平区"
+    },
+    "code": {
+     "from": "110221",
+     "to": "110114"
+    },
+    "name": {
+     "from": "昌平县",
+     "to": "昌平区"
+    },
+    "source": {
+     "from": "国函〔1999〕112号；1999-09-16；后继名称待核",
+     "to": "国函〔1999〕112号；1999-09-16"
+    }
+   }
+  },
+  {
+   "id": "early-2000-59c446a31a",
+   "year": 2000,
+   "changed_fields": {
+    "after": {
+     "from": null,
+     "to": {
+      "featureId": "9528f2ee1339989b7006966b8282c7df37d4a66982c795df640c0c54157a9b64",
+      "code": "330411",
+      "name": "秀洲区",
+      "level": "county",
+      "provinceCode": "330000",
+      "provinceName": "浙江省",
+      "year": 2000,
+      "kind": "市辖区"
+     }
+    },
+    "afterCode": {
+     "from": "",
+     "to": "330411"
+    },
+    "afterName": {
+     "from": "",
+     "to": "秀洲区"
+    },
+    "name": {
+     "from": "郊区",
+     "to": "秀洲区"
+    },
+    "source": {
+     "from": "民行批〔1999〕44号；1999-06-21；后继名称待核",
+     "to": "民行批〔1999〕44号；1999-06-21"
+    }
+   }
+  },
+  {
+   "id": "early-2000-0a45003348",
+   "year": 2000,
+   "changed_fields": {
+    "after": {
+     "from": null,
+     "to": {
+      "featureId": "be62ff3402d73ffb5eabe9b3dec62b471d0da1fbcad6a5e7453d0d0de61210f9",
+      "code": "650107",
+      "name": "南泉区",
+      "level": "county",
+      "provinceCode": "650000",
+      "provinceName": "新疆维吾尔自治区",
+      "year": 2000,
+      "kind": "市辖区"
+     }
+    },
+    "afterCode": {
+     "from": "",
+     "to": "650107"
+    },
+    "afterName": {
+     "from": "",
+     "to": "南泉区"
+    },
+    "name": {
+     "from": "南山矿区",
+     "to": "南泉区"
+    },
+    "source": {
+     "from": "民发〔1999〕23号；1999-08-10；后继名称待核",
+     "to": "民发〔1999〕23号；1999-08-10"
+    }
+   }
+  },
+  {
+   "id": "early-2000-0677476c00",
+   "year": 2000,
+   "changed_fields": {
+    "after": {
+     "from": null,
+     "to": {
+      "featureId": "914cea443d402859e395f19814e245f5b07df6442c4f15afcaca1c0a5a8f384b",
+      "code": "520222",
+      "name": "盘县",
+      "level": "county",
+      "provinceCode": "520000",
+      "provinceName": "贵州省",
+      "year": 2000,
+      "kind": "县"
+     }
+    },
+    "afterCode": {
+     "from": "",
+     "to": "520222"
+    },
+    "afterName": {
+     "from": "",
+     "to": "盘县"
+    },
+    "code": {
+     "from": "520202",
+     "to": "520222"
+    },
+    "name": {
+     "from": "盘县特区",
+     "to": "盘县"
+    },
+    "source": {
+     "from": "民行批〔1999〕16号；1999-02-28；后继名称待核",
+     "to": "民行批〔1999〕16号；1999-02-28"
+    }
+   }
   }
  ],
+ "stacking": {
+  "base_candidate_sha256": "8d70caf843d971d3e3a105da62c441190147e4655089d8a86d863acb55868ffa",
+  "base_candidate_bytes": 2019318,
+  "base_items_changed": 4,
+  "base_unchanged_items": 2443,
+  "delta_changed_records": 7,
+  "delta_unchanged_records": 2440,
+  "result_sha256": "522cea4608b5db72f0cb8eb89c0760d26b5f25729cc91cd63a798e03630f2994",
+  "result_bytes": 2020761,
+  "items_changed_vs_original": 11,
+  "unchanged_vs_original": 2436,
+  "guards": {
+   "modern-EVT-2005-011": "国函〔2005〕52号（国务院）；http://xzqh.mca.gov.cn/description?dcpid=2005",
+   "modern-EVT-2005-010": "国函〔2005〕41号（国务院）；http://xzqh.mca.gov.cn/description?dcpid=2005"
+  }
+ },
+ "version_note": "v3 在 v2 的 1973、1984、modern-EVT-2005-010=41、modern-EVT-2005-011=52 四条之上，仅新增 2000 年 A01–A07 七条已核后继：补 name/code/afterName/afterCode/after，source 仅去尾部“后继名称待核”，批准日/快照日不改；相对已验 8d70 仅改 7 条、其余 2440 条不变；公开出处见 caliber[\"2000\"]。",
  "source_refs": [
   "R1 roster_T1972 (1972)",
   "R1 roster_T1973 (1973)",

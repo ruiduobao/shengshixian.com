@@ -1,0 +1,204 @@
+{
+  "schema": "ctamap.data-release.source-derived-correction.v1",
+  "releaseRecordId": "1990-remark-derived-local-v1",
+  "createdLocal": "2026-12-20",
+  "status": "local_applied_verified_not_activated_not_published",
+  "classification": "source-derived/local_verified",
+  "scope": {
+    "year": 1990,
+    "tables": [
+      "T1990_prefecture",
+      "T1990_county"
+    ],
+    "field": "备注",
+    "prefecture": {
+      "changedRows": 80,
+      "preservedHainanRows": 17,
+      "preservedFids": [
+        78,
+        79,
+        80,
+        81,
+        82,
+        83,
+        84,
+        85,
+        86,
+        87,
+        88,
+        89,
+        90,
+        91,
+        92,
+        93,
+        94
+      ]
+    },
+    "county": {
+      "fid": 1371,
+      "name": "城区",
+      "districtCode": "330402",
+      "prefecture": "嘉兴市",
+      "prefectureCode": "330400",
+      "province": "浙江省"
+    },
+    "knownZeroGuardYears": [
+      1991,
+      1992
+    ]
+  },
+  "change": {
+    "kind": "attribute_remark_narrow_correction",
+    "fieldChanged": "备注",
+    "rowCount": 81,
+    "cellCount": 81,
+    "changedByTable": {
+      "T1990_prefecture": 80,
+      "T1990_county": 1
+    },
+    "allChangesAreInternalRemarkOnly": true,
+    "publicModelFieldNames": [
+      "featureId",
+      "code",
+      "name",
+      "level",
+      "provinceCode",
+      "provinceName",
+      "year",
+      "kind"
+    ],
+    "publicModelFieldsChanged": false,
+    "allOtherColumnsUnchanged": true,
+    "geometryChanged": false,
+    "rtreeChanged": false,
+    "schemaChanged": false,
+    "rowsAdded": 0,
+    "rowsDeleted": 0
+  },
+  "verification": {
+    "targeted": {
+      "ok": true,
+      "rowsRead": 98,
+      "preimageDigestSha256": "bd151d1af2971a6d02b876503274d7b267f5c4a1e93876cc6cc6211d2aebfb18",
+      "preimageDigestOk": true,
+      "changedRows": 81,
+      "changedCells": 81,
+      "prefectureChangedRows": 80,
+      "prefecturePreservedRows": 17,
+      "countyChangedRows": 1,
+      "changedColumns": [
+        "备注"
+      ]
+    },
+    "fullStreamComparison": {
+      "ok": true,
+      "mode": "full_stream_compare_all_tables_including_gpkg_metadata",
+      "tablesChecked": [
+        "T1990_county",
+        "T1990_prefecture",
+        "T1990_province",
+        "ctamap_export_provenance",
+        "gpkg_contents",
+        "gpkg_geometry_columns",
+        "gpkg_spatial_ref_sys"
+      ],
+      "rowsCompared": 3322,
+      "geometryBlobsCompared": 3310,
+      "geometryBlobsIdentical": true,
+      "schemaIdentical": true,
+      "changedRowsCount": 81,
+      "changedCells": 81,
+      "changedTables": {
+        "T1990_prefecture": 80,
+        "T1990_county": 1
+      },
+      "changedColumns": [
+        "备注"
+      ],
+      "allOtherRowsColumnsByteIdentical": true
+    }
+  },
+  "source": {
+    "relativePath": "R1_GPKG/T1990.gpkg",
+    "role": "immutable_R1_source_preimage_not_modified_not_restore_target",
+    "bytes": 110579712,
+    "sha256": "27c2d180ad85ec423f8dabd055cc749052384fd2eb70ee381e4c36f76de58055",
+    "modified": false,
+    "originalPreserved": true
+  },
+  "derivedArtifact": {
+    "fileName": "T1990.gpkg",
+    "role": "single_new_derivative_copy_not_activated",
+    "bytes": 110587904,
+    "sha256": "17466ddeb6d46d209a8948010708dc8c89b4c5c95124d530af14bfb8acc3c93b",
+    "originalR1Overwritten": false,
+    "activated": false
+  },
+  "evidence": {
+    "applyReceipt": {
+      "fileName": "apply_receipt.json",
+      "bytes": 7252,
+      "sha256": "74b74f2bbfd5dc6c7d8d7cbc724c1bb0e6c023d8b28c18f1f984ce0336ce94c1",
+      "preservedUnmodified": true
+    },
+    "fullDiff": {
+      "fileName": "diff_full.json",
+      "bytes": 629,
+      "sha256": "e19291bc5b77eefc3ee6b5a9995cdadc7c749e13ac9f490c231886dcf47f9620",
+      "preservedUnmodified": true
+    },
+    "sealNote": "Original apply receipt and full diff preserved unmodified; evidence hashes protect the seal."
+  },
+  "locks": {
+    "ruleId": "VEC02_R1_1990_PREF80_COUNTY1371",
+    "ruleVersion": "1.0.0-r1",
+    "lockedRuleSha256": "71363b22dd634e3c9e1cad19035dfd40e79067c2ba01ea0383ce5e8211ee2814",
+    "executorSha256": "a29df99aa5d1a912cc64c2f38e5b36c0625b25978d16751e088432db43d67c6c",
+    "backupGateSha256": "e4d775d8b7ce0af2f36de05f9621e37fc2280e4629bce860bb29aa8f4a600f5f",
+    "sourcePinSha256": "0732e43e98507fdc8d67a826c918987d95109e831292ae0ce4903eb9dbb7a2da",
+    "mainlineCommit": "4220bd87fd1f50f0524950130cf703557ecb1fa2",
+    "knownZeroGuardYears": [
+      1991,
+      1992
+    ]
+  },
+  "realApplyAuthorFlagNote": {
+    "field": "boundaries.real_apply_executed_now",
+    "observedValue": false,
+    "note": "This field is an old script author prefill constant in the locked runner for real-profile receipts and is not a current-run execution indicator. The actual real apply is confirmed by command exitCode 0 with stderrBytes 0, the produced new derivative GPKG with independently rehashed bytes/SHA256, the before/after targeted counts and full-stream diff in the preserved receipt artifacts, and the immutable source SHA verified during the streamed copy."
+  },
+  "publicState": {
+    "changedAtAnyTime": false,
+    "activated": false,
+    "published": false,
+    "promoted": false
+  },
+  "rollback": {
+    "artifactSelection": "select only the single new derivative GPKG artifact in the exclusive new output leaf; do not select or restore from the original R1 source or Z verified copy",
+    "derivativeFileName": "T1990.gpkg",
+    "derivativeBytes": 110587904,
+    "derivativeSha256": "17466ddeb6d46d209a8948010708dc8c89b4c5c95124d530af14bfb8acc3c93b",
+    "sourceRestoreNeeded": false,
+    "originalAndZRemainUntouched": true,
+    "rollbackAction": "delete or rename-inactive only the derivative GPKG in the exclusive new output leaf, preserving original source, Z copy, and evidence artifacts untouched"
+  },
+  "zBackup": {
+    "newDerivedBackupStatus": "pending_not_claimed_completed",
+    "existingZSourceBackup": {
+      "role": "source_preimage_backup_unchanged_not_mixed_with_derived",
+      "sha256": "27c2d180ad85ec423f8dabd055cc749052384fd2eb70ee381e4c36f76de58055",
+      "journalRowSeq": 3,
+      "completionStatus": "complete_verified",
+      "includesNewDerivedBackup": false
+    }
+  },
+  "boundaries": {
+    "sourceModified": false,
+    "originalR1Overwritten": false,
+    "oldLockFilesModified": false,
+    "originalReceiptOrDiffModified": false,
+    "publicWebsiteChangedAtAnyTime": false,
+    "cloudWritten": false,
+    "zDerivedWrittenByThisBatch": false
+  }
+}

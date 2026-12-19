@@ -16,8 +16,21 @@ Corrections (strict pre-state checked, only these raw events change):
      Ziliujing 510302 (two ASCII digit bytes 41->52; code/after/name untouched).
      This is distinct from modern-EVT-2005-010 (Xuzhou 320323 keeps 41号).
      Retryable the same way: new source is a no-op, any other source is refused.
+  5-11. A01-A07 seven early-2000 successor completions (1999 approvals, T2000
+     first snapshot): fill name/code/afterName/afterCode for the successor and
+     drop only the trailing '；后继名称待核' from source. before*/year/title/type/
+     province/date bytes are unchanged; the pipeline links real before/after
+     objects from the yearly packages. Approved official docs/dates are pinned
+     in change_index_correction_evidence.v1.json caliber["2000"].
+     A01 early-2000-cc0a92dccb 青浦县 310229 -> 青浦区 310118
+     A02 early-2000-5c53161492 石拐矿区 150205 -> 石拐区 150205
+     A03 early-2000-96c167bb87 郊区 150207 -> 九原区 150207 (包头市郊区)
+     A04 early-2000-05c0418309 昌平县 110221 -> 昌平区 110114
+     A05 early-2000-59c446a31a 郊区 330411 -> 秀洲区 330411 (嘉兴市郊区)
+     A06 early-2000-0a45003348 南山矿区 650107 -> 南泉区 650107
+     A07 early-2000-0677476c00 盘县特区 520202 -> 盘县 520222
 
-Everything else (2443 index rows, supplement input) must stay unchanged.
+Everything else (2436 index rows, supplement input) must stay unchanged.
 Original inputs are read-only; output goes only to --out-dir.
 """
 
@@ -102,13 +115,152 @@ EXPECTED_RAW_ZIGONG = {
 ZIGONG_SOURCE_OLD = "国函〔2005〕41号（国务院）；http://xzqh.mca.gov.cn/description?dcpid=2005"
 ZIGONG_SOURCE_NEW = "国函〔2005〕52号（国务院）；http://xzqh.mca.gov.cn/description?dcpid=2005"
 
+EARLY_2000_SPECS = (
+    ('early-2000-cc0a92dccb', {
+        'year': 2000,
+        'province': '上海市',
+        'name': '青浦县',
+        'code': '310229',
+        'level': 'county',
+        'beforeName': '青浦县',
+        'beforeCode': '310229',
+        'afterName': '',
+        'afterCode': '',
+        'source': '国函〔1999〕113号；1999-09-16；后继名称待核',
+    }, {
+        'name': '青浦区',
+        'code': '310118',
+        'afterName': '青浦区',
+        'afterCode': '310118',
+        'source': '国函〔1999〕113号；1999-09-16',
+    }),
+    ('early-2000-5c53161492', {
+        'year': 2000,
+        'province': '内蒙古自治区',
+        'name': '石拐矿区',
+        'code': '150205',
+        'level': 'county',
+        'beforeName': '石拐矿区',
+        'beforeCode': '150205',
+        'afterName': '',
+        'afterCode': '',
+        'source': '民发〔1999〕22号；1999-08-10；后继名称待核',
+    }, {
+        'name': '石拐区',
+        'code': '150205',
+        'afterName': '石拐区',
+        'afterCode': '150205',
+        'source': '民发〔1999〕22号；1999-08-10',
+    }),
+    ('early-2000-96c167bb87', {
+        'year': 2000,
+        'province': '内蒙古自治区',
+        'name': '郊区',
+        'code': '150207',
+        'level': 'county',
+        'beforeName': '郊区',
+        'beforeCode': '150207',
+        'afterName': '',
+        'afterCode': '',
+        'source': '民发〔1999〕22号；1999-08-10；后继名称待核',
+    }, {
+        'name': '九原区',
+        'code': '150207',
+        'afterName': '九原区',
+        'afterCode': '150207',
+        'source': '民发〔1999〕22号；1999-08-10',
+    }),
+    ('early-2000-05c0418309', {
+        'year': 2000,
+        'province': '北京市',
+        'name': '昌平县',
+        'code': '110221',
+        'level': 'county',
+        'beforeName': '昌平县',
+        'beforeCode': '110221',
+        'afterName': '',
+        'afterCode': '',
+        'source': '国函〔1999〕112号；1999-09-16；后继名称待核',
+    }, {
+        'name': '昌平区',
+        'code': '110114',
+        'afterName': '昌平区',
+        'afterCode': '110114',
+        'source': '国函〔1999〕112号；1999-09-16',
+    }),
+    ('early-2000-59c446a31a', {
+        'year': 2000,
+        'province': '浙江省',
+        'name': '郊区',
+        'code': '330411',
+        'level': 'county',
+        'beforeName': '郊区',
+        'beforeCode': '330411',
+        'afterName': '',
+        'afterCode': '',
+        'source': '民行批〔1999〕44号；1999-06-21；后继名称待核',
+    }, {
+        'name': '秀洲区',
+        'code': '330411',
+        'afterName': '秀洲区',
+        'afterCode': '330411',
+        'source': '民行批〔1999〕44号；1999-06-21',
+    }),
+    ('early-2000-0a45003348', {
+        'year': 2000,
+        'province': '新疆维吾尔自治区',
+        'name': '南山矿区',
+        'code': '650107',
+        'level': 'county',
+        'beforeName': '南山矿区',
+        'beforeCode': '650107',
+        'afterName': '',
+        'afterCode': '',
+        'source': '民发〔1999〕23号；1999-08-10；后继名称待核',
+    }, {
+        'name': '南泉区',
+        'code': '650107',
+        'afterName': '南泉区',
+        'afterCode': '650107',
+        'source': '民发〔1999〕23号；1999-08-10',
+    }),
+    ('early-2000-0677476c00', {
+        'year': 2000,
+        'province': '贵州省',
+        'name': '盘县特区',
+        'code': '520202',
+        'level': 'county',
+        'beforeName': '盘县特区',
+        'beforeCode': '520202',
+        'afterName': '',
+        'afterCode': '',
+        'source': '民行批〔1999〕16号；1999-02-28；后继名称待核',
+    }, {
+        'name': '盘县',
+        'code': '520222',
+        'afterName': '盘县',
+        'afterCode': '520222',
+        'source': '民行批〔1999〕16号；1999-02-28',
+    }),
+)
+
+RAW_SPECS = (
+    (ID_1973, EXPECTED_RAW_1973, FIX_1973),
+    (ID_1984, EXPECTED_RAW_1984, FIX_1984),
+    *EARLY_2000_SPECS,
+)
+EXPECTED_CORRECTED_IDS = {ID_1973, ID_1984, ID_MODERN, ID_ZIGONG, *(spec[0] for spec in EARLY_2000_SPECS)}
+
 ALLOWED_FIELDS = {
     ID_1973: {"province", "name", "code", "afterName", "afterCode", "after"},
     ID_1984: {"beforeCode"},
     ID_MODERN: {"source"},
     ID_ZIGONG: {"source"},
+    **{
+        spec[0]: {"name", "code", "afterName", "afterCode", "after", "source"}
+        for spec in EARLY_2000_SPECS
+    },
 }
-
 
 def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -134,7 +286,7 @@ def _require(cond: bool, message: str) -> None:
 def apply_raw_event_corrections(early: list) -> tuple[list, list]:
     """Return (corrected_events, changed_report); strict pre-state checks."""
     _require(isinstance(early, list), "early events must be a JSON array")
-    seen = {ID_1973: [], ID_1984: []}
+    seen = {target: [] for target, _expected, _fix in RAW_SPECS}
     for i, event in enumerate(early):
         _require(isinstance(event, dict), f"event {i} not an object")
         for target in seen:
@@ -142,20 +294,19 @@ def apply_raw_event_corrections(early: list) -> tuple[list, list]:
                 seen[target].append(i)
     for target, idxs in seen.items():
         _require(len(idxs) == 1, f"target id not unique/present: {target}")
-    idx_1973, idx_1984 = seen[ID_1973][0], seen[ID_1984][0]
 
-    for idx, expected, target in ((idx_1973, EXPECTED_RAW_1973, ID_1973),
-                                  (idx_1984, EXPECTED_RAW_1984, ID_1984)):
+    for target, expected, _fix in RAW_SPECS:
+        idx = seen[target][0]
         for key, value in expected.items():
             _require(early[idx].get(key) == value,
                      f"{target}: raw {key} mismatch (expected {value!r}, got {early[idx].get(key)!r})")
 
     corrected = [dict(event) for event in early]
-    corrected[idx_1973].update(FIX_1973)
-    corrected[idx_1984].update(FIX_1984)
+    for target, _expected, fix in RAW_SPECS:
+        corrected[seen[target][0]].update(fix)
 
     changed = []
-    for i, (old, new) in enumerate(zip(early, corrected)):
+    for old, new in zip(early, corrected):
         if old == new:
             continue
         target = new.get("id")
@@ -168,7 +319,7 @@ def apply_raw_event_corrections(early: list) -> tuple[list, list]:
                 k: {"from": old.get(k), "to": new.get(k)} for k in sorted(changed_keys)
             },
         })
-    _require({c["id"] for c in changed} == {ID_1973, ID_1984},
+    _require({c["id"] for c in changed} == set(seen),
              f"unexpected raw changed set: {changed}")
     return corrected, changed
 
@@ -254,7 +405,7 @@ def verify_correction(original_items: list, corrected_items: list,
                       expected_ids: set[str] | None = None) -> dict:
     """Confirm only allowed entries differ; all other rows are identical."""
     expected_ids = (
-        {ID_1973, ID_1984, ID_MODERN, ID_ZIGONG}
+        set(EXPECTED_CORRECTED_IDS)
         if expected_ids is None else set(expected_ids)
     )
     _require(isinstance(original_items, list) and isinstance(corrected_items, list),
@@ -344,7 +495,7 @@ def build(changes_dir: Path, packages_dir: Path, public_index: Path,
     _require(evidence.get("schema") == "ctamap.change_index_correction_evidence.v1",
              "unexpected evidence schema")
     _require({c["id"] for c in evidence.get("corrections", [])} ==
-             {ID_1973, ID_1984, ID_MODERN, ID_ZIGONG},
+             EXPECTED_CORRECTED_IDS,
              "unexpected evidence corrections")
     _require(public_index.is_file(), f"public index not found: {public_index}")
     _require(sha256_file(public_index) == _evidence_hash(evidence, "input_hashes", "public_index.json"),

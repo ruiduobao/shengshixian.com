@@ -1,6 +1,6 @@
 // 底图源：WGS84 / EPSG:3857 XYZ 瓦片（256px，standard z/y/x），无需私钥。
-// 仅收录可遵守署名、referrer、CORS 与缓存要求的源；GCJ-02 偏移源不直接接入
-// Atlas 底图；编辑页若接入 GCJ-02 图源，只在卫星显示层做视觉对齐（见 satelliteDatum.js），
+// 仅收录可遵守署名、referrer、CORS 与缓存要求的源；GCJ-02 偏移源（如高德）只在
+// 瓦片显示采样层做视觉对齐（见 satelliteDatum.js 与 AtlasBasemap.vue），
 // 不改动 WGS84 边界/拓扑/提交存储。
 // 可选配置（构建时环境变量）：
 // - VITE_ENABLE_EOX=true：启用 EOxCloudless（本机 localhost 仍默认启用，保持原约定）
@@ -42,6 +42,75 @@ const AMAP_SATELLITE = {
   maxZoom: 18,
   url: (z, x, y) => `https://webst01.is.autonavi.com/appmaptile?style=6&x=${x}&y=${y}&z=${z}`
 }
+
+// ---- Atlas 底图源（/atlas/ 同地图）----
+// 仅接入用户指定模板，不猜补额外图源；已有其它图源在 createAtlasSatelliteSources 中保留。
+// 全部由浏览器直接 GET（公开地址或同站 /api/basemap/...），不含任何密钥/token/mk/tk，
+// 也不做代理；星图/吉林的 server-only 凭据由同站服务端注入。
+const ATLAS_GOOGLE_SATELLITE = {
+  id: 'google-satellite',
+  label: 'Google 卫星影像',
+  attribution: 'Imagery © Google',
+  attributionUrl: 'https://www.google.com/maps',
+  referrerPolicy: 'no-referrer',
+  maxZoom: 19,
+  datum: 'wgs84',
+  url: (z, x, y) => `https://mt0.google.com/vt/lyrs=s&hl=en&x=${x}&y=${y}&z=${z}`
+}
+
+// Bing 影像使用 quadkey（q），不是普通 x/y/z 路径：z-1..0 逐位拼接，
+// x 位贡献 1、y 位贡献 2（与 Bing Maps 瓦片编号一致）。
+export function bingQuadkey(x, y, z) {
+  let q = ''
+  for (let level = z; level > 0; level--) {
+    const mask = 1 << (level - 1)
+    let digit = 0
+    if (x & mask) digit += 1
+    if (y & mask) digit += 2
+    q += digit
+  }
+  return q
+}
+
+const ATLAS_BING_SATELLITE = {
+  id: 'bing-satellite',
+  label: 'Bing 卫星影像',
+  attribution: '© Microsoft Bing Maps',
+  attributionUrl: 'https://www.bing.com/maps',
+  referrerPolicy: 'no-referrer',
+  maxZoom: 19,
+  datum: 'wgs84',
+  url: (z, x, y) => `https://ecn.t3.tiles.virtualearth.net/tiles/a${bingQuadkey(x, y, z)}.jpeg?g=1`
+}
+
+const ATLAS_GEOVIS_SATELLITE = {
+  id: 'geovis-satellite',
+  label: '星图卫星影像（Geovis）',
+  attribution: '星图影像（Geovis）',
+  referrerPolicy: 'no-referrer',
+  maxZoom: 19,
+  datum: 'wgs84',
+  url: (z, x, y) => `/api/basemap/geovis/${z}/${x}/${y}`
+}
+
+const ATLAS_JILIN_SATELLITE = {
+  id: 'jilin-satellite',
+  label: '吉林卫星影像（Jilin）',
+  attribution: '吉林影像（Jilin）',
+  referrerPolicy: 'no-referrer',
+  maxZoom: 19,
+  datum: 'wgs84',
+  url: (z, x, y) => `/api/basemap/jilin/${z}/${x}/${y}`
+}
+
+const ATLAS_PRIMARY_SOURCES = [
+  ATLAS_GOOGLE_SATELLITE,
+  { ...ESRI_WORLD_IMAGERY, datum: 'wgs84', available: true },
+  ATLAS_BING_SATELLITE,
+  { ...AMAP_SATELLITE, datum: 'gcj02', available: true },
+  ATLAS_GEOVIS_SATELLITE,
+  ATLAS_JILIN_SATELLITE
+]
 
 const createEoxSources = () => [2024, 2018].map(year => ({
   id: `eox-s2cloudless-${year}`,
@@ -157,5 +226,19 @@ export function createEditorSatelliteSources({
   return [...primary, ...rest]
 }
 
+// Atlas 图源：沿用既有源列表与默认首项（本机 EOX / 线上 OSM，可继续关闭底图），
+// 再把用户指定且既有列表缺失的卫星源追加到菜单尾部，按 id 去重；不新增其它源，
+// 不改变编辑页工厂与默认行为。
+export function createAtlasSatelliteSources({
+  hostname = globalThis.location?.hostname,
+  env = import.meta.env
+} = {}) {
+  const base = createSatelliteSources({ hostname, env })
+  const seen = new Set(base.map(source => source.id))
+  const added = ATLAS_PRIMARY_SOURCES.filter(source => !seen.has(source.id))
+  return [...base, ...added]
+}
+
 export const satelliteSources = createSatelliteSources()
+export const atlasSatelliteSources = createAtlasSatelliteSources()
 export const editorSatelliteSources = createEditorSatelliteSources()
