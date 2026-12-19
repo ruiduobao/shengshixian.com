@@ -1,0 +1,333 @@
+{
+ "schema": "ctamap.fujian1962.full_year_entry.public_attach.v1",
+ "kind": "portable-rule-attach-and-recovery-contract",
+ "status": "portable_rule_candidate_r2_ready_for_local_binding",
+ "public_repo_path": "web-next/tools/attribute_derivation/fujian_1962_352400_full_year_entry",
+ "rule": {
+  "file": "rule.json",
+  "sha256": "e550f2e1955a686ba9f48cd8dfc3f4e09926f73d352ec35bdd6c69c095a27338",
+  "schema": "ctamap-attribute-derivation-config"
+ },
+ "verified_entry_contract": {
+  "file": "full_year_entry.py",
+  "sha256": "d69a810b2b44ab7368f938585834e5f840ddb9df7b7e1d6efe948fa70b0af46d",
+  "redistributed_here": true,
+  "attach_mode": "repository-relative usage convention: use full_year_entry.py at web-next/tools/attribute_derivation/fujian_1962_352400_full_year_entry/ relative to a local candidate/checkout root; this local candidate claims no repository tracking or commit; local paths and recovery bindings are supplied by an independent protected local configuration mapping; entry bytes are unchanged from the preserved old candidate and locked by SHA256"
+ },
+ "derived_from_verified_r6": {
+  "entry_sha256": "a890af518f0079b41e808edcc12c52c7519822c3278ba9af1a2c37acad6b0b1b",
+  "config_sha256": "1166720ebfc8589cb946d03cf67754f968c0517223287edd5082c10734ced164",
+  "note": "same verified R6 transaction/geometry/rollback logic; only source/config parameterization and removal of private paths, control receipts and the vendored helper dependency"
+ },
+ "source_locks": {
+  "1962": {
+   "file": "T1962.gpkg",
+   "bytes": 103915520,
+   "sha256": "e31845dd9c83a3e178e53419615ca89b071a4bc6802d731e040cd7d9699e316f"
+  }
+ },
+ "effect": {
+  "target_rows": 1,
+  "targets_per_year": {
+   "1962": 1
+  },
+  "fields": [
+   "地级码",
+   "code_2"
+  ],
+  "old_value": "352700",
+  "new_value": "352400",
+  "cells": 2,
+  "cells_per_year": {
+   "1962": 2
+  },
+  "target": {
+   "year": 1962,
+   "table": "T1962_county",
+   "fid": 2090,
+   "name": "大田县",
+   "qcode": "352430"
+  },
+  "scope_statement": "1 row (T1962_county native fid=2090) x 2 fields = 2 cells 352700 -> 352400 only; source geom BLOB and all non-target tables/rows/columns unchanged",
+  "geometry_changed": false,
+  "project_parent_code_only": true,
+  "years_not_modified": [
+   1961,
+   1963,
+   1964
+  ]
+ },
+ "attach": {
+  "entry_compatibility": "full_year_entry.py accepts --config rule.json, explicit --source read-only T1962.gpkg and new exclusive --out-dir; sample portability uses --config rule.json --sample <original small fixture> --out-dir <new exclusive dir>",
+  "local_bindings_required": [
+   "local_entry_path",
+   "local_rule_path",
+   "local_source_readonly_file",
+   "local_new_exclusive_output_dir"
+  ],
+  "binding_rules": [
+   "local_entry_path must point to a local full_year_entry.py with SHA256 d69a810b2b44ab7368f938585834e5f840ddb9df7b7e1d6efe948fa70b0af46d",
+   "local_rule_path must point to this rule.json with SHA256 e550f2e1955a686ba9f48cd8dfc3f4e09926f73d352ec35bdd6c69c095a27338",
+   "local_source_readonly_file must point to a local read-only T1962.gpkg with exact SHA256 e31845dd9c83a3e178e53419615ca89b071a4bc6802d731e040cd7d9699e316f and bytes 103915520; never a write target",
+   "local_new_exclusive_output_dir must not exist; outputs go only there and old output is preserved",
+   "no private absolute paths are stored in rule.json, attach.json or full_year_entry.py; bind them locally at invocation"
+  ],
+  "recovery_command_argv_template": [
+   "python",
+   "-I",
+   "-B",
+   "-X",
+   "utf8",
+   "{local_entry_path}",
+   "--config",
+   "{local_rule_path}",
+   "--source",
+   "{local_source_readonly_file}",
+   "--full-year",
+   "--allow-exclusive-write",
+   "--out-dir",
+   "{local_new_exclusive_output_dir}"
+  ],
+  "sample_verification_command_argv_template": [
+   "python",
+   "-I",
+   "-B",
+   "-X",
+   "utf8",
+   "{local_entry_path}",
+   "--config",
+   "{local_rule_path}",
+   "--sample",
+   "{local_sample_fixture_path}",
+   "--out-dir",
+   "{local_new_exclusive_output_dir}"
+  ],
+  "expected_output_files_in_outdir": [
+   "candidate_clone.gpkg",
+   "candidate_receipt.json",
+   "migration_report.json",
+   "original_clone.gpkg",
+   "output_manifest.json",
+   "reversible_byte_restore_receipt.json",
+   "reversible_receipt.json",
+   "reversible_sql_rollback_receipt.json",
+   "reversible_test_clone.gpkg"
+  ],
+  "rebuild_or_recover_mode": "non-destructive re-derivation from read-only source into a new exclusive out-dir; deterministic two-cell semantic diff and lock checks; candidate clone is retained new values and reversible_test_clone is separately restored baseline",
+  "failure_protection": "any failure removes own staging; pre-existing old output and source are untouched; rerun refuses existing out-dir; no shared/authoritative pointer is touched"
+ },
+ "authority": {
+  "authority_status": "not_claimed_by_this_bundle",
+  "effective_requires": [
+   "actual protected recovery/data-ledger registration",
+   "independent_review"
+  ],
+  "r1_original_policy": "R1 originals are read-only and must never be overwritten; this bundle only targets a new exclusive out-dir",
+  "shared_or_authoritative_pointer": "not touched by this bundle or recovery command",
+  "publication": false,
+  "effective": false,
+  "published": false,
+  "real_full_year_re_executed_in_this_revision": false,
+  "small_fixture_check_passed": true,
+  "protected_local_config_binding_required": true,
+  "note": "Local candidate only; not effective, not published, not registered. Paths, writer binding and protected data-ledger binding are supplied by an independent protected local configuration/recovery mapping outside the public payload."
+ },
+ "reference_verified_run": {
+  "note": "Observed independently verified real full-year run; exact locks for the verified artifact, informational for a rebuild on a different SQLite build",
+  "scope": "full_year",
+  "sample_only": false,
+  "source_sha256": "e31845dd9c83a3e178e53419615ca89b071a4bc6802d731e040cd7d9699e316f",
+  "candidate_clone.gpkg": {
+   "bytes": 103915520,
+   "sha256": "2f7440d9834fe30dbb6c401f2a1b818d3eab94c0a34a678cc6915cfbf924a332"
+  },
+  "original_clone.gpkg": {
+   "bytes": 103915520,
+   "sha256": "e31845dd9c83a3e178e53419615ca89b071a4bc6802d731e040cd7d9699e316f"
+  },
+  "reversible_test_clone.gpkg": {
+   "bytes": 103915520,
+   "sha256": "e31845dd9c83a3e178e53419615ca89b071a4bc6802d731e040cd7d9699e316f"
+  },
+  "output_manifest.json": {
+   "bytes": 2290,
+   "sha256": "25fed8fb872aaef3e9ec6f5709213c1cf4263bda7ba060cafaa42e55ced63082"
+  },
+  "candidate_receipt.json": {
+   "bytes": 17236,
+   "sha256": "de7ada36db52fe8acbb79248c2a36dc5c1456e3757653ee6565ed64f613c8866"
+  },
+  "reversible_receipt.json": {
+   "bytes": 4222,
+   "sha256": "0aa0168837eef542a2dcf339bf702e65f389eb0556b523fcc0eea71cbeccf306"
+  },
+  "migration_report.json": {
+   "bytes": 6557,
+   "sha256": "fe9b409db6b2bcab228011e0d5769e05ecf93a8dafa52fec789312f6080439ab"
+  },
+  "reversible_sql_rollback_receipt.json": {
+   "bytes": 646,
+   "sha256": "119e741539dc7fa72b5f7df59089fe073df71ec97d8b69040bf1827c3fd25eea"
+  },
+  "reversible_byte_restore_receipt.json": {
+   "bytes": 929,
+   "sha256": "bfb090eaf7fb1e0de3e7683d50458f5cf44082f286786840e0f69c7ce32671ce"
+  },
+  "target_readback": {
+   "fid": 2090,
+   "地级码": "352400",
+   "code_2": "352400"
+  },
+  "only_two_cells_changed": true,
+  "target_geometry_blob_unchanged": true
+ },
+ "rollback_attach": {
+  "baseline_file": "original_clone.gpkg",
+  "baseline_sha256": "e31845dd9c83a3e178e53419615ca89b071a4bc6802d731e040cd7d9699e316f",
+  "baseline_bytes": 103915520,
+  "reversible_test_clone_file": "reversible_test_clone.gpkg",
+  "reversible_test_clone_sha256": "e31845dd9c83a3e178e53419615ca89b071a4bc6802d731e040cd7d9699e316f",
+  "candidate_file": "candidate_clone.gpkg",
+  "candidate_sha256": "2f7440d9834fe30dbb6c401f2a1b818d3eab94c0a34a678cc6915cfbf924a332",
+  "restore_method": "restore candidate/derived artifact by byte-copy from retained original_clone.gpkg (or use the separate reversible_test_clone baseline); require exact SHA and full-row/logical digest equality",
+  "two_rollback_evidences": {
+   "reversible_receipt.json": {
+    "bytes": 4222,
+    "sha256": "0aa0168837eef542a2dcf339bf702e65f389eb0556b523fcc0eea71cbeccf306"
+   },
+   "reversible_sql_rollback_receipt.json": {
+    "bytes": 646,
+    "sha256": "119e741539dc7fa72b5f7df59089fe073df71ec97d8b69040bf1827c3fd25eea"
+   },
+   "reversible_byte_restore_receipt.json": {
+    "bytes": 929,
+    "sha256": "bfb090eaf7fb1e0de3e7683d50458f5cf44082f286786840e0f69c7ce32671ce"
+   }
+  },
+  "inverse_difference_consumption": "rollback restores both target cells 352400 -> 352700 and returns the parent/child aggregation gap and full-row diff to baseline; inverse delta is recorded in reversible and migration receipts",
+  "source_never_written": true,
+  "candidate_is_new_clone_only": true
+ },
+ "candidate_revision": "r2_20261219",
+ "effective": false,
+ "published": false,
+ "real_full_year_re_executed_in_this_revision": false,
+ "small_fixture_check": "detached-directory small-fixture GPKG/SQLite check passed for this corrected candidate; see evidence/PORTABILITY_CHECK_R2.json in candidate root; no real full-year run was executed",
+ "vcs_tracking_status": {
+  "state": "local_candidate_only_not_repository_tracked_not_committed",
+  "repository_relative_paths_are_usage_convention": true,
+  "note": "This candidate is a local D workspace revision only; no repository tracking, commit, registration, effectiveness or publication is claimed. Repository-relative paths are usage conventions for a future mainline placement, not evidence of repository tracking."
+ },
+ "usage_convention": {
+  "base": "local_candidate_or_checkout_root",
+  "entry_relpath": "web-next/tools/attribute_derivation/fujian_1962_352400_full_year_entry/full_year_entry.py",
+  "rule_relpath": "web-next/tools/attribute_derivation/fujian_1962_352400_full_year_entry/rule.json",
+  "attach_relpath": "web-next/tools/attribute_derivation/fujian_1962_352400_full_year_entry/attach.json",
+  "note": "Resolve these paths relative to the local candidate/checkout root; do not treat the build workspace or any temporary station name as a public recovery dependency."
+ },
+ "protected_local_binding": {
+  "required": true,
+  "provider": "independent protected local configuration / recovery mapping outside public payload",
+  "public_payload_contains_bindings": false,
+  "bindings_external": [
+   "local_entry_path",
+   "local_rule_path",
+   "local_source_readonly_file",
+   "local_new_exclusive_output_dir",
+   "protected_writer_binding",
+   "protected_data_ledger_binding"
+  ],
+  "note": "Public attach defines relative-path usage conventions and required external bindings only; it does not carry temporary workstation names, private absolute paths, or credentials."
+ },
+ "precise_evidence": {
+  "collation_scope": "Attach-only correction plus provenance curation for the preserved small-fixture verified candidate; entry/rule bytes unchanged; no large source/candidate binary rehashed and no real full-year run executed in this revision; a detached-directory small-fixture GPKG/SQLite check was run for this corrected candidate and recorded separately in evidence/PORTABILITY_CHECK_R2.json.",
+  "portable_independent_recheck_of_preserved_candidate": {
+   "tested_candidate_entry_sha256": "d69a810b2b44ab7368f938585834e5f840ddb9df7b7e1d6efe948fa70b0af46d",
+   "tested_candidate_rule_sha256": "e550f2e1955a686ba9f48cd8dfc3f4e09926f73d352ec35bdd6c69c095a27338",
+   "tested_candidate_attach_sha256": "fc7b8a85dbe24a04c7b375326c827b1f261a46d07ce5ed2e9d51a283f41d6b25",
+   "result_sha256": "42eb7e2498d7d7b05642558e8e4e882257e60792e852baed83e51974ce66cd7a",
+   "overall_run_tests_ok": true,
+   "test_cases": [
+    "negative_wrong_source_lock",
+    "normal_gpkg",
+    "normal_sqlite",
+    "preexisting_dir_refused",
+    "rerun_existing_out_no_overwrite",
+    "rollback_evidence"
+   ],
+   "real_source_opened": false,
+   "real_source_rehashed": false,
+   "full_year_rerun": false,
+   "scope_note": "Small-fixture portable recheck of preserved old candidate, separate from the real full-year 22/22 readback; old attach static finding (repository tracking claim) is corrected in this r2 attach."
+  },
+  "r5_to_r6_rework": {
+   "r5_entry_sha256": "6f1b4facf0bf5395e5e6f200e779306b41ebcf3f62b5576f595eb507812684f9",
+   "r5_independent_results_sha256": "ac023606c205cab7766ba7816ede0b51128fa35a8692288a89f47e07328e2655",
+   "r5_all_pass": false,
+   "r5_failed_tests": [
+    "run_gpkg",
+    "run_sqlite",
+    "run_mislabelled"
+   ],
+   "r5_failed_check": [
+    "receipt_paths_exist_and_hashes_match"
+   ],
+   "r6_entry_sha256": "a890af518f0079b41e808edcc12c52c7519822c3278ba9af1a2c37acad6b0b1b",
+   "r6_independent_results_sha256": "93141d905dad94b881f5b7eadf30b477b210b0c28cf912de79b7531f30bd2480",
+   "r6_all_pass": true,
+   "r6_checks_total": 27,
+   "r6_checks_passed": 27,
+   "r6_selftest_report_sha256": "403789e3ea1062039be393fdeaef3858647e77399603e3f89db90f1f8d206c65",
+   "r6_selftest_overall_ok": true,
+   "rework_summary": "R6 is a true minimal rework of R5: finalize reversible_receipt (including recursive receipt path check result) before generating output_manifest, then generate manifest over final bytes/SHA and run read-only manifest verification; independent R6 checks confirm manifest_reversible_receipt_not_stale=true and manifest_all_8_entries_exact_final_bytes_sha=true."
+  },
+  "real_full_year_readback_22_of_22": {
+   "readback_result_sha256": "706d998578d6072a0651540b3ba4dc818a36b6bf7b3721528ef6e073fc5e8f12",
+   "all_pass": true,
+   "checks_total": 22,
+   "checks_passed": 22,
+   "checks_failed": 0,
+   "source_sha256": "e31845dd9c83a3e178e53419615ca89b071a4bc6802d731e040cd7d9699e316f",
+   "source_bytes": 103915520,
+   "candidate_sha256": "2f7440d9834fe30dbb6c401f2a1b818d3eab94c0a34a678cc6915cfbf924a332",
+   "candidate_bytes": 103915520,
+   "manifest_sha256": "25fed8fb872aaef3e9ec6f5709213c1cf4263bda7ba060cafaa42e55ced63082",
+   "target": {
+    "table": "T1962_county",
+    "fid": 2090,
+    "before": {
+     "地级码": "352700",
+     "code_2": "352700"
+    },
+    "after": {
+     "地级码": "352400",
+     "code_2": "352400"
+    }
+   },
+   "target_rows_changed": 1,
+   "changed_cells": 2,
+   "geometry_blobs_compared": 2754,
+   "geometry_blob_mismatches": [],
+   "all_geometry_blobs_unchanged": true,
+   "target_geom_wkb_sha256": "d47b8f6054dee7d064267609a15b5d8aeaebb7c879a02ed6ff3cc46d97752e66",
+   "full_year_execution_receipt_sha256": "6f575d8e45a1e6f568d3375feee5b054e6a22099012af75ef5cd8ea91fa4ca39",
+   "note": "Independent read-only full real full-year candidate readback; separate from small-fixture portable recheck; cited, not rerun in this revision."
+  },
+  "lock_citations": {
+   "source_sha256": "e31845dd9c83a3e178e53419615ca89b071a4bc6802d731e040cd7d9699e316f",
+   "source_bytes": 103915520,
+   "candidate_sha256": "2f7440d9834fe30dbb6c401f2a1b818d3eab94c0a34a678cc6915cfbf924a332",
+   "candidate_bytes": 103915520,
+   "geometry_blob_conclusion": "2754 geometry BLOB rows compared between R1 source and full-year candidate; geom_blob_mismatches=[]; all_geom_blobs_unchanged=true (real_full_year_readback_22_of_22)."
+  },
+  "preserved_old_candidate": {
+   "old_entry_sha256": "d69a810b2b44ab7368f938585834e5f840ddb9df7b7e1d6efe948fa70b0af46d",
+   "old_rule_sha256": "e550f2e1955a686ba9f48cd8dfc3f4e09926f73d352ec35bdd6c69c095a27338",
+   "old_attach_sha256": "fc7b8a85dbe24a04c7b375326c827b1f261a46d07ce5ed2e9d51a283f41d6b25",
+   "this_entry_sha256": "d69a810b2b44ab7368f938585834e5f840ddb9df7b7e1d6efe948fa70b0af46d",
+   "this_rule_sha256": "e550f2e1955a686ba9f48cd8dfc3f4e09926f73d352ec35bdd6c69c095a27338",
+   "old_files_preserved_unchanged": true,
+   "note": "Old candidate directory and all three old file SHAs remain unchanged; this revision changes attach.json narrative/evidence and leaves entry.py/rule.json byte-identical."
+  }
+ }
+}

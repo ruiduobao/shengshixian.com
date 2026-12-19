@@ -1,0 +1,194 @@
+{
+ "schemaVersion": 1,
+ "kind": "ctamap-attribute-derivation-config",
+ "schema": "ctamap.fujian1962.352400.yearcopy-entry.public-rule.v6",
+ "version": "6.0.0-r6-public",
+ "derived_from_verified_r6": {
+  "entry_sha256": "a890af518f0079b41e808edcc12c52c7519822c3278ba9af1a2c37acad6b0b1b",
+  "config_sha256": "1166720ebfc8589cb946d03cf67754f968c0517223287edd5082c10734ced164",
+  "note": "public rule preserves R6 data semantics and locks; private absolute paths, control receipts and vendored helper references removed"
+ },
+ "level": "county",
+ "years": [
+  1962
+ ],
+ "fields": [
+  "地级码",
+  "code_2"
+ ],
+ "old_value": "352700",
+ "new_value": "352400",
+ "project_parent_code_only": true,
+ "expected": {
+  "target_rows": 1,
+  "cells": 2
+ },
+ "targets": [
+  {
+   "year": 1962,
+   "table": "T1962_county",
+   "fid": 2090,
+   "name": "大田县",
+   "qcode": "352430",
+   "geom_blob_sha256": "0332ffa773118d016a2f0598fd4d20b7eb6c93ed7e4dbd1b85653ad4fce99e55"
+  }
+ ],
+ "parent_rows": {
+  "1962": {
+   "fid": 127,
+   "name": "晋江专区",
+   "code": "352400"
+  }
+ },
+ "scope": {
+  "year": 1962,
+  "tables": [
+   "T1962_province",
+   "T1962_prefecture",
+   "T1962_county"
+  ],
+  "target_table": "T1962_county",
+  "target_fid": 2090,
+  "target_rowid": 2090,
+  "fields_changed": [
+   "地级码",
+   "code_2"
+  ],
+  "old": {
+   "地级码": "352700",
+   "code_2": "352700"
+  },
+  "new": {
+   "地级码": "352400",
+   "code_2": "352400"
+  },
+  "years_not_modified": [
+   1961,
+   1963,
+   1964
+  ],
+  "identity": {
+   "地名": "大田县",
+   "区划码": "352430",
+   "县级": "大田县",
+   "县级码": "352430",
+   "县级类": "县",
+   "地级": "晋江专区",
+   "地级类": "地区",
+   "省级": "福建省",
+   "省级码": "350000",
+   "省级类": "省",
+   "NAME_2": "Jinjiang",
+   "TYPE_2": "Prefecture",
+   "year": 1962
+  }
+ },
+ "source_lock": {
+  "file": "T1962.gpkg",
+  "version": "R1",
+  "bytes": 103915520,
+  "recorded_sha256": "e31845dd9c83a3e178e53419615ca89b071a4bc6802d731e040cd7d9699e316f",
+  "full_year_required": true,
+  "full_year_lock_rule": "full-year mode hashes the explicit --source file read-only and requires exact bytes and SHA before any copy; sample mode never rehashes the sealed source",
+  "sample_mode_rule": "sample mode reads only the explicit --sample fixture; it does not open or rehash sealed T1962.gpkg"
+ },
+ "parent_locks_same_year": {
+  "new_parent": {
+   "fid": 127,
+   "code": "352400",
+   "name": "晋江专区",
+   "expected_count": 1,
+   "geom_blob_sha256": "69e7019880828e8a0678f8db083f1531a1624d6b48b126ed929322328690e905",
+   "geom_blob_len": 57958,
+   "wkb_sha256": "f53289f1fb58d2c9ef71b03800a0ed419fd7533fc820d97ca83d32e3981afca9",
+   "area_deg2": 1.4942553286924938
+  },
+  "old_parent": {
+   "code": "352700",
+   "expected_count": 0
+  },
+  "source_counts": {
+   "county_total": 2428,
+   "prefecture_total": 295,
+   "province_total": 31,
+   "county_coded_352400": 10,
+   "county_coded_352700": 1,
+   "county_text_jinjiang": 11,
+   "county_text_jinjiang_code_not_352400": 1,
+   "pref_352400": 1,
+   "pref_352700": 0
+  },
+  "sample_counts": {
+   "T1962_county": 11,
+   "T1962_prefecture": 1
+  }
+ },
+ "geometry_locks": {
+  "geom_blob_sha256": "0332ffa773118d016a2f0598fd4d20b7eb6c93ed7e4dbd1b85653ad4fce99e55",
+  "geom_blob_len": 13614,
+  "wkb_sha256": "d47b8f6054dee7d064267609a15b5d8aeaebb7c879a02ed6ff3cc46d97752e66",
+  "wkb_len": 13574,
+  "area_deg2": 0.20069647454969852,
+  "geom_type": "MultiPolygon",
+  "wkb_type_code": 6,
+  "nparts": 1,
+  "full_blob_byte_equality_required": true
+ },
+ "union_double_diff_locks": {
+  "before": {
+   "parent_area_deg2": 1.4942553286924938,
+   "coded_child_count": 10,
+   "coded_child_sum_deg2": 1.2935588540860243,
+   "coded_union_area_deg2": 1.293558854017355,
+   "sum_minus_parent_deg2": -0.20069647460646944,
+   "parent_minus_union_signed_deg2": 0.20069647467513874,
+   "union_minus_parent_signed_deg2": -0.20069647467513874,
+   "symdiff_area_deg2_expected": 0.20069647467514,
+   "symdiff_tolerance_deg2": 1e-09,
+   "target_inside_parent_frac_min": 0.999999,
+   "target_overlap_coded_union_deg2": 0.0
+  },
+  "after": {
+   "coded_child_count": 11,
+   "sum_minus_parent_abs_max_deg2": 1e-09,
+   "parent_minus_union_signed_abs_max_deg2": 1e-09,
+   "symdiff_area_abs_max_deg2": 1e-09,
+   "coverage_frac_min": 0.999999,
+   "target_overlap_coded_union_abs_max_deg2": null,
+   "note": "after apply, target overlaps coded union because it is included; directional differences must be floating-point residual only"
+  },
+  "rollback": "all before values must be restored exactly (geometry metrics comparison exact equal)"
+ },
+ "geometry_policy": "不改几何；仅 T1962_county 原生 fid=2090 的 地级码/code_2 两格 352700->352400；完整 geom BLOB 逐字节不变，目标 WKB 为单部件 MultiPolygon type6/nparts=1。",
+ "fixture_locks": {
+  "gpkg_fixture_sha256": "10c3810331baf8c9712e0b70dcb7e3d0869fd1f651d6e5bcb4d086db9af88dfa",
+  "seed_sqlite_sha256": "04a8994495ff665d6913035de4ee0b0809e4a8952dcc6e57d7d9ad618163f68a",
+  "note": "small original verification fixtures; not part of full-year source and not redistributed by this public rule"
+ },
+ "expected_output_locks": {
+  "scope": "full_year",
+  "source_sha256": "e31845dd9c83a3e178e53419615ca89b071a4bc6802d731e040cd7d9699e316f",
+  "source_bytes": 103915520,
+  "candidate_clone": {
+   "file": "candidate_clone.gpkg",
+   "bytes": 103915520,
+   "sha256": "2f7440d9834fe30dbb6c401f2a1b818d3eab94c0a34a678cc6915cfbf924a332"
+  },
+  "original_clone": {
+   "file": "original_clone.gpkg",
+   "bytes": 103915520,
+   "sha256": "e31845dd9c83a3e178e53419615ca89b071a4bc6802d731e040cd7d9699e316f"
+  },
+  "reversible_test_clone": {
+   "file": "reversible_test_clone.gpkg",
+   "bytes": 103915520,
+   "sha256": "e31845dd9c83a3e178e53419615ca89b071a4bc6802d731e040cd7d9699e316f"
+  },
+  "output_manifest": {
+   "file": "output_manifest.json",
+   "bytes": 2290,
+   "sha256": "25fed8fb872aaef3e9ec6f5709213c1cf4263bda7ba060cafaa42e55ced63082"
+  },
+  "note": "Exact locks from the independently verified real full-year artifact. Entry enforces source lock + exact semantic diff; reference raw bytes are the verified run artifact locks."
+ }
+}
