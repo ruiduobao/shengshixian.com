@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { project } from './geo.js'
+import { sourceDatum, wgs84ToGcj02 } from '../editor/satelliteDatum.js'
 
 const props = defineProps({
   source: { type: Object, default: null },
@@ -78,9 +79,28 @@ function tileLonLat(z, tx, ty, u, v) {
   ]
 }
 
-function tilePointToMap(z, tx, ty, u, v) {
+// 仅当图源显式声明 datum:'gcj02'（高德）时，在瓦片显示采样层把 GCJ-02 坐标反解回
+// WGS84 再投影到 Albers；矢量几何、选中与存储坐标始终为 WGS84。逆解迭代与编辑页
+// 测试的 gcj02ToWgs84 一致，误差远小于瓦片像素。
+function sourceToWgs84(lon, lat, datum) {
+  if (datum !== 'gcj02' || !Number.isFinite(lon) || !Number.isFinite(lat)) return [lon, lat]
+  let wLon = lon
+  let wLat = lat
+  for (let i = 0; i < 6; i++) {
+    const [gLon, gLat] = wgs84ToGcj02(wLon, wLat)
+    const dLon = lon - gLon
+    const dLat = lat - gLat
+    wLon += dLon
+    wLat += dLat
+    if (Math.abs(dLon) < 1e-9 && Math.abs(dLat) < 1e-9) break
+  }
+  return [wLon, wLat]
+}
+
+function tilePointToMap(z, tx, ty, u, v, datum = 'wgs84') {
   const [lon, lat] = tileLonLat(z, tx, ty, u, v)
-  return project(lon, lat)
+  const [wLon, wLat] = sourceToWgs84(lon, lat, datum)
+  return project(wLon, wLat)
 }
 
 // 由三个源点/目标点求仿射矩阵 [a,b,c,d,e,f]（canvas setTransform 约定）。
@@ -114,14 +134,14 @@ function applyAffine(affine, point) {
 // 用三角边中点的实测偏差估计该瓦片在给定网格步长下的最大仿射误差。
 // 实测（qa/test_atlas_basemap.mjs）表明边中点与密采样峰值之比约为 1.0，
 // 比只用重心更保守，且每个三角只需 3 次投影，开销可控。
-function meshDeviation(view, tile, steps) {
+function meshDeviation(view, tile, steps, datum = 'wgs84') {
   const { cw, ch } = view
   const minX = view.minX
   const minY = view.minY
   const width = view.width
   const height = view.height
   const destOf = (u, v) => {
-    const [mx, my] = tilePointToMap(tile.z, tile.x, tile.y, u, v)
+    const [mx, my] = tilePointToMap(tile.z, tile.x, tile.y, u, v, datum)
     return { x: ((mx - minX) / width) * cw, y: ((my - minY) / height) * ch }
   }
   let worst = 0
@@ -160,12 +180,12 @@ function meshDeviation(view, tile, steps) {
 
 // 为整批瓦片挑选统一的网格步长：从 4 起按 2 倍增，直到最差偏差低于目标。
 // 统一步长确保相邻瓦片共享边采用相同的三角剖分，不产生渲染缝隙。
-function chooseMeshSteps(tiles, view) {
+function chooseMeshSteps(tiles, view, datum = 'wgs84') {
   let steps = MESH_STEPS
   while (steps < MAX_MESH_STEPS) {
     let worst = 0
     for (const tile of tiles) {
-      worst = Math.max(worst, meshDeviation(view, tile, steps))
+      worst = Math.max(worst, meshDeviation(view, tile, steps, datum))
       if (worst > MESH_TARGET_PX) break
     }
     if (worst <= MESH_TARGET_PX) return steps
@@ -217,7 +237,7 @@ function expandTriangle(p0, p1, p2, bleed) {
   return out
 }
 
-function visibleLonLatBounds(cx, cy, width, height) {
+function visibleLonLatBounds(cx, cy, width, height, datum = 'wgs84') {
   let west = Infinity
   let south = Infinity
   let east = -Infinity
@@ -227,7 +247,9 @@ function visibleLonLatBounds(cx, cy, width, height) {
     for (let i = 0; i <= steps; i++) {
       const x = cx - width / 2 + (width * i) / steps
       const y = cy - height / 2 + (height * j) / steps
-      const [lon, lat] = atlasUnproject(x, y)
+      let [lon, lat] = atlasUnproject(x, y)
+      if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue
+      if (datum === 'gcj02') [lon, lat] = wgs84ToGcj02(lon, lat)
       if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue
       if (lon < west) west = lon
       if (lon > east) east = lon
@@ -236,8 +258,9 @@ function visibleLonLatBounds(cx, cy, width, height) {
     }
   }
   if (![west, south, east, north].every(Number.isFinite)) return null
-  const padLon = Math.max((east - west) * 0.01, 0.001)
-  const padLat = Math.max((north - south) * 0.01, 0.001)
+  const minPad = datum === 'gcj02' ? 0.003 : 0.001
+  const padLon = Math.max((east - west) * 0.01, minPad)
+  const padLat = Math.max((north - south) * 0.01, minPad)
   return {
     west: clampNumber(west - padLon, -180, 180),
     south: clampNumber(south - padLat, -90, 90),
@@ -254,7 +277,8 @@ function selectTiles(input) {
   if (![cx, cy, width, height, viewportWidth].every(Number.isFinite) || width <= 0 || height <= 0 || viewportWidth <= 0) {
     return { tiles: [], bounds: null, z: 0 }
   }
-  const bounds = visibleLonLatBounds(cx, cy, width, height)
+  const datum = sourceDatum(source)
+  const bounds = visibleLonLatBounds(cx, cy, width, height, datum)
   if (!bounds) return { tiles: [], bounds: null, z: 0 }
   const [lon0, lat0] = atlasUnproject(cx, cy)
   const [lonE, latE] = atlasUnproject(cx + width / viewportWidth, cy)
@@ -287,6 +311,7 @@ const canvasEl = ref(null)
 const version = ref(0)
 const cache = new Map()
 const MAX_CACHE = 384
+const TILE_TIMEOUT_MS = 8000
 let mounted = false
 let rafTask = null
 
@@ -319,7 +344,12 @@ const canvasVisible = computed(() =>
 )
 
 function cleanupEntry(entry) {
-  if (!entry || !entry.img) return
+  if (!entry) return
+  if (entry.timer) {
+    clearTimeout(entry.timer)
+    entry.timer = null
+  }
+  if (!entry.img) return
   entry.img.onload = null
   entry.img.onerror = null
   if (entry.status === 'loading') entry.img.src = ''
@@ -351,7 +381,7 @@ function ensureImage(tile, source, needed) {
   } catch {
     url = ''
   }
-  const entry = { img: null, status: 'error', url: '' }
+  const entry = { img: null, status: 'error', url: '', timer: null }
   cache.set(key, entry)
   if (typeof url !== 'string' || !url) {
     emit('tile-error', { sourceId: source.id, z: tile.z, x: tile.x, y: tile.y, url: url || '' })
@@ -365,23 +395,50 @@ function ensureImage(tile, source, needed) {
   // 不能固定 no-referrer（见 satelliteSources.js 的 referrerPolicy 约定）。
   const policy = source.referrerPolicy === 'origin' ? 'origin' : 'no-referrer'
   img.referrerPolicy = policy
-  img.onload = () => {
-    if (cache.get(key) !== entry) return
-    if (!img.naturalWidth || !img.naturalHeight) {
-      entry.status = 'error'
-      emit('tile-error', { sourceId: source.id, z: tile.z, x: tile.x, y: tile.y, url })
-      return
+  let settled = false
+  const clearTimer = () => {
+    if (entry.timer) {
+      clearTimeout(entry.timer)
+      entry.timer = null
     }
+  }
+  const fail = (reason) => {
+    if (settled || cache.get(key) !== entry) return
+    settled = true
+    clearTimer()
+    img.onload = null
+    img.onerror = null
+    entry.status = 'error'
+    emit('tile-error', { sourceId: source.id, z: tile.z, x: tile.x, y: tile.y, url, reason })
+  }
+  // 快速断网由 onerror 立即提示；挂起连接超过时限也按超时结束，避免无限等待。
+  entry.timer = setTimeout(() => fail('timeout'), TILE_TIMEOUT_MS)
+  img.onload = () => {
+    if (settled || cache.get(key) !== entry) return
+    if (!img.naturalWidth || !img.naturalHeight) { fail('error'); return }
+    settled = true
+    clearTimer()
     entry.status = 'loaded'
     version.value++
   }
-  img.onerror = () => {
-    if (cache.get(key) !== entry) return
-    entry.status = 'error'
-    emit('tile-error', { sourceId: source.id, z: tile.z, x: tile.x, y: tile.y, url })
-  }
+  img.onerror = () => fail('error')
   img.src = url
   return entry
+}
+
+function handleOnline() {
+  let changed = false
+  for (const [key, entry] of [...cache]) {
+    if (entry.status === 'error') {
+      cleanupEntry(entry)
+      cache.delete(key)
+      changed = true
+    }
+  }
+  if (changed) {
+    version.value++
+    scheduleDraw()
+  }
 }
 
 function drawTriangle(ctx, img, s0, s1, s2, d0, d1, d2) {
@@ -422,7 +479,7 @@ function drawTriangle(ctx, img, s0, s1, s2, d0, d1, d2) {
   ctx.restore()
 }
 
-function drawTile(ctx, img, tile, view, steps = MESH_STEPS) {
+function drawTile(ctx, img, tile, view, steps = MESH_STEPS, datum = 'wgs84') {
   const nw = img.naturalWidth
   const nh = img.naturalHeight
   if (!nw || !nh) return
@@ -430,7 +487,7 @@ function drawTile(ctx, img, tile, view, steps = MESH_STEPS) {
   const grid = new Array(span * span)
   for (let j = 0; j <= steps; j++) {
     for (let i = 0; i <= steps; i++) {
-      const [mx, my] = tilePointToMap(tile.z, tile.x, tile.y, i / steps, j / steps)
+      const [mx, my] = tilePointToMap(tile.z, tile.x, tile.y, i / steps, j / steps, datum)
       grid[j * span + i] = {
         x: ((mx - view.minX) / view.width) * view.cw,
         y: ((my - view.minY) / view.height) * view.ch
@@ -497,11 +554,12 @@ function draw() {
     width: view.width,
     height: view.height
   }
-  const meshSteps = chooseMeshSteps(selection.tiles, measureView)
+  const datum = sourceDatum(props.source)
+  const meshSteps = chooseMeshSteps(selection.tiles, measureView, datum)
   for (const tile of selection.tiles) {
     const key = `${props.source.id ?? ''}:${tile.z}/${tile.x}/${tile.y}`
     const entry = cache.get(key)
-    if (entry && entry.status === 'loaded' && entry.img) drawTile(ctx, entry.img, tile, view, meshSteps)
+    if (entry && entry.status === 'loaded' && entry.img) drawTile(ctx, entry.img, tile, view, meshSteps, datum)
   }
 }
 
@@ -536,7 +594,7 @@ watch(
 )
 
 watch(
-  () => [props.source?.id, props.source?.url],
+  () => [props.source?.id, props.source?.url, props.source?.datum],
   () => {
     clearImages()
     version.value++
@@ -545,18 +603,27 @@ watch(
 
 onMounted(() => {
   mounted = true
+  if (typeof window !== 'undefined') window.addEventListener('online', handleOnline)
   scheduleDraw()
 })
 
 onBeforeUnmount(() => {
   mounted = false
+  if (typeof window !== 'undefined') window.removeEventListener('online', handleOnline)
   cancelDraw()
   clearImages()
 })
 </script>
 
 <template>
-  <g class="satellite-tiles atlas-basemap" :opacity="effectiveOpacity" pointer-events="none" aria-hidden="true">
+  <g
+    class="satellite-tiles atlas-basemap"
+    :opacity="effectiveOpacity"
+    :data-source-id="source?.id || ''"
+    :data-datum="sourceDatum(source)"
+    pointer-events="none"
+    aria-hidden="true"
+  >
     <foreignObject
       v-if="canvasVisible"
       x="0"

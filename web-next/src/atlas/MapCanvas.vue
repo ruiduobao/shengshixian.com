@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { project } from './geo.js'
 import { maritimeSegments, maritimePaths } from './maritime.js'
 import AtlasBasemap from './AtlasBasemap.vue'
-import { satelliteSources } from '../editor/satelliteSources.js'
+import { atlasSatelliteSources } from '../editor/satelliteSources.js'
 
 /* PURE_FIT_START */
 const FIT_PADDING = 1.12
@@ -235,15 +235,23 @@ const hoveredItem = computed(() => {
   return props.items.find((item) => item.id === props.hoverId) || null
 })
 
+const BASEMAP_ERROR_DISCONNECTED = '网络已断开，底图暂不可用；区划仍可正常查看。'
+const BASEMAP_ERROR_TIMEOUT = '底图加载超时，请检查网络或切换图源；区划仍可正常查看。'
+const BASEMAP_ERROR_FAILED = '底图瓦片加载失败，请检查网络或切换图源；区划仍可正常查看。'
+
 const basemapOpen = ref(false)
 const basemapEnabled = ref(false)
-const basemapSourceId = ref(satelliteSources[0]?.id || '')
+const basemapSourceId = ref(atlasSatelliteSources[0]?.id || '')
 const basemapOpacity = ref(0.75)
 const basemapError = ref('')
 const basemapSource = computed(() =>
-  satelliteSources.find((source) => source.id === basemapSourceId.value) || satelliteSources[0] || null
+  atlasSatelliteSources.find((source) => source.id === basemapSourceId.value) || atlasSatelliteSources[0] || null
 )
 const basemapActive = computed(() => basemapEnabled.value && Boolean(basemapSource.value))
+
+function isOffline() {
+  return typeof navigator !== 'undefined' && navigator.onLine === false
+}
 
 watch([basemapSourceId, basemapEnabled], () => {
   basemapError.value = ''
@@ -251,7 +259,17 @@ watch([basemapSourceId, basemapEnabled], () => {
 
 function onBasemapError(error) {
   if (error?.sourceId && error.sourceId !== basemapSource.value?.id) return
-  basemapError.value = '部分底图瓦片加载失败，请检查网络或切换图源。'
+  if (error?.reason === 'offline' || isOffline()) basemapError.value = BASEMAP_ERROR_DISCONNECTED
+  else if (error?.reason === 'timeout') basemapError.value = BASEMAP_ERROR_TIMEOUT
+  else basemapError.value = BASEMAP_ERROR_FAILED
+}
+
+function onWindowOffline() {
+  if (basemapActive.value) basemapError.value = BASEMAP_ERROR_DISCONNECTED
+}
+
+function onWindowOnline() {
+  if (basemapActive.value) basemapError.value = ''
 }
 
 function fillFor(item) {
@@ -693,6 +711,8 @@ onMounted(() => {
     resizeObserver.observe(el)
   }
   window.addEventListener('resize', applySize)
+  window.addEventListener('offline', onWindowOffline)
+  window.addEventListener('online', onWindowOnline)
 })
 
 onBeforeUnmount(() => {
@@ -703,6 +723,8 @@ onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   resizeObserver = null
   window.removeEventListener('resize', applySize)
+  window.removeEventListener('offline', onWindowOffline)
+  window.removeEventListener('online', onWindowOnline)
   removeWindowListeners()
   pointers = new Map()
   gesture = null
@@ -838,6 +860,7 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
     <div
       class="basemap"
       data-testid="basemap-control"
+      :data-source-id="basemapSourceId"
       @pointerdown.stop
       @pointermove.stop
       @pointerup.stop
@@ -867,13 +890,13 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
       <div v-if="basemapOpen" id="atlas-basemap-panel" class="basemap__panel" role="group" aria-label="底图设置">
         <div class="basemap__body" role="group" aria-label="底图">
           <label class="basemap__row basemap__check" title="开启或关闭地图底图">
-            <input v-model="basemapEnabled" type="checkbox" :disabled="!satelliteSources.length" aria-label="启用底图" />
+            <input v-model="basemapEnabled" type="checkbox" :disabled="!atlasSatelliteSources.length" aria-label="启用底图" />
             <span>启用底图</span>
           </label>
           <label class="basemap__row">
             <span>图源</span>
             <select v-model="basemapSourceId" aria-label="底图图源" :title="basemapSource?.label || ''">
-              <option v-for="source in satelliteSources" :key="source.id" :value="source.id">{{ source.label }}</option>
+              <option v-for="source in atlasSatelliteSources" :key="source.id" :value="source.id">{{ source.label }}</option>
             </select>
           </label>
           <label class="basemap__row basemap__range">
@@ -906,6 +929,12 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
         >{{ basemapSource.attribution }}</a>
         <template v-else>{{ basemapSource.attribution }}</template>
       </p>
+
+      <p
+        v-if="basemapError && !basemapOpen"
+        class="basemap__credit basemap__error basemap__error--inline"
+        role="status"
+      >{{ basemapError }}</p>
     </div>
 
     <div v-if="scaleInfo" class="map__scale" aria-hidden="true">
@@ -1101,14 +1130,16 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
   letter-spacing: 0.04em;
 }
 
+/* 底图控件固定在右下角：视觉顺序为 面板 / 署名 / 错误 / 按钮，
+   整体避开底部时间轴与右下比例尺，且不与右上缩放工具同区。 */
 .basemap {
   position: absolute;
-  top: 84px;
-  left: 16px;
+  right: 16px;
+  bottom: 112px;
   z-index: 11;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: flex-end;
   gap: 6px;
   max-width: min(268px, calc(100% - 32px));
   pointer-events: none;
@@ -1121,6 +1152,7 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
 }
 
 .basemap__toggle {
+  order: 4;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1171,9 +1203,11 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
 }
 
 .basemap__panel {
+  order: 1;
   box-sizing: border-box;
   width: min(256px, calc(100vw - 32px));
-  max-height: min(60vh, 360px);
+  max-width: 100%;
+  max-height: min(52vh, 260px);
   overflow: auto;
   display: flex;
   flex-direction: column;
@@ -1271,6 +1305,7 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
 
 /* 底图收起后署名仍可见（含来源链接），半透明底提升地图上可读性。 */
 .basemap__credit {
+  order: 2;
   margin: 0;
   max-width: 100%;
   padding: 2px 5px;
@@ -1306,15 +1341,22 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
   color: #854b2b;
 }
 
+.basemap__error--inline {
+  order: 3;
+}
+
 @media (max-width: 860px) {
   .basemap {
-    top: 58px;
-    left: 8px;
+    top: auto;
+    left: auto;
+    right: 8px;
+    bottom: 100px;
     max-width: calc(100% - 16px);
   }
 
   .basemap__panel {
     width: min(224px, calc(100vw - 16px));
+    max-height: min(40vh, 220px);
   }
 }
 
