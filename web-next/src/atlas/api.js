@@ -450,14 +450,20 @@ function reviewCacheGet(key) {
   return entry.value
 }
 
-function sharedRequest(key, load, signal) {
+function sharedRequest(key, load, signal, onProgress) {
   if (signal && signal.aborted) return Promise.reject(abortError())
   let task = sharedTasks.get(key)
   if (!task) {
     const controller = new AbortController()
     task = { controller, subscribers: new Set(), done: false }
+    const emitProgress = (value) => {
+      for (const current of [...task.subscribers]) {
+        if (typeof current.onProgress !== 'function') continue
+        try { current.onProgress(value) } catch { /* progress callbacks are best-effort */ }
+      }
+    }
     task.promise = Promise.resolve()
-      .then(() => load(controller.signal))
+      .then(() => load(controller.signal, emitProgress))
       .then(
         (value) => {
           task.done = true
@@ -474,7 +480,7 @@ function sharedRequest(key, load, signal) {
     sharedTasks.set(key, task)
   }
   return new Promise((resolve, reject) => {
-    const subscriber = {}
+    const subscriber = { onProgress: typeof onProgress === 'function' ? onProgress : null }
     const cleanup = () => {
       task.subscribers.delete(subscriber)
       if (signal) signal.removeEventListener('abort', onAbort)
@@ -788,7 +794,8 @@ export async function fetchFeatures({ year, level, province }, signal) {
  * 不回读可变的模块全局。需要版本时（显式或已绑定），响应缺 rootVersion 或版本漂移均抛
  * ApiError 拒绝；无绑定（旧 GeoJSON 导出等单调用兼容路径）保留原有宽容行为。
  */
-export async function fetchNativeFeatures({ year, level, province, featureId, rootVersion } = {}, signal) {
+export async function fetchNativeFeatures({ year, level, province, featureId, rootVersion, onProgress } = {}, signal) {
+  const progress = typeof onProgress === 'function' ? onProgress : null
   const requestedYear = Number(year)
   const rawLevel = level == null ? '' : String(level).trim()
   const rawProvince = province == null ? '' : String(province).trim()
@@ -836,7 +843,7 @@ export async function fetchNativeFeatures({ year, level, province, featureId, ro
   const cached = cacheGet(nativeFeatureCache, key)
   if (cached) return cached
 
-  return sharedRequest(`native-features|${key}`, async (sharedSignal) => {
+  return sharedRequest(`native-features|${key}`, async (sharedSignal, emitProgress) => {
     const again = cacheGet(nativeFeatureCache, key)
     if (again) return again
     const query = new URLSearchParams({
@@ -850,7 +857,49 @@ export async function fetchNativeFeatures({ year, level, province, featureId, ro
     if (safeFeatureId === '' && safeLevel === 'province'
       && safeProvince === 'all' && pinnedRootVersion) {
       const { requestNativeImmutable } = await import('./immutable-fullscope-cache.js')
-      data = await requestNativeImmutable({
+      const onPartial = typeof emitProgress === 'function' ? (partialData) => {
+        if (sharedSignal.aborted || !partialData || partialData.type !== 'FeatureCollection'
+          || !Array.isArray(partialData.features) || !partialData.features.length
+          || !Array.isArray(partialData.catalogueOnlyIds)) return
+        const rawPartialPrecision = typeof partialData.precision === 'string'
+          ? partialData.precision.trim().toLowerCase() : ''
+        if (rawPartialPrecision !== 'native') return
+        const partialRootVersion = typeof partialData.rootVersion === 'string'
+          ? partialData.rootVersion.trim() : ''
+        if (pinnedRootVersion && partialRootVersion !== pinnedRootVersion) return
+        const partialParams = {
+          year: requestedYear,
+          level: safeLevel,
+          province: safeProvince,
+          featureId: safeFeatureId
+        }
+        const validation = validateNativeCollection(
+          { ...partialData, features: partialData.features.slice() },
+          partialParams
+        )
+        if (validation.issues.length || !validation.features.length) return
+        emitProgress({
+          year: requestedYear,
+          level: safeLevel,
+          province: safeProvince,
+          features: validation.features,
+          precision: rawPartialPrecision,
+          reviewedOverlay: normalizeReviewedOverlay(partialData.reviewedOverlay),
+          catalogueOnlyIds: normalizeCatalogueOnlyIds(partialData.catalogueOnlyIds),
+          warnings: [...validation.notices],
+          historicalReference: Boolean(partialData.historicalReference),
+          precisionNote: partialData.precisionNote == null ? '' : String(partialData.precisionNote),
+          rejected: false,
+          rootVersion: partialRootVersion,
+          scope: partialData.scope == null ? '' : String(partialData.scope),
+          fullCoverage: typeof partialData.fullCoverage === 'boolean' ? partialData.fullCoverage : null,
+          partial: Boolean(partialData.partial),
+          previewOnly: Boolean(partialData.previewOnly),
+          coverage: partialData.coverage && typeof partialData.coverage === 'object' && !Array.isArray(partialData.coverage) ? partialData.coverage : null,
+          overlay: partialData.overlay && typeof partialData.overlay === 'object' && !Array.isArray(partialData.overlay) ? partialData.overlay : null
+        })
+      } : null
+      const immutableOpts = {
         url: nativeUrl,
         timeout: 60000,
         params: {
@@ -860,7 +909,9 @@ export async function fetchNativeFeatures({ year, level, province, featureId, ro
           rootVersion: pinnedRootVersion,
           anonymous: true
         }
-      }, sharedSignal)
+      }
+      if (onPartial) immutableOpts.onPartial = onPartial
+      data = await requestNativeImmutable(immutableOpts, sharedSignal)
     } else {
       data = await requestJson(nativeUrl, { signal: sharedSignal, timeout: 60000 })
     }
@@ -953,7 +1004,7 @@ export async function fetchNativeFeatures({ year, level, province, featureId, ro
       })
     }
     return result
-  }, signal)
+  }, signal, progress)
 }
 
 /** GET /api/reviews?status=accepted&year=YYYY -> 已接受修订提案数组 */

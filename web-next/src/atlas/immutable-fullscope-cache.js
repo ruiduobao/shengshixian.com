@@ -212,12 +212,172 @@ function makeError(message, status = 0, code) {
   return error;
 }
 
+const STREAM_PREFIX_HEAD = '{"type":"FeatureCollection","precision":"native"';
+
+function parseStreamPrefixLine(line) {
+  if (typeof line !== 'string') return null;
+  const trimmed = line.trim();
+  if (!trimmed.startsWith(STREAM_PREFIX_HEAD)) return null;
+  if (!/,"features"\s*:\s*\[\s*$/.test(trimmed)) return null;
+  let meta;
+  try {
+    meta = JSON.parse(trimmed.replace(/,"features"\s*:\s*\[\s*$/, '}'));
+  } catch {
+    return null;
+  }
+  if (!meta || typeof meta !== 'object' || meta.type !== 'FeatureCollection'
+    || meta.precision !== 'native') return null;
+  return meta;
+}
+
+// Read a real streaming FeatureCollection while preserving the exact body text
+// for the existing verbatim CacheStorage layer. The server's streamed chunked
+// path puts the version/precision/contract prefix on line 1 and one original
+// feature per following line; any whole-body/minified or older-server response
+// falls back to JSON.parse(text) with identical semantics.
+async function readStreamedResponse(response, { onPartial, maxBytes } = {}) {
+  const body = response && response.body;
+  const getReader = body && typeof body.getReader === 'function' ? body.getReader.bind(body) : null;
+  if (!getReader) {
+    const text = await response.text();
+    const bytes = byteLength(text);
+    if (Number.isFinite(maxBytes) && bytes > maxBytes) {
+      throw makeError('原始精度响应超出解码预算');
+    }
+    let data = null;
+    try { data = JSON.parse(text); } catch { data = null; }
+    return { text, data, bytes, streamed: false };
+  }
+  const reader = getReader();
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const parts = [];
+  let pending = '';
+  let bytes = 0;
+  let mode = 'unknown';
+  let data = null;
+  let tailSeen = false;
+  let firstLineHandled = false;
+  let released = false;
+  let decodedAny = false;
+  const cancel = async () => {
+    if (released) return;
+    released = true;
+    try { await reader.cancel(); } catch { /* ignore */ }
+  };
+  const emitPartial = () => {
+    // Progressive paint requires complete catalogue-only exclusion info in the
+    // prefix; when the server defers/omits it (patched/filtered scopes), keep
+    // the full-response behavior and paint only after final validation.
+    if (typeof onPartial === 'function' && data && data.features.length
+      && Array.isArray(data.catalogueOnlyIds)) onPartial(data);
+  };
+  const handleLine = (line) => {
+    if (!firstLineHandled) {
+      if (!line.trim()) return true;
+      const meta = parseStreamPrefixLine(line);
+      if (!meta) {
+        mode = 'whole';
+        return false;
+      }
+      data = { ...meta, features: [] };
+      firstLineHandled = true;
+      return true;
+    }
+    const trimmed = line.trim();
+    if (!trimmed) return true;
+    if (trimmed[0] === ']') {
+      const rest = trimmed.replace(/^\]\s*,?\s*/, '');
+      if (rest) {
+        const tail = JSON.parse(`{${rest}`);
+        if (tail && typeof tail === 'object' && !Array.isArray(tail)) {
+          for (const key of Object.keys(tail)) data[key] = tail[key];
+        }
+      }
+      tailSeen = true;
+      return true;
+    }
+    const featureText = trimmed.endsWith(',') ? trimmed.slice(0, -1).trimEnd() : trimmed;
+    data.features.push(JSON.parse(featureText));
+    emitPartial();
+    return true;
+  };
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (value instanceof Uint8Array) bytes += value.byteLength;
+      else if (typeof value === 'string') bytes += byteLength(value);
+      else if (value && Number.isFinite(value.byteLength)) bytes += value.byteLength;
+      if (Number.isFinite(maxBytes) && bytes > maxBytes) {
+        throw makeError('原始精度响应超出解码预算');
+      }
+      const decoded = typeof value === 'string' ? value : decoder.decode(value, { stream: true });
+      if (!decoded) continue;
+      decodedAny = true;
+      parts.push(decoded);
+      if (mode === 'whole') continue;
+      pending += decoded;
+      if (mode === 'unknown') {
+        if (STREAM_PREFIX_HEAD.startsWith(pending) && pending.length < STREAM_PREFIX_HEAD.length) continue;
+        if (pending.startsWith(STREAM_PREFIX_HEAD)) mode = 'lines';
+        else {
+          mode = 'whole';
+          pending = '';
+          continue;
+        }
+      }
+      let newline;
+      while (mode === 'lines' && (newline = pending.indexOf('\n')) >= 0) {
+        const line = pending.slice(0, newline);
+        pending = pending.slice(newline + 1);
+        if (!handleLine(line)) {
+          pending = '';
+          break;
+        }
+      }
+    }
+    if (decodedAny) {
+      const flushed = decoder.decode();
+      if (flushed) {
+        parts.push(flushed);
+        if (mode !== 'whole') pending += flushed;
+      }
+    }
+    if (mode === 'lines') {
+      let newline;
+      while ((newline = pending.indexOf('\n')) >= 0) {
+        const line = pending.slice(0, newline);
+        pending = pending.slice(newline + 1);
+        if (!handleLine(line)) {
+          pending = '';
+          break;
+        }
+      }
+      if (mode === 'lines' && pending.trim()) handleLine(pending);
+    }
+    released = true;
+    try { reader.releaseLock?.(); } catch { /* ignore */ }
+    const text = parts.join('');
+    if (mode === 'lines' && data && tailSeen) {
+      return { text, data, bytes, streamed: true };
+    }
+    let whole = null;
+    try { whole = JSON.parse(text); } catch { whole = null; }
+    return { text, data: whole, bytes, streamed: false };
+  } catch (error) {
+    await cancel();
+    throw error;
+  }
+}
+
 /**
  * Fetch the public /api/native-features endpoint for the narrow anonymous
  * full-scope path, returning the parsed JSON body (same shape api.js expects).
  *
- * opts: { url, params, fetchImpl, timeout, headers }
+ * opts: { url, params, fetchImpl, timeout, headers, onPartial? }
  * params: { year, level, province, rootVersion, anonymous, featureId? }
+ * onPartial(data) is best-effort on the cold streamed path only; the final
+ * validation/caching/version rules below are unchanged and run on the full body.
  */
 export async function requestNativeImmutable(opts, signal) {
   const o = opts || {};
@@ -304,12 +464,29 @@ export async function requestNativeImmutable(opts, signal) {
 
     // Body read stays inside the timer/abort lifecycle: the large body (27MB)
     // can still be streaming here, so external abort and timeout must apply.
-    try {
-      bodyText = await response.text();
-    } catch (error) {
-      if (signal && signal.aborted) throw makeAbortError();
-      if (timedOut) throw makeError('请求超时，请稍后重试');
-      parseError = true;
+    let streamed = null;
+    if (response.ok && typeof o.onPartial === 'function') {
+      try {
+        streamed = await readStreamedResponse(response, {
+          onPartial: o.onPartial,
+          maxBytes: maxStoredBytes,
+        });
+        bodyText = streamed.text;
+      } catch (error) {
+        if (signal && signal.aborted) throw makeAbortError();
+        if (timedOut) throw makeError('请求超时，请稍后重试');
+        if (error && (error.name === 'ApiError' || error.aborted)) throw error;
+        if (error && error.name === 'AbortError') throw makeAbortError();
+        parseError = true;
+      }
+    } else {
+      try {
+        bodyText = await response.text();
+      } catch (error) {
+        if (signal && signal.aborted) throw makeAbortError();
+        if (timedOut) throw makeError('请求超时，请稍后重试');
+        parseError = true;
+      }
     }
     abortIfNeeded();
 
@@ -325,17 +502,24 @@ export async function requestNativeImmutable(opts, signal) {
     if (parseError) throw makeError('数据服务返回了无法解析的内容');
 
     // Decode budget: refuse to parse/store absurdly large payloads.
-    payloadBytes = byteLength(bodyText);
+    payloadBytes = streamed ? streamed.bytes : byteLength(bodyText);
     if (payloadBytes > maxStoredBytes) {
       if (cache) await deleteCached(cache, keyUrl);
       throw makeError('原始精度响应超出解码预算');
     }
 
-    try { data = JSON.parse(bodyText); } catch {
-      throw makeError('数据服务返回了无法解析的内容');
-    }
-    if (!data || typeof data !== 'object') {
-      throw makeError('数据服务返回了无法解析的内容');
+    if (streamed) {
+      data = streamed.data;
+      if (!data || typeof data !== 'object') {
+        throw makeError('数据服务返回了无法解析的内容');
+      }
+    } else {
+      try { data = JSON.parse(bodyText); } catch {
+        throw makeError('数据服务返回了无法解析的内容');
+      }
+      if (!data || typeof data !== 'object') {
+        throw makeError('数据服务返回了无法解析的内容');
+      }
     }
     abortIfNeeded();
 

@@ -1288,3 +1288,161 @@ test('edge cache: updates publish, rollback and explicit history keep new graphs
   assert.equal(latestData.features[0].properties.name, 'update-two');
   assert.equal(latestData.rootVersion, v2.rootVersion);
 });
+
+
+// ---- Progressive stream contract regressions (synthetic fixtures only) ----
+
+function buildProgressivePhaseFixture({ catalogueOnlyIds = [], allowProvince110000 = false } = {}) {
+  const year = 2020;
+  const makeFeature = (featureId, code, name) => ({
+    type: 'Feature',
+    properties: {
+      featureId,
+      code,
+      name,
+      level: 'province',
+      provinceCode: code,
+      provinceName: name,
+      year,
+      kind: '省',
+    },
+    geometry: { type: 'Polygon', coordinates: [[[115, 39], [117, 39], [117, 41], [115, 41], [115, 39]]] },
+  });
+  const features = [
+    makeFeature('p-110000', '110000', '甲省'),
+    makeFeature('p-120000', '120000', '乙省'),
+  ];
+  const chunkTexts = [
+    JSON.stringify({ type: 'FeatureCollection', features: [features[0]] }),
+    JSON.stringify({ type: 'FeatureCollection', features: [features[1]] }),
+  ];
+  const chunkKeys = [0, 1].map((i) => `native-features/chunks/${year}/province/all/${i}.json`);
+  const scopeManifest = {
+    schemaVersion: 1, format: 'ctamap-native-features', precision: 'native', simplified: false,
+    year, level: 'province', province: 'all',
+    chunks: chunkTexts.map((text, i) => ({ key: chunkKeys[i], bytes: bytesOf(text), sha256: sha(text), features: 1 })),
+    featureChunks: { 'p-110000': 0, 'p-120000': 1 },
+    catalogueOnlyIds,
+  };
+  const scopeManifestText = JSON.stringify(scopeManifest);
+  const scopeKey = `native-features/scopes/${year}/province/all.json`;
+  const yearIndex = {
+    schemaVersion: 1, format: 'ctamap-native-features', precision: 'native', simplified: false, year,
+    levels: {
+      province: {
+        all: {
+          manifest: { key: scopeKey, bytes: bytesOf(scopeManifestText), sha256: sha(scopeManifestText) },
+          bytes: chunkTexts.reduce((sum, text) => sum + bytesOf(text), 0),
+          features: 2,
+          chunks: 2,
+        },
+      },
+    },
+  };
+  const yearIndexText = JSON.stringify(yearIndex);
+  const yearIndexKey = `native-features/index/${year}.json`;
+  const scopeIds = [`${year}/province/all`];
+  if (allowProvince110000) scopeIds.push(`${year}/province/110000`);
+  const phaseDoc = {
+    schemaVersion: 1, format: 'ctamap-native-features', precision: 'native', simplified: false,
+    schema: 'ctamap-native-features-phase-v1', phase: 'edge-stream-regression', scope: 'native-preview-test', year,
+    yearIndex: { key: yearIndexKey, bytes: bytesOf(yearIndexText), sha256: sha(yearIndexText) },
+    coverage: {
+      years: [year], levels: ['province'], provinces: ['110000', '120000'],
+      scopeIds,
+    },
+    completeScopeIds: [`${year}/province/all`],
+  };
+  const phaseText = JSON.stringify(phaseDoc);
+  const phaseKey = 'native-features/phase.json';
+  const r2 = new FakeR2();
+  r2.put(phaseKey, phaseText);
+  r2.put(yearIndexKey, yearIndexText);
+  r2.put(scopeKey, scopeManifestText);
+  chunkKeys.forEach((key, i) => r2.put(key, chunkTexts[i]));
+  const db = {
+    prepare(sql) {
+      return {
+        bind() { return this; },
+        async first() {
+          if (/MAX\(id\)\s+AS\s+watermark/i.test(sql)) return { watermark: 0 };
+          return null;
+        },
+        async all() { return { results: [] }; },
+        async run() { return {}; },
+      };
+    },
+  };
+  return {
+    r2, features, chunkKeys,
+    env: {
+      DATA: r2,
+      DB: db,
+      NATIVE_FEATURES_PHASE_ROOT_KEY: phaseKey,
+      NATIVE_FEATURES_PHASE_ROOT_SHA256: sha(phaseText),
+    },
+  };
+}
+
+test('edge cache: progressive stream prefix carries complete catalogueOnlyIds before features', async () => {
+  const fx = buildProgressivePhaseFixture({ catalogueOnlyIds: ['p-110000'] });
+  const res = await callHandler(fx.env, makeCtx(), 'year=2020&level=province&province=all');
+  assert.equal(res.status, 200);
+  const text = await res.text();
+  const firstLine = text.slice(0, text.indexOf('\n'));
+  assert.match(firstLine, /"catalogueOnlyIds":\["p-110000"\].*"features":\[$/);
+  assert.equal((text.match(/"catalogueOnlyIds"/g) || []).length, 1);
+  const data = JSON.parse(text);
+  assert.equal(data.precision, 'native');
+  assert.equal(data.features.length, 2);
+  assert.deepEqual(data.catalogueOnlyIds, ['p-110000']);
+});
+
+test('edge cache: filtered fallback omits untrusted prefix catalogue and keeps exact tail', async () => {
+  const fx = buildProgressivePhaseFixture({ catalogueOnlyIds: ['p-110000'], allowProvince110000: true });
+  const res = await callHandler(fx.env, makeCtx(), 'year=2020&level=province&province=110000');
+  assert.equal(res.status, 200);
+  const text = await res.text();
+  const firstLine = text.slice(0, text.indexOf('\n'));
+  assert.equal(Object.prototype.hasOwnProperty.call(JSON.parse(firstLine.replace(/,"features":\s*\[\s*$/, '}')), 'catalogueOnlyIds'), false);
+  assert.equal((text.match(/"catalogueOnlyIds"/g) || []).length, 1);
+  const data = JSON.parse(text);
+  assert.deepEqual(data.features.map((f) => f.properties.featureId), ['p-110000']);
+  assert.deepEqual(data.catalogueOnlyIds, ['p-110000']);
+});
+
+test('edge cache: progressive stream immutable 304 skips chunks and reader cancel stops later chunks', async () => {
+  const fx = buildProgressivePhaseFixture();
+  const query = 'year=2020&level=province&province=all';
+  const cold = await callHandler(fx.env, makeCtx(), query);
+  assert.equal(cold.status, 200);
+  const revision = cold.headers.get('x-ctamap-immutable-revision');
+  assert.ok(revision && revision.endsWith('.rev:0'));
+  assert.equal(cold.headers.get('etag'), `"${revision}"`);
+  const emptyTail = await cold.text();
+  assert.equal(JSON.parse(emptyTail).features.length, 2);
+
+  fx.r2.reset();
+  const warm = await callHandler(fx.env, makeCtx(), query, { 'If-None-Match': `"${revision}"` });
+  assert.equal(warm.status, 304);
+  assert.equal(await warm.text(), '');
+  assert.equal(warm.headers.get('etag'), `"${revision}"`);
+  assert.equal(fx.r2.reads.some((key) => key.includes('/chunks/') || key.includes('/scopes/')), false);
+
+  fx.r2.reset();
+  const streamed = await callHandler(fx.env, makeCtx(), query);
+  const reader = streamed.body.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  for (let i = 0; i < 50; i += 1) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    text += decoder.decode(value, { stream: true });
+    if (text.includes('p-110000')) break;
+  }
+  assert.equal(text.includes('p-110000'), true);
+  assert.equal(fx.r2.reads.includes(fx.chunkKeys[1]), false);
+  await reader.cancel();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(fx.r2.reads.includes(fx.chunkKeys[1]), false);
+});
