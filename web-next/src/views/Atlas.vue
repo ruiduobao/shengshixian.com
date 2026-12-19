@@ -1275,6 +1275,11 @@ function rememberProvinceSelection(feature) {
   if (!feature || feature.level !== 'province') return
   const raw = String(feature.code || feature.provinceCode || '')
   const code = /^\d{6}$/.test(raw) ? raw : ''
+  // 全国省级 all 视图内点选/检索省级要素只做选中与聚焦，不把查询 scope/URL 偷偷改成单省
+  if (level.value === 'province' && !/^\d{6}$/.test(String(province.value || ''))) {
+    if (code) lastProvince.value = code
+    return
+  }
   province.value = code
   lastProvince.value = code
 }
@@ -1730,13 +1735,18 @@ function setLevel(value) {
   searchOpen.value = false
   if (next !== 'province') {
     // 全国与已选省码始终保留（即使该年/层级无数据也显示 0），不回退到任何默认省
-    if (province.value === 'all' || /^\d{6}$/.test(province.value)) {
-      // keep current explicit choice
-    } else if (lastProvince.value === 'all' || /^\d{6}$/.test(lastProvince.value)) {
+    if (/^\d{6}$/.test(String(province.value || ''))) {
+      // keep current explicit province scope
+    } else if (/^\d{6}$/.test(String(lastProvince.value || ''))) {
+      // 全国省级 all 视图选中某省后下钻：沿用最近选中的省
       province.value = lastProvince.value
     } else {
       province.value = 'all'
     }
+  } else {
+    // 返回省级即全国视图；单省只由显式省份切换或含单省深链接进入，不在层级切换时隐式保留
+    province.value = 'all'
+    lastProvince.value = 'all'
   }
   syncUrl()
   if (year.value) loadFeatures()
@@ -1936,8 +1946,8 @@ function onPopState() {
   if (query.province) {
     province.value = query.province
     lastProvince.value = query.province
-  } else if (query.level !== 'province') {
-    // 非省级地址缺省 province 语义为全国，不沿用旧省码，更不会跳到其他省份
+  } else {
+    // 地址缺省 province 语义为全国（省级也不沿用旧单省码），避免 URL 与已加载 scope 不一致
     province.value = 'all'
     lastProvince.value = 'all'
   }
@@ -1950,7 +1960,10 @@ function onPopState() {
     return
   }
   repairProvince()
-  const key = `${nextYear}|${level.value}|${level.value === 'province' ? 'all' : province.value}`
+  const scopeProvince = level.value === 'province'
+    ? (/^\d{6}$/.test(String(province.value || '')) ? String(province.value) : 'all')
+    : province.value
+  const key = `${nextYear}|${level.value}|${scopeProvince}`
   if (key !== featuresKey.value) {
     loadFeatures({ force: true })
   } else {
@@ -5428,6 +5441,15 @@ onBeforeUnmount(() => {
     bottom: 76px;
     max-width: calc(100% - 16px);
     font-size: 10px;
+  }
+}
+
+/* 窄屏：为右下底图按钮与比例尺留出右列，并抬到比例尺上方，避免 360/390 相互遮挡 */
+@media (max-width: 560px) {
+  .maritime-note {
+    right: 96px;
+    bottom: 100px;
+    max-width: none;
   }
 }
 
