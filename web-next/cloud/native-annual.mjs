@@ -75,6 +75,33 @@ const LAYER_MESSAGE = 'layer 必须是 maritime、county、prefecture 或 provin
 // material version; it is embedded in the canonical object key so every year
 // resolves the same fixed object namespace.
 const LOCKED_MARITIME_MATERIAL_VERSION = 'maritime-v1-df79084baadc';
+// Reviewed material-version registry. Adding a future material version means
+// adding one reviewed entry here; existing entries stay readable unchanged.
+const MARITIME_MATERIAL_POLICIES = Object.freeze({
+  [LOCKED_MARITIME_MATERIAL_VERSION]: Object.freeze({
+    sourceSha256: LOCKED_MARITIME_SOURCE,
+    sourceObjectManifestSha256: LOCKED_MARITIME_OBJECT_MANIFEST,
+    sourceGpkgSha256: LOCKED_MARITIME_GPKG_SHA256,
+    sourceGpkgBytes: LOCKED_MARITIME_GPKG_BYTES,
+    releaseObjectManifestSha256: '509290fa34923def9f1fb00c9595b6978bc32a37bc8d97f71d72a23152c37359',
+    attributionSha256: '5621104896096a9659b84fba4043c891029fe95f550a8294cdf8e2bdb6e04b9b',
+    geometry: Object.freeze({ featureCount: 10, vertexCount: 199, gpkgUnchanged: true }),
+    objectPins: Object.freeze({
+      gpkg: Object.freeze({ bytes: LOCKED_MARITIME_GPKG_BYTES, sha256: LOCKED_MARITIME_GPKG_SHA256 }),
+      shp: Object.freeze({ bytes: 8122, sha256: '8e43d7b71977d0889b0577ac5545adc9802c35e953b41c1eb575a6021bc308f8' }),
+      kml: Object.freeze({ bytes: 9164, sha256: 'ac983640213caaf8db590cf927fc7743e70398b3f9e7dfb4ba7b50e59b08d766' }),
+      geojson: Object.freeze({ bytes: 9444, sha256: '04b74fc2d3fe2771df0e6e9e07568dbc070b6f1306c05067d617a039d52bd5a5' }),
+    }),
+    attachmentPins: Object.freeze({
+      'CITATION.txt': Object.freeze({ bytes: 2551, sha256: 'c11946abe54324f961294e1612d20c1d656deb8335eb396e921e5dd00aae6832' }),
+      'README.txt': Object.freeze({ bytes: 2854, sha256: 'b1545f8505b899a766fb4377e1042d5d8774277846fcecc275145e1d74c14a98' }),
+    }),
+  }),
+});
+function maritimePolicyOf(materialVersion) {
+  if (typeof materialVersion !== 'string' || !hasOwn(MARITIME_MATERIAL_POLICIES, materialVersion)) return null;
+  return MARITIME_MATERIAL_POLICIES[materialVersion];
+}
 const LAYER_MATERIAL_VERSION_RE = /^[A-Za-z0-9._-]{1,128}$/;
 const META_KEYS = Object.freeze(['key', 'bytes', 'sha256']);
 const YEAR_RE = /^[0-9]{4}$/;
@@ -305,21 +332,20 @@ function validateLayerMeta(meta, expectedKey, label) {
   return { key: meta.key, bytes: meta.bytes, sha256: meta.sha256 };
 }
 
-function validateDownloadZipSuccessor(raw, layerRaw, objects, label) {
+function validateDownloadZipSuccessor(raw, layerRaw, objects, policy, label) {
   const bad = (msg) => fail(503, 'corrupt', `${label}${msg || '共享十段线后继声明无效'}`);
   if (!hasExactKeys(raw, DOWNLOAD_ZIP_SUCCESSOR_KEYS)) bad();
   if (raw.schema !== DOWNLOAD_ZIP_SUCCESSOR_SCHEMA) bad();
   if (typeof raw.releaseObjectManifestSha256 !== 'string'
-    || !SHA_RE.test(raw.releaseObjectManifestSha256)) bad();
+    || raw.releaseObjectManifestSha256 !== policy.releaseObjectManifestSha256) bad();
   if (typeof raw.releaseVersion !== 'string'
     || !DOWNLOAD_ZIP_SUCCESSOR_RELEASE_RE.test(raw.releaseVersion)
     || raw.releaseVersion !== `maritime-publiczip-v1-${raw.releaseObjectManifestSha256.slice(0, 12)}`) bad();
-  if (raw.sourceMaterialVersion !== LOCKED_MARITIME_MATERIAL_VERSION
-    || raw.sourceMaterialVersion !== layerRaw.materialVersion) bad();
-  if (raw.sourceObjectManifestSha256 !== LOCKED_MARITIME_OBJECT_MANIFEST) bad();
-  if (raw.sourceGpkgBytes !== LOCKED_MARITIME_GPKG_BYTES
+  if (raw.sourceMaterialVersion !== layerRaw.materialVersion) bad();
+  if (raw.sourceObjectManifestSha256 !== policy.sourceObjectManifestSha256) bad();
+  if (raw.sourceGpkgBytes !== policy.sourceGpkgBytes
     || raw.sourceGpkgBytes !== objects.gpkg.bytes
-    || raw.sourceGpkgSha256 !== LOCKED_MARITIME_GPKG_SHA256
+    || raw.sourceGpkgSha256 !== policy.sourceGpkgSha256
     || raw.sourceGpkgSha256 !== objects.gpkg.sha256) bad();
   if (raw.allYearsShared !== true) bad('共享十段线后继 allYearsShared 无效');
   if (!isObject(raw.source) || !hasExactKeys(raw.source, DOWNLOAD_ZIP_SUCCESSOR_SOURCE_KEYS)) {
@@ -332,9 +358,10 @@ function validateDownloadZipSuccessor(raw, layerRaw, objects, label) {
     }
   }
   if (typeof source.sha256 !== 'string' || !SHA_RE.test(source.sha256)
-    || source.sha256 !== LOCKED_MARITIME_SOURCE
+    || source.sha256 !== policy.sourceSha256
     || source.sha256 !== layerRaw.sourceSha256) bad('共享十段线后继来源 SHA 无效');
-  if (typeof source.attributionSha256 !== 'string' || !SHA_RE.test(source.attributionSha256)) {
+  if (typeof source.attributionSha256 !== 'string'
+    || source.attributionSha256 !== policy.attributionSha256) {
     bad('共享十段线后继归属 SHA 无效');
   }
   if (!isObject(raw.declaration)
@@ -345,9 +372,9 @@ function validateDownloadZipSuccessor(raw, layerRaw, objects, label) {
     || raw.declaration.attachmentsIncludeSource !== true) bad('共享十段线后继声明无效');
   if (!isObject(raw.geometry)
     || !hasExactKeys(raw.geometry, DOWNLOAD_ZIP_SUCCESSOR_GEOMETRY_KEYS)
-    || raw.geometry.featureCount !== 10
-    || raw.geometry.vertexCount !== 199
-    || raw.geometry.gpkgUnchanged !== true) bad('共享十段线后继几何声明无效');
+    || raw.geometry.featureCount !== policy.geometry.featureCount
+    || raw.geometry.vertexCount !== policy.geometry.vertexCount
+    || raw.geometry.gpkgUnchanged !== policy.geometry.gpkgUnchanged) bad('共享十段线后继几何声明无效');
   if (!Array.isArray(raw.attachments) || raw.attachments.length !== 2) bad('共享十段线后继附件声明无效');
   const arcs = new Set();
   for (const item of raw.attachments) {
@@ -360,6 +387,11 @@ function validateDownloadZipSuccessor(raw, layerRaw, objects, label) {
     }
     if (!Number.isSafeInteger(item.bytes) || item.bytes <= 0
       || typeof item.sha256 !== 'string' || !SHA_RE.test(item.sha256)) {
+      bad('共享十段线后继附件 pin 无效');
+    }
+    const pin = hasOwn(policy.attachmentPins, item.arcname)
+      ? policy.attachmentPins[item.arcname] : null;
+    if (!pin || item.bytes !== pin.bytes || item.sha256 !== pin.sha256) {
       bad('共享十段线后继附件 pin 无效');
     }
     arcs.add(item.arcname);
@@ -381,8 +413,9 @@ function validateLayerEntry(code, year, raw, label) {
   }
   if (typeof raw.sourceSha256 !== 'string' || !SHA_RE.test(raw.sourceSha256)) bad('图层来源校验无效');
   if (typeof raw.materialVersion !== 'string' || !LAYER_MATERIAL_VERSION_RE.test(raw.materialVersion)) bad('图层物料版本无效');
+  const policy = code === 'maritime' ? maritimePolicyOf(raw.materialVersion) : null;
   if (code === 'maritime') {
-    if (raw.materialVersion !== LOCKED_MARITIME_MATERIAL_VERSION) bad('共享十段线物料版本不受支持');
+    if (!policy) bad('共享十段线物料版本未注册');
     if (raw.shared !== true) bad('共享十段线必须标记 shared');
     if (raw.historicalUse !== false) bad('共享十段线不得作为逐年历史界');
     if (raw.temporal !== 'shared-modern-reference') bad('共享十段线时间语义无效');
@@ -395,8 +428,17 @@ function validateLayerEntry(code, year, raw, label) {
     objects[fmt] = validateLayerMeta(
       raw.objects[fmt], expectedLayerObjectKey(code, year, fmt, raw.materialVersion), label);
   }
+  if (code === 'maritime') {
+    if (raw.sourceSha256 !== policy.sourceSha256) bad('共享十段线来源 SHA 不受支持');
+    for (const fmt of PUBLIC_FORMATS) {
+      const pin = policy.objectPins[fmt];
+      if (objects[fmt].bytes !== pin.bytes || objects[fmt].sha256 !== pin.sha256) {
+        bad('共享十段线对象与已注册物料不一致');
+      }
+    }
+  }
   const downloadZipSuccessor = code === 'maritime' && hasOwn(raw, 'downloadZipSuccessor')
-    ? validateDownloadZipSuccessor(raw.downloadZipSuccessor, raw, objects, label)
+    ? validateDownloadZipSuccessor(raw.downloadZipSuccessor, raw, objects, policy, label)
     : null;
   const optString = (name, re) => {
     if (!hasOwn(raw, name)) return null;

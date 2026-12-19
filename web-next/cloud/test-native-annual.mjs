@@ -58,6 +58,12 @@ const REAL_MARITIME_SUCCESSOR = Object.freeze({
     },
   ],
 });
+const REAL_MARITIME_OBJECTS = Object.freeze({
+  gpkg: Object.freeze({ bytes: 106496, sha256: 'bea2930ef9e37b2485b213fa60375c30290d9d7c86bede4944fce917bd745ec5' }),
+  shp: Object.freeze({ bytes: 8122, sha256: '8e43d7b71977d0889b0577ac5545adc9802c35e953b41c1eb575a6021bc308f8' }),
+  kml: Object.freeze({ bytes: 9164, sha256: 'ac983640213caaf8db590cf927fc7743e70398b3f9e7dfb4ba7b50e59b08d766' }),
+  geojson: Object.freeze({ bytes: 9444, sha256: '04b74fc2d3fe2771df0e6e9e07568dbc070b6f1306c05067d617a039d52bd5a5' }),
+});
 const cloneRealSuccessor = () => JSON.parse(JSON.stringify(REAL_MARITIME_SUCCESSOR));
 const encoder = new TextEncoder();
 
@@ -158,7 +164,10 @@ function layerObjectKey(code, year, format, materialVersion) {
   return `layers/${code}/${year}/${format}/T${year}.${ext}`;
 }
 function layerObjectText(code, year, format) {
-  if (code === 'maritime') return `MARITIME-${format}`;
+  if (code === 'maritime') {
+    const prefix = `MARITIME-${format}-`;
+    return prefix + 'x'.repeat(REAL_MARITIME_OBJECTS[format].bytes - prefix.length);
+  }
   return `LAYER-${code}-${year}-${format}`;
 }
 
@@ -186,7 +195,14 @@ function makeFixture({
         const layerObjects = {};
         for (const format of PUBLIC_FORMATS) {
           const key = layerObjectKey(code, year, format, materialVersion);
-          layerObjects[format] = putObject(objects, key, layerObjectText(code, year, format));
+          if (code === 'maritime') {
+            const bytes = bytesOf(layerObjectText(code, year, format));
+            assert.equal(bytes.byteLength, REAL_MARITIME_OBJECTS[format].bytes);
+            objects.set(`${PREFIX}${key}`, bytes);
+            layerObjects[format] = { key, ...REAL_MARITIME_OBJECTS[format] };
+          } else {
+            layerObjects[format] = putObject(objects, key, layerObjectText(code, year, format));
+          }
         }
         const layer = {
           objects: layerObjects,
@@ -620,6 +636,99 @@ test('shared maritime lock rejects version, flags, source and cross-year drift',
   }
 });
 
+test('legacy v1 index without optional successor stays readable with valid locked identity', async () => {
+  for (const variant of ['legacy-data', 'trusted-raw-pin']) {
+    const fixture = makeFixture({ years: [1999], withLayers: true });
+    const maritime = fixture.entries[0].layers.maritime;
+    assert.equal(Object.hasOwn(maritime, 'downloadZipSuccessor'), false);
+    const indexBytes = fixture.objects.get(`${PREFIX}index.json`);
+    const bucket = new MockR2(fixture.objects);
+    const env = variant === 'legacy-data'
+      ? { DATA: bucket }
+      : { ANNUAL_DOWNLOADS: bucket, ANNUAL_DOWNLOADS_INDEX_SHA256: sha256(indexBytes) };
+    const accepted = await call(env, '/api/files?year=1999');
+    assert.equal(accepted.response.status, 200, variant);
+    assert.equal(accepted.data.files[0].layers.maritime.materialVersion, LOCKED_MARITIME, variant);
+    assert.equal(Object.hasOwn(accepted.data.files[0].layers.maritime, 'downloadZipSuccessor'), false, variant);
+  }
+});
+
+test('wrong old objects and unregistered v2 are rejected without successor', async () => {
+  const mutations = [
+    ['wrong old shp pin', (f) => {
+      f.entries[0].layers.maritime.objects.shp.sha256 = 'c'.repeat(64);
+    }],
+    ['wrong old gpkg bytes', (f) => {
+      f.entries[0].layers.maritime.objects.gpkg.bytes += 1;
+    }],
+    ['wrong source pin', (f) => {
+      f.entries[0].layers.maritime.sourceSha256 = 'a'.repeat(64);
+    }],
+    ['unregistered v2 material version', (f) => {
+      f.entries[0].layers.maritime.materialVersion = 'maritime-v2-unregistered';
+    }],
+  ];
+  for (const [label, mutate] of mutations) {
+    const fixture = makeFixture({ years: [1999], withLayers: true });
+    assert.equal(Object.hasOwn(fixture.entries[0].layers.maritime, 'downloadZipSuccessor'), false);
+    mutate(fixture);
+    reindex(fixture);
+    const env = envFor(fixture);
+    const { response, data } = await call(env, '/api/files?year=1999');
+    assert.equal(response.status, 503, label);
+    assert.equal(data.code, 'corrupt', label);
+    assert.deepEqual(env.DATA.calls, [`${PREFIX}index.json`], label);
+  }
+});
+
+test('locked maritime source, old v1 objects and licensed successor pins reject drifted fields', async () => {
+  const mutations = [
+    ['missing layer source pin', (f) => { delete f.entries[0].layers.maritime.sourceSha256; }],
+    ['missing old object pin', (f) => { delete f.entries[0].layers.maritime.objects.shp; }],
+    ['old shp sha drift', (f) => { f.entries[0].layers.maritime.objects.shp.sha256 = 'c'.repeat(64); }],
+    ['old geojson bytes drift', (f) => { f.entries[0].layers.maritime.objects.geojson.bytes += 1; }],
+    ['missing release manifest pin', (f) => {
+      delete f.entries[0].layers.maritime.downloadZipSuccessor.releaseObjectManifestSha256;
+    }],
+    ['release manifest drift', (f) => {
+      const successor = f.entries[0].layers.maritime.downloadZipSuccessor;
+      successor.releaseObjectManifestSha256 = 'b'.repeat(64);
+      successor.releaseVersion = `maritime-publiczip-v1-${'b'.repeat(12)}`;
+    }],
+    ['source object manifest drift', (f) => {
+      f.entries[0].layers.maritime.downloadZipSuccessor.sourceObjectManifestSha256 = 'b'.repeat(64);
+    }],
+    ['source gpkg sha drift', (f) => {
+      f.entries[0].layers.maritime.downloadZipSuccessor.sourceGpkgSha256 = 'b'.repeat(64);
+    }],
+    ['source attribution drift', (f) => {
+      f.entries[0].layers.maritime.downloadZipSuccessor.source.attributionSha256 = 'b'.repeat(64);
+    }],
+    ['missing attachment pin', (f) => {
+      delete f.entries[0].layers.maritime.downloadZipSuccessor.attachments[0].sha256;
+    }],
+    ['attachment pin drift', (f) => {
+      f.entries[0].layers.maritime.downloadZipSuccessor.attachments[1].sha256 = 'b'.repeat(64);
+    }],
+    ['geometry feature count drift', (f) => {
+      f.entries[0].layers.maritime.downloadZipSuccessor.geometry.featureCount = 9;
+    }],
+    ['geometry vertex count drift', (f) => {
+      f.entries[0].layers.maritime.downloadZipSuccessor.geometry.vertexCount = 198;
+    }],
+  ];
+  for (const [label, mutate] of mutations) {
+    const fixture = addRealSuccessor(makeFixture({ years: [1999], withLayers: true }));
+    mutate(fixture);
+    reindex(fixture);
+    const env = envFor(fixture);
+    const { response, data } = await call(env, '/api/files?year=1999');
+    assert.equal(response.status, 503, label);
+    assert.equal(data.code, 'corrupt', label);
+    assert.deepEqual(env.DATA.calls, [`${PREFIX}index.json`], label);
+  }
+});
+
 test('real generated annual index successor contract accepts exact shape and rejects drift', async () => {
   const fixture = addRealSuccessor(makeFixture({ years: [1999, 2000], withLayers: true }));
   const accepted = await call(envFor(fixture), '/api/files?year=1999');
@@ -785,7 +894,13 @@ test('second-generation immutable index switches and coexists with old config us
   for (const ref of objectRefs) {
     assert.deepEqual(Object.keys(ref).sort(), ['bytes', 'key', 'sha256']);
     assert.equal(ref.bytes, bucket.entries.get(`${PREFIX}${ref.key}`).byteLength);
-    assert.equal(ref.sha256, sha256(bucket.entries.get(`${PREFIX}${ref.key}`)));
+    if (ref.key.startsWith('layers/maritime/')) {
+      // Mock maritime objects are size-faithful; the Worker pins their hashes.
+      const format = ref.key.split('/')[3];
+      assert.equal(ref.sha256, REAL_MARITIME_OBJECTS[format].sha256);
+    } else {
+      assert.equal(ref.sha256, sha256(bucket.entries.get(`${PREFIX}${ref.key}`)));
+    }
   }
 
   const oldBefore = await call(oldEnv, '/api/files');

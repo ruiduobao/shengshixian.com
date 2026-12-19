@@ -17,6 +17,8 @@ const MAX_SEARCH_TERM = 64;
 const MAX_SEARCH_RESULTS = 50;
 
 const NEW_PAGES = new Set(['atlas', 'download', 'edit', 'guide', 'review', 'compare', 'changes', 'login', 'clues']);
+const PRODUCTION_CANONICAL_ORIGIN = 'https://shengshixian.com';
+const PRODUCTION_WWW_ORIGIN = 'https://www.shengshixian.com';
 const PRIVATE_NEW_PAGES = new Set(['review', 'login', 'clues']);
 const ROOT_FILES = new Set([
   '/favicon.svg', '/favicon.ico', '/favicon.png', '/apple-touch-icon.png',
@@ -712,9 +714,35 @@ function withHeaders(response, extra) {
   });
 }
 
+function configuredAuthOrigin(env) {
+  if (!env || typeof env !== 'object') return null;
+  const useAuth = env.AUTH_ORIGIN !== undefined && env.AUTH_ORIGIN !== null
+    && String(env.AUTH_ORIGIN).trim() !== '';
+  const raw = useAuth ? env.AUTH_ORIGIN : env.PUBLIC_ORIGIN;
+  if (typeof raw !== 'string') return null;
+  const value = raw.trim();
+  if (!value || value.length > 256) return null;
+  let parsed;
+  try { parsed = new URL(value); } catch { return null; }
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) return null;
+  if (parsed.pathname !== '/' && parsed.pathname !== '') return null;
+  const host = parsed.hostname.toLowerCase();
+  const local = host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && local)) return null;
+  return parsed.origin;
+}
+
 async function handleNewPage(request, env, url, path, method) {
   const info = newPageInfo(path);
   if (!info) return null;
+  // Production uses AUTH_ORIGIN=apex with PUBLIC_ORIGIN=www. A www login page
+  // must move to the trusted apex before the SPA submits its relative
+  // same-origin email request. Only redirect when the configured trusted auth
+  // origin actually is apex; single-origin www deployments stay on www.
+  if (info.page === 'login' && url.origin === PRODUCTION_WWW_ORIGIN
+    && configuredAuthOrigin(env) === PRODUCTION_CANONICAL_ORIGIN) {
+    return redirectResponse(302, `${PRODUCTION_CANONICAL_ORIGIN}/login/`, url.search);
+  }
   if (path === '/index.html') return redirectResponse(308, '/', url.search);
   if (info.page && path.endsWith('/index.html')) {
     return redirectResponse(308, path.slice(0, -'index.html'.length), url.search);
