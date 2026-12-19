@@ -454,7 +454,7 @@ function layerFilesPayload(entry, year, version) {
   return layers;
 }
 
-function downloadHeaders(format, year, version, contentLength, layer = null, layerInfo = null) {
+function downloadHeaders(format, year, version, contentLength, layer = null, layerInfo = null, etagSha256 = null) {
   const isGpkg = format === 'gpkg';
   const label = format.toUpperCase();
   const layerPart = layer ? `_${layer}` : '';
@@ -463,6 +463,7 @@ function downloadHeaders(format, year, version, contentLength, layer = null, lay
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
     'Accept-Ranges': 'bytes',
+    ...(etagSha256 ? { ETag: `"${etagSha256}"` } : {}),
     'Content-Disposition': isGpkg
       ? `attachment; filename="CTAmap_${year}${layerPart}_${version}.gpkg"`
       : `attachment; filename="CTAmap_${year}${layerPart}_${label}.zip"`,
@@ -608,7 +609,7 @@ async function handleHeadDownload(request, env, key, meta, format, year, version
   }
   await cancelObjectBody(object);
   const length = range ? (range.end - range.start + 1) : size;
-  const headers = downloadHeaders(format, year, version, length, layer, layerInfo);
+  const headers = downloadHeaders(format, year, version, length, layer, layerInfo, meta.sha256);
   if (range) headers['Content-Range'] = `bytes ${range.start}-${range.end}/${size}`;
   return new Response(null, { status: range ? 206 : 200, headers });
 }
@@ -640,7 +641,7 @@ async function handleGetDownload(request, env, key, meta, format, year, version,
     fail(503, 'unavailable', '原生年度文件暂不可读');
   }
   const length = requested ? requested.length : size;
-  const headers = downloadHeaders(format, year, version, length, layer, layerInfo);
+  const headers = downloadHeaders(format, year, version, length, layer, layerInfo, meta.sha256);
   if (range) headers['Content-Range'] = `bytes ${range.start}-${range.end}/${size}`;
   try {
     return new Response(body, { status: range ? 206 : 200, headers });
@@ -681,8 +682,17 @@ async function handleDownloadRequest(request, env, params, method) {
   const key = objectKey(meta);
   const layerInfo = layer === null ? null : layerDownloadInfo(entry, layer);
   // Resolve the range against the validated index size before reading R2, so
-  // the range can be pushed down to the storage layer.
-  const range = parseRange(request?.headers?.get?.('range'), meta.bytes);
+  // the range can be pushed down to the storage layer. A strong ETag from the
+  // indexed SHA-256 makes resume safe across version changes: If-Range only
+  // keeps the range when it names the current object, otherwise the full
+  // object is returned as required by RFC 9110 section 13.1.5. Check the
+  // validator before parsing Range so a stale out-of-range offset falls back
+  // to a full 200 instead of failing with 416.
+  const rangeHeader = request?.headers?.get?.('range') ?? null;
+  const ifRange = request?.headers?.get?.('if-range');
+  const ifRangeStale = rangeHeader !== null && ifRange !== null && ifRange !== undefined
+    && String(ifRange).trim() !== `"${meta.sha256}"`;
+  const range = ifRangeStale ? null : parseRange(rangeHeader, meta.bytes);
   if (method === 'HEAD') {
     return await handleHeadDownload(request, env, key, meta, format, year, index.version, range, layer, layerInfo);
   }

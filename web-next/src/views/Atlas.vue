@@ -550,7 +550,7 @@ const notes = computed(() => {
     list.push({
       key: 'early',
       label: '参考数据',
-      text: '1949–1979 年为 R1 参考数据，仅供研究参考。'
+      text: '1949–1979 年为早期分级参考数据，仅供研究参考；R1 仅作溯源标识。'
     })
   }
   if (y === 1959) {
@@ -564,7 +564,7 @@ const notes = computed(() => {
     list.push({
       key: 'r1',
       label: '已知局限',
-      text: '沿用 R1 成果，存在已知局限，请谨慎使用。'
+      text: '沿用早期溯源批次 R1 成果，存在已知局限，请谨慎使用。'
     })
   }
   list.push({

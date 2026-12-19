@@ -5,6 +5,7 @@ const props = defineProps({ year: { type: [Number, String], default: null }, for
 const emit = defineEmits(['select-year', 'retry-size', 'refresh-files'])
 const supportedFormats = ['gpkg', 'shp', 'kml', 'geojson']
 const activeFormat = ref('gpkg')
+const PUBLIC_VERSION_LABEL = 'CTAmap 团队修订公开版（1949–2026）'
 const requestedFormat = computed(() => props.format.toLowerCase())
 const visible = ref(false)
 const dialog = ref(null)
@@ -87,17 +88,19 @@ const allNative = computed(() => files.value.length > 0 && files.value.every(fil
 function batchVersionLabel(file) {
   const version = typeof file === 'string' ? file : (file && file.version)
   if (!version) return '未标明'
-  const base = version
   if (file && typeof file === 'object') {
     const source = typeof file.source === 'string' ? file.source.trim() : ''
-    const corrected = file.corrected === true || /-corrected$/i.test(source)
-    if (source) {
-      const sourceBase = source.replace(/-corrected$/i, '')
-      return sourceBase + ' · ' + (corrected ? '已审核修正版' : '原始研究包')
-    }
-    if (file.precision === 'native') return base + ' · 原始精度'
+    const rawProvenance = typeof file.sourceVersion === 'string' && file.sourceVersion.trim()
+      ? file.sourceVersion.trim()
+      : (typeof version === 'string' ? version : '')
+    const provenance = rawProvenance.replace(/-corrected$/i, '')
+    const corrected = file.corrected === true || /-corrected$/i.test(source) || /-corrected$/i.test(rawProvenance)
+    const base = corrected
+      ? `${PUBLIC_VERSION_LABEL} · 已审核修正版`
+      : (file.precision === 'native' ? `${PUBLIC_VERSION_LABEL} · 原始精度` : PUBLIC_VERSION_LABEL)
+    return provenance && provenance !== '未标明' ? `${base} · 溯源 ${provenance}` : base
   }
-  return base
+  return version
 }
 function versionLabel(file) {
   const label = batchVersionLabel(file)
@@ -354,7 +357,7 @@ onBeforeUnmount(() => { unmounted = true; calculationId++; controller?.abort() }
           <button class="batch-close" type="button" aria-label="关闭" :disabled="working" @click="close">×</button>
         </header>
         <div class="batch-body">
-          <p v-if="allNative" class="batch-version-note" role="note">当前为团队修订后的原始精度研究版本，几何保留原始顶点；来源见各年度标注。</p>
+          <p v-if="allNative" class="batch-version-note" role="note">当前为 CTAmap 团队修订公开版（1949–2026）原始精度数据，几何保留原始顶点；R1/R2 仅作溯源标识，详见各年度标注。</p>
           <p v-if="formatError" class="batch-state" role="alert">{{ formatError }}</p>
           <p v-else-if="!files.length" class="batch-state">当前没有可下载的年度文件。</p>
           <template v-else>
