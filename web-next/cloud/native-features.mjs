@@ -1852,16 +1852,28 @@ async function loadNativeCore(env, year, level, province, featureId, contract = 
   return { ...result, contract: active };
 }
 
-const STREAM_HEADER = new TextEncoder().encode('{"type":"FeatureCollection","features":[');
-const STREAM_SEPARATOR = new TextEncoder().encode(',');
+const STREAM_PREFIX_HEAD = '{"type":"FeatureCollection","precision":"native"';
+// Whitespace-only itinerary: each streamed feature is its own newline-delimited
+// line inside the same valid JSON FeatureCollection. Whole-body JSON.parse is
+// unchanged; line-aware clients can validate the prefix contract and paint each
+// original-precision feature as soon as it arrives.
+const STREAM_SEPARATOR = new TextEncoder().encode(',\n');
 
-function contractJsonTail(contract) {
+function streamHeader(contract, cataloguePrefixIds = null) {
   const payload = contractPayload(contract);
-  return Object.keys(payload).map((key) => `,${JSON.stringify(key)}:${JSON.stringify(payload[key])}`).join('');
+  const fields = Object.keys(payload)
+    .map((key) => `,${JSON.stringify(key)}:${JSON.stringify(payload[key])}`).join('');
+  // Only complete, trustworthy exclusion info belongs before features. When
+  // patches/filtering can change catalogue-only membership this is omitted and
+  // line-aware clients keep waiting for the final tail (full response behavior).
+  const catalogue = Array.isArray(cataloguePrefixIds)
+    ? `,"catalogueOnlyIds":${JSON.stringify(cataloguePrefixIds)}` : '';
+  return new TextEncoder().encode(`${STREAM_PREFIX_HEAD}${fields}${catalogue},"features":[\n`);
 }
 
-async function* streamChunkedScope(bucket, year, level, manifest, filterProvince, contract, patchApplier = null) {
-  yield STREAM_HEADER;
+async function* streamChunkedScope(bucket, year, level, manifest, filterProvince, contract,
+  patchApplier = null, cataloguePrefixIds = null) {
+  yield streamHeader(contract, cataloguePrefixIds);
   let count = 0;
   let first = true;
   const catalogueSet = new Set(manifest.catalogueOnlyIds || []);
@@ -1905,9 +1917,15 @@ async function* streamChunkedScope(bucket, year, level, manifest, filterProvince
       yield new TextEncoder().encode(JSON.stringify(feature));
     }
   }
-  matchedCatalogue.sort();
+  const exactCatalogue = [...new Set(matchedCatalogue)].sort();
+  if (Array.isArray(cataloguePrefixIds)
+    && exactCatalogue.length === cataloguePrefixIds.length
+    && exactCatalogue.every((id, index) => id === cataloguePrefixIds[index])) {
+    yield new TextEncoder().encode('\n]}');
+    return;
+  }
   yield new TextEncoder().encode(
-    `],"precision":"native","catalogueOnlyIds":${JSON.stringify(matchedCatalogue)}${contractJsonTail(contract)}}`,
+    `\n],"catalogueOnlyIds":${JSON.stringify(exactCatalogue)}}`,
   );
 }
 
@@ -1949,8 +1967,12 @@ async function streamedChunkedResponse(bucket, year, level, scope, contract,
       });
     }
   }
+  const cataloguePrefixIds = (!patchApplier && scope.filterProvince === null)
+    ? [...new Set(manifest.catalogueOnlyIds || [])].sort()
+    : null;
   const iterator = streamChunkedScope(
     bucket, year, level, manifest, scope.filterProvince, contract, patchApplier,
+    cataloguePrefixIds,
   );
   let done = false;
   const source = new ReadableStream({

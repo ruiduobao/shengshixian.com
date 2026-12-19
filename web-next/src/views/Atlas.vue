@@ -1400,6 +1400,13 @@ async function loadFeatures({ force = false } = {}) {
     : key
   if (!force && requestTargetKey === featuresTargetKey && !featuresError.value) return
   if (!force && requestTargetKey === inflightTargetKey && featuresLoading.value) return
+  // 同 scope 重载时记录已提交根版本：仅在 root 未变时保留用户对仅名录参考的显式选择；
+  // 换年/换 scope/reset 仍由既有 resetNativeState 清为默认隐藏。
+  const priorNativeRoot = (requestTargetKey === featuresTargetKey
+    && nativeContract.value && typeof nativeContract.value.rootVersion === 'string')
+    ? nativeContract.value.rootVersion
+    : ''
+  let catalogueReferenceRoot = priorNativeRoot
 
   const seq = ++featureSeq
   locateSeq += 1
@@ -1428,7 +1435,49 @@ async function loadFeatures({ force = false } = {}) {
   if (nationalDense) {
     loader = loadNationalDenseNative(y, lv, targetCodes, featureCtrl.signal)
   } else if (directNative) {
-    loader = fetchNativeFeatures({ year: y, level: lv, province: pv }, featureCtrl.signal)
+    // 全国省级 all 流式响应：每个已逐要素校验且合同/版本/范围一致的批次先画，
+    // 最终仍由下方完整结果校验与 resetNativeState 提交；过期请求由 seq/abort 丢弃。
+    const progressiveNative = nationalProvince
+      ? (partial) => {
+          if (seq !== featureSeq) return
+          if (requestTargetKey !== inflightTargetKey) return
+          if (!partial || normalizePrecision(partial.precision) !== 'native') return
+          if (!Array.isArray(partial.catalogueOnlyIds)) return
+          const partialMeta = nativeContractMeta(partial)
+          const partialContract = nativeContractState(partialMeta, pv, y, lv)
+          if (!partialContract.ok
+            || !scopeMatchesNativeResult(partial, { year: y, level: lv, province: pv })) return
+          const partialRoot = typeof partialMeta.rootVersion === 'string' ? partialMeta.rootVersion : ''
+          if (partialRoot) {
+            if (!catalogueReferenceRoot) {
+              catalogueReferenceRoot = partialRoot
+            } else if (catalogueReferenceRoot !== partialRoot) {
+              // 同 scope 重载跨 root：沿用旧 reset 语义，先关闭旧 root 上的勾选；
+              // 之后用户若在新 root 上再次显式勾选则按新 root 保留。
+              if (showCatalogueReference.value) showCatalogueReference.value = false
+              catalogueReferenceRoot = partialRoot
+            }
+          }
+          precision.value = 'native'
+          precisionMessage.value = ''
+          precisionPartialKind.value = ''
+          // 不覆盖用户在同一 scope/root 期间对“查看仅名录原始参考”的实际勾选。
+          catalogueOnlyIds.value = new Set(partial.catalogueOnlyIds.filter(
+            (id) => typeof id === 'string' && id.trim()
+          ))
+          nativeContract.value = partialMeta
+          nativeContractRequested.value = pv
+          nativeContractStateName.value = partialContract.state
+          nativeContractNote.value = partialContract.note || ''
+          nativeNote.value = Array.isArray(partial.warnings) ? partial.warnings.join('；') : ''
+          nativeFeatureIds.value = new Set(partial.features.map((item) => item.featureId))
+          features.value = partial.features
+        }
+      : null
+    loader = fetchNativeFeatures(
+      { year: y, level: lv, province: pv, onProgress: progressiveNative },
+      featureCtrl.signal
+    )
   } else {
     loader = Promise.resolve({ year: y, level: lv, province: pv, features: [], precision: '' })
   }
@@ -1452,6 +1501,7 @@ async function loadFeatures({ force = false } = {}) {
     inflightKey = ''
     if (inflightTargetKey === requestTargetKey) inflightTargetKey = ''
     featuresTargetKey = requestTargetKey
+    const keepCatalogueReference = showCatalogueReference.value
     resetNativeState()
     reviewedOverlay.value = result?.reviewedOverlay && typeof result.reviewedOverlay === 'object'
       ? result.reviewedOverlay
@@ -1461,6 +1511,10 @@ async function loadFeatures({ force = false } = {}) {
         ? result.catalogueOnlyIds.filter((id) => typeof id === 'string' && id.trim())
         : []
     )
+    showCatalogueReference.value = keepCatalogueReference
+      && acceptFeatures
+      && catalogueOnlyIds.value.size > 0
+      && (!catalogueReferenceRoot || catalogueReferenceRoot === contractMeta.rootVersion)
     if (nationalDenseResult) {
       if (resultContract.ok && (result.precision === 'partial' || result.precision === 'native')) {
         nativeFeatureIds.value = new Set(features.value.map((item) => item.featureId))
