@@ -1,0 +1,161 @@
+{
+  "schema": "ctamap.t1997-t1998-taiyuan.public-safe-summary.v1",
+  "created_local": "2026-12-20",
+  "status": "real_derivation_verified_candidates_not_promoted_not_activated_not_online",
+  "purpose": "Public-safe registration for the completed 1997/1998 Taiyuan docref GPKG derivative candidates; local candidates only and not promoted, activated, or online.",
+  "public_safe_scope": {
+    "relative_public_safe": true,
+    "containsLocalAbsolutePaths": false,
+    "containsInternalDriveOrWorkPaths": false,
+    "containsTargetFids": false,
+    "containsPrivateLockValues": false,
+    "containsInternalRowHashes": false,
+    "containsCredentials": false,
+    "retained": [
+      "public county codes and names",
+      "official gazette / disclosure page references",
+      "file-level derived output SHA-256 and byte sizes",
+      "independent acceptance verdicts and acceptance hashes",
+      "actual application scope and invariants"
+    ]
+  },
+  "official_references": [
+    {
+      "document": "国函〔1997〕33号",
+      "title": "国务院关于同意山西省调整太原市市辖区行政区划的批复",
+      "date": "1997-05-08",
+      "locator": "中华人民共和国国务院公报 1997年第16号（总号868，1997-05-27），印页719-720，PDF第32-33页",
+      "url": "https://www.gov.cn/gongbao/shuju/1997/gwyb199716.pdf"
+    },
+    {
+      "document": "国函〔1997〕34号",
+      "role": "wrong_doc_counterexample_not_Taiyuan",
+      "title": "国务院关于同意广东常平铁路客运口岸办理北京、上海至九龙直通旅客列车检查检验手续有关问题的批复",
+      "date": "1997-05-16",
+      "locator": "国务院办公厅政府信息公开目录（1997年）PDF第12页（页眉第10页）",
+      "url": "https://www.gov.cn/zhengce/pdfFile/1997_PDF.pdf"
+    }
+  ],
+  "entries": [
+    {
+      "entry_id": "1997-taiyuan-docref-33-3cell-local-candidate",
+      "year": 1997,
+      "level": "county",
+      "table": "T1997_county",
+      "public_geography": {
+        "county_code": "140102",
+        "county_name": "南城区",
+        "prefecture": "太原市",
+        "province": "山西省"
+      },
+      "scope": {
+        "changed_rows": 1,
+        "changed_cells": 3,
+        "changed_fields": [
+          "关联文号",
+          "沿革摘要",
+          "沿革事件JSON"
+        ],
+        "old_doc": "国函〔1997〕34号",
+        "new_doc": "国函〔1997〕33号",
+        "DOC_REF_policy": "project_roster_reference_untouched_not_doc_number",
+        "legacy_raw_field_preserved": true,
+        "geometry_changed": false,
+        "public_8_fields_changed": false,
+        "other_34_cases_untouched": true,
+        "tables_verified": 7,
+        "rows_compared": 3247,
+        "geometry_blobs_unchanged": 3235,
+        "all_other_rows_columns_byte_identical": true
+      },
+      "derived_output": {
+        "object_name": "T1997.gpkg",
+        "bytes": 106962944,
+        "sha256": "6c6f303dbc811a69d119bc7e076ce2cf3bdb0e30f6cfa122add409bddbe7fb5a"
+      },
+      "acceptance": {
+        "verdict": "PASS",
+        "scope_note": "Independent targeted acceptance of real 1997 single-copy derivative candidate: 1 row / 3 cells; geometry blobs unchanged.",
+        "acceptance_receipt_sha256": "8c346d8d9aa082c40776894627a7a59905bb4ec277ed1f44892d132c95a52b2f"
+      },
+      "derivation_status": "real_single_copy_derivative_candidate_not_promoted_not_activated_not_online",
+      "promoted": false,
+      "activated": false,
+      "online": false
+    },
+    {
+      "entry_id": "1998-taiyuan-docref-33-4cell-local-candidate",
+      "year": 1998,
+      "level": "county",
+      "table": "T1998_county",
+      "public_geography": {
+        "county_code": "140105",
+        "county_name": "小店区",
+        "prefecture": "太原市",
+        "province": "山西省"
+      },
+      "scope": {
+        "changed_rows": 1,
+        "changed_cells": 4,
+        "changed_fields": [
+          "DOC_REF",
+          "关联文号",
+          "沿革摘要",
+          "沿革事件JSON"
+        ],
+        "old_doc": "国函〔1997〕34号",
+        "new_doc": "国函〔1997〕33号",
+        "DOC_REF_policy": "curated_DOC_REF_corrected_34_to_33_legacy_raw_preserved",
+        "legacy_raw_field_preserved": true,
+        "geometry_changed": false,
+        "public_8_fields_changed": false,
+        "other_34_cases_untouched": true,
+        "other_34_note": "Other lawful 34 references (including 中办厅字〔1997〕34号) were not replaced.",
+        "tables_verified": 7,
+        "rows_compared": 3249,
+        "geometry_blobs_unchanged": 3237,
+        "all_other_rows_columns_byte_identical": true
+      },
+      "derived_output": {
+        "object_name": "T1998.gpkg",
+        "bytes": 106811392,
+        "sha256": "869ae62c8ee04e8492dd283bfc42f19870096e55b61ef4e939a7749ad5aa67ff"
+      },
+      "acceptance": {
+        "verdict": "PASS",
+        "scope_note": "Independent targeted acceptance of real 1998 explicit 4-cell single-copy derivative candidate: 1 row / 4 cells; DOC_REF corrected 34 to 33 with legacy raw preserved; geometry blobs unchanged.",
+        "acceptance_receipt_sha256": "bf77f8a61a6c0d3ce4f1fb7b45f07655084db9783414eb4e5a7c1e7c8d9e5c44"
+      },
+      "derivation_status": "real_single_copy_derivative_candidate_not_promoted_not_activated_not_online",
+      "promoted": false,
+      "activated": false,
+      "online": false
+    }
+  ],
+  "public_change_index_relation": {
+    "doc_number": "国函〔1997〕33号",
+    "public_change_index_status": "released",
+    "public_change_index_release_ref": "be7",
+    "relationship": "The public change-index 33 correction is already released separately; the two GPKG single-copy derivatives summarized here remain isolated candidates, are not source-switched, and are not active/online."
+  },
+  "actual_scope_summary": {
+    "years": [
+      1997,
+      1998
+    ],
+    "copies_per_year": 1,
+    "total_changed_rows": 2,
+    "total_changed_cells": 7,
+    "geometry_blobs_unchanged_total": {
+      "1997": 3235,
+      "1998": 3237
+    },
+    "original_sources_modified": false,
+    "national_hot_source_untouched": true,
+    "national_source_switched": false,
+    "promoted": false,
+    "activated": false,
+    "online": false,
+    "note": "Both outputs are real isolated single-copy derivative candidates produced through the verified narrow runner and independently accepted PASS; neither has been promoted into the national version or activated online."
+  }
+}

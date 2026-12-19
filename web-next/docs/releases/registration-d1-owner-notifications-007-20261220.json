@@ -1,0 +1,102 @@
+{
+  "schema": "ctamap.owner_notifications_007_postapply_independent_receipt.v1",
+  "generated_local": "2026-12-20 04:48:00 CST (+0800)",
+  "verdict": "PASS",
+  "public_safe_summary": {
+    "final_apply_receipt": {
+      "bytes": 56559,
+      "raw_sha256": "50d0e2c8d18ca625083a5a84a6a98c3b2116ca812aeb96decffef181ec090b6d",
+      "ok": true,
+      "failures": [],
+      "no_credentials_account_db_id_or_private_rows_recorded": true
+    },
+    "ddl": "Exactly 3 additive DDL statements executed once (CREATE TABLE owner_notification_outbox + 2 explicit indexes); skipped_existing=false; HTTP 200/success/rc0/result_items=3/error_codes=[]; no DML/drop/alter/trigger; no repeat apply or config change by this verification.",
+    "schema_before_after": {
+      "user_tables": "19 -> 20",
+      "all_tables_including_existing_internal_sqlite_sequence": "20 -> 21",
+      "indexes": "27 -> 30 (2 explicit owner indexes + 1 automatic UNIQUE index sqlite_autoindex_owner_notification_outbox_1)",
+      "triggers": "14 -> 14 (unchanged)",
+      "views": "0 -> 0",
+      "existing_objects": "pre/post rows diff: 0 removed, 0 changed; only 4 new objects (outbox table + 3 indexes); existing_schema_objects_unchanged=true"
+    },
+    "outbox_and_data": {
+      "owner_notification_outbox_columns": 14,
+      "owner_notification_outbox_rows": 0,
+      "public_clues_rows": "308 -> 308 (unchanged)",
+      "web_clues_rows": "0 -> 0 (unchanged)",
+      "required_legacy_tables_present": true
+    },
+    "time_travel": {
+      "before_bookmark_valid": true,
+      "after_bookmark_valid": true,
+      "restore_reference_present": true,
+      "restore_reference_matches_pre_ddl_bookmark": true,
+      "before_after_bookmarks_distinct": true,
+      "restore_executed": false,
+      "bookmark_db_account_values_emitted": false
+    },
+    "attempt1_blocked_record": {
+      "bytes": 27469,
+      "raw_sha256": "d89967aaba1d3f26fdf35909f36c55c38d4cc340ea0361c229ea1401a72a6d5c",
+      "ok": false,
+      "ddl_executed": false,
+      "post_empty": true,
+      "failure": [
+        "unexpected_pre_table_count_no_ddl"
+      ],
+      "note": "Attempt1 was read-only preflight/bookmark only and miscounted existing internal sqlite_sequence as a user table before any DDL; final receipt separates user table_count=19/20 from all-internal counts 20/21 and applied once."
+    },
+    "owner_notification_state": {
+      "enabled": false,
+      "owner_notify_email_present": false,
+      "no_provider_config_change": true,
+      "no_notification_writes": true,
+      "no_real_send": true,
+      "005_006_untouched": true,
+      "real_notification_not_enabled_and_not_delivered": true
+    },
+    "anonymous_public_api_check": {
+      "requests_total": 2,
+      "method": "anonymous GET /api/clues/public on both existing domains, no cookies/auth",
+      "domains": [
+        "shengshixian.com",
+        "www.shengshixian.com"
+      ],
+      "both_status_200_json_no_set_cookie": true,
+      "both_match_recorded_public_projection_bytes": true,
+      "body_bytes_each": 5568,
+      "response_body_not_output": true
+    }
+  },
+  "verification_evidence": {
+    "script_sha256": "88b19d5872869c28fda12d918eb45982a706ecf3424222d7802c077e091106c0",
+    "result_sha256": "7597661797f78ab03f20072c068b8731fd91b9878c251bd7cf002f8160b2c56f",
+    "checks_total": 11,
+    "checks_passed": 11,
+    "checks_failed": 0
+  },
+  "boundaries": {
+    "private_d1_accessed": false,
+    "real_accounts_or_email_accessed": false,
+    "cloud_writes": false,
+    "ddl_reapplied": false,
+    "config_modified": false,
+    "only_two_anonymous_public_gets_performed": true,
+    "bookmark_and_db_account_values_not_publicly_disclosed": true
+  },
+  "public_redaction_note": "Sanitized public registration derived from the independent post-apply receipt; local filesystem path fields removed. No internal bookmark values, database account identifiers, credentials, email values, private rows, or real keys are included.",
+  "sql_pin": {
+    "file": "web-next/cloud/migrations/007_owner_notifications.sql",
+    "bytes": 1587,
+    "sha256": "29c01047c0465e948e5ea83c6d9d360e257d511e4cfcd0ea7a7cac570fae837a"
+  },
+  "release_relationship": {
+    "applied_after_be7_production_deployment": true,
+    "be7_production_deployment_id": "be7ddde6-337c-409d-93fe-15f070c28a96",
+    "separate_from_be7_release_ledger": true,
+    "production_config_changed": false,
+    "production_redeploy_performed": false,
+    "owner_notifications_enabled": false,
+    "real_email_or_notification_sent": false
+  }
+}
