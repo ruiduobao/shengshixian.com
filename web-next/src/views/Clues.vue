@@ -49,6 +49,13 @@ import {
   pruneOtherUserDrafts,
   saveDraft
 } from '../clues/draft.js'
+import PublicClueThread from '../clues/PublicClueThread.vue'
+import {
+  buildPublicThreadForest,
+  isPostedMessageAtTop,
+  mergePublicItems,
+  publicLoadFailureStatus
+} from '../clues/public-threads.js'
 
 const LINK_LABELS = {
   year: '年份',
@@ -130,6 +137,8 @@ const messageErrors = reactive({ author: '', body: '' })
 const messageSubmitting = ref(false)
 const messageError = ref('')
 const messageSuccess = ref('')
+const messagePendingSourceKey = ref('')
+const messageRefreshing = ref(false)
 let messageController = null
 
 function resetMessageForm() {
@@ -139,49 +148,62 @@ function resetMessageForm() {
   messageErrors.body = ''
   messageError.value = ''
   messageSuccess.value = ''
+  messagePendingSourceKey.value = ''
+  messageRefreshing.value = false
 }
 
-const publicDisplayItems = computed(() => {
-  const byKey = new Map(publicItems.value.map(item => [item.sourceKey, item]))
-  return publicItems.value.map(item => {
-    let parentLabel = ''
-    if (item.parentSourceKey) {
-      const parent = byKey.get(item.parentSourceKey)
-      parentLabel = parent
-        ? `回复 ${parent.author || '匿名'}`
-        : `回复 ${item.parentSourceKey}`
-    }
-    return { ...item, parentLabel }
-  })
-})
+const publicThreadTree = computed(() => buildPublicThreadForest(publicItems.value))
 
 function loadPublicClues({ append = false } = {}) {
   if (publicController) publicController.abort()
   publicController = new AbortController()
   const controller = publicController
   const seq = ++publicSeq
-  const offset = append ? publicItems.value.length : 0
+  const offset = append ? (publicNextOffset.value ?? 0) : 0
   if (!append) {
     publicStatus.value = 'loading'
     publicListError.value = ''
   } else {
     publicLoadingMore.value = true
   }
-  return listPublicClues({ limit: 20, offset, signal: controller.signal })
+  return listPublicClues({ limit: 20, offset, threads: true, signal: controller.signal })
     .then(data => {
-      if (seq !== publicSeq || controller.signal.aborted) return
-      publicItems.value = append ? [...publicItems.value, ...data.items] : data.items
+      if (seq !== publicSeq || controller.signal.aborted) return false
+      publicItems.value = append
+        ? mergePublicItems(publicItems.value, data.items)
+        : mergePublicItems([], data.items)
       publicNextOffset.value = data.nextOffset
       publicStatus.value = 'ready'
+      if (!append && isPostedMessageAtTop(publicItems.value, messagePendingSourceKey.value)) {
+        messagePendingSourceKey.value = ''
+        messageError.value = ''
+        messageSuccess.value = '已发表，公开列表已更新。'
+      }
+      return true
     })
     .catch(error => {
-      if (seq !== publicSeq || controller.signal.aborted || error?.name === 'AbortError') return
+      if (seq !== publicSeq || controller.signal.aborted || error?.name === 'AbortError') return false
       publicListError.value = error?.message || '读取公开线索失败，请稍后重试。'
-      if (!publicItems.value.length) publicStatus.value = 'error'
+      publicStatus.value = publicLoadFailureStatus(publicItems.value.length > 0)
+      return false
     })
     .finally(() => {
       if (seq === publicSeq) publicLoadingMore.value = false
     })
+}
+
+async function retryPendingMessageRefresh() {
+  if (messageRefreshing.value || !messagePendingSourceKey.value) return
+  messageRefreshing.value = true
+  try {
+    await loadPublicClues()
+    if (messagePendingSourceKey.value) {
+      messageSuccess.value = ''
+      messageError.value = '已发表，列表待刷新'
+    }
+  } finally {
+    messageRefreshing.value = false
+  }
 }
 
 async function onPublicSubmit() {
@@ -200,15 +222,26 @@ async function onPublicSubmit() {
   messageController = new AbortController()
   const controller = messageController
   try {
-    await submitPublicMessage({
+    const posted = await submitPublicMessage({
       body: check.data.body,
       author: check.data.author,
       signal: controller.signal
     })
     if (controller.signal.aborted) return
+    const postedKey = posted?.sourceKey || ''
     messageForm.body = ''
+    messagePendingSourceKey.value = postedKey
+    if (!postedKey) {
+      messageSuccess.value = ''
+      messageError.value = '已发表，列表待刷新'
+      return
+    }
     await loadPublicClues()
-    messageSuccess.value = '已发表，公开列表已更新。'
+    if (controller.signal.aborted) return
+    if (messagePendingSourceKey.value) {
+      messageSuccess.value = ''
+      messageError.value = '已发表，列表待刷新'
+    }
   } catch (error) {
     if (error?.name === 'AbortError' || controller.signal.aborted) return
     if (error instanceof ClueApiError && error.kind === 'auth') {
@@ -747,16 +780,7 @@ onBeforeUnmount(() => {
         </p>
         <p v-if="!publicItems.length" class="empty-state__title">暂无留言</p>
         <ul v-else class="public-clue-list">
-          <li v-for="item in publicDisplayItems" :key="item.sourceKey" class="public-clue-card">
-            <div class="public-clue-card__head">
-              <strong class="public-clue-card__author">{{ item.author || '匿名' }}</strong>
-              <span v-if="item.time" class="public-clue-card__time">{{ item.time }}</span>
-            </div>
-            <p class="public-clue-card__body">{{ item.body }}</p>
-            <p v-if="item.parentLabel" class="public-clue-card__parent">{{ item.parentLabel }}</p>
-            <p v-if="item.source" class="public-clue-card__meta">来源：{{ item.source }}</p>
-            <p v-if="item.sourceUrl" class="public-clue-card__meta">原链接：{{ item.sourceUrl }}</p>
-          </li>
+          <PublicClueThread v-for="item in publicThreadTree" :key="item.sourceKey" :item="item" />
         </ul>
         <div v-if="publicNextOffset !== null" class="state-actions state-actions--center">
           <button
@@ -854,6 +878,16 @@ onBeforeUnmount(() => {
               :aria-busy="messageSubmitting ? 'true' : 'false'"
             >
               {{ messageSubmitting ? '发表中…' : '发表留言' }}
+            </button>
+            <button
+              v-if="messagePendingSourceKey"
+              type="button"
+              class="btn-secondary"
+              :disabled="messageRefreshing"
+              :aria-busy="messageRefreshing ? 'true' : 'false'"
+              @click="retryPendingMessageRefresh"
+            >
+              {{ messageRefreshing ? '刷新中…' : '刷新列表' }}
             </button>
           </div>
         </form>
@@ -2724,6 +2758,33 @@ onBeforeUnmount(() => {
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
   background: var(--paper-raised);
+}
+
+.public-clue-card--reply {
+  background: transparent;
+}
+
+.public-clue-replies {
+  margin: 12px 0 0;
+  padding: 0 0 0 16px;
+  border-left: 2px solid var(--line);
+}
+
+.public-clue-replies__summary {
+  padding: 2px 0;
+  color: var(--ink-muted);
+  font-size: 12.5px;
+  line-height: 1.7;
+  cursor: pointer;
+  user-select: none;
+}
+
+.public-clue-reply-list {
+  display: grid;
+  gap: 10px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
 }
 
 .public-clue-card__head {

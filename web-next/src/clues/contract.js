@@ -82,7 +82,6 @@ export const PUBLIC_FIELD_MAX = Object.freeze({
   publicTime: 120,
   publicSource: 1000,
   sourceKey: 200,
-  sourceUrl: 2000,
   parentSourceKey: 200
 })
 
@@ -481,8 +480,8 @@ export function normalizeClueItems(data) {
 }
 
 /**
- * 公开投影白名单归一化：只保留公开来源键、公开正文、署名、时间、来源信息、
- * 来源 URL 与父回复键；不保留任何内部字段、联系方式或附件信息。
+ * 公开投影白名单归一化：只保留公开来源键、公开正文、署名、时间、来源信息
+ * 与父回复键；原帖来源 URL 不进入公开前端模型（也不透传任何内部字段/附件）。
  */
 export function normalizePublicClue(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
@@ -495,7 +494,6 @@ export function normalizePublicClue(raw) {
     author: cleanText(raw.author, PUBLIC_FIELD_MAX.publicAuthor),
     time: cleanText(raw.time, PUBLIC_FIELD_MAX.publicTime),
     source: cleanText(raw.source, PUBLIC_FIELD_MAX.publicSource),
-    sourceUrl: cleanText(raw.sourceUrl, PUBLIC_FIELD_MAX.sourceUrl),
     parentSourceKey: cleanText(raw.parentSourceKey, PUBLIC_FIELD_MAX.parentSourceKey)
   }
 }

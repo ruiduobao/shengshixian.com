@@ -826,10 +826,11 @@ test('normalizePublicClue：匿名公开投影白名单，丢弃内部字段与�
     reviewReason: 'internal'
   })
   assert.deepEqual(Object.keys(item).sort(), [
-    'author', 'body', 'parentSourceKey', 'source', 'sourceKey', 'sourceUrl', 'time'
+    'author', 'body', 'parentSourceKey', 'source', 'sourceKey', 'time'
   ])
   assert.equal(item.author, '合成署名')
-  assert.equal(item.sourceUrl, 'https://example.invalid/a')
+  assert.equal('sourceUrl' in item, false)
+  assert.equal(JSON.stringify(item).includes('example.invalid'), false)
   assert.equal(item.parentSourceKey, 'legacy:syn-0')
   assert.equal(JSON.stringify(item).includes('private-owner'), false)
   assert.equal(JSON.stringify(item).includes('secret.pdf'), false)
@@ -866,6 +867,25 @@ test('listPublicClues：匿名 GET 公开列表支持分页并归一化白名单
   assert.equal(result.nextOffset, 20)
   assert.equal(result.items.length, 1)
   assert.equal('owner' in result.items[0], false)
+  assert.equal('sourceUrl' in result.items[0], false)
+
+  const threadedFetch = mockFetch(() => jsonResponse({
+    items: [{
+      sourceKey: 'legacy:syn-parent',
+      body: '合成父正文',
+      author: '合成署名',
+      time: '2024年',
+      source: '合成来源',
+      parentSourceKey: null
+    }],
+    nextOffset: 1
+  }))
+  const threaded = await listPublicClues({ limit: 20, offset: 0, threads: true, fetchImpl: threadedFetch })
+  assert.equal(threadedFetch.calls.length, 1)
+  assert.equal(threadedFetch.calls[0].url, '/api/clues/public?limit=20&offset=0&threads=1')
+  assert.equal(threadedFetch.calls[0].options.credentials, 'omit')
+  assert.equal(threaded.nextOffset, 1)
+  assert.equal('sourceUrl' in threaded.items[0], false)
 
   const invalid = await listPublicClues({ limit: 101, fetchImpl })
     .then(() => null)
@@ -1087,12 +1107,25 @@ test('Clues.vue：R3 极简留言页公开优先，私有模式收起且仅安�
   assert.ok(publicIndex > 0 && gateIndex > publicIndex, '公开列表应在登录门禁之前匿名可见')
   assert.ok(composeIndex > publicIndex, '简短发布表单在公开列表之后')
   assert.ok(workspaceIndex > gateIndex && historyIndex > workspaceIndex, '旧私有列表保留在工作区内')
-  assert.match(source, /<p class="public-clue-card__body">\{\{ item\.body \}\}<\/p>/)
-  assert.match(source, /\{\{ item\.author \|\| '匿名' \}\}/)
-  assert.match(source, /v-if="item\.parentLabel"/)
-  assert.match(source, /原链接：\{\{ item\.sourceUrl \}\}/)
+  const threadSource = readFileSync(`${ROOT}/src/clues/PublicClueThread.vue`, 'utf8')
+  assert.match(threadSource, /<p class="public-clue-card__body">\{\{ item\.body \}\}<\/p>/)
+  assert.match(threadSource, /\{\{ item\.author \|\| '匿名' \}\}/)
+  assert.match(threadSource, /<details v-if="item\.replies && item\.replies\.length" class="public-clue-replies">/)
+  assert.match(threadSource, /<summary class="public-clue-replies__summary">\{\{ item\.replyCount \}\} 条回复<\/summary>/)
+  assert.match(threadSource, /<PublicClueThread v-for="reply in item\.replies"/)
+  assert.equal(threadSource.includes('sourceUrl'), false)
+  assert.equal(threadSource.includes('原链接'), false)
+  assert.equal(threadSource.includes('查看原链接'), false)
+  assert.equal(threadSource.includes('v-html'), false)
+  assert.match(source, /PublicClueThread/)
+  assert.match(source, /publicThreadTree/)
+  assert.match(source, /threads: true/)
+  assert.match(source, /publicNextOffset\.value \?\? 0/)
+  assert.equal(source.includes('sourceUrl'), false)
+  assert.equal(source.includes('原链接'), false)
+  assert.equal(source.includes('查看原链接'), false)
+  assert.equal(source.includes('parentLabel'), false)
   assert.equal(source.includes('v-html'), false)
-  assert.equal(source.includes(':href="item.sourceUrl"'), false)
   // Retained private form still submits through authenticated clue flow.
   assert.match(source, /submitPublicMessage/)
   assert.match(source, /submitClue\(\{[\s\S]*?publicFields:/)
@@ -1118,4 +1151,24 @@ test('Review.vue：未配置/无权门禁说明可用操作，线索面板仅在
   assert.ok(authIndex > 0 && clueIndex > authIndex, 'ClueReview 必须在授权分支内')
   assert.match(source, /请通过 Access 登录 \/review\//)
   assert.match(source, /未持有审核口令时，公开地图、数据查询与下载无需登录仍可使用/)
+})
+
+
+test('Clues.vue：刷新失败保留旧列表不卡 loading；POST 成功但列表失败用 sourceKey 校验并仅 GET 重试', () => {
+  const source = readFileSync(`${ROOT}/src/views/Clues.vue`, 'utf8')
+  assert.match(source, /publicStatus\.value = publicLoadFailureStatus\(publicItems\.value\.length > 0\)/)
+  assert.match(source, /const posted = await submitPublicMessage\(/)
+  assert.match(source, /const postedKey = posted\?\.sourceKey \|\| ''/)
+  assert.match(source, /messagePendingSourceKey\.value = postedKey/)
+  assert.match(source, /isPostedMessageAtTop\(publicItems\.value, messagePendingSourceKey\.value\)/)
+  assert.match(source, /messageSuccess\.value = '已发表，公开列表已更新。'/)
+  assert.match(source, /messageError\.value = '已发表，列表待刷新'/)
+  assert.match(source, /@click="retryPendingMessageRefresh"/)
+  assert.match(source, /messageRefreshing/)
+  const retryStart = source.indexOf('async function retryPendingMessageRefresh()')
+  const retryEnd = source.indexOf('async function onPublicSubmit()', retryStart)
+  assert.ok(retryStart > 0 && retryEnd > retryStart)
+  const retryBody = source.slice(retryStart, retryEnd)
+  assert.equal(retryBody.includes('submitPublicMessage'), false, '刷新重试不得再次 POST')
+  assert.match(retryBody, /await loadPublicClues\(\)/)
 })

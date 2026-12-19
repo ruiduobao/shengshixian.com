@@ -7,7 +7,8 @@
  *                                         featureId, name, createdAt, status,
  *                                         file: null | { name, size }, reviewReason }] }
  *   GET  /api/clues/public -> 匿名公开投影 { items: [{ sourceKey, body, author,
- *                          time, source, sourceUrl, parentSourceKey }], nextOffset }
+ *                          time, source, parentSourceKey }], nextOffset }；
+ *                          threads=1 时 limit/offset 按顶层线程分页，整条线程（含嵌套回复）同页返回
  *   POST /api/clues        multipart/form-data：description 必填，source/year/level/province/
  *                          featureId/name 可选，file 单个可选最大 16 MiB；
  *                          主动公开时附带 publicRelease/publicBody/publicAuthor/
@@ -239,8 +240,8 @@ export async function listClues({ fetchImpl, signal } = {}) {
   return items
 }
 
-/** 读取匿名公开线索投影；支持 limit/offset 分页。 */
-export async function listPublicClues({ limit, offset, fetchImpl, signal } = {}) {
+/** 读取匿名公开线索投影；支持 limit/offset 分页，threads=true 时按顶层线程分页。 */
+export async function listPublicClues({ limit, offset, threads = false, fetchImpl, signal } = {}) {
   const params = new URLSearchParams()
   if (limit !== undefined && limit !== null) {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
@@ -254,6 +255,10 @@ export async function listPublicClues({ limit, offset, fetchImpl, signal } = {})
     }
     params.set('offset', String(offset))
   }
+  if (threads !== false && threads !== true) {
+    throw new ClueApiError('公开线索分页参数无效。', { kind: 'validation' })
+  }
+  if (threads) params.set('threads', '1')
   const query = params.toString()
   const doFetch = resolveFetch(fetchImpl)
   let response

@@ -803,7 +803,10 @@ test('重复来源和父子：独立唯一来源键与父回复投影保持可�
   assert.equal(anon.data.items.length, 2);
   const byKey = Object.fromEntries(anon.data.items.map((item) => [item.sourceKey, item]));
   assert.equal(byKey['legacy:syn-parent'].parentSourceKey, null);
-  assert.equal(byKey['legacy:syn-parent'].sourceUrl, 'https://example.invalid/article/1');
+  assert.equal(byKey['legacy:syn-parent'].sourceUrl, null);
+  assert.equal(JSON.stringify(anon.data).includes('https://example.invalid/article/1'), false);
+  assert.equal(sql.prepare('SELECT source_url FROM public_clues WHERE source_key=?').get('legacy:syn-parent').source_url,
+    'https://example.invalid/article/1');
   assert.equal(byKey['legacy:syn-child'].parentSourceKey, 'legacy:syn-parent');
   assert.equal(byKey['legacy:syn-child'].body, '合成子回复');
   assert.equal(sql.prepare('SELECT count(*) n FROM public_clues').get().n, 2);
@@ -1198,4 +1201,134 @@ test('切换认证方式的同人拒绝，不同验证人允许，无关联githu
   const second = await createClue('alice', { description: '错误不放行线索' });
   assert.equal((await reviewClue('reviewer', second.data.id, 'accept', '错误不得放行')).status, 403);
   assert.equal(sql.prepare('SELECT status FROM web_clues WHERE id=?').get(second.data.id).status, 'pending');
+});
+
+
+test('threads=1：按顶层线程分页，第一页父与全部后代同页、深回复与跨页不丢不重且 sourceUrl 不泄', async () => {
+  const { call, sql } = setup();
+  const insert = sql.prepare(`INSERT INTO public_clues(
+      id,source_key,source_url,parent_source_key,clue_id,kind,body,author,public_time,source,status,created_at,published_at
+    ) VALUES(?,?,?,?,NULL,'legacy',?,?,?,?,'accepted',?,?)`);
+  const add = (id, key, parent, body, author, time) => insert.run(
+    id, key, `https://example.invalid/private-thread/${id}`, parent,
+    body, author, time, '合成来源', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z',
+  );
+  add(1, 'legacy:syn-root-c', null, '合成根丙', '合成署名丙', '2026-01-01 00:01');
+  add(2, 'legacy:syn-root-b', null, '合成根乙', '合成署名乙', '2026-01-01 00:02');
+  add(3, 'legacy:syn-b1', 'legacy:syn-root-b', '合成回复乙一', '合成署名乙', '2026-01-01 00:03');
+  add(4, 'legacy:syn-b1a', 'legacy:syn-b1', '合成深回复乙二', '合成署名乙', '2026-01-01 00:04');
+  add(5, 'legacy:syn-b1a1', 'legacy:syn-b1a', '合成深回复乙三', '合成署名乙', '2026-01-01 00:05');
+  add(6, 'legacy:syn-root-a', null, '合成根甲', '合成署名甲', '2026-01-01 00:06');
+  add(7, 'legacy:syn-a1', 'legacy:syn-root-a', '合成回复甲一', '合成署名甲', '2026-01-01 00:07');
+  add(8, 'legacy:syn-a2', 'legacy:syn-root-a', '合成回复甲二', '合成署名甲', '2026-01-01 00:08');
+  add(9, 'legacy:syn-a2a', 'legacy:syn-a2', '合成深回复甲三', '合成署名甲', '2026-01-01 00:09');
+
+  const page1 = await call('/api/clues/public?threads=1&limit=2&offset=0');
+  assert.equal(page1.status, 200);
+  assert.deepEqual(page1.data.items.map((item) => item.sourceKey), [
+    'legacy:syn-root-a', 'legacy:syn-a2', 'legacy:syn-a2a', 'legacy:syn-a1',
+    'legacy:syn-root-b', 'legacy:syn-b1', 'legacy:syn-b1a', 'legacy:syn-b1a1',
+  ]);
+  assert.equal(page1.data.nextOffset, 2, 'nextOffset 按顶层线程计数，不是扁平 items 长度');
+  assert.equal(page1.data.items.every((item) => item.sourceUrl === null), true);
+  assert.equal(JSON.stringify(page1.data).includes('example.invalid'), false);
+  const page1Keys = new Set(page1.data.items.map((item) => item.sourceKey));
+  for (const item of page1.data.items) {
+    if (item.parentSourceKey) assert.ok(page1Keys.has(item.parentSourceKey), '父项必须在该页同一响应内');
+  }
+
+  const page2 = await call('/api/clues/public?threads=1&limit=2&offset=2');
+  assert.equal(page2.status, 200);
+  assert.deepEqual(page2.data.items.map((item) => item.sourceKey), ['legacy:syn-root-c']);
+  assert.equal(page2.data.nextOffset, null);
+  const all = [...page1.data.items, ...page2.data.items];
+  assert.equal(all.length, 9);
+  assert.equal(new Set(all.map((item) => item.sourceKey)).size, 9, '分页无重复、无丢失');
+  const byKey = Object.fromEntries(all.map((item) => [item.sourceKey, item]));
+  assert.equal(byKey['legacy:syn-a1'].parentSourceKey, 'legacy:syn-root-a');
+  assert.equal(byKey['legacy:syn-a2a'].parentSourceKey, 'legacy:syn-a2');
+  assert.equal(byKey['legacy:syn-b1a1'].parentSourceKey, 'legacy:syn-b1a');
+
+  // Existing flat API behavior remains compatible; anonymous sourceUrl is null; DB retains provenance.
+  const flat = await call('/api/clues/public?limit=2&offset=0');
+  assert.equal(flat.status, 200);
+  assert.deepEqual(flat.data.items.map((item) => item.sourceKey), ['legacy:syn-a2a', 'legacy:syn-a2']);
+  assert.equal(flat.data.nextOffset, 2);
+  assert.equal(flat.data.items[0].sourceUrl, null);
+  assert.equal(sql.prepare('SELECT source_url FROM public_clues WHERE source_key=?').get('legacy:syn-root-a').source_url,
+    'https://example.invalid/private-thread/6');
+
+  for (const bad of [
+    '/api/clues/public?threads=0',
+    '/api/clues/public?threads=1&threads=1',
+    '/api/clues/public?threads=1&limit=0',
+    '/api/clues/public?threads=1&offset=-1',
+  ]) {
+    assert.equal((await call(bad)).status, 400, bad);
+  }
+  assert.equal((await call('/api/clues/public?threads=1', { method: 'POST' })).status, 401);
+});
+
+test('threads=1：登录后同站公开留言即时成为顶层留言，且公开响应不含原帖 sourceUrl', async () => {
+  const { call, createClue, reviewClue, sql } = setup();
+  const created = await call('/api/clues/public', {
+    method: 'POST', who: 'alice', data: { body: '合成同站公开留言', author: '合成署名甲' },
+  });
+  assert.equal(created.status, 201);
+  const listed = await call('/api/clues/public?threads=1&limit=5&offset=0');
+  assert.equal(listed.status, 200);
+  assert.equal(listed.data.items.length, 1);
+  assert.equal(listed.data.items[0].sourceKey, created.data.sourceKey);
+  assert.equal(listed.data.items[0].parentSourceKey, null);
+  assert.equal(listed.data.items[0].sourceUrl, null);
+  assert.equal(listed.data.nextOffset, null);
+
+  // Private owner/review flow remains authenticated and unchanged.
+  assert.equal((await call('/api/clues')).status, 401);
+  const clue = await createClue('alice', {
+    description: '私有线索', publicBody: '合成公开线索正文', publicAuthor: '合成署名乙',
+  });
+  assert.equal(clue.status, 201);
+  const accepted = await reviewClue('reviewer', clue.data.id, 'accept', '合成审核通过');
+  assert.equal(accepted.status, 200);
+  assert.equal(accepted.data.item.public.body, '合成公开线索正文');
+  assert.equal(sql.prepare('SELECT count(*) n FROM web_clues').get().n, 1);
+});
+
+
+test('threads=1：顶层按发表时间严格倒序、同时间稳定 tie-break，回复同父按时间倒序', async () => {
+  const { call, sql } = setup();
+  const insert = sql.prepare(`INSERT INTO public_clues(
+      id,source_key,source_url,parent_source_key,clue_id,kind,body,author,public_time,source,status,created_at,published_at
+    ) VALUES(?,?,NULL,?,NULL,'legacy',?,?,?,?,'accepted',?,?)`);
+  const add = (id, key, parent, time) => insert.run(
+    id, key, parent, `合成正文${id}`, `合成署名${id}`, time, '合成来源',
+    '2026-02-01T00:00:00.000Z', '2026-02-01T00:00:00.000Z',
+  );
+  add(1, 'legacy:syn-old-1', null, '2025-01-01T00:00:00Z');
+  add(2, 'legacy:syn-old-2', null, '2025-01-01T00:00:00Z');
+  add(3, 'legacy:syn-old-c1', 'legacy:syn-old-1', '2025-01-01T00:05:00Z');
+  add(4, 'legacy:syn-old-c2', 'legacy:syn-old-1', '2025-01-01T00:09:00Z');
+  add(5, 'legacy:syn-old-c3', 'legacy:syn-old-1', '2025-01-01T00:05:00Z');
+  add(6, 'legacy:syn-new-root', null, '2026-01-01T00:00:00Z');
+
+  const first = await call('/api/clues/public?threads=1&limit=10&offset=0');
+  assert.equal(first.status, 200);
+  assert.deepEqual(first.data.items.map((item) => item.sourceKey), [
+    'legacy:syn-new-root',
+    'legacy:syn-old-2',
+    'legacy:syn-old-1',
+    'legacy:syn-old-c2',
+    'legacy:syn-old-c3',
+    'legacy:syn-old-c1',
+  ]);
+  const again = await call('/api/clues/public?threads=1&limit=10&offset=0');
+  assert.deepEqual(again.data.items.map((item) => item.sourceKey),
+    first.data.items.map((item) => item.sourceKey));
+  assert.equal(first.data.items.find((item) => item.sourceKey === 'legacy:syn-old-c2').parentSourceKey,
+    'legacy:syn-old-1');
+  assert.equal(first.data.items.find((item) => item.sourceKey === 'legacy:syn-old-c3').parentSourceKey,
+    'legacy:syn-old-1');
+  assert.equal(first.data.items.find((item) => item.sourceKey === 'legacy:syn-old-c1').parentSourceKey,
+    'legacy:syn-old-1');
 });

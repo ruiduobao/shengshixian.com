@@ -475,14 +475,31 @@ function clueView(row) {
   };
 }
 
-function publicView(row) {
+function rowSortTime(row) {
+  for (const key of ['public_time', 'published_at', 'created_at']) {
+    const value = row[key];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return '';
+}
+
+function compareThreadRowsDesc(a, b) {
+  const timeA = rowSortTime(a);
+  const timeB = rowSortTime(b);
+  if (timeA !== timeB) return timeA < timeB ? 1 : -1;
+  return Number(b.id) - Number(a.id);
+}
+
+function publicView(row, { includeSourceUrl = false } = {}) {
   return {
     sourceKey: row.source_key,
     body: row.body,
     author: row.author ?? null,
-    time: row.public_time ?? row.published_at ?? row.created_at ?? null,
+    time: rowSortTime(row) || null,
     source: row.source ?? null,
-    sourceUrl: row.source_url ?? null,
+    // Original-thread source URLs are private provenance; anonymous responses
+    // keep only the compatible null placeholder, never the URL value.
+    sourceUrl: includeSourceUrl ? (row.source_url ?? null) : null,
     parentSourceKey: row.parent_source_key ?? null,
   };
 }
@@ -499,7 +516,7 @@ async function listClues(db, owner) {
           source_url,parent_source_key,published_at FROM public_clues WHERE clue_id IS NOT NULL`).bind().all();
       for (const row of publicRows.results || []) {
         if (row && row.clue_id !== null && row.clue_id !== undefined) {
-          publicByClue.set(row.clue_id, publicView(row));
+          publicByClue.set(row.clue_id, publicView(row, { includeSourceUrl: true }));
         }
       }
     } catch { /* public_clues not migrated yet: preserve private behavior */ }
@@ -519,8 +536,9 @@ async function listClues(db, owner) {
 }
 
 async function listPublicClues(db, query) {
+  const allowedKeys = new Set(['limit', 'offset', 'threads']);
   for (const key of query.keys()) {
-    if ((key !== 'limit' && key !== 'offset') || query.getAll(key).length !== 1) {
+    if (!allowedKeys.has(key) || query.getAll(key).length !== 1) {
       fail(400, '查询参数无效');
     }
   }
@@ -538,14 +556,81 @@ async function listPublicClues(db, query) {
     offset = Number(raw);
     if (!Number.isSafeInteger(offset) || offset < 0) fail(400, '查询参数无效');
   }
-  const rows = await db.prepare(`SELECT source_key,body,author,public_time,source,source_url,
-      parent_source_key,published_at,created_at FROM public_clues
-      WHERE status='accepted' ORDER BY id DESC LIMIT ? OFFSET ?`)
-    .bind(limit + 1, offset).all();
-  const results = Array.isArray(rows?.results) ? rows.results : [];
-  const hasMore = results.length > limit;
-  const items = results.slice(0, limit).map(publicView);
-  return json({ items, nextOffset: hasMore ? offset + items.length : null });
+  let threaded = false;
+  if (query.has('threads')) {
+    if (query.get('threads') !== '1') fail(400, '查询参数无效');
+    threaded = true;
+  }
+  if (!threaded) {
+    const rows = await db.prepare(`SELECT source_key,body,author,public_time,source,source_url,
+        parent_source_key,published_at,created_at FROM public_clues
+        WHERE status='accepted' ORDER BY id DESC LIMIT ? OFFSET ?`)
+      .bind(limit + 1, offset).all();
+    const results = Array.isArray(rows?.results) ? rows.results : [];
+    const hasMore = results.length > limit;
+    const items = results.slice(0, limit).map((row) => publicView(row));
+    return json({ items, nextOffset: hasMore ? offset + items.length : null });
+  }
+  // Threaded mode: limit/offset count top-level threads (roots), not flat rows.
+  // Each page contains the root and every accepted descendant recursively, so
+  // replies are never separated from their parent by pagination.
+  const rootRows = await db.prepare(`SELECT id,source_key,body,author,public_time,source,source_url,
+      parent_source_key,published_at,created_at FROM public_clues AS c
+      WHERE c.status='accepted' AND (
+        c.parent_source_key IS NULL OR NOT EXISTS (
+          SELECT 1 FROM public_clues AS p
+          WHERE p.source_key=c.parent_source_key AND p.status='accepted'
+        )
+      )
+      ORDER BY COALESCE(NULLIF(TRIM(c.public_time), ''), c.published_at, c.created_at) DESC, c.id DESC
+      LIMIT ? OFFSET ?`).bind(limit + 1, offset).all();
+  const rootResults = Array.isArray(rootRows?.results) ? rootRows.results : [];
+  const hasMore = rootResults.length > limit;
+  const pageRoots = rootResults.slice(0, limit);
+  if (!pageRoots.length) return json({ items: [], nextOffset: null });
+  const rootKeys = pageRoots.map((row) => row.source_key);
+  const placeholders = rootKeys.map(() => '?').join(',');
+  const descendantRows = await db.prepare(`WITH RECURSIVE thread(source_key) AS (
+      SELECT source_key FROM public_clues
+      WHERE status='accepted' AND source_key IN (${placeholders})
+      UNION
+      SELECT child.source_key FROM public_clues AS child
+      JOIN thread AS parent ON child.parent_source_key=parent.source_key
+      WHERE child.status='accepted'
+    )
+    SELECT c.id,c.source_key,c.body,c.author,c.public_time,c.source,c.source_url,
+      c.parent_source_key,c.published_at,c.created_at
+    FROM public_clues AS c
+    JOIN thread AS t ON c.source_key=t.source_key
+    WHERE c.status='accepted'
+    ORDER BY c.id ASC`).bind(...rootKeys).all();
+  const allRows = Array.isArray(descendantRows?.results) ? descendantRows.results : [];
+  const rowByKey = new Map(allRows.map((row) => [row.source_key, row]));
+  const childrenByParent = new Map();
+  for (const row of allRows) {
+    const parentKey = row.parent_source_key;
+    if (!parentKey || parentKey === row.source_key || !rowByKey.has(parentKey)) continue;
+    if (!childrenByParent.has(parentKey)) childrenByParent.set(parentKey, []);
+    childrenByParent.get(parentKey).push(row);
+  }
+  for (const children of childrenByParent.values()) {
+    children.sort(compareThreadRowsDesc);
+  }
+  const ordered = [];
+  const visited = new Set();
+  const visit = (row) => {
+    if (!row || visited.has(row.source_key)) return;
+    visited.add(row.source_key);
+    ordered.push(row);
+    for (const child of childrenByParent.get(row.source_key) || []) visit(child);
+  };
+  for (const root of pageRoots) visit(rowByKey.get(root.source_key) || root);
+  // Defensive: never drop an accepted descendant if stored data has a cycle.
+  for (const row of allRows.slice().sort(compareThreadRowsDesc)) visit(row);
+  return json({
+    items: ordered.map((row) => publicView(row)),
+    nextOffset: hasMore ? offset + pageRoots.length : null,
+  });
 }
 
 // ---- Handlers -------------------------------------------------------------
@@ -887,7 +972,7 @@ async function reviewClue(request, env, account, id) {
   try {
     const publicRow = await env.DB.prepare(`SELECT source_key,body,author,public_time,source,source_url,
         parent_source_key,published_at FROM public_clues WHERE clue_id=?`).bind(id).first();
-    if (publicRow) publicInfo = publicView(publicRow);
+    if (publicRow) publicInfo = publicView(publicRow, { includeSourceUrl: true });
   } catch { publicInfo = null; }
   const item = clueView(updated);
   if (publicInfo) item.public = publicInfo;
