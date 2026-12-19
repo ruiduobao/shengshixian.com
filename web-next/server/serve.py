@@ -1006,6 +1006,10 @@ class PreviewHandler(BaseHTTPRequestHandler):
             if ((path.rstrip("/") == "/api/download" and key in ("year", "format", "layer"))
                     or (path.rstrip("/") == "/api/files" and key in ("year", "format", "layer"))) and len(values) > 1:
                 result[key] = ""
+            elif (path.rstrip("/") == "/api/native-features-meta"
+                    and key in ("year", "level") and len(values) > 1):
+                # 元数据范围查询的 year/level 必须唯一；重复值交给 native_features 统一报 400。
+                result[key] = values
             else:
                 # 其余路由保留重复参数取第一个值的约定。
                 result[key] = values[0] if values else ""
