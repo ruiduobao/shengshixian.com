@@ -364,10 +364,19 @@ function rememberCatalogProvinceNames(data) {
 const provinceOptions = computed(() => {
   const seen = new Set(['all'])
   const out = [{ code: 'all', name: '全国' }]
-  for (const item of catalog.value?.levels?.province || []) {
+  const entries = Array.isArray(catalog.value?.levels?.province) ? catalog.value.levels.province : []
+  for (const item of entries) {
     if (!/^\d{6}$/.test(item.code) || seen.has(item.code)) continue
     seen.add(item.code)
     out.push({ code: item.code, name: item.name || knownProvinceNames.value[item.code] || item.code })
+  }
+  // 目录不可用时仍用标准省名保持省份选择可操作（仅名称，不引入任何几何或计数）
+  if (!entries.length) {
+    for (const [code, name] of Object.entries(knownProvinceNames.value)) {
+      if (!/^\d{6}$/.test(code) || seen.has(code)) continue
+      seen.add(code)
+      out.push({ code, name })
+    }
   }
   if (province.value && province.value !== 'all' && !seen.has(province.value)) {
     out.push({ code: province.value, name: provinceDisplayName(province.value) })
@@ -397,6 +406,49 @@ const sceneFeatures = computed(() => {
   return features.value.filter((feature) => !hidden.has(feature.featureId))
 })
 const scene = computed(() => buildScene(sceneFeatures.value, { precision: scenePrecision.value }))
+// 目录/原始精度不可用时仍保留可用的全国（或已选省）底图范围（投影坐标），
+// 让真实底图瓦片与打包十段线保持可见/可操作；有真实要素时始终使用 scene.bbox。
+const FALLBACK_NATIONAL_LONLAT = [73, 18, 135, 54]
+function projectedLonLatBBox(west, south, east, north) {
+  const corners = [
+    project(west, south),
+    project(east, south),
+    project(west, north),
+    project(east, north)
+  ]
+  const xs = corners.map((point) => point[0]).filter(Number.isFinite)
+  const ys = corners.map((point) => point[1]).filter(Number.isFinite)
+  if (!xs.length || !ys.length) return null
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]
+}
+const fallbackMapBBox = computed(() => {
+  const entries = Array.isArray(catalog.value?.levels?.province) ? catalog.value.levels.province : []
+  const active = activeProvince.value
+  const boxes = []
+  for (const entry of entries) {
+    if (!entry || !Array.isArray(entry.bbox) || entry.bbox.length !== 4) continue
+    if (active !== 'all' && String(entry.code || '') !== String(active)) continue
+    const bbox = entry.bbox.map(Number)
+    if (bbox.every(Number.isFinite)) boxes.push(bbox)
+  }
+  if (boxes.length) {
+    const projected = projectedLonLatBBox(
+      Math.min(...boxes.map((b) => b[0])),
+      Math.min(...boxes.map((b) => b[1])),
+      Math.max(...boxes.map((b) => b[2])),
+      Math.max(...boxes.map((b) => b[3]))
+    )
+    if (projected) return projected
+  }
+  return projectedLonLatBBox(...FALLBACK_NATIONAL_LONLAT)
+})
+// 正常加载/健康状态保持原有 MapCanvas 输入（scene.bbox）；仅在加载结束且确实失败/不可用时兜底。
+const mapBBox = computed(() => {
+  if (scene.value.bbox) return scene.value.bbox
+  if (loading.value) return null
+  if (catalogError.value || featuresError.value || precision.value === 'unavailable') return fallbackMapBBox.value
+  return null
+})
 const items = computed(() => scene.value.items)
 const selectedIsCatalogueOnly = computed(() => Boolean(featureId.value) && catalogueOnlyIds.value.has(featureId.value))
 const catalogueOnlyCount = computed(() => catalogueOnlyIds.value.size)
@@ -431,16 +483,54 @@ const ticks = computed(() => {
     .map((mark) => ({ year: mark, pct: (list.indexOf(mark) / (total - 1)) * 100 }))
 })
 
+function isUnavailableNativeError(error) {
+  const status = Number(error?.status ?? error?.response?.status ?? 0)
+  const code = String(error?.code ?? error?.payload?.code ?? error?.response?.code ?? '').toLowerCase()
+  if (['unavailable', 'not_found', 'not_built'].includes(code)) return true
+  return status === 404
+}
+
+function isGenericRequestFailure(raw) {
+  return !raw || /^数据请求失败（HTTP \d+）$/i.test(raw)
+}
+
+function unavailablePrecisionMessage(error) {
+  const raw = String(error?.message || '').trim()
+  const status = Number(error?.status ?? error?.response?.status ?? 0)
+  if (isGenericRequestFailure(raw)) {
+    return `对应修订版原始精度数据尚不可用${status ? `（HTTP ${status}）` : ''}；底图与十段线仍可查看，稍后可重试`
+  }
+  const http = status && !/HTTP\s*\d+/i.test(raw) ? `（HTTP ${status}）` : ''
+  return `对应修订版原始精度数据尚不可用：${raw}${http}；底图与十段线仍可查看，稍后可重试`
+}
+
+function catalogErrorText(error) {
+  const raw = String(error?.message || '').trim()
+  const status = Number(error?.status ?? error?.response?.status ?? 0)
+  if (isGenericRequestFailure(raw)) {
+    return `地图目录暂不可用${status ? `（HTTP ${status}）` : ''}；底图与十段线仍可查看，稍后可重试`
+  }
+  const http = status && !/HTTP\s*\d+/i.test(raw) ? `（HTTP ${status}）` : ''
+  return `地图目录暂不可用：${raw}${http}；底图与十段线仍可查看，稍后可重试`
+}
+
 const emptyState = computed(() => {
   if (loading.value) return null
-  if (catalogError.value) {
-    return { kind: 'error', title: '目录加载失败', text: catalogError.value, canRetry: true }
-  }
   if (featuresError.value) {
-    return { kind: 'error', title: '地图数据加载失败', text: featuresError.value, canRetry: true }
+    const text = catalogError.value && catalogError.value !== featuresError.value
+      ? `${featuresError.value}；${catalogError.value}`
+      : featuresError.value
+    return { kind: 'error', title: '地图数据加载失败', text, canRetry: true }
   }
   if (!features.value.length && precision.value === 'unavailable' && precisionMessage.value) {
-    return { kind: 'empty', title: '原始精度不可用', text: precisionMessage.value, canRetry: false }
+    const text = catalogError.value && !precisionMessage.value.includes(catalogError.value)
+      ? `${precisionMessage.value}；目录：${catalogError.value}`
+      : precisionMessage.value
+    return { kind: 'empty', title: '原始精度不可用', text, canRetry: true }
+  }
+  // 仅在没有可绘制要素时用 emptyState 呈现目录失败；native 成功时目录错误只留 rail 提示，不遮挡地图。
+  if (catalogError.value && !features.value.length) {
+    return { kind: 'error', title: '目录加载失败', text: catalogError.value, canRetry: true }
   }
   if (!features.value.length) {
     const scopeText = province.value === 'all' ? '全国' : `${provinceName.value}（${province.value}）`
@@ -1456,11 +1546,16 @@ async function loadFeatures({ force = false } = {}) {
     featuresKey.value = key
     resetNativeState()
     const partialAll = isPartialNationwideError(error)
-    featuresError.value = error?.message || '要素加载失败'
+    const unavailable = !partialAll && isUnavailableNativeError(error)
+    // 仅明确 unavailable/404 视为当前数据不可用；corrupt 与其它真实错误原样保留为加载失败
+    featuresError.value = unavailable ? '' : (error?.message || '要素加载失败')
     precision.value = 'unavailable'
     if (partialAll) {
       nativeContractStateName.value = 'partial_unavailable'
       precisionMessage.value = '局部覆盖（全国不可用）：' + String(error?.message || '当前根仅声明有限局部覆盖，province=all 不宣称全国').trim()
+    } else if (unavailable) {
+      nativeContractStateName.value = ''
+      precisionMessage.value = unavailablePrecisionMessage(error)
     } else {
       precisionMessage.value = featuresError.value
     }
@@ -1497,13 +1592,20 @@ async function runLoadCatalog(y) {
     await loadFeatures()
   } catch (error) {
     if (isAbortError(error) || seq !== catalogSeq) return
-    catalogError.value = error?.message || '目录加载失败'
-    cancelFeatureLoad()
-    features.value = []
-    featuresKey.value = ''
-    resetNativeState()
-    precision.value = 'unavailable'
-    precisionMessage.value = catalogError.value
+    catalogError.value = catalogErrorText(error)
+    // 目录首次失败不得沿用上一年度目录/几何：目录年份不符即作废，旧年帧交给 loadFeatures 清空
+    if (catalog.value && Number(catalog.value.year) !== Number(y)) catalog.value = null
+    if (features.value.length && String(featuresKey.value).split('|')[0] !== String(y)) {
+      features.value = []
+      featuresKey.value = ''
+      resetNativeState()
+    }
+    // 目录不可用时仍尝试当前范围可独立加载的原始精度（单省/全国省级；失败则明确不可用）
+    await loadFeatures({ force: true }).catch(() => {})
+    if (seq !== catalogSeq) return
+    if (!features.value.length && precision.value === 'unavailable' && !precisionMessage.value) {
+      precisionMessage.value = catalogError.value
+    }
     stopPlay()
   } finally {
     if (seq === catalogSeq) catalogLoading.value = false
@@ -1621,7 +1723,7 @@ function setLevel(value) {
     }
   }
   syncUrl()
-  if (catalog.value) loadFeatures()
+  if (year.value) loadFeatures()
 }
 
 function setProvince(code) {
@@ -1636,7 +1738,7 @@ function setProvince(code) {
   searchQuery.value = ''
   searchOpen.value = false
   syncUrl()
-  if (catalog.value) loadFeatures()
+  if (year.value) loadFeatures()
 }
 
 function selectFeature(id, { focus = false } = {}) {
@@ -2762,6 +2864,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div v-if="yearsWarning" class="rail__warn">{{ yearsWarning }}</div>
+      <div v-if="catalogError" class="rail__warn" role="status">{{ catalogError }}</div>
 
       <div v-if="notes.length" class="rail__notes">
         <details>
@@ -2783,7 +2886,7 @@ onBeforeUnmount(() => {
       <MapCanvas
         ref="mapRef"
         :items="items"
-        :bbox="scene.bbox"
+        :bbox="mapBBox"
         :fit-key="viewFitKey"
         :national="activeProvince === 'all'"
         :selected-id="featureId"
@@ -2965,6 +3068,7 @@ onBeforeUnmount(() => {
           </header>
           <div class="info__body">
             <p v-if="yearsWarning" class="info__note info__note--warn">{{ yearsWarning }}</p>
+            <p v-if="catalogError" class="info__note info__note--warn"><b>地图目录</b>{{ catalogError }}</p>
             <p v-for="note in notes" :key="note.key" class="info__note">
               <b>{{ note.label }}</b>{{ note.text }}
             </p>
