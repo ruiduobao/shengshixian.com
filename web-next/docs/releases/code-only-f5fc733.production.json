@@ -1,0 +1,53 @@
+{
+  "canonical": {
+    "changed": true,
+    "current": "fed8fac9-d0dd-491d-a5cf-167dc58472bd",
+    "previous": "8c2dd109-e706-4f46-acea-0f9bbb81da62"
+  },
+  "dataActivation": {
+    "activated": false,
+    "root": null,
+    "versionsActivated": 0
+  },
+  "deployedAtUtc": "2026-12-19T12:30:22.027103Z",
+  "environment": "production",
+  "legacySimplifiedCacheRemovalVerified": false,
+  "package": {
+    "bytes": 316095969,
+    "files": 1072,
+    "manifestSha256": "5deb93bb8410353d7be97744969c2042ed30f468a590a2beabda2fa7d7825eb3",
+    "workerSha256": "7478cc59497365c165db1a90429c3243a0b62a343a7d63143b74f34f7e6d83dd"
+  },
+  "readback": {
+    "domains": {
+      "shengshixian.com": {
+        "cluesPublicHttp": 200,
+        "http": 200,
+        "matched": true
+      },
+      "www.shengshixian.com": {
+        "cluesPublicHttp": 200,
+        "http": 200,
+        "matched": true
+      }
+    }
+  },
+  "releaseId": "fed8fac9-d0dd-491d-a5cf-167dc58472bd",
+  "rollback": {
+    "commit": "13d7848ec9e1a4a64c2007f64ff57142748f860b",
+    "kind": "code_only_deployment",
+    "releaseId": "8c2dd109-e706-4f46-acea-0f9bbb81da62"
+  },
+  "rollbackName": "f5-direct-production-rollback-8c2dd109",
+  "rollbackVersion": null,
+  "schema": "ctamap.public-code-only-registration.v1",
+  "source": {
+    "commit": "f5fc7333fe5eab3d03b454cce89efaa4ded59855",
+    "docCommit": "b29d4b04f8324681040c1422ce55576dbaef4ad3",
+    "docPath": "web-next/docs/native-feature-publish-ops.md",
+    "docSha256": "8fc779650022ed4b0fe525d8e541e88a9bca2846e46746af97e6e3dce4708fc9",
+    "tree": "55adda72d426207603fd438c215d25caa1c1e22c"
+  },
+  "status": "exact_release_deployed",
+  "verifiedAtUtc": "2026-12-19T12:30:34.137986+00:00"
+}
