@@ -1,0 +1,259 @@
+{
+  "schema": "ctamap.public-release-record.v1",
+  "record_id": "ctamap-release-be7ddde6-20261220",
+  "record_version": "2026-12-20-r1",
+  "revision": 1,
+  "generated_at": "2026-12-20T04:45:00+0800",
+  "draft_status": "FINAL_REGISTERED_INDEPENDENT_GROUPS_RECEIVED",
+  "website_activation_status": "production_deployed_verified",
+  "deployment_status": "production_live",
+  "record_scope_note": "Public release registration for canonical production deployment be7ddde6 / frozen release 1dfa59b: source commit 1dfa59b, preview 5ea430f7, production promotion be7ddde6, direct rollback 9660d47d. The 1949/2006 update pages, Taiyuan 1997-1998 33-document correction and changes index bfd6dfdb are in this release; scope remains 1999-only and 2026 is not opened. A separate D1 add-only schema 007 operation performed after this production deployment is not part of this freeze or deployment record and is excluded from this registration pending separate database-change verification. Does not claim real OTP delivery, full nationwide body/cache hash, or end-to-end browser timing. Contains no local paths, deployment config values, credentials or internal receipts.",
+  "contains_local_absolute_paths": false,
+  "contains_personal_data_or_credentials": false,
+  "components": {
+    "website_release": {
+      "version": "1dfa59b",
+      "commit": "1dfa59b5b83edb030a2525b21c6a59ff6f2fa2da",
+      "tree": "100c94d5998945bc99b25969039748a82ceaf02c",
+      "changes_index_sha256": "bfd6dfdbdc893af30d1eaa0c564c5958d9acbc3437f3185daa7dbf94739b86d8",
+      "sha256": {
+        "manifest": "156d24d937e44e551b13543f39e1176bd1fa3f1dfe6a7c841b483be6124e5075",
+        "worker": "8faa750bac88c56204772aeb7ae85a6969ffaa0b2deaf037e8b9905c03d7217a",
+        "build_receipt": "1cc48c2916c31012c07e1b0f2de44ab18a72c0154a3b076604b5c3ca051e40a1",
+        "source_build_manifest": "6ed280e13a85ab0434ce3bf43a7ba35565e6a18f3e1ee6c96ba2d4ba7dc053f2",
+        "receipt_corrections_note": "51569b41eec3810f124999635bd6415706e987de3a2beb3d513c3127bb6fb9f3"
+      },
+      "package": {
+        "files": 1077,
+        "total_bytes": 317024733,
+        "build_receipt_sha256": "1cc48c2916c31012c07e1b0f2de44ab18a72c0154a3b076604b5c3ca051e40a1",
+        "frozen_freezes_unchanged": true,
+        "correction_note_is_separate_read_only": true
+      },
+      "window_utc": {
+        "preview_started": "2026-12-19T20:22:48.690562+00:00",
+        "preview_created": "2026-12-19T20:23:22.326302Z",
+        "preview_finished": "2026-12-19T20:24:31.206727+00:00",
+        "production_started": "2026-12-19T20:30:16.518520+00:00",
+        "production_created": "2026-12-19T20:30:30.224854Z",
+        "production_finished": "2026-12-19T20:30:45.126010+00:00",
+        "receipt_reconciled": "2026-12-19T20:31:23.769043+00:00"
+      },
+      "preview": {
+        "deployment_id": "5ea430f7-2e6b-48c9-a1f0-956b75cb38bb",
+        "short_id": "5ea430f7",
+        "environment": "preview",
+        "url": "https://5ea430f7.shengshixian-v2.pages.dev",
+        "alias_url": "https://preview-1dfa59b-20261220.shengshixian-v2.pages.dev",
+        "branch": "preview-1dfa59b-20261220",
+        "stage_status": "success",
+        "created_on": "2026-12-19T20:23:22.326302Z",
+        "independent_checks": "41/41 PASS",
+        "independent_receipt_sha256": "b0a43f6853e858079591ca765401242665e3e6a8088ddc7ac4c1aabba528c0e1",
+        "author_receipt_sha256": "5a8f55428e98200cb4f976701aea91798bd7c3c4f7bed32c9e308498bfda6beb"
+      },
+      "production": {
+        "deployment_id": "be7ddde6-337c-409d-93fe-15f070c28a96",
+        "short_id": "be7ddde6",
+        "environment": "production",
+        "url": "https://be7ddde6.shengshixian-v2.pages.dev",
+        "aliases": [
+          "https://shengshixian.com",
+          "https://www.shengshixian.com"
+        ],
+        "branch": "master",
+        "stage_status": "success",
+        "created_on": "2026-12-19T20:30:30.224854Z",
+        "canonical": true,
+        "upload_attempt_count": 1,
+        "no_retry_no_redeploy": true
+      },
+      "direct_rollback": {
+        "deployment_id": "9660d47d-3fe1-4f57-92b8-fcc024a05ff0",
+        "short_id": "9660d47d",
+        "environment": "production",
+        "version": "47be52d",
+        "commit": "47be52d52266ed10570789426ad82e44abc36663",
+        "manifest_sha256": "a4bc33f41a1e2d577303e6cd6877190683f29ece65284b9dd07dd1b89d15b28d",
+        "worker_sha256": "4e35eb12970a90d9472ea5ad5990f00f6d41969794ff02f7c4db73c7f718d6c1",
+        "retained": true,
+        "role": "direct_production_rollback_target",
+        "config_snapshot_preserved": true
+      },
+      "config_patch": {
+        "performed": false,
+        "production_masked_sha256_before": "060839aa3ee8dab954efe4512943840f6a41a01f831fbbbf1dda9c4412d40a84",
+        "production_masked_sha256_after": "060839aa3ee8dab954efe4512943840f6a41a01f831fbbbf1dda9c4412d40a84",
+        "preview_masked_sha256_before": "3340197fa4039f28bf943f34b93556e2acf31717c9618f404c414a237439c75e",
+        "preview_masked_sha256_after": "3340197fa4039f28bf943f34b93556e2acf31717c9618f404c414a237439c75e",
+        "production_and_preview_config_preserved": true
+      },
+      "public_pages_and_assets": {
+        "domains": [
+          "shengshixian.com",
+          "www.shengshixian.com"
+        ],
+        "1949": {
+          "built_page_bytes": 34830,
+          "built_page_sha256": "eb9cec9c5d6da2871d4139567cfc9bc8b32da3b21064d6de6d5e7848fa93298b",
+          "live_raw_bytes": 35197,
+          "live_raw_sha256": "dce0879267aefeba99d31ed4f8efa786640a3c1d560d9f1d4c723909236a2578",
+          "cloudflare_beacon_blocks": 1,
+          "beacon_stripped_bytes": 367,
+          "prod_after_beacon_strip_equals_built": true,
+          "apex_and_www_raw_equal": true,
+          "live_png_bytes": 80094,
+          "live_png_sha256": "49bc44aa94d7fe549af1e400b889359f61fd4b8f951a487966d903f3187d725d",
+          "raw_png_pin_match": true
+        },
+        "2006": {
+          "built_page_bytes": 30875,
+          "built_page_sha256": "3184ae830ebda06bfb3aef28b7abdfa1a1b41bf13c63a29ddbdaeef16a8204b2",
+          "live_raw_bytes": 31242,
+          "live_raw_sha256": "997ea10c1855e9693a7242a5acbdf19ffab0b66c4fa1d13064be17621c5fbf45",
+          "cloudflare_beacon_blocks": 1,
+          "beacon_stripped_bytes": 367,
+          "prod_after_beacon_strip_equals_built": true,
+          "apex_and_www_raw_equal": true,
+          "live_png_bytes": 312405,
+          "live_png_sha256": "075aa5d60090adcdf27cd79b7c3653f3de91ef1f5b984430f4a6c57610c83060",
+          "raw_png_pin_match": true
+        },
+        "changes_index": {
+          "bytes": 2020821,
+          "sha256": "bfd6dfdbdc893af30d1eaa0c564c5958d9acbc3437f3185daa7dbf94739b86d8",
+          "records": 2447,
+          "taiyuan_1997_1998_33_document_correction_online": true,
+          "live_dual_domain_index_exact": true
+        },
+        "scope": {
+          "available_years": [
+            1999
+          ],
+          "year_2026_opened": false,
+          "unopened_2000_and_1949_api_files_status": 404,
+          "legacy_redirects_verified": true
+        }
+      },
+      "authentication_and_clues": {
+        "www_login_302_to_apex_preserves_query_and_returnTo": true,
+        "apex_login_target_status": 200,
+        "anonymous_session_providers_apex": {
+          "email": true,
+          "github": true
+        },
+        "anonymous_session_providers_www": {
+          "email": true,
+          "github": true
+        },
+        "dual_domain_anonymous_session_body_equal": true,
+        "anonymous_private_clues_status": 401,
+        "anonymous_public_clues_top_level_sample_items": 1,
+        "otp_real_send_performed": false,
+        "otp_real_delivery_claimed": false,
+        "host_only_session_note": "Session cookie is host-only on apex; direct navigation back to www shows logged-out UI. Default post-login return stays apex; full cross-host visible-session continuity is not claimed.",
+        "owner_notifications_in_this_release_record": false,
+        "owner_notifications_note": "Excluded from this source/freeze deployment record; the separate D1 add-only schema 007 operation occurred after the be7 production deployment and requires separate database-change registration and independent verification."
+      },
+      "map_gate_e9": {
+        "year": 1999,
+        "root_version": "693c3a52878d9bdc6bad7a0d3425f7f0e6890fd794081effdc03d67a2c326a3c",
+        "data_scope": "native-1999-preview",
+        "dual_domain_native_meta": {
+          "status": 200,
+          "bytes": 3361,
+          "same_body_sha256": "4c6446393cbd94e386e4c5933168f2f8d144fa45ed4f766d9895daa68435cd4e",
+          "apex_www_equal": true
+        },
+        "small_scope_macau_prefecture_1999": {
+          "scope": "1999/prefecture/820000",
+          "status": 200,
+          "bytes": 11775,
+          "same_body_sha256": "c2b7462dff3c9b77421af40bcc7c5524f6709c97ca3e0d367606b99eac38d728",
+          "feature_count": 1,
+          "first_feature_code": "820000",
+          "first_feature_name": "澳门地区",
+          "apex_www_equal": true
+        },
+        "conditional_all_apex": {
+          "status": 304,
+          "elapsed_ms": 438.0,
+          "body_bytes_read": 0,
+          "root_version": "693c3a52878d9bdc6bad7a0d3425f7f0e6890fd794081effdc03d67a2c326a3c",
+          "etag_root_matches": true,
+          "timing_scope": "HTTP conditional GET header/304 round-trip only; not browser rendering, cache-body read, or end-to-end load latency."
+        },
+        "cache_scope_note": "Prior CacheStorage metadata evidence only showed existence and a cached revision/size for 1999/province/all; no cached body bytes were read and no full body hash or browser timing was measured. 469ms historical d091 value is not a browser load/render measurement.",
+        "verdict": "PASS"
+      },
+      "build_execution_and_corrections": {
+        "actual_chain": "Split incremental chain: gate preflight (30 checks), real npm run test:annual-contract, real Vite build:web, real esbuild Worker bundle, real f75 two-year page generator using builder 382ca056, and assembly by hardlinking 76 unchanged pages from frozen release-47be52d.",
+        "executed": {
+          "gate_preflight": {
+            "rc": 0,
+            "checks": 30
+          },
+          "assemble_adapter_rc": 0,
+          "npm_test_annual_contract": {
+            "rc": 0,
+            "tests": 23,
+            "pass": 23,
+            "fail": 0
+          },
+          "npm_build_web_vite": {
+            "rc": 0
+          },
+          "esbuild_worker_bundle": {
+            "rc": 0,
+            "bytes": 1302877,
+            "sha256": "8faa750bac88c56204772aeb7ae85a6969ffaa0b2deaf037e8b9905c03d7217a"
+          },
+          "two_year_generator_builder_382ca056": {
+            "rc": 0
+          },
+          "post_build_checks": {
+            "link_changes_rc": 0,
+            "link_changes_index_sha256": "bfd6dfdbdc893af30d1eaa0c564c5958d9acbc3437f3185daa7dbf94739b86d8",
+            "check_changes_rc": 0,
+            "check_changes_valid_items": 2447,
+            "check_changes_invalid_items": 0,
+            "release_guard_rc": 0
+          }
+        },
+        "not_executed_or_not_claimed": {
+          "full_npm_run_build_release_wrapper": false,
+          "changes_payload_copy_performed": false,
+          "full_package_site_build_run": false
+        },
+        "old_template_receipt_fields_not_true_state": {
+          "old_851_wording": "Legacy assembler template text mentioning 851 is stale for this freeze; actual predecessor/static hardlink source is frozen release-47be52d.",
+          "yearPagesHardlinkedFrom851": "Key name is legacy; actual value 76 means pages hardlinked from frozen release-47be52d, also recorded as yearPagesHardlinkedFrom47=76.",
+          "replaced_false_booleans": "Generator summary hardcoded 1949_replaced:false / 2006_replaced:false is template residue; both 1949 and 2006 pages were actually replaced by the new generated pages and match raw/manifest checks.",
+          "testsPassed_null": "Receipt parser regex missed Node TAP symbol summary lines; raw log shows tests 23 / pass 23 / fail 0 / rc 0."
+        },
+        "frozen_receipt_files_unchanged": true,
+        "correction_note_sha256": "51569b41eec3810f124999635bd6415706e987de3a2beb3d513c3127bb6fb9f3"
+      }
+    }
+  },
+  "verification_summary": {
+    "author_promotion_receipt": "ok (sha256 f6206bd4b7ddfa1a0e99e02e09333a0b4b00d6ffe58403c95ac022d3508d212a)",
+    "author_failures": [],
+    "preview_5ea430f7": "success; author preview receipt 5a8f5542 and independent 41/41 b0a43f68 verified",
+    "independent_groups_complete": true,
+    "d039_freeze_and_promotion_26": "26/26 PASS (sha256 b098e3bb0b8c0ede2589d64e10a0b0b5f41c020389d78b05032eb6da2499f472)",
+    "b0_auth_and_clues_16": "16/16 PASS (sha256 9743d8dffa3fad7feeb046bc57ab2ad1b53fbef7ee2e4ff129bd4ca935116c78)",
+    "year_package_sample_12": "12/12 PASS (sha256 32c08a1840bb3a713c8558a6642ec182ff302967dbe0033bad66ea54c694e48e)",
+    "map_gate_e9": "PASS (sha256 862dc79c31e6dbb76f8d5ee9c4967f54d93326830dee8f3ef1d916a4181341e7)",
+    "receipt_corrections_note_sha256": "51569b41eec3810f124999635bd6415706e987de3a2beb3d513c3127bb6fb9f3"
+  },
+  "limitations": {
+    "email_otp": "No real email/OTP delivery was performed or claimed; OTP provider configuration retained, synthetic/mock evidence only.",
+    "host_session": "Session cookie is host-only on apex; navigating directly back to www shows logged-out UI; default post-login return stays apex.",
+    "map_cache_and_timing": "Prior CacheStorage check is metadata-only (existence/revision length), not full body hash; 304 438ms is HTTP conditional response header round-trip only, not browser load/render timing; no nationwide full-body transfer or end-to-end measurement claimed.",
+    "year_package_probe": "12/12 small anonymous sample checks; no full 775MB download and no cloud write or email send.",
+    "owner_notifications_007": "Separate D1 add-only schema 007 operation occurred after be7 production deployment; not part of this freeze/deployment/config record and not registered here; separate database-change registration awaits independent verification.",
+    "release_scope": "1999 only; 2026 not opened; 1949/2006 update pages, Taiyuan 33 correction and changes index bfd6dfdb are in this release.",
+    "build_receipt_corrections": "Frozen package/build receipt were not modified; separate correction note documents actual split build chain and stale template fields (old 851 wording, replaced:false, testsPassed:null)."
+  }
+}
