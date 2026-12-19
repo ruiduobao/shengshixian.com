@@ -1,0 +1,97 @@
+{
+  "schema": "ctamap.source-fix.redacted-record.v1",
+  "record_id": "source-fix-derived-20261219",
+  "generated_at": "2026-12-19T23:36:52+0800",
+  "record_scope": "Git-attachable redacted source-fix record for derived GPKG leaves and verified source sample; address-domain relative keys; no local absolute paths.",
+  "address_domain": "ctamap.archive.source-gpkg-release-20261219-pending-full",
+  "key_scheme": "relative",
+  "contains_local_absolute_paths": false,
+  "contains_personal_data_or_credentials": false,
+  "derived_items": [
+    {
+      "derived_id": "derived-ningguo-1973-r1-successor-20261219",
+      "key": "derived/1973-ningguo-r1-successor-20261219/T1973.gpkg",
+      "parent_r1_key": "data/R1_GPKG/T1973.gpkg",
+      "file_count": 1,
+      "bytes": 102334464,
+      "sha256": {
+        "expected": "df1048f8a1c52226303b00bf7f50ff0a669580114a5b474058f1c736e4677097",
+        "copied": "df1048f8a1c52226303b00bf7f50ff0a669580114a5b474058f1c736e4677097",
+        "target": "df1048f8a1c52226303b00bf7f50ff0a669580114a5b474058f1c736e4677097"
+      },
+      "time": {
+        "copy_started": "2026-12-19T23:26:07+0800",
+        "copy_finished": "2026-12-19T23:26:14+0800",
+        "last_verified_copy": "2026-12-19T23:26:14+0800",
+        "completion_receipt": "2026-12-19T23:26:56+0800"
+      },
+      "receipts": {
+        "contract_sha256": "15f07e400a99c0b13d995ca2182704ee35a223a1687542e706f3321a4a54e9ce",
+        "completion_receipt_sha256": "9cf7a31a871fdfd5b59ab050f41155d3b34fa78c5c6a983a35c63e9718559afe"
+      },
+      "overwrite_guard": {
+        "derived_leaf": true,
+        "original_115_untouched": true,
+        "old_r1_not_overwritten": true,
+        "old_r1_not_rehashed": true,
+        "no_Y_access": true
+      }
+    },
+    {
+      "derived_id": "derived-datian-1962-r1-successor-20261219",
+      "key": "derived/1962-datian-r1-successor-20261219/T1962.gpkg",
+      "parent_r1_key": "data/R1_GPKG/T1962.gpkg",
+      "file_count": 1,
+      "bytes": 103915520,
+      "sha256": {
+        "expected": "2f7440d9834fe30dbb6c401f2a1b818d3eab94c0a34a678cc6915cfbf924a332",
+        "copied": "2f7440d9834fe30dbb6c401f2a1b818d3eab94c0a34a678cc6915cfbf924a332",
+        "target": "2f7440d9834fe30dbb6c401f2a1b818d3eab94c0a34a678cc6915cfbf924a332"
+      },
+      "time": {
+        "copy_started": "2026-12-19T23:34:59+0800",
+        "copy_finished": "2026-12-19T23:35:17+0800",
+        "last_verified_copy": "2026-12-19T23:35:17+0800",
+        "completion_receipt": "2026-12-19T23:35:17+0800"
+      },
+      "receipts": {
+        "contract_sha256": "b14fd509a8d097532498ee62a6d2b0700334d544b1a17a8ed0acbbd9cd06f3af",
+        "completion_receipt_sha256": "0a17e4f06597c09d1110199393420932cc49a5837f879bda6cddb7434f34ca9f"
+      },
+      "overwrite_guard": {
+        "derived_leaf": true,
+        "original_115_untouched": true,
+        "old_r1_not_overwritten": true,
+        "old_r1_not_rehashed": true,
+        "no_Y_access": true
+      }
+    }
+  ],
+  "source_sample_verification": {
+    "status": "confirmed",
+    "components": [
+      "R1",
+      "R2",
+      "NLD"
+    ],
+    "item_count": 3,
+    "sha_match": true,
+    "sqlite_rows_and_layers_match": true,
+    "old_local_timepoint_docs_retained_as_original_evidence": true,
+    "note": "Prior source sample R1/R2/NLD 3 items all confirmed by SHA and SQLite rows/layers match; old local timepoint documents remain original evidence."
+  },
+  "original_backup_reference": {
+    "item_count": 115,
+    "key_prefix": "data/",
+    "completion_receipt_sha256": "9f053fbd7beb6c8909d0aab3ea836ef8abdaf7a88069b4254779d2eccf80d9e0",
+    "original_journal_rows_unchanged": 115,
+    "derived_items_overwrite_original": false
+  },
+  "git_attachment": {
+    "intended_use": "attach to source-fix record",
+    "redacted": true,
+    "no_local_absolute_paths": true,
+    "no_personal_data_or_credentials": true,
+    "address_domain_relative_keys_only": true
+  }
+}
