@@ -1538,10 +1538,12 @@ def render_year_html(data: dict, all_data: list[dict] | None = None, availabilit
     r2_section = _render_r2_section(data)
     if year == 2006 and availability is not None and not availability["files_available"]:
         r2_section = ""
+    content_section = _render_year_page_content(year)
     main_sections = (
         _render_version_section(data)
         + early_callout
         + figure_section
+        + content_section
         + _render_grade_section(data)
         + r2_section
         + _render_province_section(data, map_available=map_available_for_links)
@@ -1777,6 +1779,77 @@ def _render_public_2010_update() -> str:
 </section>"""
 
 
+
+YEAR_PAGE_CONTENT_DIR = Path(__file__).resolve().parent / "year_page_content"
+YEAR_PAGE_CONTENT_SCHEMA = "ctamap.year_page_content_card.v1"
+
+
+def _load_year_page_content_cards() -> dict[int, dict]:
+    """Load data-only per-year content cards from year_page_content/<YYYY>.json."""
+    cards: dict[int, dict] = {}
+    if not YEAR_PAGE_CONTENT_DIR.is_dir():
+        return cards
+    for path in sorted(YEAR_PAGE_CONTENT_DIR.glob("*.json")):
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict) or raw.get("schema") != YEAR_PAGE_CONTENT_SCHEMA:
+            raise ValueError(f"year page content card schema mismatch: {path.name}")
+        year = raw.get("year")
+        if isinstance(year, bool) or not isinstance(year, int) or year not in YEARS:
+            raise ValueError(f"year page content card year invalid: {path.name}")
+        if year in cards:
+            raise ValueError(f"duplicate year page content card: {year}")
+        for key in ("section_id", "title", "paragraphs", "figure", "sources"):
+            if not raw.get(key):
+                raise ValueError(f"year page content card missing {key}: {path.name}")
+        cards[year] = raw
+    return cards
+
+
+def _render_year_page_content(year: int) -> str:
+    """Render optional data-driven year content cards via one shared card structure.
+
+    New years add only year_page_content/<YYYY>.json and image assets; no per-year
+    builder branches are required. Existing 1949/2006/2010 blocks remain unchanged.
+    """
+    card = _load_year_page_content_cards().get(year)
+    if card is None:
+        return ""
+    fig = card["figure"]
+    extra_attrs = "".join(
+        f' {esc(str(k))}="{esc(str(v))}"'
+        for k, v in sorted(card.get("page_attrs", {}).items())
+    )
+    paragraph_html = "".join(card.get("paragraphs", []))
+    caption_html = "".join(fig.get("captions", []))
+    source_items = []
+    for src in card.get("sources", []):
+        source_text = esc(src.get("text", ""))
+        url = src.get("url")
+        if url:
+            source_items.append(f'<a href="{esc(url)}" rel="noopener">{source_text}</a>')
+        else:
+            source_items.append(source_text)
+    source_html = "；".join(source_items)
+    filename = Path(fig["path"]).name
+    return f"""
+<section class="card" id="{esc(card["section_id"])}" aria-labelledby="{esc(card["section_id"])}-title"
+  data-page-year="{year}" data-source-year="{year}"{extra_attrs}
+  data-cloud-data-switch-claimed="false">
+  <h2 id="{esc(card["section_id"])}-title">{esc(card["title"])}</h2>
+  {paragraph_html}
+  <figure id="{esc(fig["id"])}" style="margin:18px 0 0">
+    <a href="{esc(fig["path"])}" rel="noopener" aria-label="{esc(fig["aria_label"])}" style="display:block">
+      <img src="{esc(fig["path"])}" alt="{esc(fig["alt"])}" width="{int(fig["width"])}" height="{int(fig["height"])}" loading="lazy" decoding="async" data-image-bytes="{int(fig["bytes"])}" data-image-sha256="{esc(fig["sha256"])}" style="display:block;width:100%;max-width:100%;height:auto">
+    </a>
+    <figcaption style="margin-top:12px;color:#2a4743;font-size:.9rem;line-height:1.75">
+      {caption_html}
+      <p><strong>来源：</strong>{source_html}</p>
+      <p style="color:#5d736f;font-size:.82rem">图件：<code>{esc(filename)}</code> · {int(fig["width"])}×{int(fig["height"])} · {int(fig["bytes"])} B · SHA-256 <code>{esc(fig["sha256"])}</code></p>
+    </figcaption>
+  </figure>
+</section>"""
+
+
 def _render_public_note(data: dict, downloads_available: bool = True) -> str:
     year = data["year"]
     inherit = ""
@@ -1984,6 +2057,7 @@ def render_public_year_html(data: dict, all_data: list[dict] | None = None, avai
         note_text = "数字为公开目录要素记录数，记录数描述目录内容，不等同法定行政单位数。"
     update_2006 = _render_public_2006_update() if year == 2006 else ""
     update_2010 = _render_public_2010_update() if year == 2010 else ""
+    content_section = _render_year_page_content(year)
     return f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -2033,7 +2107,7 @@ def render_public_year_html(data: dict, all_data: list[dict] | None = None, avai
   </section>
   <section class="stats" aria-label="省地县公开目录数量">{''.join(stat_cards)}</section>
   <p class="note">{note_text}</p>
-  {availability_section}{update_2006}{update_2010}
+  {availability_section}{update_2006}{update_2010}{content_section}
   {actions_html}
   {downloads_html}
   {sections}
