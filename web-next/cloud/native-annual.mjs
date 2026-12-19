@@ -3,13 +3,19 @@
 // deployments keep using env.DATA). Both use the explicit native-annual/
 // whitelist tree produced by tools/build_native_annual.py. When
 // ANNUAL_DOWNLOADS_INDEX_SHA256 is set (required with ANNUAL_DOWNLOADS), the
-// index bytes must match that pin before any index/data read is served.
+// selected index bytes must match that pin before any index/data read is served.
+// ANNUAL_DOWNLOADS_INDEX_KEY optionally selects one server-side index object:
+// the default native-annual/index.json, or one immutable generation under the
+// fixed native-annual/indexes/ prefix (single path segment, .json). The key is
+// local configuration only, never request input, and there is no fallback
+// between generations.
 // This module never reads the simplified overview roots (downloads/,
 // annual-formats/, packages/) and never falls back to them: a missing, corrupt
 // or incomplete native build is rejected instead of silently degrading.
 //
 // R2 layout (the publish prefix is added by the release tooling):
-//   native-annual/index.json
+//   native-annual/index.json                 (default, 1999-compatible)
+//   native-annual/indexes/<name>.json        (optional immutable generation)
 //   native-annual/downloads/TYYYY.gpkg
 //   native-annual/annual-formats/YYYY/{shp,kml,geojson}.zip
 //
@@ -22,6 +28,9 @@ const FIRST_YEAR = 1949;
 const LAST_YEAR = 2026;
 const YEAR_COUNT = LAST_YEAR - FIRST_YEAR + 1; // 78 years
 const PREFIX = 'native-annual/';
+const DEFAULT_INDEX_KEY = `${PREFIX}index.json`;
+const IMMUTABLE_INDEX_KEY_PREFIX = `${PREFIX}indexes/`;
+const IMMUTABLE_INDEX_KEY_RE = /^native-annual\/indexes\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}\.json$/;
 const PACKAGE_VERSION = 'native-annual';
 const SCHEMA_VERSION = 1;
 const PRECISION = 'native';
@@ -146,19 +155,32 @@ function oneQueryValue(params, name, required) {
 // Top-level storage selection only. A half-configured dedicated storage setup
 // is rejected explicitly and never falls back to the shared/national DATA
 // bucket: ANNUAL_DOWNLOADS present without a valid binding fails closed, and a
-// configured ANNUAL_DOWNLOADS_INDEX_SHA256 without ANNUAL_DOWNLOADS fails
-// closed. Legacy deployments with DATA only (and no annual-only pin) keep the
-// existing behavior.
+// configured ANNUAL_DOWNLOADS_INDEX_SHA256 or ANNUAL_DOWNLOADS_INDEX_KEY
+// without ANNUAL_DOWNLOADS fails closed. Legacy deployments with DATA only
+// (and no annual-only config) keep the existing behavior.
+function indexKeyOf(raw) {
+  if (raw === undefined || raw === null) return DEFAULT_INDEX_KEY;
+  if (typeof raw !== 'string') fail(503, 'index_key_invalid', '原生年度索引键配置无效');
+  const key = raw.trim();
+  if (key === DEFAULT_INDEX_KEY) return DEFAULT_INDEX_KEY;
+  if (!key.startsWith(IMMUTABLE_INDEX_KEY_PREFIX) || !IMMUTABLE_INDEX_KEY_RE.test(key)) {
+    fail(503, 'index_key_invalid', '原生年度索引键配置无效');
+  }
+  return key;
+}
+
 function storageOf(env) {
   const annualRaw = env?.ANNUAL_DOWNLOADS;
   const annualPresent = annualRaw !== undefined;
   const annualValid = Boolean(annualRaw && typeof annualRaw.get === 'function');
   const pinRaw = env?.ANNUAL_DOWNLOADS_INDEX_SHA256;
   const pinConfigured = pinRaw !== undefined && pinRaw !== null;
+  const indexKeyRaw = env?.ANNUAL_DOWNLOADS_INDEX_KEY;
+  const indexKeyConfigured = indexKeyRaw !== undefined && indexKeyRaw !== null;
   if (annualPresent && !annualValid) {
     fail(503, 'annual_binding_invalid', '年度专用存储绑定无效');
   }
-  if (pinConfigured && !annualValid) {
+  if ((pinConfigured || indexKeyConfigured) && !annualValid) {
     fail(503, 'annual_binding_required', '年度专用存储绑定缺失');
   }
   if (annualValid) {
@@ -167,13 +189,14 @@ function storageOf(env) {
     const pin = pinRaw.trim().toLowerCase();
     if (!pin) fail(503, 'index_pin_required', '原生年度索引校验配置缺失');
     if (!SHA_RE.test(pin)) fail(503, 'index_pin_invalid', '原生年度索引校验配置无效');
-    return { bucket: annualRaw, pin };
+    const indexKey = indexKeyOf(indexKeyRaw);
+    return { bucket: annualRaw, pin, indexKey };
   }
   const bucket = env?.DATA;
   if (!bucket || typeof bucket.get !== 'function') {
     fail(503, 'unavailable', '原生年度数据暂不可用');
   }
-  return { bucket, pin: null };
+  return { bucket, pin: null, indexKey: DEFAULT_INDEX_KEY };
 }
 
 function bucketOf(env) {
@@ -498,10 +521,16 @@ function validateIndex(data) {
 // The index is the only small JSON document; reading it with arrayBuffer() is
 // bounded by maxIndexBytes and checked against the R2 object size first.
 async function loadIndex(env) {
-  const { bucket, pin } = storageOf(env);
-  const key = `${PREFIX}index.json`;
+  const { bucket, pin, indexKey } = storageOf(env);
+  const key = indexKey;
   const object = await getObject(bucket, key);
-  if (object === null || object === undefined) fail(404, 'not_built', '原生年度数据尚未构建');
+  if (object === null || object === undefined) {
+    // With an explicit dedicated-binding pin, a missing selected index object
+    // is a broken configured release, never an unbuilt/absent year. Legacy
+    // DATA-only deployments without a pin keep the historical 404 not_built.
+    if (pin !== null) fail(503, 'index_missing', '原生年度索引对象缺失');
+    fail(404, 'not_built', '原生年度数据尚未构建');
+  }
   if (Number.isSafeInteger(object.size) && object.size > NATIVE_ANNUAL_LIMITS.maxIndexBytes) {
     await cancelObjectBody(object);
     fail(413, 'too_large', '原生年度索引体积过大');
