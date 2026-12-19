@@ -1,0 +1,18 @@
+{
+  "activated": false,
+  "composeIdentity": "a16917cf3a5c29178c8e38fe84b39d95c582cdbceaf69457fee934d58aca90bd",
+  "layers": 234,
+  "manifestSha256": "2f4e7de0cf75faade52070c5cc77859562d7be32d2fbe1511a72b5e17f975538",
+  "registrySha256": "521ea0e853f6c3072282f5c84c4ff74527c2df2602139cd972e9ed2247041bfa",
+  "rootIndexSha256": "c475f8d3313c5c4e759b133d1ad8e6e48e1b1fb490bf5e78e6be09309a6d0f5c",
+  "schema": "ctamap.public-data-version-registration.v1",
+  "scopes": 8072,
+  "status": "local_sealed",
+  "version": "full-1949-2026-macau-composed-v1",
+  "versionId": "f7169a2a9e71a126fbc4447df2eabf27494218a6dc7b67b253ced649c7d32257",
+  "yearRange": {
+    "count": 78,
+    "first": 1949,
+    "last": 2026
+  }
+}
