@@ -124,6 +124,200 @@ def check_generic_page_shape(old_html: str, new_html: str, year: int, state: str
         not any(t in body for t in ("历史正文", "更新记录", "修订历史", "正文更新")))
 
 
+def run_content_card_cli_regression(tmp: Path, repo: Path, public_root: Path,
+                                     old_release: Path, contract_path: Path,
+                                     module_sha: str, gen: Path) -> dict:
+    """Small same-commit synthetic content-card CLI regression (no browser/big freeze).
+
+    Builds a temporary D Git repo whose commit contains the current F builder and
+    one tiny synthetic year_page_content card, then runs the normal generator CLI:
+    committed card hit, mutable-worktree ignored, missing card fail-closed, bad
+    pin fail-closed, and one normal successor output.
+    """
+    def git(repo_dir, *argv, check=False):
+        return subprocess.run(
+            ["git", "-C", str(repo_dir), *argv],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", check=check,
+        )
+
+    def make_repo(name: str, include_card: bool):
+        repo_dir = tmp / name
+        repo_dir.mkdir()
+        subprocess.run(["git", "init", "-q", str(repo_dir)], check=True, capture_output=True)
+        git(repo_dir, "config", "core.autocrlf", "false", check=True)
+        git(repo_dir, "config", "user.email", "d-test@example.invalid", check=True)
+        git(repo_dir, "config", "user.name", "D Test", check=True)
+        tools = repo_dir / "web-next/tools"
+        (tools / "year_page_content").mkdir(parents=True)
+        (tools / "build_year_pages.py").write_bytes(builder_bytes)
+        if include_card:
+            (tools / "year_page_content" / f"{card_year}.json").write_bytes(card_bytes)
+        git(repo_dir, "add", "web-next/tools", check=True)
+        git(repo_dir, "commit", "-q", "-m", f"temp content-card commit {name}", check=True)
+        return repo_dir, git(repo_dir, "rev-parse", "HEAD", check=True).stdout.strip()
+
+    head_builder = subprocess.run(
+        ["git", "-C", str(repo), "show", "HEAD:web-next/tools/build_year_pages.py"],
+        capture_output=True,
+    )
+    add("content_card_cli_current_f_builder_readable", head_builder.returncode == 0)
+    if head_builder.returncode != 0:
+        return {}
+    builder_bytes = head_builder.stdout
+    builder_sha = sha_bytes(builder_bytes)
+    add("content_card_cli_current_builder_supports_cards",
+        b"YEAR_PAGE_CONTENT_DIR" in builder_bytes, {"builder_sha256": builder_sha})
+    if b"YEAR_PAGE_CONTENT_DIR" not in builder_bytes:
+        return {"builder_sha256": builder_sha}
+
+    card_year = 2018
+    section_id = "synthetic-card-cli-2018"
+    card_title = "2018 年合成内容卡（CLI 回归，历史 Zenodo 提及保留）"
+    figure_path = "/img/years/2018/synthetic-card-cli.png"
+    card = {
+        "schema": "ctamap.year_page_content_card.v1",
+        "year": card_year,
+        "section_id": section_id,
+        "title": card_title,
+        "page_attrs": {"data-synthetic-card": "cli-regression"},
+        "paragraphs": ["<p>合成内容卡段落：保留历史 Zenodo 提及与图件；仅用于同 commit content card CLI 回归。</p>"],
+        "figure": {
+            "id": "fig-synthetic-card-cli-2018",
+            "path": figure_path,
+            "sha256": "a" * 64,
+            "bytes": 123,
+            "width": 640,
+            "height": 360,
+            "alt": "合成内容卡图件（测试）",
+            "aria_label": "打开合成内容卡图件",
+            "captions": ["<p>合成图注：内容卡 CLI 回归。</p>"],
+        },
+        "sources": [{"text": "合成来源（仅测试）"}],
+        "required_page_text": [card_title],
+    }
+    card_bytes = (json.dumps(card, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    detail_years = (1949, 2006, 2010, card_year)
+
+    # Independent expected page pins from the normal builder loaded directly from
+    # the committed source bytes plus the same synthetic card; no second renderer.
+    expected_dir = tmp / "content-card-cli-expected-builder"
+    (expected_dir / "year_page_content").mkdir(parents=True)
+    (expected_dir / "build_year_pages.py").write_bytes(builder_bytes)
+    (expected_dir / "year_page_content" / f"{card_year}.json").write_bytes(card_bytes)
+    spec = importlib.util.spec_from_file_location(
+        "ctamap_content_card_cli_expected_builder", expected_dir / "build_year_pages.py"
+    )
+    expected_byp = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(expected_byp)
+    all_data = expected_byp.collect_public_data(public_root)
+    by_year = {int(item["year"]): item for item in all_data}
+    contract = expected_byp.load_availability_contract(contract_path)
+    expected_pins = {}
+    for y in detail_years:
+        page = expected_byp.render_public_year_html(by_year[y], all_data, contract)
+        data = page.replace("\n", "\r\n").encode("utf-8")
+        expected_pins[y] = {"bytes": len(data), "sha256": sha_bytes(data)}
+    pins_file = tmp / "content-card-cli-pins.json"
+    pins_file.write_text(json.dumps({str(y): expected_pins[y] for y in detail_years}, indent=2), encoding="utf-8")
+
+    valid_repo, valid_commit = make_repo("content-card-cli-repo", True)
+    cfg_file = tmp / "content-card-cli-config.json"
+    cfg_base = {
+        "repo": str(valid_repo), "public_root": str(public_root),
+        "contract": str(contract_path), "contract_sha256": sha_file(contract_path),
+        "module_sha256": module_sha, "builder_sha256": builder_sha,
+        "detail_years": ",".join(str(y) for y in detail_years),
+        "detail_pins_json": str(pins_file),
+    }
+    cfg_file.write_text(json.dumps(cfg_base, ensure_ascii=False), encoding="utf-8")
+    clean_env = clean_gen_env(os.environ.copy())
+
+    # Normal successor output with the same-commit synthetic card.
+    out = tmp / "content-card-cli-successor"
+    res = run_generator(gen, old_release, out, valid_commit, clean_env, ["--config", str(cfg_file)])
+    add("content_card_cli_successor_rc0", res.returncode == 0,
+        {"rc": res.returncode, "stderr_tail": res.stderr[-400:]})
+    successor_meta = {}
+    if res.returncode == 0:
+        summary = json.loads(res.stdout)
+        page_path = out / str(card_year) / "index.html"
+        html = page_path.read_text(encoding="utf-8")
+        add("content_card_cli_successor_summary_pin",
+            summary.get("detail_pages", {}).get(str(card_year)) == expected_pins[card_year])
+        add("content_card_cli_card_hit",
+            f'id="{section_id}"' in html and card_title in html and figure_path in html)
+        add("content_card_cli_successor_matches_builder_pin",
+            {"bytes": page_path.stat().st_size, "sha256": sha_file(page_path)} == expected_pins[card_year])
+        add("content_card_cli_historical_zenodo_and_figure_preserved",
+            "Zenodo" in html and figure_path in html)
+        if b"PRODUCT_VERSION_SHORT" in builder_bytes:
+            add("content_card_cli_new_product_title_copy",
+                "（公开简化版）" not in html and "团队修订公开版" in html)
+        else:
+            add("content_card_cli_new_product_title_copy", True,
+                {"skipped": "current F preimage builder still has old wording; c3 PRODUCT_VERSION_SHORT rule not in preimage"})
+        successor_meta = {"bytes": page_path.stat().st_size, "sha256": sha_file(page_path)}
+
+    # Deliberately mutate the temp repo worktree card + builder without committing:
+    # the normal CLI must still use the immutable commit blobs.
+    wt_card = json.loads(card_bytes.decode("utf-8"))
+    wt_card["title"] = "MUTATED_WORKTREE_SHOULD_NOT_BE_READ"
+    wt_card["paragraphs"] = ["<p>MUTATED_WORKTREE_SHOULD_NOT_BE_READ</p>"]
+    (valid_repo / "web-next/tools/year_page_content" / f"{card_year}.json").write_text(
+        json.dumps(wt_card, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    with (valid_repo / "web-next/tools/build_year_pages.py").open("a", encoding="utf-8") as fh:
+        fh.write("\n# MUTATED_WORKTREE_SHOULD_NOT_BE_READ\n")
+    out_wt = tmp / "content-card-cli-mutated-worktree"
+    res_wt = run_generator(gen, old_release, out_wt, valid_commit, clean_env, ["--config", str(cfg_file)])
+    add("content_card_cli_ignores_mutable_worktree_rc0", res_wt.returncode == 0,
+        {"rc": res_wt.returncode, "stderr_tail": res_wt.stderr[-400:]})
+    if res_wt.returncode == 0:
+        wt_page = out_wt / str(card_year) / "index.html"
+        wt_html = wt_page.read_text(encoding="utf-8")
+        add("content_card_cli_ignores_mutable_worktree_pin",
+            {"bytes": wt_page.stat().st_size, "sha256": sha_file(wt_page)} == expected_pins[card_year]
+            and "MUTATED_WORKTREE_SHOULD_NOT_BE_READ" not in wt_html)
+
+    # Missing-card commit: fail closed, no silent drop.
+    missing_repo, missing_commit = make_repo("content-card-cli-missing-repo", False)
+    cfg_missing = dict(cfg_base, repo=str(missing_repo))
+    cfg_missing_file = tmp / "content-card-cli-config-missing.json"
+    cfg_missing_file.write_text(json.dumps(cfg_missing, ensure_ascii=False), encoding="utf-8")
+    out_missing = tmp / "content-card-cli-missing-output"
+    res_missing = run_generator(gen, old_release, out_missing, missing_commit,
+                                clean_env, ["--config", str(cfg_missing_file)])
+    add("content_card_cli_missing_card_fails_closed",
+        res_missing.returncode != 0 and "year_page_content" in res_missing.stderr
+        and not out_missing.exists(),
+        {"rc": res_missing.returncode, "stderr_tail": res_missing.stderr[-400:]})
+
+    # Bad detail pin: fail closed (no successful successor claim).
+    bad_pins = {str(y): dict(expected_pins[y]) for y in detail_years}
+    bad_pins[str(card_year)]["sha256"] = "0" * 64
+    bad_pins_file = tmp / "content-card-cli-bad-pins.json"
+    bad_pins_file.write_text(json.dumps(bad_pins, indent=2), encoding="utf-8")
+    cfg_bad = dict(cfg_base, detail_pins_json=str(bad_pins_file))
+    cfg_bad_file = tmp / "content-card-cli-config-bad-pin.json"
+    cfg_bad_file.write_text(json.dumps(cfg_bad, ensure_ascii=False), encoding="utf-8")
+    out_bad = tmp / "content-card-cli-bad-pin-output"
+    res_bad = run_generator(gen, old_release, out_bad, valid_commit,
+                            clean_env, ["--config", str(cfg_bad_file)])
+    add("content_card_cli_bad_pin_fails_closed",
+        res_bad.returncode != 0 and "detail page pin mismatch" in res_bad.stderr,
+        {"rc": res_bad.returncode, "stderr_tail": res_bad.stderr[-400:]})
+
+    return {
+        "builder_sha256": builder_sha,
+        "card_year": card_year,
+        "card_sha256": sha_bytes(card_bytes),
+        "section_id": section_id,
+        "expected_pin": expected_pins[card_year],
+        "successor_output": successor_meta,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo", required=True)
@@ -479,6 +673,13 @@ def main() -> int:
             add(f"no_secret_marker_{label}",
                 ("SEC" + "RET_") not in text and ("PASS" + "WORD_") not in text)
 
+        # 6) Content-card CLI regression over a small same-commit synthetic card:
+        #    committed-card hit, mutable worktree ignored, missing card/bad pin
+        #    fail-closed, and one normal successor output.
+        content_card_cli = run_content_card_cli_regression(
+            tmp, repo, public_root, old_release, contract_1999, module_sha, gen
+        )
+
         passed = sum(1 for c in CHECKS if c["ok"])
         receipt = {
             "schema": "ctamap.generic_year_navigation_fix.verification.v1",
@@ -503,6 +704,7 @@ def main() -> int:
                     "2026": {"bytes": (first / "2026/index.html").stat().st_size,
                              "sha256": sha_file(first / "2026/index.html")},
                 },
+                "content_card_cli": content_card_cli,
             },
             "continuous_release": {
                 "first_release": "real 1999-only staging output over 1dfa package root",

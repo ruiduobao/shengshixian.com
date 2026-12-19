@@ -15,8 +15,8 @@
 运行：
   python tools/build_year_pages.py [--dist DIR]
   python tools/build_year_pages.py --public-root PUBLIC_ROOT [--dist DIR]
-      （云端公开简化版：只读 PUBLIC_ROOT/packages/YYYY/catalog.json 与
-       PUBLIC_ROOT/downloads/index.json，输出公开简化年度页；默认写回 PUBLIC_ROOT）
+      （云端公开目录版：只读 PUBLIC_ROOT/packages/YYYY/catalog.json 与
+       PUBLIC_ROOT/downloads/index.json，输出团队修订公开版年度页；默认写回 PUBLIC_ROOT）
 """
 
 from __future__ import annotations
@@ -43,6 +43,8 @@ SITE_ORIGIN = "https://www.shengshixian.com"
 FIRST_YEAR = 1949
 LAST_YEAR = 2026
 YEARS = tuple(range(FIRST_YEAR, LAST_YEAR + 1))
+PRODUCT_VERSION_LABEL = "CTAmap 团队修订公开版（1949–2026）"
+PRODUCT_VERSION_SHORT = "团队修订公开版"
 GRADE_YEARS = frozenset(range(1949, 1980))
 R2_YEARS = frozenset(range(1995, 2000))
 AVAILABILITY_CONTRACT_SCHEMA = "ctamap.public-availability-contract.v1"
@@ -701,7 +703,7 @@ def discover_public_years(public_root: Path) -> list[int]:
 
 
 def collect_public_data(public_root: Path) -> list[dict]:
-    """从公开根目录生成简化版年度页数据；不读取任何本机私有配置/年库。"""
+    """从公开根目录生成团队修订公开版年度页数据；不读取任何本机私有配置/年库。"""
     root = Path(public_root)
     years = discover_public_years(root)
     downloads = load_public_downloads(root)
@@ -1185,11 +1187,11 @@ def _render_pager(year: int, years: tuple[int, ...] | list[int] | None = None) -
     return f'<nav class="pager" aria-label="年份翻页">{prev_html}{next_html}</nav>'
 
 
-def _jsonld(data: dict, canonical: str, description: str) -> str:
+def _jsonld(data: dict, canonical: str, description: str, name: str | None = None) -> str:
     payload = {
         "@context": "https://schema.org",
         "@type": "Dataset",
-        "name": f"{data['year']} 年中国省市县行政区划数据",
+        "name": name or f"{data['year']} 年中国省市县行政区划数据",
         "description": description,
         "url": canonical,
         "temporalCoverage": str(data["year"]),
@@ -1862,7 +1864,7 @@ def _render_public_note(data: dict, downloads_available: bool = True) -> str:
         source_html = f"  <p>本页由云端公开目录 <code>packages/{year}/catalog.json</code> 直接生成，仅展示公开的省地县统计、省级目录{update_suffix}。</p>"
     return f"""
 <section class="card" id="public-note" aria-labelledby="public-title">
-  <h2 id="public-title">公开简化版说明</h2>
+  <h2 id="public-title">公开目录说明</h2>
 {source_html}
   <p>目录年份 {year}。{esc(inherit.strip())}</p>
 </section>"""
@@ -1900,7 +1902,7 @@ def _render_public_downloads(data: dict) -> str:
 
 
 def render_public_year_html(data: dict, all_data: list[dict] | None = None, availability_contract: dict | None = None) -> str:
-    """渲染公开简化版年度页；仅使用 collect_public_data 的公开白名单字段。"""
+    """渲染团队修订公开版年度页；仅使用 collect_public_data 的公开白名单字段。"""
     year = int(data["year"])
     if year not in YEARS:
         raise ValueError(f"年份超出范围：{year}")
@@ -1909,7 +1911,7 @@ def render_public_year_html(data: dict, all_data: list[dict] | None = None, avai
     canonical = f"{SITE_ORIGIN}/years/{year}/"
     availability = _availability_for_year(year, availability_contract)
     title = (
-        f"{year} 年中国省市县行政区划数据（公开简化版）｜{LEVEL_CN['province']} {display['province']} · "
+        f"{year} 年中国省市县行政区划数据（{PRODUCT_VERSION_SHORT}）｜{LEVEL_CN['province']} {display['province']} · "
         f"{LEVEL_CN['prefecture']} {display['prefecture']} · {LEVEL_CN['county']} {display['county']}｜CTAmap"
     )
     if year == FIRST_YEAR:
@@ -1929,14 +1931,14 @@ def render_public_year_html(data: dict, all_data: list[dict] | None = None, avai
             map_text = "地图入口按公开合同提供" if availability["map_available"] else "当前公开地图合同未包含 2006 年专属地图入口"
             files_text = "下载条目按公开合同提供" if availability["files_available"] else "当前公开下载合同未包含 2006 年专属下载条目"
             description = (
-                f"{year} 年中国省市县行政区划数据公开简化页（CTAmap）：公开目录省级 {display['province']} 条、"
+                f"{year} 年中国省市县行政区划数据（{PRODUCT_VERSION_SHORT}，CTAmap）：公开目录省级 {display['province']} 条、"
                 f"地级 {display['prefecture']} 条、县级 {display['county']} 条。"
                 f"含公开省级目录与江源县批复说明；{map_text}；{files_text}。"
             )
         else:
             download_text = "含公开省级目录与公开下载条目。" if availability["files_available"] else "含公开省级目录。"
             description = (
-                f"{year} 年中国省市县行政区划数据公开简化页（CTAmap）：公开目录省级 {display['province']} 条、"
+                f"{year} 年中国省市县行政区划数据（{PRODUCT_VERSION_SHORT}，CTAmap）：公开目录省级 {display['province']} 条、"
                 f"地级 {display['prefecture']} 条、县级 {display['county']} 条。{download_text}"
             )
     keywords = (
@@ -1949,7 +1951,12 @@ def render_public_year_html(data: dict, all_data: list[dict] | None = None, avai
             f'<strong class="stat-num" id="stat-{level}" data-count="{display[level]}">{display[level]}</strong>'
             f'<span class="stat-unit">条公开目录记录</span></div>'
         )
-    jsonld = _jsonld(data, canonical, description)
+    jsonld_name = (
+        f"{year} 年中国省市县行政区划数据（{PRODUCT_VERSION_SHORT}）"
+        if year != FIRST_YEAR
+        else None
+    )
+    jsonld = _jsonld(data, canonical, description, name=jsonld_name)
     if year == FIRST_YEAR:
         availability_section = _render_1949_availability(year, availability)
         sections = (
@@ -2021,35 +2028,35 @@ def render_public_year_html(data: dict, all_data: list[dict] | None = None, avai
         action_items.append('<a class="btn" href="/guide/">使用指南</a>')
         actions_html = '<div class="actions">' + ''.join(action_items) + '</div>'
         downloads_html = _render_annual_downloads(year) if files_available_year else ""
-        crumbs_label = f"{year} 年（公开简化版）"
-        eyebrow = f"公开数据页 · {year}"
-        h1_text = f"{year} 年中国省市县行政区划数据（公开简化版）"
+        crumbs_label = f"{year} 年（{PRODUCT_VERSION_SHORT}）"
+        eyebrow = f"{PRODUCT_VERSION_SHORT} · {year}"
+        h1_text = f"{year} 年中国省市县行政区划数据（{PRODUCT_VERSION_SHORT}）"
         if year == 2006:
             if not map_available_year and not files_available_year:
-                lead_text = f"{year} 年公开简化页；公开目录记录数量见下方统计；当前公开地图/下载合同未包含 {year} 年专属入口，本页仅保留年度说明与图件。"
+                lead_text = f"{year} 年{PRODUCT_VERSION_SHORT}页面；公开目录记录数量见下方统计；当前公开地图/下载合同未包含 {year} 年专属入口，本页仅保留年度说明与图件。"
             elif not map_available_year:
-                lead_text = f"{year} 年公开简化页；公开目录记录数量见下方统计；当前公开地图合同未包含 {year} 年专属入口。"
+                lead_text = f"{year} 年{PRODUCT_VERSION_SHORT}页面；公开目录记录数量见下方统计；当前公开地图合同未包含 {year} 年专属入口。"
             elif not files_available_year:
-                lead_text = f"{year} 年公开简化页；公开目录记录数量见下方统计；当前公开下载合同未包含 {year} 年专属入口。"
+                lead_text = f"{year} 年{PRODUCT_VERSION_SHORT}页面；公开目录记录数量见下方统计；当前公开下载合同未包含 {year} 年专属入口。"
             else:
-                lead_text = f"{year} 年公开简化页；公开目录记录数量见下方统计，来源为公开目录与公开下载索引。"
-            footer_note = "公开简化页 · 研究参考，不替代法定界线或行政区划文件。年度专属入口以实际公开 map/files 合同为准。"
+                lead_text = f"{year} 年{PRODUCT_VERSION_SHORT}页面；公开目录记录数量见下方统计，来源为公开目录与公开下载索引。"
+            footer_note = f"{PRODUCT_VERSION_SHORT} · 研究参考，不替代法定界线或行政区划文件。年度专属入口以实际公开 map/files 合同为准。"
         else:
             if not map_available_year and not files_available_year:
-                lead_text = f"{year} 年公开简化页；公开目录记录数量见下方统计；当前公开地图/下载合同未包含 {year} 年专属入口。"
+                lead_text = f"{year} 年{PRODUCT_VERSION_SHORT}页面；公开目录记录数量见下方统计；当前公开地图/下载合同未包含 {year} 年专属入口。"
             elif not map_available_year:
-                lead_text = f"{year} 年公开简化页；公开目录记录数量见下方统计；当前公开地图合同未包含 {year} 年专属入口。"
+                lead_text = f"{year} 年{PRODUCT_VERSION_SHORT}页面；公开目录记录数量见下方统计；当前公开地图合同未包含 {year} 年专属入口。"
             elif not files_available_year:
-                lead_text = f"{year} 年公开简化页；公开目录记录数量见下方统计；当前公开下载合同未包含 {year} 年专属入口。"
+                lead_text = f"{year} 年{PRODUCT_VERSION_SHORT}页面；公开目录记录数量见下方统计；当前公开下载合同未包含 {year} 年专属入口。"
             else:
-                lead_text = f"{year} 年公开简化页；公开目录记录数量见下方统计，来源为公开目录与公开下载索引。"
+                lead_text = f"{year} 年{PRODUCT_VERSION_SHORT}页面；公开目录记录数量见下方统计，来源为公开目录与公开下载索引。"
             if not map_available_year or not files_available_year:
-                footer_note = "公开简化页 · 研究参考，不替代法定界线或行政区划文件。年度专属入口以实际公开 map/files 合同为准。"
+                footer_note = f"{PRODUCT_VERSION_SHORT} · 研究参考，不替代法定界线或行政区划文件。年度专属入口以实际公开 map/files 合同为准。"
             else:
-                footer_note = "公开简化页 · 研究参考，不替代法定界线或行政区划文件。数据以公开目录与公开下载索引为准。"
+                footer_note = f"{PRODUCT_VERSION_SHORT} · 研究参考，不替代法定界线或行政区划文件。数据以公开目录与公开下载索引为准。"
         chips_html = (
             '<ul class="chips">'
-            '<li>公开简化版</li>'
+            f'<li>{PRODUCT_VERSION_LABEL}</li>'
             f'<li>年度：{year}</li>'
             f'<li>目录：packages/{year}/catalog.json</li>'
             '</ul>'
@@ -2176,7 +2183,7 @@ def build(dist_dir: Path, availability_contract: dict | None = None, **paths) ->
 
 
 def write_public_outputs(all_data: list[dict], dist_dir: Path, availability_contract: dict | None = None) -> dict:
-    """写出公开简化版年度页与仅含公开年份的 sitemap-years.xml。"""
+    """写出团队修订公开版年度页与仅含公开年份的 sitemap-years.xml。"""
     dist_dir = Path(dist_dir)
     years_dir = dist_dir / "years"
     years_dir.mkdir(parents=True, exist_ok=True)
@@ -2212,7 +2219,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--public-root",
-        help="云端公开根目录（含 packages/YYYY/catalog.json 与 downloads/index.json）；指定后仅用公开数据生成公开简化版年度页，默认输出到该目录（可用 --dist 覆盖）",
+        help="云端公开根目录（含 packages/YYYY/catalog.json 与 downloads/index.json）；指定后仅用公开数据生成团队修订公开版年度页，默认输出到该目录（可用 --dist 覆盖）",
     )
     args = parser.parse_args(argv)
 
@@ -2230,7 +2237,7 @@ def main(argv: list[str] | None = None) -> int:
         dist_dir = Path(args.dist).expanduser().resolve() if args.dist else public_root
         result = build_public(public_root, dist_dir, availability_contract)
         print(
-            f"已生成 {result['pages']} 个公开简化年度页 → {Path(result['dist']) / 'years'}"
+            f"已生成 {result['pages']} 个团队修订公开版年度页 → {Path(result['dist']) / 'years'}"
             f"；sitemap → {result['sitemap']}"
         )
         return 0
