@@ -1,5 +1,9 @@
-// Native-precision annual download API. Objects live in R2 (env.DATA) under the
-// explicit native-annual/ whitelist tree produced by tools/build_native_annual.py.
+// Native-precision annual download API. Objects live in R2 under the dedicated
+// env.ANNUAL_DOWNLOADS binding when configured (legacy complete DATA-only
+// deployments keep using env.DATA). Both use the explicit native-annual/
+// whitelist tree produced by tools/build_native_annual.py. When
+// ANNUAL_DOWNLOADS_INDEX_SHA256 is set (required with ANNUAL_DOWNLOADS), the
+// index bytes must match that pin before any index/data read is served.
 // This module never reads the simplified overview roots (downloads/,
 // annual-formats/, packages/) and never falls back to them: a missing, corrupt
 // or incomplete native build is rejected instead of silently degrading.
@@ -33,6 +37,29 @@ const LAYER_ENTRY_KEYS = Object.freeze([
   'objects', 'label', 'geometryType', 'sourceSha256', 'sourceVersion',
   'materialVersion', 'shared', 'temporal', 'historicalUse',
 ]);
+const DOWNLOAD_ZIP_SUCCESSOR_SCHEMA = 'ctamap.maritime-release-zips-successor.v2';
+const DOWNLOAD_ZIP_SUCCESSOR_KEYS = Object.freeze([
+  'schema', 'releaseVersion', 'releaseObjectManifestSha256',
+  'sourceMaterialVersion', 'sourceObjectManifestSha256',
+  'sourceGpkgSha256', 'sourceGpkgBytes', 'source', 'declaration',
+  'geometry', 'allYearsShared', 'attachments',
+]);
+const DOWNLOAD_ZIP_SUCCESSOR_SOURCE_KEYS = Object.freeze([
+  'dataset', 'file', 'sha256', 'license', 'attributionSha256', 'officialReviewStatus',
+]);
+const DOWNLOAD_ZIP_SUCCESSOR_DECLARATION_KEYS = Object.freeze([
+  'researchReference', 'wechatText', 'preserveOriginalFormatReadme', 'attachmentsIncludeSource',
+]);
+const DOWNLOAD_ZIP_SUCCESSOR_GEOMETRY_KEYS = Object.freeze([
+  'featureCount', 'vertexCount', 'gpkgUnchanged',
+]);
+const DOWNLOAD_ZIP_SUCCESSOR_ATTACHMENT_KEYS = Object.freeze(['arcname', 'bytes', 'sha256']);
+const DOWNLOAD_ZIP_SUCCESSOR_RELEASE_RE = /^maritime-publiczip-v1-[0-9a-f]{12}$/;
+const DOWNLOAD_ZIP_WECHAT_LINE = '请关注公众号锐多宝';
+const LOCKED_MARITIME_SOURCE = 'df79084baadcca17b61d5424b3b69f0d98c7182b2f3976f90b264fdcb20ab084';
+const LOCKED_MARITIME_OBJECT_MANIFEST = 'aeb9ea568b9ae01334598d875775c9d31a3d559a72f972714a7b8f41be40fa95';
+const LOCKED_MARITIME_GPKG_SHA256 = 'bea2930ef9e37b2485b213fa60375c30290d9d7c86bede4944fce917bd745ec5';
+const LOCKED_MARITIME_GPKG_BYTES = 106496;
 const LAYER_CODES = Object.freeze(['maritime', 'county', 'prefecture', 'province']);
 const LAYER_MESSAGE = 'layer 必须是 maritime、county、prefecture 或 province';
 // Shared modern maritime reference is locked to this authoritative 523
@@ -116,12 +143,60 @@ function oneQueryValue(params, name, required) {
   return values[0];
 }
 
-function bucketOf(env) {
+// Top-level storage selection only. A half-configured dedicated storage setup
+// is rejected explicitly and never falls back to the shared/national DATA
+// bucket: ANNUAL_DOWNLOADS present without a valid binding fails closed, and a
+// configured ANNUAL_DOWNLOADS_INDEX_SHA256 without ANNUAL_DOWNLOADS fails
+// closed. Legacy deployments with DATA only (and no annual-only pin) keep the
+// existing behavior.
+function storageOf(env) {
+  const annualRaw = env?.ANNUAL_DOWNLOADS;
+  const annualPresent = annualRaw !== undefined;
+  const annualValid = Boolean(annualRaw && typeof annualRaw.get === 'function');
+  const pinRaw = env?.ANNUAL_DOWNLOADS_INDEX_SHA256;
+  const pinConfigured = pinRaw !== undefined && pinRaw !== null;
+  if (annualPresent && !annualValid) {
+    fail(503, 'annual_binding_invalid', '年度专用存储绑定无效');
+  }
+  if (pinConfigured && !annualValid) {
+    fail(503, 'annual_binding_required', '年度专用存储绑定缺失');
+  }
+  if (annualValid) {
+    if (!pinConfigured) fail(503, 'index_pin_required', '原生年度索引校验配置缺失');
+    if (typeof pinRaw !== 'string') fail(503, 'index_pin_invalid', '原生年度索引校验配置无效');
+    const pin = pinRaw.trim().toLowerCase();
+    if (!pin) fail(503, 'index_pin_required', '原生年度索引校验配置缺失');
+    if (!SHA_RE.test(pin)) fail(503, 'index_pin_invalid', '原生年度索引校验配置无效');
+    return { bucket: annualRaw, pin };
+  }
   const bucket = env?.DATA;
   if (!bucket || typeof bucket.get !== 'function') {
     fail(503, 'unavailable', '原生年度数据暂不可用');
   }
-  return bucket;
+  return { bucket, pin: null };
+}
+
+function bucketOf(env) {
+  return storageOf(env).bucket;
+}
+
+async function sha256Hex(bytes) {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle || typeof subtle.digest !== 'function') {
+    fail(503, 'unavailable', '原生年度索引校验服务暂不可用');
+  }
+  let digest;
+  try {
+    digest = await subtle.digest('SHA-256', bytes);
+  } catch {
+    fail(503, 'unavailable', '原生年度索引校验失败');
+  }
+  const view = new Uint8Array(digest);
+  let output = '';
+  for (let index = 0; index < view.length; index += 1) {
+    output += view[index].toString(16).padStart(2, '0');
+  }
+  return output;
 }
 
 function bucketError(error) {
@@ -207,10 +282,74 @@ function validateLayerMeta(meta, expectedKey, label) {
   return { key: meta.key, bytes: meta.bytes, sha256: meta.sha256 };
 }
 
+function validateDownloadZipSuccessor(raw, layerRaw, objects, label) {
+  const bad = (msg) => fail(503, 'corrupt', `${label}${msg || '共享十段线后继声明无效'}`);
+  if (!hasExactKeys(raw, DOWNLOAD_ZIP_SUCCESSOR_KEYS)) bad();
+  if (raw.schema !== DOWNLOAD_ZIP_SUCCESSOR_SCHEMA) bad();
+  if (typeof raw.releaseObjectManifestSha256 !== 'string'
+    || !SHA_RE.test(raw.releaseObjectManifestSha256)) bad();
+  if (typeof raw.releaseVersion !== 'string'
+    || !DOWNLOAD_ZIP_SUCCESSOR_RELEASE_RE.test(raw.releaseVersion)
+    || raw.releaseVersion !== `maritime-publiczip-v1-${raw.releaseObjectManifestSha256.slice(0, 12)}`) bad();
+  if (raw.sourceMaterialVersion !== LOCKED_MARITIME_MATERIAL_VERSION
+    || raw.sourceMaterialVersion !== layerRaw.materialVersion) bad();
+  if (raw.sourceObjectManifestSha256 !== LOCKED_MARITIME_OBJECT_MANIFEST) bad();
+  if (raw.sourceGpkgBytes !== LOCKED_MARITIME_GPKG_BYTES
+    || raw.sourceGpkgBytes !== objects.gpkg.bytes
+    || raw.sourceGpkgSha256 !== LOCKED_MARITIME_GPKG_SHA256
+    || raw.sourceGpkgSha256 !== objects.gpkg.sha256) bad();
+  if (raw.allYearsShared !== true) bad('共享十段线后继 allYearsShared 无效');
+  if (!isObject(raw.source) || !hasExactKeys(raw.source, DOWNLOAD_ZIP_SUCCESSOR_SOURCE_KEYS)) {
+    bad('共享十段线后继来源声明无效');
+  }
+  const source = raw.source;
+  for (const name of ['dataset', 'file', 'license', 'officialReviewStatus']) {
+    if (typeof source[name] !== 'string' || !source[name].trim() || !SAFE_TEXT_RE.test(source[name])) {
+      bad('共享十段线后继来源声明无效');
+    }
+  }
+  if (typeof source.sha256 !== 'string' || !SHA_RE.test(source.sha256)
+    || source.sha256 !== LOCKED_MARITIME_SOURCE
+    || source.sha256 !== layerRaw.sourceSha256) bad('共享十段线后继来源 SHA 无效');
+  if (typeof source.attributionSha256 !== 'string' || !SHA_RE.test(source.attributionSha256)) {
+    bad('共享十段线后继归属 SHA 无效');
+  }
+  if (!isObject(raw.declaration)
+    || !hasExactKeys(raw.declaration, DOWNLOAD_ZIP_SUCCESSOR_DECLARATION_KEYS)
+    || raw.declaration.researchReference !== true
+    || raw.declaration.wechatText !== DOWNLOAD_ZIP_WECHAT_LINE
+    || raw.declaration.preserveOriginalFormatReadme !== true
+    || raw.declaration.attachmentsIncludeSource !== true) bad('共享十段线后继声明无效');
+  if (!isObject(raw.geometry)
+    || !hasExactKeys(raw.geometry, DOWNLOAD_ZIP_SUCCESSOR_GEOMETRY_KEYS)
+    || raw.geometry.featureCount !== 10
+    || raw.geometry.vertexCount !== 199
+    || raw.geometry.gpkgUnchanged !== true) bad('共享十段线后继几何声明无效');
+  if (!Array.isArray(raw.attachments) || raw.attachments.length !== 2) bad('共享十段线后继附件声明无效');
+  const arcs = new Set();
+  for (const item of raw.attachments) {
+    if (!isObject(item) || !hasExactKeys(item, DOWNLOAD_ZIP_SUCCESSOR_ATTACHMENT_KEYS)) {
+      bad('共享十段线后继附件声明无效');
+    }
+    if (typeof item.arcname !== 'string' || !item.arcname
+      || item.arcname.includes('/') || item.arcname.includes('\\') || arcs.has(item.arcname)) {
+      bad('共享十段线后继附件名无效');
+    }
+    if (!Number.isSafeInteger(item.bytes) || item.bytes <= 0
+      || typeof item.sha256 !== 'string' || !SHA_RE.test(item.sha256)) {
+      bad('共享十段线后继附件 pin 无效');
+    }
+    arcs.add(item.arcname);
+  }
+  if (!arcs.has('CITATION.txt') || !arcs.has('README.txt')) bad('共享十段线后继附件集合无效');
+  return raw;
+}
+
 function validateLayerEntry(code, year, raw, label) {
   const bad = (msg) => fail(503, 'corrupt', `${label}${msg || '图层条目无效'}`);
   if (!isObject(raw)) bad();
-  if (Object.keys(raw).some((key) => !LAYER_ENTRY_KEYS.includes(key))) bad();
+  if (Object.keys(raw).some((key) => !LAYER_ENTRY_KEYS.includes(key)
+    && !(code === 'maritime' && key === 'downloadZipSuccessor'))) bad();
   if (!hasOwn(raw, 'objects') || !hasOwn(raw, 'sourceSha256') || !hasOwn(raw, 'materialVersion')) bad();
   if (!isObject(raw.objects)
     || Object.keys(raw.objects).length !== PUBLIC_FORMATS.length
@@ -233,6 +372,9 @@ function validateLayerEntry(code, year, raw, label) {
     objects[fmt] = validateLayerMeta(
       raw.objects[fmt], expectedLayerObjectKey(code, year, fmt, raw.materialVersion), label);
   }
+  const downloadZipSuccessor = code === 'maritime' && hasOwn(raw, 'downloadZipSuccessor')
+    ? validateDownloadZipSuccessor(raw.downloadZipSuccessor, raw, objects, label)
+    : null;
   const optString = (name, re) => {
     if (!hasOwn(raw, name)) return null;
     const value = raw[name];
@@ -260,6 +402,7 @@ function validateLayerEntry(code, year, raw, label) {
     shared: shared === true,
     temporal,
     historicalUse,
+    downloadZipSuccessor,
   };
 }
 
@@ -334,7 +477,8 @@ function validateIndex(data) {
   for (const entry of entries) {
     if (!entry.layers || !entry.layers.maritime) continue;
     const layer = entry.layers.maritime;
-    const ref = JSON.stringify([layer.materialVersion, layer.sourceSha256, layer.objects]);
+    const ref = JSON.stringify([layer.materialVersion, layer.sourceSha256, layer.objects,
+      layer.downloadZipSuccessor ?? null]);
     if (maritimeRef === null) maritimeRef = ref;
     else if (maritimeRef !== ref) fail(503, 'corrupt', '原生年度索引共享十段线对象不一致');
   }
@@ -354,7 +498,7 @@ function validateIndex(data) {
 // The index is the only small JSON document; reading it with arrayBuffer() is
 // bounded by maxIndexBytes and checked against the R2 object size first.
 async function loadIndex(env) {
-  const bucket = bucketOf(env);
+  const { bucket, pin } = storageOf(env);
   const key = `${PREFIX}index.json`;
   const object = await getObject(bucket, key);
   if (object === null || object === undefined) fail(404, 'not_built', '原生年度数据尚未构建');
@@ -376,6 +520,10 @@ async function loadIndex(env) {
   }
   if (Number.isSafeInteger(object.size) && object.size >= 0 && object.size !== bytes.byteLength) {
     fail(503, 'corrupt', '原生年度索引体积不一致');
+  }
+  if (pin !== null) {
+    const actualPin = await sha256Hex(bytes);
+    if (actualPin !== pin) fail(503, 'index_pin_mismatch', '原生年度索引校验不匹配');
   }
   return validateIndex(decodeJson(bytes, '原生年度索引'));
 }

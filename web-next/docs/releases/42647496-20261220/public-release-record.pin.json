@@ -1,0 +1,9 @@
+{
+  "schema": "ctamap.public-release-record.pin.v1",
+  "record_file": "public-release-record.json",
+  "record_version": "2026-12-20-r1",
+  "record_sha256": "b319c67dc3d57649050cb0d482de2fe838e0e283269a77fda34c2874388b789c",
+  "generated_at": "2026-12-20T02:14:00+0800",
+  "note": "Public release record pin for T2000 canonical package 42647496: site 8944019 / data 0b6d044, manifest aff1e5d0, Worker c6077306, preview 1538d49a, dual-domain canary, direct rollback 0d119add. No local paths, account/database identifiers, or credentials.",
+  "contains_local_absolute_paths": false
+}
