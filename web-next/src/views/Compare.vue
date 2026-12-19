@@ -16,11 +16,13 @@ const years = Array.from({ length: 78 }, (_, i) => 2026 - i)
 const catalog = ref([null, null])
 const data = ref([[], []])
 const errors = ref([])
-const loading = ref(false)
 // 每侧状态显式区分：loading=加载中 / native=原始 / partial=局部原始 / empty=无几何
 // too_large=范围过大 / failed=原始精度失败 / unavailable=原始精度不可用；不含概览回落状态
 const sides = ref([initialSideState(), initialSideState()])
 const receivedReviews = ref([[], []])
+const loading = computed(() => sides.value.some((side) => side.loading))
+const allSidesLoading = computed(() => sides.value.every((side) => side.loading))
+let activeRootVersion = ''
 function initialSideState() {
   return {
     precision: 'loading',
@@ -34,7 +36,10 @@ function initialSideState() {
     precisionNote: '',
     warnings: [],
     nullGeometryCount: 0,
-    emptyKind: ''
+    emptyKind: '',
+    rootVersion: '',
+    scope: '',
+    focusNote: ''
   }
 }
 const split = ref(50)
@@ -52,8 +57,8 @@ const NATIVE_BATCH_CONCURRENCY = 2
 const NATIVE_BATCH_MAX_PROVINCES = 4
 const DENSE_VIEWPORT_DEBOUNCE = 150
 let denseViewportTimer = null
-let denseTargetKey = ''
-let denseInflightKey = ''
+let denseTargetKeys = ['', '']
+let denseInflightKeys = ['', '']
 
 const provinces = computed(() => {
   const items = new Map([['all', { code: 'all', name: '全国' }]])
@@ -90,14 +95,24 @@ function sideCounts(side, index) {
   }
   return { drawn, catalogueCount, nullGeometryCount: nullGeoms, text: parts.join('；') }
 }
+function shortRootVersion(value) {
+  const text = typeof value === 'string' ? value.trim() : ''
+  if (!text) return ''
+  return text.length > 12 ? `${text.slice(0, 8)}…` : text
+}
 const precisionInfo = computed(() => sides.value.map((side, index) => {
   const state = side.precision
   const yearText = index ? to.value : year.value
   const counts = sideCounts(side, index)
   const title = [side.precisionNote, ...(Array.isArray(side.warnings) ? side.warnings : [])].filter(Boolean).join('；')
   const withCounts = (base) => [base, counts.text].filter(Boolean).join('；')
+  const version = String(side.rootVersion || '')
   const meta = {
     year: yearText,
+    version,
+    versionShort: shortRootVersion(version),
+    scope: String(side.scope || ''),
+    focusNote: side.focusNote == null ? '' : String(side.focusNote),
     drawnCount: counts.drawn,
     catalogueCount: counts.catalogueCount,
     nullGeometryCount: counts.nullGeometryCount,
@@ -139,6 +154,11 @@ const precisionInfo = computed(() => sides.value.map((side, index) => {
   return { ...meta, key: 'unavailable', label: '原始精度不可用', note: withCounts(side.note || '') }
 }))
 const reviewedCount = computed(() => receivedReviews.value.reduce((sum, list) => sum + (Array.isArray(list) ? list.length : 0), 0))
+const sharedRootVersion = computed(() => {
+  const left = sides.value[0]?.rootVersion || ''
+  const right = sides.value[1]?.rootVersion || ''
+  return left && right && left === right ? left : ''
+})
 
 function initialView() {
   const [x1, y1] = project(117.15, 36.85)
@@ -206,10 +226,16 @@ function formatDenseProvinces(codes) {
 }
 // 沿用 Atlas 的真实目录 bbox 可见省逻辑：按“两年各自可信 bbox × 当前投影视野”取交集，再按省码去重。
 // 同码某年缺 bbox/记录只跳过该年参与可见性计算，不遮蔽另一年的可信范围；不用全局 dominant。
-function resolveDenseViewportScope() {
-  if (province.value !== 'all' || level.value === 'province') return null
+function resolveDenseViewportScope(options = {}) {
+  const levelValue = options.level ?? level.value
+  const provinceValue = options.province ?? province.value
+  if (provinceValue !== 'all' || levelValue === 'province') return null
+  const scopeYear = options.year ?? year.value
+  const yearCatalog = options.catalog !== undefined
+    ? options.catalog
+    : (Array.isArray(catalog.value) ? catalog.value[0] : catalog.value)
   const box = visibleProjectedBox()
-  const scopePrefix = `${year.value}|${to.value}|${level.value}|all`
+  const scopePrefix = `${scopeYear}|${levelValue}|all`
   if (!box) {
     return {
       key: `dense|${scopePrefix}|invalid-view`,
@@ -220,20 +246,18 @@ function resolveDenseViewportScope() {
   }
   let withBBox = 0
   const visibleByCode = new Map()
-  for (const yearCatalog of Array.isArray(catalog.value) ? catalog.value : []) {
-    for (const item of denseCatalogYearItems(yearCatalog)) {
-      const code = String(item?.code || '')
-      if (!/^\d{6}$/.test(code)) continue
-      const projected = projectLonLatBBox(item.bbox)
-      if (!projected) continue // 该年记录缺可信 bbox：仅不作为该年可见性依据
-      withBBox += 1
-      const weight = projectedBoxOverlap(projected, box)
-      if (weight <= 0) continue
-      const prev = visibleByCode.get(code) || { code, weight: 0, yearHits: 0 }
-      prev.weight += weight
-      prev.yearHits += 1
-      visibleByCode.set(code, prev)
-    }
+  for (const item of denseCatalogYearItems(yearCatalog)) {
+    const code = String(item?.code || '')
+    if (!/^\d{6}$/.test(code)) continue
+    const projected = projectLonLatBBox(item.bbox)
+    if (!projected) continue // 该年记录缺可信 bbox：仅不作为该年可见性依据
+    withBBox += 1
+    const weight = projectedBoxOverlap(projected, box)
+    if (weight <= 0) continue
+    const prev = visibleByCode.get(code) || { code, weight: 0, yearHits: 0 }
+    prev.weight += weight
+    prev.yearHits += 1
+    visibleByCode.set(code, prev)
   }
   if (!withBBox) {
     return {
@@ -252,7 +276,7 @@ function resolveDenseViewportScope() {
       key: `dense|${scopePrefix}|none`,
       codes: [],
       tooLarge: true,
-      note: '全国地级/县级原始精度范围过大：当前视野内没有可加载的省级范围，请放大到区域或选择省份后查看'
+      note: '全国地级/县级原始精度范围过大：当前视野内没有可加载的省级范围，请选择区域或选择省份后查看'
     }
   }
   if (visibleCodes.length > NATIVE_BATCH_MAX_PROVINCES) {
@@ -521,7 +545,7 @@ function splitKey(event) {
 let suppressClick = false
 function endPan() { if (drag?.moved) { suppressClick = true; setTimeout(() => { suppressClick = false }, 0) } drag = null }
 function selectFeature(feature, side) {
-  if (loading.value || suppressClick || drag?.moved) return
+  if (sides.value[side]?.loading || suppressClick || drag?.moved) return
   selected.value = { feature, side }
   loadFocusedNative(side)
 }
@@ -549,9 +573,53 @@ function targetUrl(path) {
 function isAborted(error, signal) {
   return Boolean(signal?.aborted || error?.aborted || error?.name === 'AbortError')
 }
-async function requestFeatures(sideYear, signal) {
-  const levelValue = level.value
-  const provinceValue = province.value
+function createAbortError() {
+  return Object.assign(new Error('已取消'), { name: 'AbortError', aborted: true })
+}
+function createStaleVersionError(expected, actual) {
+  const error = new Error(`原始精度数据版本已变更（期望 ${expected || '空'}，收到 ${actual || '空'}）`)
+  error.code = 'stale_root_version'
+  error.expectedRootVersion = expected || ''
+  error.actualRootVersion = actual || ''
+  return error
+}
+function createMissingRootVersionError() {
+  const error = new Error('原始精度数据缺少必需版本 rootVersion')
+  error.code = 'missing_root_version'
+  return error
+}
+function isStaleVersionError(error) {
+  return error?.code === 'stale_root_version' ||
+    error?.code === 'missing_root_version' ||
+    /数据版本已变更|版本与当前根不一致|根版本.*不一致|缺少.*rootVersion/.test(String(error?.message || ''))
+}
+function versionFailureNote(error) {
+  const missing = error?.code === 'missing_root_version' || /缺少.*rootVersion/.test(String(error?.message || ''))
+  return missing ? '原始精度数据缺少根版本标记，请重新加载' : '原始精度数据版本已变更，请重新加载'
+}
+// 公用依赖 atlas/api.js 唯一约定：prepareNativeFeatures(signal) 校验并返回 { rootVersion, ... } 元数据。
+async function prepareNativeRoot(signal) {
+  if (signal?.aborted) throw createAbortError()
+  const meta = await atlasApi.prepareNativeFeatures(signal)
+  if (signal?.aborted) throw createAbortError()
+  const rootVersion = typeof meta?.rootVersion === 'string' ? meta.rootVersion.trim() : ''
+  if (!rootVersion) throw createMissingRootVersionError()
+  return { rootVersion, meta }
+}
+function nativeRequestArgs(base, rootVersion) {
+  const request = { ...base }
+  if (rootVersion) request.rootVersion = rootVersion
+  return request
+}
+function verifyResponseRootVersion(result, expectedRootVersion) {
+  if (!expectedRootVersion || !result || typeof result !== 'object' || result.rejected) return
+  const actual = typeof result.rootVersion === 'string' ? result.rootVersion.trim() : ''
+  if (!actual) throw createMissingRootVersionError()
+  if (actual !== expectedRootVersion) throw createStaleVersionError(expectedRootVersion, actual)
+}
+async function requestFeatures(sideYear, signal, rootVersion = '', scopeSnapshot = null) {
+  const levelValue = scopeSnapshot?.level ?? level.value
+  const provinceValue = scopeSnapshot?.province ?? province.value
   // 省级单省也直接请求该省（不再请求全国 all 后在客户端过滤）
   const provinceParam = provinceValue
   const native = typeof atlasApi.fetchNativeFeatures === 'function'
@@ -577,9 +645,14 @@ async function requestFeatures(sideYear, signal) {
       unavailableKind: 'too_large'
     }
   }
-  if (signal?.aborted) throw Object.assign(new Error('已取消'), { name: 'AbortError', aborted: true })
-  const result = await atlasApi.fetchNativeFeatures({ year: sideYear, level: levelValue, province: provinceParam }, signal)
-  if (signal?.aborted) throw Object.assign(new Error('已取消'), { name: 'AbortError', aborted: true })
+  if (signal?.aborted) throw createAbortError()
+  const result = await atlasApi.fetchNativeFeatures(nativeRequestArgs({
+    year: sideYear,
+    level: levelValue,
+    province: provinceParam
+  }, rootVersion), signal)
+  if (signal?.aborted) throw createAbortError()
+  verifyResponseRootVersion(result, rootVersion)
   const precision = String(result?.precision ?? '').trim().toLowerCase()
   let features = Array.isArray(result?.features) ? result.features : []
   if (levelValue === 'province' && /^\d{6}$/.test(provinceValue)) {
@@ -673,7 +746,10 @@ function classifySideState(features, precision, useNative, meta = {}) {
     historicalReference: Boolean(meta.historicalReference),
     precisionNote: meta.precisionNote == null ? '' : String(meta.precisionNote),
     warnings: Array.isArray(meta.warnings) ? meta.warnings.map((item) => String(item)) : [],
-    nullGeometryCount: nullGeometryCount(features)
+    nullGeometryCount: nullGeometryCount(features),
+    rootVersion: typeof meta.rootVersion === 'string' ? meta.rootVersion.trim() : '',
+    scope: meta.scope == null ? '' : String(meta.scope),
+    focusNote: ''
   }
   if (meta.unavailableNote) {
     const unavailableState = meta.unavailableKind === 'too_large' ? 'too_large' : 'unavailable'
@@ -718,36 +794,38 @@ function classifySideState(features, precision, useNative, meta = {}) {
   // 请求原始精度但接口未返回 native：不得把可用几何或概览几何当作原图。
   return { ...base, precision: 'unavailable', note: '接口未返回原始坐标', hasGeometry: false }
 }
-function nativeScopeMatches(result, { year, level, province }) {
+function nativeScopeMatches(result, { year, level, province }, expectedRootVersion = '') {
   if (!result || result.rejected || !Array.isArray(result.features)) return false
   if (String(result.precision ?? '').trim().toLowerCase() !== 'native') return false
   if (Number(result.year) !== Number(year)) return false
   if (String(result.level ?? '') !== String(level)) return false
   if (String(result.province ?? '') !== String(province)) return false
+  if (expectedRootVersion) {
+    const actual = typeof result.rootVersion === 'string' ? result.rootVersion.trim() : ''
+    if (!actual || actual !== expectedRootVersion) return false
+  }
   if (!nativeContractState(nativeContractMeta(result), province).ok) return false
   return true
 }
 function denseBatchAbortError() {
-  const error = new Error('已取消')
-  error.name = 'AbortError'
-  error.aborted = true
-  return error
+  return createAbortError()
 }
 function isEmptyNativeError(error) {
   return /原始精度数据为空/.test(String(error?.message || ''))
 }
-function emptyNativeResult(sideYear, levelValue, code, reason = 'empty') {
+function emptyNativeResult(sideYear, levelValue, code, reason = 'empty', rootVersion = '') {
   return {
     year: sideYear, level: levelValue, province: code, precision: 'native',
     features: [], warnings: [], catalogueOnlyIds: [], reviewedOverlay: null,
-    historicalReference: false, precisionNote: '', rejected: false, emptyKind: reason
+    historicalReference: false, precisionNote: '', rejected: false, emptyKind: reason,
+    rootVersion: String(rootVersion || '').trim()
   }
 }
 // 每侧按同一可见省集合请求同年 native：并发受限、真实 api.js 做严格校验、AbortSignal 取消迟到。
 // 某省不在该年目录时仍按同 scope 请求（可能存在原始回退要素），不预设为空/不可用；
 // 若该期原生成功但无要素（真实 api.js 以“原始精度数据为空”拒绝）且该年目录无此省，归为“空”，
 // 而 HTTP/网络/非 native 等错误仍归为不可用/失败。
-async function fetchNativeProvinceBatch(sideYear, levelValue, codes, signal, sideCatalogCodes = null) {
+async function fetchNativeProvinceBatch(sideYear, levelValue, codes, signal, sideCatalogCodes = null, rootVersion = '') {
   const results = []
   const failed = []
   let cursor = 0
@@ -756,9 +834,14 @@ async function fetchNativeProvinceBatch(sideYear, levelValue, codes, signal, sid
       const code = codes[cursor++]
       if (signal?.aborted) throw denseBatchAbortError()
       try {
-        const result = await atlasApi.fetchNativeFeatures({ year: sideYear, level: levelValue, province: code }, signal)
+        const result = await atlasApi.fetchNativeFeatures(nativeRequestArgs({
+          year: sideYear,
+          level: levelValue,
+          province: code
+        }, rootVersion), signal)
         if (signal?.aborted) throw denseBatchAbortError()
-        if (!nativeScopeMatches(result, { year: sideYear, level: levelValue, province: code })) {
+        verifyResponseRootVersion(result, rootVersion)
+        if (!nativeScopeMatches(result, { year: sideYear, level: levelValue, province: code }, rootVersion)) {
           throw new Error('原始精度数据校验未通过（年度/层级/省码/精度）')
         }
         if (!result.features.length) {
@@ -772,7 +855,7 @@ async function fetchNativeProvinceBatch(sideYear, levelValue, codes, signal, sid
       } catch (error) {
         if (isAborted(error, signal)) throw error
         if (isEmptyNativeError(error) && sideCatalogCodes && !sideCatalogCodes.has(code)) {
-          results.push({ code, result: emptyNativeResult(sideYear, levelValue, code, 'catalog-absent-native-empty') })
+          results.push({ code, result: emptyNativeResult(sideYear, levelValue, code, 'catalog-absent-native-empty', rootVersion) })
           continue
         }
         failed.push({ code, error })
@@ -832,8 +915,8 @@ function mergeDenseBatchResults(batch) {
     requestedProvince: ''
   }
 }
-async function requestFocusedDenseBatch(sideYear, levelValue, codes, signal, sideCatalogCodes = null) {
-  const batch = await fetchNativeProvinceBatch(sideYear, levelValue, codes, signal, sideCatalogCodes)
+async function requestFocusedDenseBatch(sideYear, levelValue, codes, signal, sideCatalogCodes = null, rootVersion = '') {
+  const batch = await fetchNativeProvinceBatch(sideYear, levelValue, codes, signal, sideCatalogCodes, rootVersion)
   if (signal?.aborted) throw denseBatchAbortError()
   if (!batch.results.length) throw batch.failed[0]?.error || new Error('原始精度数据暂不可用或未就绪')
   const merged = mergeDenseBatchResults(batch)
@@ -949,10 +1032,23 @@ function focusFailureNote(error) {
   if (isOversizedError(error)) return '原始精度数据过大或该范围未就绪'
   return '原始精度请求失败'
 }
+// 已显示图层的侧：焦点请求失败只单独提示，不把图层精度标签从 native/partial 降级。
+function setFocusFailureState(sideIndex, { precision = 'failed', note = '原始精度数据不可用' } = {}) {
+  const existing = sides.value[sideIndex]
+  const layerVisible = Boolean(existing?.hasGeometry) &&
+    Array.isArray(data.value[sideIndex]) && data.value[sideIndex].length > 0
+  if (layerVisible) {
+    setSideState(sideIndex, { loading: false, focusNote: note })
+    return
+  }
+  setSideState(sideIndex, { precision, note, loading: false, focusNote: '' })
+}
 async function loadFocusedNative(sideIndex) {
   // 全国地/县级仅对当前选区所属省份请求原始精度单要素，避免全国全量要素下载（不使用概览）。
   if (province.value !== 'all' || level.value === 'province') return
   if (typeof atlasApi.fetchNativeFeatures !== 'function') return
+  // 该侧已完成原精度展开（precision=native）时避免点击属性再次重复聚焦请求。
+  if (sides.value[sideIndex]?.precision === 'native') return
   const chosen = selected.value
   if (!chosen || chosen.side !== sideIndex) return
   const feature = chosen.feature
@@ -969,24 +1065,30 @@ async function loadFocusedNative(sideIndex) {
   const token = ++focusToken
   const loadId = requestNumber
   const levelValue = level.value
-  setSideState(sideIndex, { loading: true })
+  const sideRootVersion = sides.value[sideIndex]?.rootVersion || activeRootVersion
+  setSideState(sideIndex, { loading: true, focusNote: '' })
   try {
-    const result = await atlasApi.fetchNativeFeatures({ year: sideYear, level: levelValue, province: focusProvince, featureId }, local.signal)
+    const result = await atlasApi.fetchNativeFeatures(nativeRequestArgs({
+      year: sideYear,
+      level: levelValue,
+      province: focusProvince,
+      featureId
+    }, sideRootVersion), local.signal)
     if (token !== focusToken || loadId !== requestNumber || local.signal.aborted) return
     if (province.value !== 'all' || level.value !== levelValue || (sideIndex === 1 ? to.value : year.value) !== sideYear) return
+    verifyResponseRootVersion(result, sideRootVersion)
     if (result?.rejected) {
       const rejectionNote = Array.isArray(result?.warnings) && result.warnings[0]
         ? String(result.warnings[0])
         : '原始精度数据不可用'
-      setSideState(sideIndex, { precision: 'failed', note: rejectionNote, loading: false })
+      setFocusFailureState(sideIndex, { precision: 'failed', note: rejectionNote })
       return
     }
     const focusContract = nativeContractState(nativeContractMeta(result), focusProvince)
     if (!focusContract.ok) {
-      setSideState(sideIndex, {
+      setFocusFailureState(sideIndex, {
         precision: focusContract.state === 'partial_unavailable' ? 'partial_unavailable' : 'failed',
-        note: focusContract.note,
-        loading: false
+        note: focusContract.note
       })
       return
     }
@@ -1006,7 +1108,8 @@ async function loadFocusedNative(sideIndex) {
       reviewedOverlay: overlay,
       historicalReference: existing.historicalReference || Boolean(result?.historicalReference),
       precisionNote: result?.precisionNote == null || result.precisionNote === '' ? existing.precisionNote : String(result.precisionNote),
-      warnings: Array.isArray(result?.warnings) ? result.warnings.map((item) => String(item)) : existing.warnings
+      warnings: Array.isArray(result?.warnings) ? result.warnings.map((item) => String(item)) : existing.warnings,
+      focusNote: ''
     }
     // 只承认接口确实返回的 native 精度；非 native 不冒充原图。
     if (incoming.length && precision === 'native' && countGeometry(incomingDrawable) > 0) {
@@ -1032,12 +1135,14 @@ async function loadFocusedNative(sideIndex) {
       })
     } else {
       // 请求成功但接口未标明 native、featureId 不匹配或无几何：不算原图，明确标记失败。
-      setSideState(sideIndex, { ...focusPatch, precision: 'failed', note: '原始精度数据不可用', loading: false })
+      setFocusFailureState(sideIndex, { precision: 'failed', note: '原始精度数据不可用' })
     }
   } catch (error) {
     // 取消不报错；其余失败保留已加载数据，但必须让用户看到状态，不再静默。
     if (!isAborted(error, local.signal)) {
-      setSideState(sideIndex, { precision: 'failed', note: focusFailureNote(error), loading: false })
+      const versionError = isStaleVersionError(error)
+      const note = versionError ? versionFailureNote(error) : focusFailureNote(error)
+      setFocusFailureState(sideIndex, { precision: versionError ? 'unavailable' : 'failed', note })
     }
   } finally {
     if (focusController === local) focusController = null
@@ -1045,10 +1150,9 @@ async function loadFocusedNative(sideIndex) {
     if (token === focusToken && sides.value[sideIndex].loading) setSideState(sideIndex, { loading: false })
   }
 }
-async function loadReviews(id, signal) {
+async function loadReviews(id, signal, years = [year.value, to.value]) {
   if (typeof atlasApi.fetchReviews !== 'function') return
-  const yearPair = [year.value, to.value]
-  const results = await Promise.allSettled(yearPair.map((value) => atlasApi.fetchReviews(value, signal)))
+  const results = await Promise.allSettled(years.map((value) => atlasApi.fetchReviews(value, signal)))
   if (id !== requestNumber || signal.aborted) return
   receivedReviews.value = results.map((result) =>
     result.status === 'fulfilled' && Array.isArray(result.value) ? result.value : []
@@ -1081,7 +1185,18 @@ function failedSideState(error, fallback) {
     precisionNote: '',
     warnings: [],
     nullGeometryCount: 0,
-    emptyKind: ''
+    emptyKind: '',
+    rootVersion: '',
+    scope: '',
+    focusNote: ''
+  }
+}
+function metaUnavailableSideState(error) {
+  const message = String(error?.message || '').trim() || '原始精度元数据不可用'
+  return {
+    ...failedSideState(error, '原始精度元数据不可用'),
+    precision: 'unavailable',
+    note: `原始精度元数据不可用：${message}`
   }
 }
 async function load(resetView) {
@@ -1094,69 +1209,119 @@ async function load(resetView) {
   focusController = null
   focusedKey = ''
   if (denseViewportTimer) { clearTimeout(denseViewportTimer); denseViewportTimer = null }
-  denseTargetKey = ''
-  denseInflightKey = ''
+  denseTargetKeys = ['', '']
+  denseInflightKeys = ['', '']
   const signal = controller.signal
-  loading.value = true
   errors.value = []
   selected.value = null
   // 新一次加载（首次/用户换年/改范围）两侧先进入显式加载态并清空旧图，避免旧年份/旧范围残留在新标签下。
   data.value = [[], []]
   sides.value = [initialSideState(), initialSideState()]
-  const yearPair = [year.value, to.value]
-  const nextCatalog = [null, null]
+  catalog.value = [null, null]
+  // 请求参数快照：本次加载内两侧各自固定年/层/省，不随后续控件变化漂移。
+  const snapshot = {
+    years: [year.value, to.value],
+    level: level.value,
+    province: province.value
+  }
+  const denseCandidate = snapshot.province === 'all' && snapshot.level !== 'province'
   const issues = []
-  const catalogResults = await Promise.allSettled(yearPair.map((value) => atlasApi.fetchCatalog(value, signal)))
-  if (id !== requestNumber || signal.aborted) return
-  catalogResults.forEach((result, index) => {
-    if (result.status === 'fulfilled' && result.value?.levels) nextCatalog[index] = result.value
-    else issues.push(`${yearPair[index]} 年目录加载失败`)
-  })
-  catalog.value = nextCatalog
-  // 全国地/县级：按当前聚焦视野取有限可见省，双侧共用同一省集合；范围过大则明确状态且不发全量 all。
-  const denseRequest = province.value === 'all' && level.value !== 'province'
-    ? resolveDenseViewportScope()
-    : null
-  if (denseRequest) {
-    denseTargetKey = denseRequest.key
-    denseInflightKey = denseRequest.key
-    if (denseRequest.tooLarge) {
-      const tooLargeMeta = { unavailableNote: denseRequest.note, unavailableKind: 'too_large' }
-      applySideResult(0, [], classifySideState([], '', true, tooLargeMeta))
-      applySideResult(1, [], classifySideState([], '', true, tooLargeMeta))
-      errors.value = issues
-      loading.value = false
-      denseInflightKey = ''
-      loadReviews(id, signal)
+  const sideFailures = [null, null]
+  const recordSideFailure = (index, message) => {
+    sideFailures[index] = message
+    errors.value = sideFailures.filter(Boolean)
+  }
+  const prepareTask = prepareNativeRoot(signal).then(
+    (prepared) => ({ prepared }),
+    (error) => ({ error })
+  )
+  const updateCatalogSide = (index, value) => {
+    const next = [catalog.value?.[0] ?? null, catalog.value?.[1] ?? null]
+    next[index] = value
+    catalog.value = next
+  }
+  // 两侧独立加载：各自目录/bbox/请求与结果提交独立；一侧快或失败不影响另一侧。
+  async function loadSide(index) {
+    if (id !== requestNumber || signal.aborted) return
+    const sideYear = snapshot.years[index]
+    // 每侧目录独立启动；显式范围不等目录即可触发原生请求，全国地/县只等本侧目录实际 bbox。
+    const catalogPromise = Promise.resolve()
+      .then(() => atlasApi.fetchCatalog(sideYear, signal))
+      .then((yearCatalog) => {
+        if (id !== requestNumber || signal.aborted) return { ok: false, aborted: true }
+        if (!yearCatalog?.levels) return { ok: false, error: new Error('目录数据格式不正确') }
+        updateCatalogSide(index, yearCatalog)
+        return { ok: true, catalog: yearCatalog }
+      }, (error) => ({ ok: false, error }))
+    catalogPromise.catch(() => null)
+    const preparedResult = await prepareTask
+    if (id !== requestNumber || signal.aborted) return
+    if (preparedResult.error) {
+      if (isAborted(preparedResult.error, signal)) return
+      applySideResult(index, [], metaUnavailableSideState(preparedResult.error))
       return
     }
-  }
-  // 两年要素串行加载：单省/全国省级走原有直请；全国地县聚焦窗口按可见省限量批量。
-  for (let index = 0; index < 2; index++) {
-    if (id !== requestNumber || signal.aborted) return
+    const rootVersion = preparedResult.prepared.rootVersion
+    activeRootVersion = rootVersion
+    let sideDenseRequest = null
+    let sideCatalog = null
+    if (denseCandidate) {
+      const catalogResult = await catalogPromise
+      if (id !== requestNumber || signal.aborted) return
+      if (!catalogResult?.ok) {
+        if (catalogResult?.aborted) return
+        const reason = String(catalogResult?.error?.message || '').trim()
+        recordSideFailure(index, `${sideYear} 年目录加载失败`)
+        applySideResult(index, [], {
+          ...failedSideState(catalogResult?.error || new Error(reason || '目录加载失败'), '目录加载失败'),
+          precision: 'failed',
+          note: reason ? `目录加载失败：${reason}` : '目录加载失败'
+        })
+        return
+      }
+      sideCatalog = catalogResult.catalog
+      sideDenseRequest = resolveDenseViewportScope({
+        year: sideYear,
+        level: snapshot.level,
+        province: snapshot.province,
+        catalog: sideCatalog
+      })
+      if (sideDenseRequest) {
+        denseTargetKeys[index] = sideDenseRequest.key
+        denseInflightKeys[index] = sideDenseRequest.key
+        if (sideDenseRequest.tooLarge) {
+          const tooLargeMeta = { unavailableNote: sideDenseRequest.note, unavailableKind: 'too_large' }
+          applySideResult(index, [], classifySideState([], '', true, tooLargeMeta))
+          return
+        }
+      }
+    }
     try {
-      const result = denseRequest
-        ? await requestFocusedDenseBatch(yearPair[index], level.value, denseRequest.codes, signal, denseCatalogCodeSet(Array.isArray(catalog.value) ? catalog.value[index] : null))
-        : await requestFeatures(yearPair[index], signal)
+      const result = sideDenseRequest
+        ? await requestFocusedDenseBatch(sideYear, snapshot.level, sideDenseRequest.codes, signal, denseCatalogCodeSet(sideCatalog), rootVersion)
+        : await requestFeatures(sideYear, signal, rootVersion, snapshot)
       if (id !== requestNumber || signal.aborted) return
       const sideState = classifySideState(result.features, result.precision, Boolean(result.useNative), result)
       const dropFeatures = sideState.precision === 'unavailable' || sideState.precision === 'partial_unavailable' || sideState.precision === 'failed' || sideState.precision === 'too_large'
       applySideResult(index, dropFeatures ? [] : result.features, sideState)
     } catch (error) {
       if (id !== requestNumber || signal.aborted || isAborted(error, signal)) return
-      if (!isPartialNationwideError(error)) issues.push(`${yearPair[index]} 年地图加载失败`)
-      errors.value = [...issues]
-      applySideResult(index, [], failedSideState(error, '地图数据加载失败'))
+      if (!isPartialNationwideError(error)) recordSideFailure(index, `${sideYear} 年地图加载失败`)
+      const versionError = isStaleVersionError(error)
+      const sideState = versionError
+        ? { ...failedSideState(error, '地图数据加载失败'), precision: 'unavailable', note: versionFailureNote(error) }
+        : failedSideState(error, '地图数据加载失败')
+      applySideResult(index, [], sideState)
     }
-    if (id !== requestNumber || signal.aborted) return
   }
+  await Promise.all([loadSide(0), loadSide(1)])
   if (id !== requestNumber || signal.aborted) return
+  for (const failure of sideFailures) if (failure) issues.push(failure)
   errors.value = issues
-  loading.value = false
-  denseInflightKey = ''
-  if (resetView && !denseRequest) fit()
+  denseInflightKeys = ['', '']
+  if (resetView && !denseCandidate) fit()
   // 已审协作状态不影响几何精度判定；接口返回的要素已包含服务端叠加的已审修订。
-  loadReviews(id, signal)
+  loadReviews(id, signal, snapshot.years)
 }
 watch([year, to, province, level], ([y, t, p, l], old) => {
   const url = new URL(window.location.href)
@@ -1175,12 +1340,23 @@ function scheduleDenseViewportReload() {
   denseViewportTimer = setTimeout(() => {
     denseViewportTimer = null
     if (province.value !== 'all' || level.value === 'province') return
-    const next = resolveDenseViewportScope()
-    if (!next) return
-    const activeKey = denseInflightKey || denseTargetKey
-    if (!activeKey && loading.value) return // 初始目录尚在加载时由 load() 按最新视野解析
-    if (next.key === activeKey) return
-    load(false)
+    const years = [year.value, to.value]
+    let needsReload = false
+    for (let index = 0; index < 2; index++) {
+      const yearCatalog = Array.isArray(catalog.value) ? catalog.value[index] : null
+      if (!yearCatalog) continue
+      const next = resolveDenseViewportScope({
+        year: years[index],
+        level: level.value,
+        province: province.value,
+        catalog: yearCatalog
+      })
+      if (!next) continue
+      const activeKey = denseInflightKeys[index] || denseTargetKeys[index]
+      if (!activeKey && loading.value) continue // 初始目录尚在加载时由 load() 按最新视野解析
+      if (next.key !== activeKey) { needsReload = true; break }
+    }
+    if (needsReload) load(false)
   }, DENSE_VIEWPORT_DEBOUNCE)
 }
 watch([view, mapSize], scheduleDenseViewportReload)
@@ -1234,8 +1410,8 @@ onBeforeUnmount(() => {
         <div class="divider" :style="{ left: `${split}%` }" aria-hidden="true"><span>‹ ›</span></div>
         <div class="split-input" role="slider" tabindex="0" aria-label="调整左右年份分割位置" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="split" :aria-valuetext="`左侧占 ${split}%`" :style="{ left: `${split}%` }" @pointerdown.stop.prevent="startSplit" @pointermove.stop="event => { if (event.buttons) moveSplit(event) }" @pointerup.stop @keydown="splitKey"></div>
         <div class="map-tools" @pointerdown.stop><button type="button" aria-label="放大地图" @click="zoom(0.7)">+</button><button type="button" aria-label="缩小地图" @click="zoom(1.4)">−</button><button class="fit-button" type="button" @click="fit">全图</button></div>
-        <div v-if="loading" class="map-status" role="status">正在加载两年地图…</div>
-        <div v-else-if="!shapes[0].length && !shapes[1].length" class="map-status">当前范围没有可显示的地图数据</div>
+        <div v-if="allSidesLoading" class="map-status" role="status">正在加载两年地图…</div>
+        <div v-else-if="!loading && !shapes[0].length && !shapes[1].length" class="map-status">当前范围没有可显示的地图数据</div>
         <div class="map-caption">{{ provinceCaption }} <span>/</span> {{ label }} <span>/</span> {{ year }} — {{ to }}</div>
         <div class="guide-tip" aria-hidden="true">拖动手柄切换两年边界</div>
       </div>
@@ -1243,14 +1419,20 @@ onBeforeUnmount(() => {
       <p v-if="showLaiwuNote" class="case-note"><strong>案例说明</strong>2018 年莱芜市在地级层单列，2019 年并入济南市。</p>
       <div v-if="errors.length" class="error" role="alert">{{ errors.join('；') }}。请检查本地数据服务。<button type="button" @click="load(false)">重试</button></div>
       <div class="precision-strip" aria-live="polite">
-        <span v-for="(info, index) in precisionInfo" :key="index" class="precision-line" :data-precision="info.key">
+        <span v-for="(info, index) in precisionInfo" :key="index" class="precision-line" :data-precision="info.key" :data-version="info.version || ''">
           <b>{{ index ? '右' : '左' }} · {{ info.year }}</b>
           <span>{{ info.label }}</span>
           <span class="count-chip" data-count="drawn">实绘 {{ info.drawnCount }}</span>
           <span v-if="info.catalogueCount" class="count-chip count-chip--catalogue" data-count="catalogue">仅名录 {{ info.catalogueCount }}</span>
           <span v-if="info.nullGeometryCount" class="count-chip count-chip--null" data-count="null-geometry">原始空几何 {{ info.nullGeometryCount }}</span>
+          <span v-if="info.version" class="count-chip count-chip--version" data-count="version" :title="`根版本 ${info.version}`" :aria-label="`根版本 ${info.version}`">根版本 {{ info.versionShort }}</span>
           <small v-if="info.note">{{ info.note }}</small>
+          <small v-if="info.focusNote" class="focus-note" data-focus-note>{{ info.focusNote }}</small>
         </span>
+        <details v-if="sharedRootVersion" class="root-version-note" data-root-version="shared">
+          <summary>同根版本 {{ shortRootVersion(sharedRootVersion) }}</summary>
+          <code>{{ sharedRootVersion }}</code>
+        </details>
         <span v-if="reviewedCount" class="review-note">已采纳协作修订 {{ reviewedCount }} 条（叠加状态见各侧标注）</span>
       </div>
       <div class="map-footer"><span><b></b> 点击区域查看信息</span><span>以年度数据为准</span></div>
@@ -1272,7 +1454,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .compare-page{max-width:1440px;margin:0 auto;padding:44px 32px 80px;color:#142f40}.intro{display:flex;justify-content:space-between;align-items:end;gap:30px;margin-bottom:30px}.eyebrow{font-size:11px;letter-spacing:.18em;color:#087f78;font-weight:700;margin-bottom:12px}.intro h1{font-size:clamp(32px,4vw,48px);letter-spacing:.02em}.intro h1 span{color:#087f78}.intro p{color:#667c85;margin-top:9px;font-size:15px}.intro-note{max-width:315px;border-left:2px solid #087f78;padding-left:16px;color:#647983;font-size:13px;line-height:1.7}.intro-note span{display:block;color:#142f40;font-weight:700;margin-bottom:3px}.workspace,.details{background:#fff;border:1px solid #e4e8e4;box-shadow:0 12px 35px rgba(20,47,64,.06)}.controls{display:flex;align-items:end;gap:14px;padding:20px 24px;border-bottom:1px solid #e8eeeb;flex-wrap:wrap}.control-title,.detail-heading{display:flex;align-items:center;gap:12px;margin-right:auto}.control-number{display:grid;place-items:center;width:32px;height:32px;border:1px solid #b6d5d0;border-radius:50%;color:#087f78;font-size:11px;font-weight:700;flex:none}.control-title strong,.control-title small{display:block}.control-title strong{font-size:14px}.control-title small{color:#889a9f;font-size:11px}.controls label{display:grid;gap:4px;font-size:11px;font-weight:700;color:#768a91}.controls select{min-width:116px;max-width:220px;border:1px solid #d9e3df;border-radius:var(--radius-control);background:#fafcfb;color:#142f40;padding:9px 28px 9px 10px;font:inherit;font-size:13px;cursor:pointer}.arrow{color:#9fb0b2;padding-bottom:8px}.map-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:15px 24px;font-size:14px}.map-heading>div{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.live-dot,.map-footer b{width:7px;height:7px;background:#087f78;border-radius:50%;display:inline-block}.subheading,.hint{color:#8a9a9e;font-size:12px}.map{height:clamp(390px,56vw,650px);position:relative;overflow:hidden;background:#eaf1ef;touch-action:none;cursor:grab}.map:active{cursor:grabbing}.map-grid{position:absolute;inset:0;background-image:linear-gradient(#d7e6e2 1px,transparent 1px),linear-gradient(90deg,#d7e6e2 1px,transparent 1px);background-size:52px 52px;opacity:.55}.map-layer{position:absolute;inset:0;width:100%;height:100%;max-width:none}.map-layer path{fill:#b1ccc4;stroke:#faf9f5;stroke-width:1.1;cursor:pointer;transition:fill .15s}.map-layer.right-layer path{fill:#83b5a9}.map-layer path:hover,.map-layer path.active{fill:#087f78;stroke:#fff;stroke-width:1.7}.year-tag{position:absolute;top:18px;z-index:2;background:rgba(255,255,255,.92);padding:8px 12px;font-weight:700;font-size:14px;box-shadow:0 2px 10px #142f4012;pointer-events:none}.year-tag i{display:inline-block;width:7px;height:7px;background:#a5c7bd;border-radius:50%;margin-right:7px}.right-tag i{background:#087f78}.year-tag small{font-size:11px;color:#849794;font-weight:400;margin-left:5px}.left-tag{left:18px}.right-tag{right:18px}.divider{position:absolute;top:0;bottom:0;width:2px;background:white;z-index:3;transform:translateX(-50%);pointer-events:none;box-shadow:0 0 5px #142f4040}.divider span{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:#087f78;border:3px solid #fff;color:#fff;font-size:18px;white-space:nowrap;box-shadow:0 2px 8px #142f4044}.split-input{position:absolute;top:0;height:100%;width:38px;z-index:4;transform:translateX(-50%);opacity:0;cursor:ew-resize;writing-mode:vertical-lr;direction:ltr;touch-action:none}.split-input:focus-visible{opacity:.25;outline:2px solid var(--teal);outline-offset:2px}.map-tools{position:absolute;right:18px;bottom:45px;z-index:5;display:grid;box-shadow:0 2px 10px #142f4020}.map-tools button{width:38px;height:36px;border:0;border-bottom:1px solid #e5edeb;background:white;color:#142f40;font-size:21px;cursor:pointer}.map-tools .fit-button{font-size:11px}.map-caption{position:absolute;bottom:16px;left:18px;color:#607d79;font-size:10px;letter-spacing:.08em;pointer-events:none}.map-caption span{padding:0 4px;color:#a4b7b1}.map-status{position:absolute;inset:0;display:grid;place-items:center;background:#eaf1efbd;color:#345a58;z-index:6;font-size:14px;pointer-events:none}.error{padding:12px 24px;background:#fff6ed;color:#854b2b;font-size:13px}.error button{border:0;background:none;text-decoration:underline;color:inherit;cursor:pointer}.map-footer{display:flex;justify-content:space-between;gap:12px;padding:12px 24px;color:#849692;font-size:11px}.map-footer b{margin-right:5px}.details{margin-top:20px;padding:24px}.detail-heading h2{font-size:18px}.detail-heading p{font-size:12px;color:#8a9a9e}.detail-content{display:grid;grid-template-columns:1fr 1.3fr auto;gap:28px;align-items:center;margin:24px 0}.selected-name span,.comparison>span{display:block;font-size:11px;color:#879a9d;margin-bottom:5px}.selected-name strong{font-family:var(--font-serif);font-size:23px;display:block}.selected-name code,.comparison code{font-size:12px;color:#087f78}.comparison{border-left:1px solid #e4ebe7;padding-left:24px}.comparison strong{font-size:14px}.comparison p{font-size:12px;color:#839397;margin-top:4px}.actions{display:flex;flex-wrap:wrap;gap:8px}.actions a{border:1px solid #d9e7e2;padding:8px 12px;font-size:12px;color:#087f78}.actions a:first-child{background:#087f78;color:white;border-color:#087f78}.empty-detail{display:flex;align-items:center;gap:16px;margin:22px 0;color:#607a80;font-size:14px}.empty-detail>span{display:grid;place-items:center;width:46px;height:46px;background:#eff6f3;color:#087f78;font-size:22px}.empty-detail small{color:#97a7a8}.caution{border-top:1px solid #edf1ee;padding-top:15px;font-size:12px;color:#839397;line-height:1.7}
 .label-layer{position:absolute;inset:0;pointer-events:none;overflow:hidden}.map-label{position:absolute;transform:translate(-50%,-50%);color:#142f40;font-size:13px;font-weight:700;white-space:nowrap;line-height:1.2;text-shadow:-1px -1px 2px #faf9f5,1px -1px 2px #faf9f5,-1px 1px 2px #faf9f5,1px 1px 2px #faf9f5,0 0 5px #faf9f5}.case-note{padding:10px 24px;background:#f1f7f4;color:#385d5b;font-size:13px}.case-note strong{color:#087f78;margin-right:12px}.compare-page{padding-top:24px}.intro{margin-bottom:16px}.eyebrow{margin-bottom:6px}.intro h1{font-size:clamp(30px,3vw,40px)}.intro p{margin-top:4px}.controls{padding-top:12px;padding-bottom:12px}.map-heading{padding-top:9px;padding-bottom:9px}.swap-button{margin-left:auto;padding:9px 11px;border:1px solid #c9dfd8;border-radius:var(--radius-control);background:#fff;color:#087f78;font:inherit;font-size:12px;cursor:pointer}.swap-button:hover{background:#eff7f4}.guide-tip{position:absolute;top:54px;left:50%;transform:translateX(-50%);z-index:2;padding:6px 12px;border:1px solid #ffffffb3;border-radius:var(--radius-pill);background:#142f40d9;color:white;font-size:12px;white-space:nowrap;pointer-events:none;box-shadow:0 3px 10px #142f4026}.actions .change-link{background:#087f78;border-color:#087f78;color:white;font-weight:700}
-.precision-chip{display:inline-block;margin-left:8px;padding:2px 6px;border:1px solid #b6d5d0;border-radius:var(--radius-pill);font-size:10px;font-style:normal;font-weight:700;color:#0b6f68;background:#f1f8f6;letter-spacing:.02em}.precision-chip[data-precision="native"]{background:#087f78;color:#fff;border-color:#087f78}.precision-chip[data-precision="failed"],.precision-chip[data-precision="unavailable"],.precision-chip[data-precision="too_large"],.precision-chip[data-precision="empty"],.precision-chip[data-precision="partial_unavailable"]{background:#fff3ec;color:#a4522a;border-color:#e6c3ab}.precision-chip[data-precision="partial"]{background:#eef4ff;color:#385a8a;border-color:#bccfe8}.map-layer .maritime-layer path,.map-layer.right-layer .maritime-layer path{fill:none;stroke:#000;stroke-width:1.2;stroke-linecap:round;stroke-linejoin:round;pointer-events:none;cursor:default;vector-effect:non-scaling-stroke;transition:none}.precision-strip{display:flex;flex-wrap:wrap;gap:8px 18px;padding:10px 24px;border-top:1px solid #edf1ee;color:#587075;font-size:11px}.precision-line{display:inline-flex;align-items:baseline;gap:6px;flex-wrap:wrap}.precision-line b{color:#2a4a50;font-weight:700}.precision-line small{color:#8a9a9e}.precision-line[data-precision="failed"] span,.precision-line[data-precision="unavailable"] span,.precision-line[data-precision="too_large"] span,.precision-line[data-precision="partial_unavailable"] span{color:#a4522a}.precision-line[data-precision="native"] span{color:#087f78;font-weight:700}.count-chip{display:inline-block;padding:1px 6px;border:1px solid #dbe6e2;border-radius:var(--radius-pill);background:#f6faf8;font-size:10px;color:#41605d;font-weight:600}.count-chip--catalogue{border-color:#e6c3ab;background:#fff3ec;color:#a4522a}.count-chip--null{border-color:#d7d9e8;background:#f3f4fb;color:#4b5378}.review-note{margin-left:auto;color:#385d5b;font-size:11px}.maritime-note{padding:8px 24px;color:#6c8286;font-size:11px;border-top:1px solid #edf1ee}
+.precision-chip{display:inline-block;margin-left:8px;padding:2px 6px;border:1px solid #b6d5d0;border-radius:var(--radius-pill);font-size:10px;font-style:normal;font-weight:700;color:#0b6f68;background:#f1f8f6;letter-spacing:.02em}.precision-chip[data-precision="native"]{background:#087f78;color:#fff;border-color:#087f78}.precision-chip[data-precision="failed"],.precision-chip[data-precision="unavailable"],.precision-chip[data-precision="too_large"],.precision-chip[data-precision="empty"],.precision-chip[data-precision="partial_unavailable"]{background:#fff3ec;color:#a4522a;border-color:#e6c3ab}.precision-chip[data-precision="partial"]{background:#eef4ff;color:#385a8a;border-color:#bccfe8}.map-layer .maritime-layer path,.map-layer.right-layer .maritime-layer path{fill:none;stroke:#000;stroke-width:1.2;stroke-linecap:round;stroke-linejoin:round;pointer-events:none;cursor:default;vector-effect:non-scaling-stroke;transition:none}.precision-strip{display:flex;flex-wrap:wrap;gap:8px 18px;padding:10px 24px;border-top:1px solid #edf1ee;color:#587075;font-size:11px}.precision-line{display:inline-flex;align-items:baseline;gap:6px;flex-wrap:wrap}.precision-line b{color:#2a4a50;font-weight:700}.precision-line small{color:#8a9a9e}.precision-line[data-precision="failed"] span,.precision-line[data-precision="unavailable"] span,.precision-line[data-precision="too_large"] span,.precision-line[data-precision="partial_unavailable"] span{color:#a4522a}.precision-line[data-precision="native"] span{color:#087f78;font-weight:700}.count-chip{display:inline-block;padding:1px 6px;border:1px solid #dbe6e2;border-radius:var(--radius-pill);background:#f6faf8;font-size:10px;color:#41605d;font-weight:600}.count-chip--catalogue{border-color:#e6c3ab;background:#fff3ec;color:#a4522a}.count-chip--null{border-color:#d7d9e8;background:#f3f4fb;color:#4b5378}.root-version-note{color:#385d5b;font-size:11px;font-weight:600}.root-version-note summary{cursor:pointer}.root-version-note code{display:block;margin-top:2px;color:#587075;font-size:10px;font-weight:400;word-break:break-all}.focus-note{color:#a4522a}.count-chip--version{border-color:#b6d5d0;background:#f1f8f6;color:#0b6f68}.review-note{margin-left:auto;color:#385d5b;font-size:11px}.maritime-note{padding:8px 24px;color:#6c8286;font-size:11px;border-top:1px solid #edf1ee}
 @media(max-width:800px){.compare-page{padding:20px 16px 55px}.intro-note{display:none}.controls{padding:16px;gap:10px}.control-title{width:100%;margin-bottom:5px}.controls label{flex:1 1 115px}.controls select{width:100%;max-width:none}.arrow{display:none}.map-heading{padding:13px 16px}.hint{display:none}.map{height:480px}.map-footer{padding:10px 16px}.detail-content{grid-template-columns:1fr 1fr}.actions{grid-column:1/-1}.details{padding:20px 16px}.swap-button{flex:1 1 100%;justify-content:center}.guide-tip{display:none}}
 @media(max-width:480px){.map{height:400px}.year-tag{top:12px;padding:6px 8px}.left-tag{left:10px}.right-tag{right:10px}.map-footer span:last-child{display:none}.detail-content{grid-template-columns:1fr;gap:16px}.comparison{border-left:0;border-top:1px solid #e4ebe7;padding:14px 0 0}.actions{grid-column:auto}}
 </style>
