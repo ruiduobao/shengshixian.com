@@ -449,7 +449,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--apply-reviewed-corrections",
         action="store_true",
-        help="apply the two reviewed raw-event corrections before linking (release build opt-in)",
+        help="apply the reviewed raw-event corrections before linking (release build opt-in)",
     )
     return parser.parse_args(argv)
 
@@ -490,6 +490,8 @@ def main(argv: list[str] | None = None) -> int:
         rows = load_events(path)
         if corrections is not None and path.name == "early.json":
             rows, _ = corrections.apply_raw_event_corrections(rows)
+        elif corrections is not None and path.name == "modern.json":
+            rows, _ = corrections.apply_modern_event_corrections(rows)
         events.extend(rows)
 
     protected = {path.resolve() for path in event_files}
@@ -511,7 +513,7 @@ def main(argv: list[str] | None = None) -> int:
         mapped = [event for event in linked_events if event["before"] is not None or event["after"] is not None]
         if corrections is not None:
             mapped_ids = [event.get("id") for event in mapped]
-            for target in (corrections.ID_1973, corrections.ID_1984):
+            for target in (corrections.ID_1973, corrections.ID_1984, corrections.ID_MODERN):
                 if mapped_ids.count(target) != 1:
                     raise ValueError(f"reviewed corrected event not uniquely mapped: {target}")
         write_json_atomic(args.unlocated_output, unlocated)

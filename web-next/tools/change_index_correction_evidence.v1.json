@@ -2,8 +2,8 @@
  "schema": "ctamap.change_index_correction_evidence.v1",
  "version": "v1",
  "items_total": 2447,
- "items_changed": 2,
- "unchanged_items": 2445,
+ "items_changed": 3,
+ "unchanged_items": 2444,
  "original": {
   "label": "public/changes/index.json",
   "sha256": "b43813458e7caf0e12a951857a13f61f8fb335daa9829557f864b88130b96df5",
@@ -11,7 +11,7 @@
  },
  "corrected": {
   "label": "chain_corrected/index.json",
-  "sha256": "7e2d090f7a437b3b11ffac08bf2bca746597e36f59e8118f40a4447530713d86",
+  "sha256": "8b5179a062034e8ec4ed9afe93a66521118a7592187a2662a1329f0448f0debd",
   "bytes": 2019318
  },
  "unlocated": {
@@ -110,6 +110,16 @@
      "to": "322201"
     }
    }
+  },
+  {
+   "id": "modern-EVT-2005-010",
+   "year": 2006,
+   "changed_fields": {
+    "source": {
+     "from": "国函〔2005〕44号（国务院）；http://xzqh.mca.gov.cn/description?dcpid=2005",
+     "to": "国函〔2005〕41号（国务院）；http://xzqh.mca.gov.cn/description?dcpid=2005"
+    }
+   }
   }
  ],
  "source_refs": [
@@ -118,5 +128,5 @@
   "R1 roster_T1983 (1983)",
   "R1 1983 annual change document: 清江市 322201 撤销"
  ],
- "note": "脱敏版本证据；仅登记两条公开修正与索引版本哈希，不含原始数据、真实库或本机路径。"
+ "note": "脱敏版本证据；登记三条公开修正（early 两条 + modern-EVT-2005-010 单字段 source 44号→41号）与索引版本哈希，不含原始数据、真实库或本机路径。"
 }

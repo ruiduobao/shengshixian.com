@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Reproduce the two evidenced change-index corrections through the real chain.
+"""Reproduce the reviewed change-index corrections through the real chain.
 
 Path-free: all inputs/outputs are CLI arguments. The authoritative generation
 entry remains ``tools/link_changes.py`` next to this script.
 
-Corrections (strict pre-state checked, only these two raw events change):
+Corrections (strict pre-state checked, only these raw events change):
   1. early-1973-a1ae321091: province/name/code/afterName/afterCode
      宁夏 640103 新城区 -> 陕西 610105 阎良区 (西安市 610100, 陕西省 610000)
   2. early-1984-a3a3a14a90: beforeCode 362223 -> 322201 (江苏 清江市)
+  3. modern-EVT-2005-010: source only, 国函〔2005〕44号 -> 41号 (one-byte
+     substring 44号->41号 in the existing string; code/after/name untouched).
+     The modern rule is retryable: the exact corrected source is accepted as a
+     no-op, while any other source or changed protected field is rejected.
 
-Everything else (2445 index rows, modern/supplement inputs) must stay
-unchanged. Original inputs are read-only; output goes only to --out-dir.
+Everything else (2444 index rows, supplement input) must stay unchanged.
+Original inputs are read-only; output goes only to --out-dir.
 """
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ DEFAULT_EVIDENCE = HERE / "change_index_correction_evidence.v1.json"
 
 ID_1973 = "early-1973-a1ae321091"
 ID_1984 = "early-1984-a3a3a14a90"
+ID_MODERN = "modern-EVT-2005-010"
 
 EXPECTED_RAW_1973 = {
     "year": 1973,
@@ -61,10 +66,26 @@ EXPECTED_RAW_1984 = {
     "afterCode": "320723",
 }
 FIX_1984 = {"beforeCode": "322201"}
+EXPECTED_RAW_MODERN = {
+    "year": 2006,
+    "title": "将铜山县大黄山镇和大庙镇划归徐州市鼓楼区管辖",
+    "type": "划转",
+    "province": "江苏省",
+    "name": "鼓楼区",
+    "code": "320323",
+    "level": "county",
+    "beforeName": "铜山县",
+    "beforeCode": "320323",
+    "afterName": "鼓楼区",
+    "afterCode": "",
+}
+MODERN_SOURCE_OLD = "国函〔2005〕44号（国务院）；http://xzqh.mca.gov.cn/description?dcpid=2005"
+MODERN_SOURCE_NEW = "国函〔2005〕41号（国务院）；http://xzqh.mca.gov.cn/description?dcpid=2005"
 
 ALLOWED_FIELDS = {
     ID_1973: {"province", "name", "code", "afterName", "afterCode", "after"},
     ID_1984: {"beforeCode"},
+    ID_MODERN: {"source"},
 }
 
 
@@ -131,32 +152,81 @@ def apply_raw_event_corrections(early: list) -> tuple[list, list]:
     return corrected, changed
 
 
+def apply_modern_event_corrections(modern: list) -> tuple[list, list]:
+    """Return (corrected_events, changed_report) for modern-EVT-2005-010 /source.
+
+    Retryable: the exact already-corrected source is a no-op; every other
+    source value, duplicate/missing id, or protected-field mismatch is rejected.
+    """
+    _require(isinstance(modern, list), "modern events must be a JSON array")
+    idxs = []
+    for i, event in enumerate(modern):
+        _require(isinstance(event, dict), f"event {i} not an object")
+        if event.get("id") == ID_MODERN:
+            idxs.append(i)
+    _require(len(idxs) == 1, f"target id not unique/present: {ID_MODERN}")
+    idx = idxs[0]
+    target = modern[idx]
+    for key, value in EXPECTED_RAW_MODERN.items():
+        _require(target.get(key) == value,
+                 f"{ID_MODERN}: raw {key} mismatch (expected {value!r}, got {target.get(key)!r})")
+    source = target.get("source")
+    _require(source in (MODERN_SOURCE_OLD, MODERN_SOURCE_NEW),
+             f"{ID_MODERN}: source mismatch (expected old/new reviewed value, got {source!r})")
+
+    corrected = [dict(event) for event in modern]
+    changed = []
+    if source == MODERN_SOURCE_OLD:
+        corrected[idx]["source"] = MODERN_SOURCE_NEW
+        changed.append({
+            "id": ID_MODERN,
+            "changed_fields": {
+                "source": {"from": MODERN_SOURCE_OLD, "to": MODERN_SOURCE_NEW}
+            },
+        })
+    return corrected, changed
+
+
 def prepare_corrected_changes(changes_dir: Path, out_dir: Path) -> dict:
-    """Copy changes dir to out_dir, replacing only early.json with corrected events."""
+    """Copy changes dir to out_dir, rewriting only corrected event inputs."""
     _require(changes_dir.is_dir(), f"changes dir not found: {changes_dir}")
     early_path = changes_dir / "early.json"
+    modern_path = changes_dir / "modern.json"
     _require(early_path.is_file(), f"missing early.json in {changes_dir}")
+    _require(modern_path.is_file(), f"missing modern.json in {changes_dir}")
     early = load_json(early_path)
     corrected_early, changed = apply_raw_event_corrections(early)
+    modern = load_json(modern_path)
+    has_modern_target = isinstance(modern, list) and any(
+        isinstance(event, dict) and event.get("id") == ID_MODERN for event in modern
+    )
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    # Copy every other regular file byte-for-byte (modern/supplement untouched).
+    # Copy every other regular file byte-for-byte (supplement untouched).
     for src in sorted(changes_dir.iterdir()):
-        if src.is_file() and src.name != "early.json":
+        if src.is_file() and src.name not in ("early.json", "modern.json"):
             shutil.copyfile(src, out_dir / src.name)
     write_json(out_dir / "early.json", corrected_early)
+    if has_modern_target:
+        corrected_modern, changed_modern = apply_modern_event_corrections(modern)
+        write_json(out_dir / "modern.json", corrected_modern)
+        changed = changed + changed_modern
+    else:
+        shutil.copyfile(modern_path, out_dir / "modern.json")
     return {
         "raw_changed": changed,
         "input_hashes": {
             "early.json": sha256_file(early_path),
-            "modern.json": sha256_file(changes_dir / "modern.json") if (changes_dir / "modern.json").is_file() else None,
+            "modern.json": sha256_file(modern_path),
             "supplement.json": sha256_file(changes_dir / "supplement.json") if (changes_dir / "supplement.json").is_file() else None,
         },
     }
 
 
-def verify_correction(original_items: list, corrected_items: list) -> dict:
-    """Confirm only the two allowed entries differ; all other rows are identical."""
+def verify_correction(original_items: list, corrected_items: list,
+                      expected_ids: set[str] | None = None) -> dict:
+    """Confirm only allowed entries differ; all other rows are identical."""
+    expected_ids = {ID_1973, ID_1984} if expected_ids is None else set(expected_ids)
     _require(isinstance(original_items, list) and isinstance(corrected_items, list),
              "indexes must be JSON arrays")
     _require(len(original_items) == len(corrected_items),
@@ -177,10 +247,10 @@ def verify_correction(original_items: list, corrected_items: list) -> dict:
                 k: {"from": old.get(k), "to": new.get(k)} for k in sorted(changed_keys)
             },
         })
-    _require({c["id"] for c in changed} == {ID_1973, ID_1984},
+    _require({c["id"] for c in changed} == expected_ids,
              f"unexpected changed set: {changed}")
     untouched = len(original_items) - len(changed)
-    _require(untouched == len(original_items) - 2,
+    _require(untouched == len(original_items) - len(expected_ids),
              f"unexpected untouched count {untouched}")
     return {
         "items_total": len(original_items),
@@ -225,7 +295,8 @@ def _evidence_hash(evidence: dict, *path):
 def verify_index_files(public_index: Path, corrected_index: Path, evidence: dict) -> dict:
     original_items = load_json(public_index)
     corrected_items = load_json(corrected_index)
-    report = verify_correction(original_items, corrected_items)
+    expected_ids = {c["id"] for c in evidence.get("corrections", [])}
+    report = verify_correction(original_items, corrected_items, expected_ids)
     report.update({
         "original_sha256": sha256_file(public_index),
         "corrected_sha256": sha256_file(corrected_index),
@@ -242,6 +313,9 @@ def build(changes_dir: Path, packages_dir: Path, public_index: Path,
     evidence = load_json(evidence_path)
     _require(evidence.get("schema") == "ctamap.change_index_correction_evidence.v1",
              "unexpected evidence schema")
+    _require({c["id"] for c in evidence.get("corrections", [])} ==
+             {ID_1973, ID_1984, ID_MODERN},
+             "unexpected evidence corrections")
     _require(public_index.is_file(), f"public index not found: {public_index}")
     _require(sha256_file(public_index) == _evidence_hash(evidence, "input_hashes", "public_index.json"),
              "public index input hash mismatch")
