@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import AnnualFormat from '../components/AnnualFormat.vue'
 import BatchDownload from '../components/BatchDownload.vue'
+import { FALLBACK_YEARS } from '../atlas/api.js'
 
 /*
  * 数据下载页。
@@ -37,6 +38,8 @@ const LAYER_OPTIONS = [
 const INVALID_LAYER = '__invalid__'
 
 const years = ref([])
+// 年份选项是否来自 Atlas 同源默认范围（目录服务失败时）：仅表示范围可选，不代表数据可用。
+const yearsFallback = ref(false)
 const files = ref([])
 const loading = ref(true)
 const error = ref('')
@@ -709,12 +712,21 @@ function readYearParam() {
   return Number.isInteger(year) && year >= 1949 && year <= 2026 ? year : null
 }
 
+async function responseStatusError(response) {
+  let detail = ''
+  try {
+    const body = await response.json()
+    if (body && typeof body.error === 'string' && body.error.trim()) detail = body.error.trim()
+  } catch {}
+  return new Error(detail ? `${detail}（HTTP ${response.status}）` : `请求失败（HTTP ${response.status}）`)
+}
+
 async function fetchYearsList() {
   const response = await fetch('/api/years', {
     cache: 'no-store',
     headers: { Accept: 'application/json' }
   })
-  if (!response.ok) throw new Error(`请求失败（HTTP ${response.status}）`)
+  if (!response.ok) throw await responseStatusError(response)
   const payload = await response.json()
   if (!payload || !Array.isArray(payload.years)) {
     throw new Error('年份目录格式不正确')
@@ -733,7 +745,7 @@ async function fetchFilesList(year = null) {
     cache: 'no-store',
     headers: { Accept: 'application/json' }
   })
-  if (!response.ok) throw new Error(`请求失败（HTTP ${response.status}）`)
+  if (!response.ok) throw await responseStatusError(response)
   const payload = await response.json()
   if (!payload || !Array.isArray(payload.files)) {
     throw new Error('文件清单格式不正确')
@@ -798,7 +810,7 @@ function loadYearMeta(year, token) {
       return
     }
     selectionState.value = 'error'
-    selectionError.value = `${year} 年元数据读取失败：${err && err.message ? err.message : '未知错误'}。`
+    selectionError.value = `${year} 年下载信息加载失败，请重试（${err && err.message ? err.message : '未知错误'}）。`
   })
 }
 
@@ -869,28 +881,33 @@ async function loadFiles() {
   selectionError.value = ''
   fullListState.value = 'idle'
   fullListError.value = ''
-  try {
-    let list = years.value
-    if (!list.length) {
-      list = await fetchYearsList()
+  let list = years.value
+  if (!list.length || yearsFallback.value) {
+    try {
+      const fetched = await fetchYearsList()
       if (request !== catalogRequestId) return
+      list = fetched
       years.value = list
+      yearsFallback.value = false
+    } catch (err) {
+      if (request !== catalogRequestId) return
+      // 目录服务失败时复用 Atlas 同源默认年份范围；年份可选不代表该年数据可用。
+      list = [...FALLBACK_YEARS]
+      years.value = list
+      yearsFallback.value = true
+      error.value = `无法读取年份目录：${err && err.message ? err.message : '未知错误'}。已显示默认年份选项 1949–2026；年份可选不代表下载可用，请重试读取目录并以所选年份加载结果为准。`
     }
-    if (!list.length) {
-      selectedYear.value = null
-      selectionState.value = 'empty'
-      loading.value = false
-      return
-    }
-    const requested = readYearParam()
-    const target = requested !== null && list.includes(requested) ? requested : list[list.length - 1]
-    loading.value = false
-    selectYear(target)
-  } catch (err) {
-    if (request !== catalogRequestId) return
-    error.value = `无法读取年份目录：${err && err.message ? err.message : '未知错误'}。请稍后重试。`
-    loading.value = false
   }
+  if (!list.length) {
+    selectedYear.value = null
+    selectionState.value = 'empty'
+    loading.value = false
+    return
+  }
+  const requested = readYearParam()
+  const target = requested !== null && list.includes(requested) ? requested : list[list.length - 1]
+  loading.value = false
+  selectYear(target)
 }
 
 function syncFromUrl() {
@@ -932,9 +949,14 @@ onUnmounted(() => {
 
 
 
+    <div v-if="error && yearOptions.length" class="state state--error" role="alert">
+      <p>{{ error }}</p>
+      <button type="button" class="button button--quiet" @click="loadFiles">重试读取年份目录</button>
+    </div>
+
     <p v-if="loading" class="state" role="status">正在读取年份目录…</p>
 
-    <div v-else-if="error" class="state state--error" role="alert">
+    <div v-else-if="error && !yearOptions.length" class="state state--error" role="alert">
       <p>{{ error }}</p>
       <button type="button" class="button button--quiet" @click="loadFiles">重新读取</button>
     </div>
@@ -1038,7 +1060,7 @@ onUnmounted(() => {
       <section class="browse" aria-labelledby="browse-title">
         <div class="section-head">
           <h2 id="browse-title">按年份选择</h2>
-          <p class="section-meta">共 {{ yearOptions.length }} 个年度 · 已就绪 {{ sortedFiles.length }} 个<template v-if="sortedFiles.length === yearOptions.length && totalBytes !== null"> · 合计 {{ formatSize(totalBytes) }}</template></p>
+          <p class="section-meta">共 {{ yearOptions.length }} 个年度<template v-if="yearsFallback">（默认年份范围）</template> · 已就绪 {{ sortedFiles.length }} 个<template v-if="sortedFiles.length === yearOptions.length && totalBytes !== null"> · 合计 {{ formatSize(totalBytes) }}</template></p>
         </div>
 
         <div class="full-list">
