@@ -1,0 +1,95 @@
+{
+  "schema": "ctamap.compare_r2_e2e_fixture.v1",
+  "description": "Exact fixture override for local isolated synthetic preview root; default fixture values retained for old receipt mapping except synthetic geometry bbox/hash.",
+  "years": {
+    "left": 2018,
+    "right": 2019,
+    "late_switch_left": 2019
+  },
+  "scope": {
+    "province": "370000",
+    "dense_province": "all",
+    "level": "prefecture"
+  },
+  "counts_by_year": {
+    "2018": 17,
+    "2019": 16
+  },
+  "labels": {
+    "precision": "局部原始精度",
+    "focus_failed": "请重试，底图与十段线仍可查看"
+  },
+  "export_formats": [
+    "geojson",
+    "kml",
+    "svg",
+    "jpg",
+    "shp",
+    "csv"
+  ],
+  "target": {
+    "name": "潍坊市",
+    "code": "370700",
+    "by_year": {
+      "2018": {
+        "feature_id": "579b1541b903c021ee1d358986f8d2010a6885674024790e9153372f9ca370ba",
+        "point_count": 3608,
+        "bbox": [
+          117.55,
+          35.95,
+          118.25,
+          36.55
+        ],
+        "geometry_sha256": "428836fc3ff0a7556842cc3f601e12e76dead04afa4ca4ef0d5b4b0a0f08e0ab",
+        "properties": {
+          "featureId": "579b1541b903c021ee1d358986f8d2010a6885674024790e9153372f9ca370ba",
+          "code": "370700",
+          "name": "潍坊市",
+          "level": "prefecture",
+          "provinceCode": "370000",
+          "provinceName": "山东省",
+          "year": 2018,
+          "kind": "地级市"
+        },
+        "synthetic_feature_id": "579b1541b903c021ee1d358986f8d2010a6885674024790e9153372f9ca370ba"
+      },
+      "2019": {
+        "feature_id": "97389ff875086436ea45e6ccdbc351d4fda9f82e4130318bc959ee5bee4428c4",
+        "point_count": 3608,
+        "bbox": [
+          117.55,
+          35.95,
+          118.25,
+          36.55
+        ],
+        "geometry_sha256": "428836fc3ff0a7556842cc3f601e12e76dead04afa4ca4ef0d5b4b0a0f08e0ab",
+        "properties": {
+          "featureId": "97389ff875086436ea45e6ccdbc351d4fda9f82e4130318bc959ee5bee4428c4",
+          "code": "370700",
+          "name": "潍坊市",
+          "level": "prefecture",
+          "provinceCode": "370000",
+          "provinceName": "山东省",
+          "year": 2019,
+          "kind": "地级市"
+        },
+        "synthetic_feature_id": "97389ff875086436ea45e6ccdbc351d4fda9f82e4130318bc959ee5bee4428c4"
+      }
+    }
+  },
+  "requirements": {
+    "api_years_includes": [
+      2018,
+      2019
+    ],
+    "multiple_year_options": true,
+    "native_features_contract": "rootVersion + native precision; 2018/2019 Shandong prefecture counts 17/16",
+    "browser": "dedicated scheduled browser run only; static checks do not launch Playwright"
+  },
+  "synthetic_fixture": {
+    "root_index_sha256": "bd7fa7ec307252ee2c5ba6853a5acb233a618e4d8a07a55df08224c69ee451a8",
+    "root_version": "607edb86a23be7a2097958dec4cb9a993cdfc461ec49fea3b037d5ac86a1baab",
+    "catalog_sha256": "847703d15233da19267b475945542267bb3ccc297c622e22416cb75007f19bba",
+    "paths_file_keys_count": 5
+  }
+}
