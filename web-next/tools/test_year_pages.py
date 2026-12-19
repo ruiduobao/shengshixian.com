@@ -958,5 +958,140 @@ class YearPagesTest(unittest.TestCase):
                 self.assertNotIn(token, text)
 
 
+class Public2006AvailabilityTest(unittest.TestCase):
+    """2006-only availability gate: conservative under 1999 contract, opens per contract flags."""
+
+    @staticmethod
+    def _public_data():
+        return {
+            "year": 2006, "sourceYear": 2006, "inherited": False,
+            "display": {"province": 1, "prefecture": 1, "county": 1},
+            "provinces": [{"code": "110000", "name": "北京市", "link": True,
+                           "prefecture": 1, "county": 1}],
+            "others": [], "downloads": [{"year": 2006, "name": "ctamap_2006_public.gpkg",
+                                         "url": "/downloads/ctamap_2006_public.gpkg",
+                                         "bytes": 2048, "version": "R1"}],
+        }
+
+    @staticmethod
+    def _local_data():
+        return {
+            "year": 2006, "display": {"province": 1, "prefecture": 1, "county": 1},
+            "native": {"province": 1, "prefecture": 1, "county": 1},
+            "provinces": [{"code": "110000", "name": "北京市", "link": True,
+                           "prefecture": 1, "county": 1}],
+            "others": [], "snapshot": "2006-01-01", "edition": "R1", "quality": "research",
+            "evidence_status": "verified", "basis": "", "notes": "",
+            "annex_events": 0, "annex_verified": 0, "annex_pending": 0,
+            "grade": None, "r2": None, "downloads": [], "sourceYear": 2006, "inherited": False,
+        }
+
+    @staticmethod
+    def _contract(map_years, file_years, enabled):
+        return {
+            "schema": "ctamap.public-availability-contract.v1",
+            "map": {"years": map_years},
+            "files": {"availableYears": file_years, "downloadsEnabled": enabled},
+        }
+
+    def _pages(self, contract):
+        public = byp.render_public_year_html(self._public_data(), [self._public_data()], contract)
+        local = byp.render_year_html(self._local_data(), [self._local_data()], contract)
+        return public, local
+
+    def _assert_jiangyuan_preserved(self, page):
+        self.assertEqual(page.count('id="jiangyuan-2006-update"'), 1)
+        self.assertIn("/img/years/2006/annual-2006-jiangyuan-220625-timeline.png", page)
+        self.assertIn("本次校正江源县批复日期；2006 年初仍为江源县；实施日待核。", page)
+        self.assertIn("国函〔2006〕44号", page)
+
+    def _assert_common_unavailable(self, page):
+        for token in (
+            "/atlas/?year=2006", "/download/?year=2006", "/api/download?year=2006",
+            "在地图集中查看 2006 年", "前往 2006 年下载页", "下载 2006 年数据",
+            "直接下载", "2006 年数据下载", "2006 年公开下载",
+            "/downloads/ctamap_2006_public.gpkg",
+        ):
+            self.assertNotIn(token, page)
+        # province filter link is also gated
+        self.assertNotIn("/atlas/?year=2006&amp;province=110000", page)
+        self.assertIn('href="/atlas/"', page)
+        self.assertIn('href="/download/"', page)
+        self.assertIn('data-map-available="false"', page)
+        self.assertIn('data-files-available="false"', page)
+
+    def test_1999_only_contract_keeps_2006_conservative_in_public_and_local(self):
+        contract = self._contract([1999], [], False)
+        public, local = self._pages(contract)
+        for page in (public, local):
+            self._assert_jiangyuan_preserved(page)
+            self._assert_common_unavailable(page)
+        self.assertNotIn("公开下载条目", public)
+        self.assertNotIn("公开下载索引", public)
+        self.assertNotIn('id="r2"', local)
+        self.assertIn("本次校正江源县批复日期", local)
+
+    def test_no_contract_is_also_conservative_for_2006(self):
+        public, local = self._pages(None)
+        for page in (public, local):
+            self._assert_jiangyuan_preserved(page)
+            self._assert_common_unavailable(page)
+
+    def test_2006_map_only_contract_renders_map_but_not_download(self):
+        contract = self._contract([2006], [], False)
+        public, local = self._pages(contract)
+        for page in (public, local):
+            self._assert_jiangyuan_preserved(page)
+            self.assertIn("/atlas/?year=2006", page)
+            self.assertIn('data-map-available="true"', page)
+            self.assertIn('data-files-available="false"', page)
+            self.assertNotIn("/download/?year=2006", page)
+            self.assertNotIn("/api/download?year=2006", page)
+            self.assertNotIn("直接下载", page)
+            self.assertIn('href="/download/"', page)
+
+    def test_2006_files_only_contract_renders_download_but_not_map(self):
+        contract = self._contract([1999], [2006], True)
+        public, local = self._pages(contract)
+        for page in (public, local):
+            self._assert_jiangyuan_preserved(page)
+            self.assertNotIn("/atlas/?year=2006", page)
+            self.assertIn('data-map-available="false"', page)
+            self.assertIn('data-files-available="true"', page)
+            self.assertIn("/download/?year=2006", page)
+            self.assertIn("/api/download?year=2006&amp;format=gpkg", page)
+            self.assertIn("直接下载", page)
+            self.assertIn('href="/atlas/"', page)
+
+    def test_2006_open_contract_and_other_years_unchanged(self):
+        contract = self._contract([2006], [2006], True)
+        public, local = self._pages(contract)
+        for page in (public, local):
+            self._assert_jiangyuan_preserved(page)
+            self.assertIn("/atlas/?year=2006", page)
+            self.assertIn("/download/?year=2006", page)
+            self.assertIn("/api/download?year=2006&amp;format=gpkg", page)
+        # 1999 generic page unaffected by adding 2006 gating.
+        data1999 = self._local_data()
+        data1999["year"] = 1999
+        self.assertEqual(
+            byp.render_year_html(data1999, [data1999], contract),
+            byp.render_year_html(data1999, [data1999], None),
+        )
+        pub1999 = self._public_data()
+        pub1999["year"] = 1999
+        self.assertEqual(
+            byp.render_public_year_html(pub1999, [pub1999], contract),
+            byp.render_public_year_html(pub1999, [pub1999], None),
+        )
+        # 1949 stays conservative under 1999-only contract.
+        data1949 = dict(self._local_data(), year=1949,
+                        native={"province": 0, "prefecture": 0, "county": 0})
+        page1949 = byp.render_year_html(data1949, [data1949], self._contract([1999], [], False))
+        self.assertNotIn("/atlas/?year=1949", page1949)
+        self.assertNotIn("/download/?year=1949", page1949)
+        self.assertIn("fig-1949-partition-timeline.png", page1949)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
