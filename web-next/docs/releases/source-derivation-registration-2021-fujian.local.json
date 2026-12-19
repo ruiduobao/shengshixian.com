@@ -1,0 +1,161 @@
+{
+  "schema": "ctamap.t2021-fujian.public-safe-summary.v2",
+  "created_local": "2026-12-20",
+  "status": "real_derivation_verified_candidate_not_promoted_not_activated_not_online",
+  "public_safe_scope": {
+    "relative_public_safe": true,
+    "containsLocalAbsolutePaths": false,
+    "containsDriveOrWorkPaths": false,
+    "containsRowKeyIdentifiers": false,
+    "containsPrivateLockValues": false,
+    "containsInternalRowHashes": false,
+    "containsCredentials": false,
+    "retained": [
+      "public county codes/names and parents",
+      "official document numbers/dates/URLs and raw evidence hashes",
+      "file-level source/derived SHA-256 and byte sizes",
+      "independent acceptance verdict and acceptance hash",
+      "actual scope, original failure type/stderr hash, same-object finalize and invariants"
+    ]
+  },
+  "source": {
+    "manifest_label": "R1_GPKG/GPKG_MANIFEST.json",
+    "manifest_sha256": "48a01cbc98bc94b14a4cc2d01ac9ef702969f52906854e7a7ebeb75556b6bcd9",
+    "relative_path": "R1_GPKG/T2021.gpkg",
+    "bytes": 102649856,
+    "sha256": "7dd8576e6184d96dd6b01f3f17d3657afe46b673154d95a99320dd5ae70074ea",
+    "role": "封存R1为派生输入；冷备仅用于验收"
+  },
+  "entries": [
+    {
+      "entry_id": "2021-fujian-announcement-date-15cells",
+      "year": 2021,
+      "level": "county",
+      "table": "T2021_county",
+      "public_geography": [
+        {
+          "county_code": "350681",
+          "county_name": "龙海市",
+          "parent": "漳州市 350600"
+        },
+        {
+          "county_code": "350402",
+          "county_name": "梅列区",
+          "parent": "三明市 350400"
+        },
+        {
+          "county_code": "350403",
+          "county_name": "三元区",
+          "parent": "三明市 350400"
+        },
+        {
+          "county_code": "350427",
+          "county_name": "沙县",
+          "parent": "三明市 350400"
+        },
+        {
+          "county_code": "350625",
+          "county_name": "长泰县",
+          "parent": "漳州市 350600"
+        }
+      ],
+      "scope": {
+        "changed_rows": 5,
+        "changed_cells": 15,
+        "changed_fields": [
+          "DOC_REF",
+          "沿革摘要",
+          "沿革事件JSON"
+        ],
+        "changed_json_subfield_only": "approval_doc",
+        "old_wording": "福建省人民政府2021年2月6日公布",
+        "new_wording": "福建省人民政府2021年2月3日公布",
+        "legacy_raw_field_preserved": true,
+        "geometry_changed": false,
+        "public_8_fields_changed": false,
+        "implementation_unknown_protected": true,
+        "tables_verified": 7,
+        "rows_compared": 3244,
+        "geometry_blobs_unchanged": 3232,
+        "all_other_rows_columns_byte_identical": true
+      },
+      "derived_output": {
+        "object_name": "T2021.gpkg",
+        "bytes": 102649856,
+        "sha256": "ea01565e065baa84c9c279f9975cb92e1b5fd0b7a37bd2a8ae5026e29ef1dc33"
+      },
+      "acceptance": {
+        "verdict": "PASS",
+        "scope_note": "Independent full-stream acceptance: 7 tables, 3244 rows, 3232 geometry blobs, 5 rows/15 cells, only JSON.approval_doc subkey, implementation unknown preserved.",
+        "acceptance_receipt_sha256": "1a4ab7ad0bd3d5325791e112882f769c024742684fc990009b39cb7e5a0e0e25"
+      },
+      "initial_failure_and_same_object_finalize": {
+        "initial_apply_error_type": "wrong change values in 沿革事件JSON column (verifier-side full-JSON-column comparison bug)",
+        "initial_apply_error_cause": "verifier-side full-JSON-column comparison bug; candidate cell stores only the approval_doc subfield",
+        "initial_apply_stderr_sha256": "828047d6af29c6de89586020e9552739d4d8fe1dd4a81aa6f2d564402aebd446",
+        "single_copy_performed": 1,
+        "same_object_finalize": true,
+        "output_predates_finalize": true,
+        "finalize_stdout_sha256": "147c265ec6bb25c662c17fc7c6e1a08bff83c8d7f433c141672f2c4b163f62d4",
+        "no_second_copy_required_for_verifier_failure": true
+      },
+      "derivation_status": "real_single_copy_derivative_candidate_not_promoted_not_activated_not_online",
+      "promoted": false,
+      "activated": false,
+      "online": false,
+      "source_switched": false
+    }
+  ],
+  "official_references": [
+    {
+      "document": "闽政文〔2021〕48号",
+      "title": "福建省人民政府关于同意调整漳州市部分行政区划的批复",
+      "signed_date": "2021-02-02",
+      "website_publication": "2021-02-03 10:10",
+      "url": "https://www.fujian.gov.cn/zwgk/zxwj/szfwj/202102/t20210203_5530847.htm",
+      "raw_sha256": "c5df79329309f3d026dbf16aba0c5396c8ed2a5639b73f47bdc7c92fe813e2f3"
+    },
+    {
+      "document": "闽政文〔2021〕49号",
+      "title": "福建省人民政府关于同意调整三明市部分行政区划的批复",
+      "signed_date": "2021-02-02",
+      "website_publication": "2021-02-03 10:16",
+      "url": "https://www.fujian.gov.cn/zwgk/zfxxgk/szfwj/jgzz/mzcjbzzc/202102/t20210203_5530849.htm",
+      "raw_sha256": "324527d43ed92b34b686c5dfb79da65652563b29442ef8bec0087a73c93ea5c0"
+    },
+    {
+      "document": "福建日报/三元之窗 2021-02-06 报道",
+      "title": "三明为何要进行部分行政区划调整？有关部门解答了",
+      "date": "2021-02-06",
+      "locator": "2021-02-06 22:23 报道，明确“2月3日，省政府门户网站发布”",
+      "url": "https://www.fjdaily.com/app/content/2021-02/06/content_935128.html"
+    },
+    {
+      "document": "福建省民政厅 2021年度福建省行政区划及代码变更情况（一）",
+      "date": "2021-09-06",
+      "locator": "列梅列区/三元区→三元区350404，国函〔2021〕9号",
+      "url": "https://mzt.fujian.gov.cn/gk/tzgg/202109/t20210906_5682052.htm"
+    }
+  ],
+  "public_change_index_relation": {
+    "note": "This T2021 GPKG single-copy derivative is an isolated local candidate; it does not switch the national source and is not promoted, activated or online."
+  },
+  "t2022_combination_note": "后续 T2022 申请准备须与两别名传播同源同副本合谱、同一后继真实副本；当前不做副本，保留 1960 空间。",
+  "actual_scope_summary": {
+    "years": [
+      2021
+    ],
+    "copies_per_year": 1,
+    "total_changed_rows": 5,
+    "total_changed_cells": 15,
+    "geometry_blobs_unchanged": 3232,
+    "rows_compared": 3244,
+    "tables_verified": 7,
+    "original_source_modified": false,
+    "source_switched": false,
+    "promoted": false,
+    "activated": false,
+    "online": false,
+    "note": "Real isolated single-copy derivative produced via verified narrow runner and independently accepted PASS; not promoted into national version or activated online."
+  }
+}
