@@ -4,6 +4,17 @@ import EditorMap from '../editor/EditorMap.vue'
 import ProposalHistory from '../editor/ProposalHistory.vue'
 import { fetchNativeFeatures, setNativeRootVersion } from '../atlas/api.js'
 import {
+  FULL_YEAR_OPTIONS,
+  getRememberedYear,
+  latestYear,
+  loadYearOptions,
+  mergeYearOptions,
+  preservedYearOptions,
+  rememberSuccessfulYear,
+  validYearValue,
+  yearAvailabilityErrorText
+} from '../atlas/yearAvailability.js'
+import {
   cloneGeometry,
   extractPolygons,
   formatBbox,
@@ -29,7 +40,6 @@ import {
 
 const YEAR_MIN = 1949
 const YEAR_MAX = 2026
-const YEARS = Array.from({ length: YEAR_MAX - YEAR_MIN + 1 }, (_, index) => YEAR_MAX - index)
 
 const LEVEL_ITEMS = [
   { key: 'province', label: '省级', short: '省' },
@@ -114,8 +124,10 @@ let historyReq = 0
 let catalogController = null
 let featuresController = null
 let historyController = null
+let yearsController = null
 let initialFeatureId = ''
 let editorInitialized = false
+let disposed = false
 let savedFormSignature = ''
 
 function formSignature() {
@@ -134,7 +146,10 @@ function beforeUnload(event) {
 }
 window.addEventListener('beforeunload', beforeUnload)
 onBeforeUnmount(() => {
+  disposed = true
   window.removeEventListener('beforeunload', beforeUnload)
+  window.removeEventListener('ctamap:url-change', onUrlChange)
+  yearsController?.abort()
   cancelScopeRequests()
   historyController?.abort()
 })
@@ -178,7 +193,24 @@ const scopeTag = computed(() => {
   return sessionRole.value ? `云端 · ${sessionRole.value}` : '云端 · 待复核'
 })
 
-const years = computed(() => YEARS)
+const yearMemoryKey = 'attribute-editor'
+const availableYearOptions = ref([])
+const yearLookup = ref('loading')
+const yearError = ref('')
+const years = computed(() => mergeYearOptions(availableYearOptions.value, preservedYearOptions(year.value)))
+const yearAvailabilityNote = computed(() => {
+  if (yearLookup.value === 'error') return yearError.value || '年份列表暂不可用，请重试。'
+  const available = availableYearOptions.value
+  if (!available.length) return '年份列表尚未确认，请等待加载或重试。'
+  if (available.length >= FULL_YEAR_OPTIONS.length) return ''
+  if (available.length === 1) {
+    const only = available[0]
+    return year.value === only
+      ? `当前仅提供 ${only} 年原始精度数据。`
+      : `当前仅提供 ${only} 年原始精度数据；${year.value} 年不在可用列表。`
+  }
+  return `当前可用原始精度年份：${available.join('、')}。`
+})
 
 const provinceOptions = computed(() => {
   const levels = catalog.value && catalog.value.levels ? catalog.value.levels : null
@@ -436,7 +468,8 @@ function parseQuery() {
   const params = new URLSearchParams(window.location.search)
   const rawYear = params.get('year')
   const parsedYear = rawYear !== null && /^\d{4}$/.test(rawYear) ? Number(rawYear) : NaN
-  const validYear = Number.isInteger(parsedYear) && parsedYear >= YEAR_MIN && parsedYear <= YEAR_MAX ? parsedYear : YEAR_MAX
+  const yearExplicit = Number.isInteger(parsedYear) && parsedYear >= YEAR_MIN && parsedYear <= YEAR_MAX
+  const validYear = yearExplicit ? parsedYear : YEAR_MAX
   const rawLevel = (params.get('level') || '').toLowerCase()
   const validLevel = LEVEL_ITEMS.some((item) => item.key === rawLevel) ? rawLevel : 'province'
   const rawProvince = (params.get('province') || '').trim()
@@ -444,6 +477,7 @@ function parseQuery() {
   const rawFeatureId = (params.get('featureId') || '').trim()
   return {
     year: validYear,
+    yearExplicit,
     level: validLevel,
     province: validProvince,
     featureId: rawFeatureId
@@ -537,7 +571,7 @@ function sanitizeCoverage(raw) {
     fullCoverage: raw.fullCoverage === true,
     notNationwide: raw.notNationwide === true,
   }
-  for (const key of ['years', 'levels', 'provinces', 'scopeIds', 'unsupported']) {
+  for (const key of ['years', 'levels', 'provinces', 'scopeIds', 'unsupported', 'completeScopeIds']) {
     if (Array.isArray(raw[key])) coverage[key] = raw[key].slice()
   }
   return coverage
@@ -614,13 +648,21 @@ async function fetchNativeRootMeta(signal) {
   }
 }
 
+function allowsDeclaredCompleteScopeAll(meta, target) {
+  if (!meta || meta.fullCoverage === true || meta.partial !== true) return false
+  if (!target || String(target.level) !== 'province' || String(target.province) !== 'all') return false
+  const coverage = meta.coverage || {}
+  const complete = Array.isArray(coverage.completeScopeIds) ? coverage.completeScopeIds.map(String) : []
+  return complete.includes(`${Number(target.year)}/province/all`)
+}
+
 function ensurePartialScopeAllowed(meta, target) {
   if (!meta || meta.fullCoverage === true) return
-  if (target.province === 'all') {
-    throw nativeContractError(`局部覆盖（全国不可用）：当前根仅声明有限局部覆盖（${scopeLabelOf(meta)}），province=all 不宣称全国，已拒绝`)
-  }
   const coverage = meta.coverage || {}
   const scopeId = `${target.year}/${target.level}/${target.province}`
+  if (target.province === 'all' && !allowsDeclaredCompleteScopeAll(meta, target)) {
+    throw nativeContractError(`局部覆盖（全国不可用）：当前根仅声明有限局部覆盖（${scopeLabelOf(meta)}），province=all 不宣称全国，已拒绝`)
+  }
   if (Array.isArray(coverage.years) && !coverage.years.map(String).includes(String(target.year))) {
     throw nativeContractError(`局部覆盖未声明范围 ${scopeId}，不宣称全国`)
   }
@@ -698,7 +740,7 @@ function validateNativeResult(result, target, meta) {
       return { error: '局部覆盖标记矛盾' }
     }
     if (!result.scope && !coverage.mode) return { error: '局部覆盖响应缺少 scope' }
-    if (target.province === 'all') {
+    if (target.province === 'all' && !allowsDeclaredCompleteScopeAll({ fullCoverage: result.fullCoverage, partial: result.partial, coverage }, target)) {
       return { error: `局部覆盖（全国不可用）：当前根仅声明有限局部覆盖（${result.scope || coverage.mode || '局部范围'}），province=all 不宣称全国，已拒绝` }
     }
     const scopeId = `${target.year}/${target.level}/${target.province}`
@@ -708,7 +750,7 @@ function validateNativeResult(result, target, meta) {
     if (Array.isArray(coverage.levels) && !coverage.levels.map(String).includes(String(target.level))) {
       return { error: `局部覆盖未声明范围 ${scopeId}，不宣称全国` }
     }
-    if (Array.isArray(coverage.provinces) && !coverage.provinces.map(String).includes(String(target.province))) {
+    if (Array.isArray(coverage.provinces) && target.province !== 'all' && !coverage.provinces.map(String).includes(String(target.province))) {
       return { error: `局部覆盖未声明范围 ${scopeId}，不宣称全国` }
     }
     if (Array.isArray(coverage.scopeIds) && !coverage.scopeIds.map(String).includes(scopeId)) {
@@ -1047,13 +1089,18 @@ function retryFeatures() {
 }
 
 async function handleYearChange(event) {
-  const parsed = Number(event.target.value)
-  if (!Number.isInteger(parsed) || parsed < YEAR_MIN || parsed > YEAR_MAX || !confirmDiscard()) {
-    event.target.value = String(year.value)
+  const parsed = validYearValue(event.target.value)
+  if (parsed === null || !confirmDiscard()) {
+    event.target.value = String(year.value ?? '')
+    return
+  }
+  if (yearLookup.value !== 'ok' || !availableYearOptions.value.includes(parsed)) {
+    event.target.value = String(year.value ?? '')
     return
   }
   cancelScopeRequests()
   year.value = parsed
+  rememberSuccessfulYear(yearMemoryKey, parsed)
   clearSelectionState()
   catalog.value = null
   catalogError.value = ''
@@ -1068,6 +1115,7 @@ async function handleYearChange(event) {
 }
 
 async function handleLevelChange(nextLevel) {
+  if (yearLookup.value !== 'ok' || year.value === null) return
   if (nextLevel === level.value || !confirmDiscard()) return
   cancelScopeRequests()
   level.value = nextLevel
@@ -1085,6 +1133,10 @@ async function handleLevelChange(nextLevel) {
 }
 
 async function handleProvinceChange(event) {
+  if (yearLookup.value !== 'ok' || year.value === null) {
+    event.target.value = province.value
+    return
+  }
   const nextProvince = event.target.value
   if (nextProvince === province.value) return
   if (!confirmDiscard()) { event.target.value = province.value; return }
@@ -1588,7 +1640,38 @@ async function initializeEditor() {
   if (editorInitialized) return
   editorInitialized = true
   const query = parseQuery()
-  year.value = query.year
+  yearsController = new AbortController()
+  try {
+    const result = await loadYearOptions(yearsController.signal)
+    if (disposed) return
+    availableYearOptions.value = result.options
+    if (!result.ok) {
+      yearLookup.value = 'error'
+      yearError.value = yearAvailabilityErrorText(result.error, '年份列表暂不可用')
+      if (!query.yearExplicit) year.value = getRememberedYear(yearMemoryKey)
+      year.value = query.yearExplicit ? query.year : year.value
+      level.value = query.level
+      province.value = query.province
+      initialFeatureId = query.featureId
+      notice.value = ''
+      return
+    }
+    yearLookup.value = 'ok'
+    yearError.value = ''
+    year.value = query.yearExplicit ? query.year : latestYear(result.options)
+    if (availableYearOptions.value.includes(Number(year.value))) rememberSuccessfulYear(yearMemoryKey, year.value)
+  } catch (error) {
+    if (error?.name === 'AbortError' || disposed) return
+    yearLookup.value = 'error'
+    yearError.value = yearAvailabilityErrorText(error, '年份列表暂不可用')
+    if (!query.yearExplicit) year.value = getRememberedYear(yearMemoryKey)
+    year.value = query.yearExplicit ? query.year : year.value
+    level.value = query.level
+    province.value = query.province
+    initialFeatureId = query.featureId
+    notice.value = ''
+    return
+  }
   level.value = query.level
   province.value = query.province
   initialFeatureId = query.featureId
@@ -1602,6 +1685,20 @@ async function initializeEditor() {
   })
 }
 
+async function retryYears() {
+  editorInitialized = false
+  await initializeEditor()
+}
+
+function onUrlChange() {
+  const next = validYearValue(new URLSearchParams(window.location.search).get('year'))
+  if (next === null || next === year.value) return
+  year.value = next
+  if (yearLookup.value === 'ok') {
+    handleYearChange({ target: { value: String(next) } })
+  }
+}
+
 async function retrySession() {
   const session = await loadSession()
   if (session.mode === 'unavailable') return
@@ -1610,6 +1707,7 @@ async function retrySession() {
 }
 
 onMounted(async () => {
+  window.addEventListener('ctamap:url-change', onUrlChange)
   // 本机回环地址直接按本机模式工作，不探测 /api/session，避免本地 404 干扰。
   if (isLoopbackHost()) {
     sessionMode.value = 'local'
@@ -1717,6 +1815,8 @@ onMounted(async () => {
               <option v-for="item in years" :key="item" :value="item">{{ item }} 年</option>
             </select>
           </div>
+          <p v-if="yearAvailabilityNote" class="field-note" role="status" :data-failed="yearLookup === 'error' ? 'true' : null">{{ yearAvailabilityNote }} <button v-if="yearLookup === 'error'" type="button" class="btn btn--small" @click="retryYears">重试年份列表</button></p>
+          <p v-if="yearLookup === 'error'" class="inline-error" role="status">年份列表尚未确认，未向该年份发送目录/要素请求；可重试年份列表后再选择地区。</p>
           <p v-if="catalogMeta" class="field-note" :class="{ 'is-warn': catalog && catalog.inherited }">
             {{ catalogMeta }}
           </p>
@@ -1738,7 +1838,7 @@ onMounted(async () => {
               class="segmented__btn"
               :class="{ 'is-active': level === item.key }"
               :aria-pressed="level === item.key"
-              :disabled="submitting || catalogLoading"
+              :disabled="submitting || catalogLoading || yearLookup !== 'ok'"
               @click="handleLevelChange(item.key)"
             >
               <span class="segmented__long">{{ item.label }}</span>
@@ -1754,7 +1854,7 @@ onMounted(async () => {
               id="editor-province"
               :value="province"
               class="input-select"
-              :disabled="submitting || catalogLoading || !provinceOptions.length"
+              :disabled="submitting || catalogLoading || !provinceOptions.length || yearLookup !== 'ok'"
               @change="handleProvinceChange"
             >
               <option v-if="level === 'province'" value="">全部省份（按列表选择）</option>

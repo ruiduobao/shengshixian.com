@@ -1,14 +1,43 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { fetchCatalog } from '../atlas/api.js'
+import {
+  FULL_YEAR_OPTIONS,
+  getRememberedYear,
+  latestYear,
+  loadYearOptions,
+  mergeYearOptions,
+  preservedYearOptions,
+  rememberSuccessfulYear,
+  validYearValue,
+  yearAvailabilityErrorText
+} from '../atlas/yearAvailability.js'
 import { loadLayer } from './topologyApi.js'
 import { applyOperation } from './topology.js'
 import TopologyCanvas from './TopologyCanvas.vue'
 import TopologySubmit from './TopologySubmit.vue'
 
 const query = new URLSearchParams(window.location.search)
-const initialYear = Number(query.get('year'))
-const year = ref(Number.isInteger(initialYear) && initialYear >= 1949 && initialYear <= 2026 ? initialYear : 2026)
+const yearMemoryKey = 'topology-editor'
+const initialExplicitYear = validYearValue(query.get('year'))
+const year = ref(initialExplicitYear ?? getRememberedYear(yearMemoryKey))
+const availableYears = ref([])
+const yearLookup = ref('loading')
+const yearError = ref('')
+const years = computed(() => mergeYearOptions(availableYears.value, preservedYearOptions(year.value)))
+const yearAvailabilityNote = computed(() => {
+  if (yearLookup.value === 'error') return yearError.value || '年份列表暂不可用，请重试。'
+  const available = availableYears.value
+  if (!available.length) return '年份列表尚未确认，请等待加载或重试。'
+  if (available.length >= FULL_YEAR_OPTIONS.length) return ''
+  if (available.length === 1) {
+    const only = available[0]
+    return year.value === only
+      ? `当前仅提供 ${only} 年原始精度数据`
+      : `当前仅提供 ${only} 年原始精度数据；${year.value} 年不在可用列表`
+  }
+  return `当前可用原始精度年份：${available.join('、')}`
+})
 const level = ref(['province', 'prefecture', 'county'].includes(query.get('level')) ? query.get('level') : 'county')
 const province = ref(/^\d{6}$/.test(query.get('province') || '') ? query.get('province') : '')
 const selectedId = ref(query.get('featureId') || '')
@@ -75,6 +104,8 @@ async function chooseMode(next) {
   }
 }
 let controller
+let yearsController = null
+let disposed = false
 let requestId = 0
 let currentUrl = window.location.href
 const clone = value => JSON.parse(JSON.stringify(value))
@@ -115,6 +146,12 @@ function syncUrl() {
 }
 function resetEdits(keepSuccess = false) { ops.value = []; redoStack.value = []; line.value = []; splitName.value = ''; splitCode.value = ''; submitForm.value?.resetDraft(keepSuccess) }
 async function load() {
+  if (yearLookup.value !== 'ok' || year.value === null) {
+    loading.value = false
+    error.value = ''
+    features.value = []; original.value = []
+    return
+  }
   controller?.abort()
   controller = new AbortController()
   const signal = controller.signal
@@ -217,8 +254,63 @@ function popstate() {
   if (!confirmDiscard()) { window.history.pushState(null, '', currentUrl); return }
   resetEdits(); window.location.reload()
 }
-onMounted(() => { window.addEventListener('beforeunload', beforeUnload); window.addEventListener('popstate', popstate); window.addEventListener('keydown', handleKeydown); load() })
-onBeforeUnmount(() => { controller?.abort(); window.removeEventListener('beforeunload', beforeUnload); window.removeEventListener('popstate', popstate); window.removeEventListener('keydown', handleKeydown) })
+async function initialize() {
+  loading.value = true
+  yearsController = new AbortController()
+  try {
+    const result = await loadYearOptions(yearsController.signal)
+    if (disposed) return
+    availableYears.value = result.options
+    if (!result.ok) {
+      yearLookup.value = 'error'
+      yearError.value = yearAvailabilityErrorText(result.error, '年份列表暂不可用')
+      if (initialExplicitYear === null) year.value = getRememberedYear(yearMemoryKey)
+      loading.value = false
+      return
+    }
+    yearLookup.value = 'ok'
+    yearError.value = ''
+    // 仅在 URL 未明确指定年份时按真实可用范围取最新年份；完整 78 年仍为 2026。
+    if (initialExplicitYear === null) year.value = latestYear(result.options)
+    if (availableYears.value.includes(Number(year.value))) rememberSuccessfulYear(yearMemoryKey, year.value)
+  } catch (e) {
+    if (e?.name === 'AbortError' || disposed) return
+    yearLookup.value = 'error'
+    yearError.value = yearAvailabilityErrorText(e, '年份列表暂不可用')
+    if (initialExplicitYear === null) year.value = getRememberedYear(yearMemoryKey)
+    loading.value = false
+    return
+  }
+  if (disposed) return
+  await load()
+}
+function retryYears() {
+  year.value = initialExplicitYear ?? getRememberedYear(yearMemoryKey)
+  initialize()
+}
+function onUrlChange() {
+  const next = validYearValue(new URLSearchParams(window.location.search).get('year'))
+  if (next === null || next === year.value) return
+  year.value = next
+  initialExplicitYear = next
+  if (yearLookup.value === 'ok') load()
+}
+onMounted(() => {
+  window.addEventListener('beforeunload', beforeUnload)
+  window.addEventListener('popstate', popstate)
+  window.addEventListener('keydown', handleKeydown)
+  window.addEventListener('ctamap:url-change', onUrlChange)
+  initialize()
+})
+onBeforeUnmount(() => {
+  disposed = true
+  controller?.abort()
+  yearsController?.abort()
+  window.removeEventListener('beforeunload', beforeUnload)
+  window.removeEventListener('popstate', popstate)
+  window.removeEventListener('keydown', handleKeydown)
+  window.removeEventListener('ctamap:url-change', onUrlChange)
+})
 </script>
 
 <template>
@@ -226,10 +318,12 @@ onBeforeUnmount(() => { controller?.abort(); window.removeEventListener('beforeu
     <header class="topbar" :inert="submitting ? '' : null" :aria-busy="submitting">
       <h1>修改边界</h1>
       <div class="scope-controls" :inert="submitting ? '' : null">
-        <label>年份<select aria-label="年份" :value="year" :disabled="loading" @change="changeScope('year', $event.target.value, $event)"><option v-for="y in 78" :key="y" :value="2027-y">{{ 2027-y }}</option></select></label>
+        <label>年份<select aria-label="年份" :value="year" :disabled="loading" @change="changeScope('year', $event.target.value, $event)"><option v-for="item in years" :key="item" :value="item">{{ item }}</option></select></label>
         <label>层级<select aria-label="层级" :value="level" :disabled="loading" @change="changeScope('level', $event.target.value, $event)"><option value="county">县级</option><option value="prefecture">地级</option><option value="province">省级</option></select></label>
         <label>省份<select aria-label="省份" :value="province" :disabled="loading || !options.length" @change="changeScope('province', $event.target.value, $event)"><option v-if="level === 'province'" value="">全部</option><option v-for="item in options" :key="item.code" :value="item.code">{{ item.name || item.code }}</option></select></label>
+        <span v-if="yearAvailabilityNote" class="year-scope-note" role="status" :data-failed="yearLookup === 'error' ? 'true' : null">{{ yearAvailabilityNote }} <button v-if="yearLookup === 'error'" type="button" class="year-retry" @click="retryYears">重试年份列表</button></span>
       </div>
+      <div v-if="yearLookup === 'error'" class="year-gate" role="status">年份列表尚未确认，未向该年份发送请求。请重试年份列表后再加载地图。</div>
       <div class="search-box"><label class="search"><span class="visually-hidden">查找地区</span><input v-model="search" type="search" :disabled="loading" :placeholder="loading ? '正在加载地区…' : '搜索地区名称或代码'" /></label>
         <ul v-if="search.trim()" class="results"><li v-for="f in results" :key="idOf(f)"><button type="button" @click="selectFeature(idOf(f))">{{ f.properties?.name || '未命名' }} · {{ f.properties?.code || idOf(f) }}</button></li><li v-if="!results.length">没有匹配地区</li></ul>
       </div>
@@ -283,7 +377,10 @@ button { cursor:pointer; } button:disabled { opacity:.5; cursor:not-allowed; } b
 .topology-editor * { box-sizing:border-box; }
 .topbar { align-items:center; gap:10px; margin:0; padding:10px 14px; background:#fff; border-bottom:1px solid #d9e3e0; }
 .topbar h1 { margin:0 8px 0 0; font-size:20px; white-space:nowrap; }
-.scope-controls { display:flex; align-items:end; gap:6px; }
+.scope-controls { display:flex; align-items:end; gap:6px; flex-wrap:wrap; }
+.year-scope-note { align-self:center; color:#8a4c08; font-size:12px; }
+.year-retry { border:0; background:none; color:inherit; text-decoration:underline; cursor:pointer; font:inherit; padding:0; }
+.year-gate { position:absolute; z-index:3; top:76px; left:16px; max-width:480px; padding:9px 12px; background:#fff6ed; color:#854b2b; border-radius:var(--radius-control); box-shadow:0 2px 8px #0002; font-size:13px; }
 button:hover:not(:disabled) { border-color:#087f78; }
 button:focus-visible,select:focus-visible,input:focus-visible { outline:2px solid var(--teal); outline-offset:2px; }
 .save-button { margin-left:auto; padding:9px 18px; background:#087f78; border-color:#087f78; color:white; font-weight:700; }
