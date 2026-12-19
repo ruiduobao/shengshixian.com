@@ -1,0 +1,9 @@
+{
+  "schema": "ctamap.public-release-record.pin.v1",
+  "record_file": "public-release-record.json",
+  "record_version": "2026-12-20-r1",
+  "record_sha256": "c9b4c3c8c83f72703653e73a8e42d04480fea13d75b98dc10564d3cde9113e25",
+  "generated_at": "2026-12-20T04:45:00+0800",
+  "note": "Final public release record pin for canonical production deployment be7ddde6 / frozen release 1dfa59b: preview 5ea430f7, manifest 156d24d9, Worker 8faa750b, build receipt 1cc48c29, changes index bfd6dfdb, direct rollback 9660d47d. Independent groups 26/26, 16/16, 12/12 and map gate PASS recorded with corrected build-chain notes and OTP/host-session/cache/timing limitations. No local paths, deployment config values, credentials, or internal receipts.",
+  "contains_local_absolute_paths": false
+}
