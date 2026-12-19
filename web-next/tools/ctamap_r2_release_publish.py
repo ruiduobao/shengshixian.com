@@ -2362,6 +2362,190 @@ def _verify_phase_pins_existing(client, phase_pins, remote):
     return phase_result
 
 
+def _prior_data_verify_clue_counts(journal_path, entries):
+    """Count durable data_sha_verified clues from earlier activate attempts.
+
+    Clues are never used to skip a remote GET: the current process must still
+    real-GET-SHA every required data object. They are reported only so the
+    cross-process re-read boundary is explicit and conservative.
+    """
+    by_key = {e["key"]: e for e in entries}
+    clue_keys = set()
+    events = 0
+    path = Path(journal_path)
+    if not path.is_file():
+        return {"prior_clue_objects": 0, "prior_clue_bytes": 0, "prior_clue_events": 0}
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not line.strip():
+            continue
+        try:
+            rec = json.loads(line)
+        except Exception:
+            continue
+        if not isinstance(rec, dict) or rec.get("event") != "data_sha_verified":
+            continue
+        if rec.get("basis") != "remote_get_sha256" or rec.get("etag_used_as_proof") is not False:
+            continue
+        key = rec.get("key")
+        ent = by_key.get(key)
+        if ent is None or rec.get("bytes") != ent["bytes"] or rec.get("sha256") != ent["sha256"]:
+            continue
+        clue_keys.add(key)
+        events += 1
+    return {
+        "prior_clue_objects": len(clue_keys),
+        "prior_clue_bytes": sum(by_key[k]["bytes"] for k in clue_keys),
+        "prior_clue_events": events,
+    }
+
+
+def _verify_one_required_data(entry, client, limiter, max_attempts, retry_base_delay):
+    """Real remote GET SHA-256 for one required data object; ETag is never proof.
+
+    Only transient transport/429/5xx outcomes are retried, with bounded attempts.
+    Size/SHA/auth/permanent errors fail closed immediately.
+    """
+    key = entry["key"]
+    attempts = 0
+    last_status = None
+    while attempts < max_attempts:
+        attempts += 1
+        limiter.wait_slot()
+        digest = client.get_object_digest(key)
+        status = digest.get("status")
+        if status == 200:
+            if digest.get("bytes") == entry["bytes"] and digest.get("sha256") == entry["sha256"]:
+                limiter.record_success()
+                return {
+                    "key": key,
+                    "bytes": digest.get("bytes"),
+                    "sha256": digest.get("sha256"),
+                    "etag": digest.get("etag"),
+                    "attempts": attempts,
+                }
+            raise PublishError(
+                "activate_data_digest_conflict",
+                f"required data object SHA-256 conflict for {key}; ETag ignored", 3,
+                {"key": key, "expected_bytes": entry["bytes"],
+                 "actual_bytes": digest.get("bytes"),
+                 "etag_observed": digest.get("etag"),
+                 "etag_used_as_proof": False, "status": status},
+            )
+        if status == 429:
+            limiter.penalize()
+        if status in (401, 403):
+            raise PublishError(
+                "r2_auth_error", "R2 authorization failed", 3,
+                {"key": key, "http": status, "etag_used_as_proof": False},
+            )
+        transient = status is None or status in (408, 425, 429, 500, 502, 503, 504) or (
+            isinstance(status, int) and status >= 500
+        )
+        if not transient:
+            raise PublishError(
+                "activate_data_digest_conflict",
+                f"required data object GET failed for {key}; treating object as unverified", 3,
+                {"key": key, "expected_bytes": entry["bytes"],
+                 "actual_bytes": digest.get("bytes"), "status": status,
+                 "etag_used_as_proof": False,
+                 "error_excerpt": (digest.get("error") or "")[:160]},
+            )
+        last_status = status
+        if attempts >= max_attempts:
+            break
+        delay = min(10.0, retry_base_delay * (2 ** (attempts - 1)))
+        if delay > 0:
+            time.sleep(delay)
+    raise PublishError(
+        "activate_data_get_retries_exhausted",
+        f"required data GET retries exhausted for {key}; object remains unverified", 3,
+        {"key": key, "attempts": attempts, "last_status": last_status,
+         "etag_used_as_proof": False},
+    )
+
+
+def _verify_required_data_bounded(entries, client, limiter, state_ctx, journal_path,
+                                  workers, max_attempts, retry_base_delay, run_id):
+    """Bounded 1..3-lane read-only GET-SHA verification of every required data object.
+
+    Reuses the candidate's bounded ThreadPoolExecutor + AdaptiveRateLimiter shape.
+    Each object is verified by a real remote GET in this process; durable clues
+    from earlier attempts never replace that GET. Each verified object appends a
+    durable clue event (etag_used_as_proof=false) as the audit/recovery boundary.
+    """
+    workers = max(1, min(int(workers), 3))
+    total = len(entries)
+    verified = {}
+    verified_bytes = 0
+    first_error = None
+    if not entries:
+        return {"objects": 0, "bytes": 0, "workers": workers, "run_id": run_id}
+
+    def _record(ent, res):
+        nonlocal verified_bytes
+        key = ent["key"]
+        if key in verified:
+            return
+        verified[key] = res
+        verified_bytes += ent["bytes"]
+        _event(state_ctx, journal_path, {
+            "event": "data_sha_verified",
+            "key": key, "bytes": ent["bytes"], "sha256": ent["sha256"],
+            "observed_bytes": res["bytes"], "observed_sha256": res["sha256"],
+            "attempts": res["attempts"], "basis": "remote_get_sha256",
+            "etag_used_as_proof": False, "verify_workers": workers,
+            "verify_run_id": run_id,
+        })
+
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        pending = {}
+        idx = 0
+        while True:
+            while first_error is None and idx < total and len(pending) < workers:
+                ent = entries[idx]
+                idx += 1
+                fut = executor.submit(
+                    _verify_one_required_data, ent, client, limiter,
+                    max_attempts, retry_base_delay,
+                )
+                pending[fut] = ent
+            if not pending:
+                if first_error is not None or idx >= total:
+                    break
+                continue
+            done, _ = wait(list(pending.keys()), return_when=FIRST_COMPLETED)
+            for fut in done:
+                ent = pending.pop(fut)
+                if first_error is not None:
+                    continue
+                try:
+                    res = fut.result()
+                except KeyboardInterrupt:
+                    for pf in list(pending):
+                        pf.cancel()
+                    raise
+                except Exception as exc:
+                    first_error = exc
+                    continue
+                _record(ent, res)
+            if first_error is not None:
+                for pf in list(pending):
+                    pf.cancel()
+        if first_error is not None:
+            raise first_error
+    if len(verified) != total:
+        missing = [e["key"] for e in entries if e["key"] not in verified]
+        raise PublishError(
+            "activate_data_verify_incomplete",
+            "required data verification did not cover every object", 3,
+            {"expected": total, "verified": len(verified),
+             "missing_count": len(missing), "sample_keys": missing[:10],
+             "etag_used_as_proof": False},
+        )
+    return {"objects": len(verified), "bytes": verified_bytes,
+            "workers": workers, "run_id": run_id}
+
+
 def _write_completion_marker(path, plan, receipt_path, receipt):
     receipt_path = Path(receipt_path)
     receipt_bytes = receipt_path.read_bytes()
@@ -2639,7 +2823,11 @@ def execute_prefill(plan, env_file, api_base, state_dir, min_put_interval=0.02,
 
 
 def execute_activate(plan, env_file, api_base, state_dir, min_put_interval=0.02,
-                     max_attempts=5, retry_base_delay=0.5, lock_path=None):
+                     max_attempts=5, retry_base_delay=0.5, lock_path=None,
+                     get_workers=3):
+    get_workers = int(get_workers)
+    if get_workers < 1 or get_workers > 3:
+        raise PublishError("verify_workers_invalid", "--get-workers must be between 1 and 3", 2)
     if plan.get("mode") != "activate" or not plan.get("release"):
         raise PublishError("activate_plan_required", "activate requires a locked activate plan with --allowlist", 2)
     if plan_digest_of(plan) != plan.get("plan_sha256"):
@@ -2705,25 +2893,59 @@ def execute_activate(plan, env_file, api_base, state_dir, min_put_interval=0.02,
         if bad_data_size:
             raise PublishError("activate_data_size_conflict", "required data object size conflict", 3,
                                {"keys": bad_data_size[:10]})
-        # Full SHA-256 readback of every required data object (including all search + probes + pre-staged 1999).
-        data_bytes_verified = 0
-        for ent in required_data:
-            key = ent["key"]
-            digest = client.get_object_digest(key)
-            if digest.get("status") != 200 or digest.get("bytes") != ent["bytes"] \
-                    or digest.get("sha256") != ent["sha256"]:
-                raise PublishError(
-                    "activate_data_digest_conflict",
-                    f"required data object SHA-256 conflict for {key}; ETag ignored", 3,
-                    {"key": key, "expected_bytes": ent["bytes"], "actual_bytes": digest.get("bytes"),
-                     "etag_observed": digest.get("etag"), "etag_used_as_proof": False,
-                     "status": digest.get("status")},
-                )
-            data_bytes_verified += ent["bytes"]
-        progress["data_verification"] = {
-            "objects": len(required_data), "bytes": data_bytes_verified,
-            "basis": "remote_get_sha256", "etag_used_as_proof": False,
+        # Bounded read-only GET-SHA verification of every required data object
+        # (all base data + all 78 search + probes + pre-staged 1999; no data PUTs).
+        verify_run_id = f"{now_utc()}-{os.getpid()}-{time.time_ns()}"
+        prior_clues = _prior_data_verify_clue_counts(journal, required_data)
+        progress["data_verification_in_progress"] = {
+            "run_id": verify_run_id,
+            "objects": len(required_data),
+            "bytes": sum(e["bytes"] for e in required_data),
+            "workers": get_workers,
+            "min_get_interval_seconds": min_put_interval,
+            "basis": "remote_get_sha256",
+            "etag_used_as_proof": False,
+            "cross_process_reuse": False,
+            "prior_clues_used_to_skip": 0,
+            **prior_clues,
+            "started_utc": now_utc(),
         }
+        _save_progress(progress, progress_path)
+        append_jsonl(journal, {
+            "event": "data_verify_start", "run_id": verify_run_id,
+            "required_data_objects": len(required_data),
+            "required_data_bytes": sum(e["bytes"] for e in required_data),
+            "get_workers": get_workers, "min_get_interval": min_put_interval,
+            "prior_clue_objects": prior_clues["prior_clue_objects"],
+            "prior_clues_used_to_skip": 0,
+            "cross_process_reuse": False,
+            "etag_used_as_proof": False,
+        })
+        verify_result = _verify_required_data_bounded(
+            required_data, client, limiter, state, journal,
+            get_workers, max_attempts, retry_base_delay, verify_run_id,
+        )
+        data_bytes_verified = verify_result["bytes"]
+        progress["data_verification"] = {
+            "objects": verify_result["objects"], "bytes": data_bytes_verified,
+            "basis": "remote_get_sha256", "etag_used_as_proof": False,
+            "verify_workers": verify_result["workers"],
+            "verify_min_interval_seconds": min_put_interval,
+            "verify_run_id": verify_run_id,
+            "cross_process_reuse": False,
+            "prior_clue_objects": prior_clues["prior_clue_objects"],
+            "prior_clue_bytes": prior_clues["prior_clue_bytes"],
+            "prior_clues_used_to_skip": 0,
+        }
+        progress.pop("data_verification_in_progress", None)
+        append_jsonl(journal, {
+            "event": "data_verify_complete", "run_id": verify_run_id,
+            "objects": verify_result["objects"], "bytes": data_bytes_verified,
+            "verify_workers": verify_result["workers"],
+            "cross_process_reuse": False,
+            "prior_clues_used_to_skip": 0,
+            "basis": "remote_get_sha256", "etag_used_as_proof": False,
+        })
         # Existing activation roots: full SHA compare, skip only exact matches; conflicts abort.
         existing_activation = {}
         for ent in activation_entries:
@@ -2853,6 +3075,11 @@ def execute_activate(plan, env_file, api_base, state_dir, min_put_interval=0.02,
                 "etag_used_as_proof": False,
                 "weak_etag_accepted_as_sha": False,
                 "search_all_78_pinned_and_verified": True,
+                "required_data_verify_workers": verify_result["workers"],
+                "required_data_verify_min_interval_seconds": min_put_interval,
+                "required_data_cross_process_reuse": False,
+                "required_data_prior_clue_objects": prior_clues["prior_clue_objects"],
+                "required_data_prior_clues_used_to_skip": 0,
             },
             "safety": {
                 "single_writer_lock": str(lock_file),
@@ -2860,6 +3087,8 @@ def execute_activate(plan, env_file, api_base, state_dir, min_put_interval=0.02,
                 "before_root_check": progress["before_root_check"],
                 "all_required_data_sha_verified_before_any_root_put": True,
                 "all_activation_roots_readback_sha_verified": True,
+                "no_data_put_during_activation": True,
+                "required_data_verify_bound": "bounded 1..3 read-only GET workers; real remote GET SHA per object",
             },
             "paths": {"progress": str(progress_path), "events": str(journal),
                       "receipt": str(receipt_path), "completion": str(completion_path),
@@ -3171,6 +3400,7 @@ def cmd_activate(args):
         max_attempts=args.max_attempts,
         retry_base_delay=args.retry_base_delay,
         lock_path=args.writer_lock,
+        get_workers=args.get_workers,
     )
     _print_json({
         "ok": receipt["ok"],
@@ -3275,6 +3505,8 @@ def build_parser():
     ac.add_argument("--min-put-interval", type=float, default=0.02)
     ac.add_argument("--max-attempts", type=int, default=5)
     ac.add_argument("--retry-base-delay", type=float, default=0.5)
+    ac.add_argument("--get-workers", type=int, default=3,
+                    help="bounded read-only GET workers for required-data SHA verification (1..3, default 3)")
     ac.add_argument("--writer-lock", default=None, help="shared single-writer lock path across batch state dirs")
     ac.set_defaults(func=cmd_activate)
 
