@@ -7,6 +7,13 @@
 // layers. Historical private rows have no public_clues row and stay private.
 import { authenticate } from './session.mjs';
 import { independentReviewer } from './review-identity.mjs';
+import {
+  OWNER_NOTIFICATION,
+  completeOwnerNotification,
+  drainOwnerNotificationsSafely,
+  ownerNotificationReady,
+  prepareOwnerNotification,
+} from './owner-notifications.mjs';
 
 const enc = new TextEncoder();
 const MAX_FILE_BYTES = 16 * 1024 * 1024;
@@ -57,6 +64,31 @@ const json = (data, status = 200, headers = {}) => Response.json(data, {
 
 function logServerEvent(event) {
   try { console.error(JSON.stringify(event)); } catch { /* logging must not hide failures */ }
+}
+
+// Ambiguous D1 batch failures are resolved by re-reading the unique created
+// record instead of blindly issuing another INSERT.
+async function hasPersistedClueRecord(env, id, expectPublic) {
+  try {
+    const row = await env.DB.prepare('SELECT id FROM web_clues WHERE id=?').bind(id).first();
+    if (!row || Number(row.id) !== Number(id)) return false;
+    if (expectPublic) {
+      const publicRow = await env.DB.prepare('SELECT clue_id FROM public_clues WHERE clue_id=?').bind(id).first();
+      if (!publicRow || Number(publicRow.clue_id) !== Number(id)) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function hasPersistedPublicMessageRecord(env, sourceKey) {
+  try {
+    const row = await env.DB.prepare('SELECT source_key FROM public_clues WHERE source_key=?').bind(sourceKey).first();
+    return Boolean(row && row.source_key === sourceKey);
+  } catch {
+    return false;
+  }
 }
 
 let lastGeneratedClueId = 0;
@@ -635,7 +667,7 @@ async function listPublicClues(db, query) {
 
 // ---- Handlers -------------------------------------------------------------
 
-async function createClue(request, env, account) {
+async function createClue(request, env, account, ctx = null) {
   sourceCheck(request, env);
   const { fields, file } = await parseMultipart(request);
 
@@ -721,15 +753,17 @@ async function createClue(request, env, account) {
   }
 
   const hasBatch = typeof env.DB.batch === 'function';
+  const useOwnerOutbox = hasBatch ? await ownerNotificationReady(env) : false;
   const writeMode = publicItem
     ? (hasBatch ? 'd1_public_batch' : 'd1_public_fallback')
-    : 'private_single';
+    : (useOwnerOutbox ? 'private_batch' : 'private_single');
   let fallbackClueId = null;
   let batchClueId = null;
+  let notification = null;
+  const createdAt = new Date().toISOString();
   try {
-    const createdAt = new Date().toISOString();
-    if (publicItem && hasBatch) {
-      // D1 batch() runs both INSERTs in one transaction and rolls back both on
+    if ((publicItem && hasBatch) || useOwnerOutbox) {
+      // D1 batch() runs all INSERTs in one transaction and rolls back all on
       // any statement failure. The explicit id removes any cross-statement
       // last_insert_rowid() dependency while keeping id ORDER BY chronological.
       batchClueId = nextClueRowId();
@@ -742,18 +776,67 @@ async function createClue(request, env, account) {
           createdAt, fileKey, attachment ? attachment.fileName : null,
           attachment ? attachment.size : null, attachment ? attachment.mime : null,
         );
-      const publicStmt = env.DB.prepare(`INSERT INTO public_clues(
-          source_key,source_url,parent_source_key,clue_id,kind,body,author,public_time,source,status,created_at
-        ) VALUES(?,NULL,NULL,?,'clue',?,?,?,?,'pending',?)`)
-        .bind(
-          `clue:${batchClueId}`, batchClueId, publicItem.body, publicItem.author, publicItem.time,
-          publicItem.source, createdAt,
-        );
-      const results = await env.DB.batch([clueStmt, publicStmt]);
-      if (Array.isArray(results) && results.some((row) => row && row.success === false)) {
-        throw new Error('batch statement failed');
+      const mainStatements = [clueStmt];
+      if (publicItem) {
+        const publicStmt = env.DB.prepare(`INSERT INTO public_clues(
+            source_key,source_url,parent_source_key,clue_id,kind,body,author,public_time,source,status,created_at
+          ) VALUES(?,NULL,NULL,?,'clue',?,?,?,?,'pending',?)`)
+          .bind(
+            `clue:${batchClueId}`, batchClueId, publicItem.body, publicItem.author, publicItem.time,
+            publicItem.source, createdAt,
+          );
+        mainStatements.push(publicStmt);
       }
-      return json({ id: batchClueId }, 201);
+      if (hasBatch) {
+        notification = await prepareOwnerNotification(env, {
+          eventType: OWNER_NOTIFICATION.EVENTS.PRIVATE_CLUE_CREATED,
+          recordId: String(batchClueId),
+          createdAt,
+        });
+        const batchStatements = notification.queued
+          ? [...mainStatements, notification.statement]
+          : mainStatements;
+        let batchFailed = null;
+        try {
+          const results = await env.DB.batch(batchStatements);
+          if (Array.isArray(results) && results.some((row) => row && row.success === false)) {
+            throw new Error('batch statement failed');
+          }
+        } catch (error) {
+          batchFailed = error;
+        }
+        if (!batchFailed) {
+          await completeOwnerNotification(env, notification, {
+            inTransaction: notification.queued,
+            ctx,
+          });
+          return json({ id: batchClueId }, 201);
+        }
+        if (!notification.queued) throw batchFailed;
+        // Ambiguous batch failure: re-read the unique explicit clue id before
+        // issuing any retry INSERT, so a committed transaction is never duplicated.
+        const publicExpected = Boolean(publicItem);
+        if (await hasPersistedClueRecord(env, batchClueId, publicExpected)) {
+          await completeOwnerNotification(env, notification, { inTransaction: false, ctx });
+          return json({ id: batchClueId }, 201);
+        }
+        // Main rows were not persisted: retry only the main statements, reusing
+        // the same explicit clue id (no notification INSERT in this retry).
+        try {
+          const retryResults = await env.DB.batch(mainStatements);
+          if (Array.isArray(retryResults) && retryResults.some((row) => row && row.success === false)) {
+            throw new Error('batch statement failed');
+          }
+        } catch (retryError) {
+          if (await hasPersistedClueRecord(env, batchClueId, publicExpected)) {
+            await completeOwnerNotification(env, notification, { inTransaction: false, ctx });
+            return json({ id: batchClueId }, 201);
+          }
+          throw retryError;
+        }
+        await completeOwnerNotification(env, notification, { inTransaction: false, ctx });
+        return json({ id: batchClueId }, 201);
+      }
     }
     const row = await env.DB.prepare(`INSERT INTO web_clues(
         owner,description,source,year,level,province,feature_id,name,status,created_at,
@@ -778,10 +861,17 @@ async function createClue(request, env, account) {
         )
         .run();
     }
+    notification = await prepareOwnerNotification(env, {
+      eventType: OWNER_NOTIFICATION.EVENTS.PRIVATE_CLUE_CREATED,
+      recordId: String(row.id),
+      createdAt,
+    });
+    await completeOwnerNotification(env, notification, { inTransaction: false, ctx });
     return json({ id: row.id }, 201);
   } catch (error) {
     const cause = error && typeof error.name === 'string' ? error.name : 'Error';
-    let dbCleanup = writeMode === 'd1_public_batch' ? 'atomic_rollback' : 'not_needed';
+    const batchAtomic = writeMode === 'd1_public_batch' || writeMode === 'private_batch';
+    let dbCleanup = batchAtomic ? 'atomic_rollback' : 'not_needed';
     let dbOrphanId = null;
     if (fallbackClueId !== null) {
       dbCleanup = 'delete_unavailable';
@@ -796,7 +886,7 @@ async function createClue(request, env, account) {
     logServerEvent({
       event: 'ctamap.clue_write_failed.v1',
       boundary: writeMode,
-      atomic: writeMode === 'd1_public_batch',
+      atomic: batchAtomic,
       clueId: batchClueId ?? fallbackClueId,
       publicRowCreated: false,
       cleanup: dbCleanup,
@@ -848,21 +938,59 @@ async function createClue(request, env, account) {
   }
 }
 
-async function createPublicMessage(request, env, account) {
+async function createPublicMessage(request, env, account, ctx = null) {
   sourceCheck(request, env);
   const data = await parsePublicMessagePayload(request);
   await rateLimit(env.DB, `clue:public:${account.id}`, CREATE_LIMIT_PER_HOUR);
   const sourceKey = `message:${crypto.randomUUID()}`;
   const createdAt = new Date().toISOString();
+  let notification = null;
   try {
-    await env.DB.prepare(`INSERT INTO public_clues(
+    notification = await prepareOwnerNotification(env, {
+      eventType: OWNER_NOTIFICATION.EVENTS.PUBLIC_MESSAGE_CREATED,
+      recordId: sourceKey,
+      createdAt,
+    });
+    const messageStmt = env.DB.prepare(`INSERT INTO public_clues(
         source_key,source_url,parent_source_key,clue_id,kind,body,author,public_time,
         source,status,created_at,published_at
       ) VALUES(?,?,NULL,NULL,'clue',?,?,NULL,?,'accepted',?,?)`)
       .bind(
         sourceKey, data.sourceUrl, data.body, data.author, data.source, createdAt, createdAt,
-      )
-      .run();
+      );
+    if (notification.queued && typeof env.DB.batch === 'function') {
+      let batchFailed = null;
+      try {
+        const results = await env.DB.batch([messageStmt, notification.statement]);
+        if (Array.isArray(results) && results.some((row) => row && row.success === false)) {
+          throw new Error('batch statement failed');
+        }
+      } catch (error) {
+        batchFailed = error;
+      }
+      if (!batchFailed) {
+        await completeOwnerNotification(env, notification, { inTransaction: true, ctx });
+        return json({ sourceKey }, 201);
+      }
+      // Ambiguous D1 batch failure: re-read the unique source_key before any
+      // retry so a committed message or outbox row is never duplicated.
+      if (await hasPersistedPublicMessageRecord(env, sourceKey)) {
+        await completeOwnerNotification(env, notification, { inTransaction: false, ctx });
+        return json({ sourceKey }, 201);
+      }
+      try {
+        await messageStmt.run();
+      } catch (retryError) {
+        if (await hasPersistedPublicMessageRecord(env, sourceKey)) {
+          await completeOwnerNotification(env, notification, { inTransaction: false, ctx });
+          return json({ sourceKey }, 201);
+        }
+        throw retryError;
+      }
+      await completeOwnerNotification(env, notification, { inTransaction: false, ctx });
+      return json({ sourceKey }, 201);
+    }
+    await messageStmt.run();
   } catch (error) {
     logServerEvent({
       event: 'ctamap.public_message_write_failed.v1',
@@ -871,6 +999,7 @@ async function createPublicMessage(request, env, account) {
     });
     fail(503, '留言服务暂不可用');
   }
+  await completeOwnerNotification(env, notification, { inTransaction: false, ctx });
   return json({ sourceKey }, 201);
 }
 
@@ -987,7 +1116,7 @@ function parseId(raw) {
   return id;
 }
 
-export async function handleClues(request, env = {}) {
+export async function handleClues(request, env = {}, ctx = null) {
   try {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, '') || '/';
@@ -1012,12 +1141,20 @@ export async function handleClues(request, env = {}) {
     if (!account) fail(401, '请先登录');
 
     if (path === '/api/clues/public') {
-      return await createPublicMessage(request, env, account);
+      return await createPublicMessage(request, env, account, ctx);
     }
     const removeMatch = /^\/api\/clues\/public\/([^/]+)\/remove$/.exec(path);
     if (removeMatch) {
       if (method !== 'POST') return json({ error: '不支持的请求方法' }, 405, { Allow: 'POST' });
       return await removePublicClue(request, env, account, removeMatch[1]);
+    }
+    if (path === '/api/clues/owner-notifications/retry') {
+      if (method !== 'POST') return json({ error: '不支持的请求方法' }, 405, { Allow: 'POST' });
+      if (account.role !== 'admin') fail(403, '需要管理员权限');
+      sourceCheck(request, env);
+      await rateLimit(env.DB, `clue:notify-retry:${account.id}`, 60);
+      const retry = await drainOwnerNotificationsSafely(env, { max: 1 });
+      return json({ retry });
     }
 
     if (path === '/api/clues') {
@@ -1033,7 +1170,7 @@ export async function handleClues(request, env = {}) {
         }
         return await listClues(env.DB, account.id);
       }
-      if (method === 'POST') return await createClue(request, env, account);
+      if (method === 'POST') return await createClue(request, env, account, ctx);
       return json({ error: '不支持的请求方法' }, 405, { Allow: 'GET, POST' });
     }
 
