@@ -1,9 +1,9 @@
 {
  "schema": "ctamap.change_index_correction_evidence.v1",
- "version": "v5-1997-taiyuan-33",
+ "version": "v6-2021-fujian-004-year",
  "items_total": 2447,
- "items_changed": 14,
- "unchanged_items": 2433,
+ "items_changed": 15,
+ "unchanged_items": 2432,
  "original": {
   "label": "public/changes/index.json",
   "sha256": "b43813458e7caf0e12a951857a13f61f8fb335daa9829557f864b88130b96df5",
@@ -11,8 +11,8 @@
  },
  "corrected": {
   "label": "chain_corrected/index.json",
-  "sha256": "bfd6dfdbdc893af30d1eaa0c564c5958d9acbc3437f3185daa7dbf94739b86d8",
-  "bytes": 2020821
+  "sha256": "7aee1de3d453e13e9315012bd34aec7fa821f2315a57c20999562515b5693afe",
+  "bytes": 2021031
  },
  "unlocated": {
   "label": "chain_corrected/unlocated.json",
@@ -584,6 +584,51 @@
      "to": "1997-05-08 国函〔1997〕33号 批准重大县级几何调整：太原市原5区重组为新6区；该研究快照采用后继状态；实施日未核定"
     }
    }
+  },
+  {
+   "id": "modern-EVT-2021-004",
+   "year": 2022,
+   "changed_fields": {
+    "year": {
+     "from": 2021,
+     "to": 2022
+    },
+    "before": {
+     "from": {
+      "featureId": "29733dbca7192d6367c3fa92efe06676864ede285cc8176799b33279866e7a62",
+      "code": "350403",
+      "name": "三元区",
+      "level": "county",
+      "provinceCode": "350000",
+      "provinceName": "福建省",
+      "year": 2020,
+      "kind": "市辖区"
+     },
+     "to": {
+      "featureId": "bcb9d43bad3123db45690f2b1037ca337f4257d9b0345824a5c4d54cdce4bfcc",
+      "code": "350403",
+      "name": "三元区",
+      "level": "county",
+      "provinceCode": "350000",
+      "provinceName": "福建省",
+      "year": 2021,
+      "kind": "市辖区"
+     }
+    },
+    "after": {
+     "from": null,
+     "to": {
+      "featureId": "236ccecf9318d4dfa381ca2f69a735228aa883ecd0b82d598c78eb49a8f7aadc",
+      "code": "350404",
+      "name": "三元区",
+      "level": "county",
+      "provinceCode": "350000",
+      "provinceName": "福建省",
+      "year": 2022,
+      "kind": "市辖区"
+     }
+    }
+   }
   }
  ],
  "stacking": {
@@ -602,7 +647,7 @@
    "modern-EVT-2005-010": "国函〔2005〕41号（国务院）；http://xzqh.mca.gov.cn/description?dcpid=2005"
   }
  },
- "version_note": "v5 在 A09 r2 已生成 afterimage（12 条修正，相对原 b438；相对真实 522c 仅 A09 的 1 条）之上，仅追加 1997/98 太原文号 2 条汇正：early-1998-523b52515e（T1997 南城区 140102）与 early-1998-2d34598b1a（T1998 小店区 140105）的 title/source 中 国函〔1997〕34号→33号；只改这两条的两个字段，year/code/name/before*/after*/要素与快照均不改。相对最新 A09 afterimage 仅改 2 条、其余 2445 条不变；相对真实 522c 改 3 条、其余 2444 条不变；相对原 b438 共 14 条修正、2433 条不变。",
+ "version_note": "v6 在 v5 afterimage（b438 原盘相对 14 条修正 -> bfd6dfdb）之上，仅追加 modern-EVT-2021-004 的展示快照年 2021->2022 一条修正；该修正只在 link_changes.py 链接前改 raw year，before/after 由正常 link 规则自然重算，不硬造链接。相对 v5 afterimage 仅改 1 条、其余 2446 条不变；相对原 b438 共 15 条修正、2432 条不变。保留既有 14 条修正（含 1997/98 太原 33 号）。",
  "source_refs": [
   "R1 roster_T1972 (1972)",
   "R1 roster_T1973 (1973)",
@@ -612,7 +657,7 @@
   "公开转载国函〔2005〕52号正文：https://www.055110.com/law/1/27636.html（第一条自流井区与七乡镇）",
   "qa/modern/errata_zigong4_peryear.json（R1 已核 52号；excluded 320302/320323 41号属徐州）"
  ],
- "note": "脱敏版本证据；在 A09 r2 候选中保留全部既有 v3/A09 修正，仅追加 1997/98 太原 2 条 raw early title/source 文号更正（两条的 国函〔1997〕34号→33号）；不全局替换其他合法34号，不改黔江中办厅字〔1997〕34号，不含原始数据、真实库或新增本机绝对路径。",
+ "note": "脱敏版本证据；在 v5 afterimage（bfd6dfdb，含 14 条既有修正含太原 33 号）仅追加 modern-EVT-2021-004 的 raw year 2021->2022 预审修正（link 前），使正常 link_changes 重链为 before=T2021 bcb9d43b / after=T2022 236ccecf；不改 eventId/source/批准公布/实施字段，不全局改其他条目或省级信息；不含原始数据、真实库或新增本机绝对路径。",
  "stacking_r2": {
   "base_candidate_sha256": "522cea4608b5db72f0cb8eb89c0760d26b5f25729cc91cd63a798e03630f2994",
   "base_candidate_bytes": 2020761,
@@ -708,5 +753,87 @@
  "source_refs_v5": [
   "国务院公报1997年第16号（总号868，1997-05-27）印页719-720，PDF第32-33页：https://www.gov.cn/gongbao/shuju/1997/gwyb199716.pdf（国函〔1997〕33号，1997-05-08，太原市市辖区行政区划）",
   "国务院办公厅政府信息公开目录（1997年）PDF第12页：https://www.gov.cn/zhengce/pdfFile/1997_PDF.pdf（国函〔1997〕34号，1997-05-16，广东常平铁路客运口岸，非太原）"
- ]
+ ],
+ "stacking_r4": {
+  "base_candidate_kind": "latest_v5_afterimage_1dfa",
+  "base_candidate_sha256": "bfd6dfdbdc893af30d1eaa0c564c5958d9acbc3437f3185daa7dbf94739b86d8",
+  "base_candidate_bytes": 2020821,
+  "base_items_changed": 14,
+  "base_unchanged_items": 2433,
+  "delta_changed_records": 1,
+  "delta_unchanged_records": 2446,
+  "result_sha256": "7aee1de3d453e13e9315012bd34aec7fa821f2315a57c20999562515b5693afe",
+  "result_bytes": 2021031,
+  "items_changed_vs_original": 15,
+  "unchanged_vs_original": 2432,
+  "delta_changed_ids": [
+   "modern-EVT-2021-004"
+  ],
+  "changed_fields_each": [
+   "year",
+   "before",
+   "after"
+  ],
+  "guards": {
+   "eventId": "modern-EVT-2021-004 preserved",
+   "source": "国函〔2021〕9号（国务院，2021）；http://xzqh.mca.gov.cn/description?dcpid=2021 preserved",
+   "protected_fields": [
+    "id",
+    "title",
+    "type",
+    "province",
+    "name",
+    "code",
+    "level",
+    "source",
+    "beforeName",
+    "beforeCode",
+    "afterName",
+    "afterCode"
+   ],
+   "before_after_contract": "before belongs to year-1 (T2021 350403), after belongs to year (T2022 350404)"
+  }
+ },
+ "source_refs_v6": [
+  "福建省人民政府《关于同意调整漳州市部分行政区划的批复》（闽政文〔2021〕48号）官方页：https://www.fujian.gov.cn/zwgk/zxwj/szfwj/202102/t20210203_5530847.htm；成文/落款2021-02-02，网站公布时间2021-02-03 10:10",
+  "福建省人民政府《关于同意调整三明市部分行政区划的批复》（闽政文〔2021〕49号）官方页：https://www.fujian.gov.cn/zwgk/zfxxgk/szfwj/jgzz/mzcjbzzc/202102/t20210203_5530849.htm；成文/落款2021-02-02，网站公布时间2021-02-03 10:16",
+  "福建日报/三元之窗2021-02-06 22:23报道：https://www.fjdaily.com/app/content/2021-02/06/content_935128.html（明确“2月3日，省政府门户网站发布”）",
+  "福建省民政厅《2021年度福建省行政区划及代码变更情况（一）》（2021-09-06）：https://mzt.fujian.gov.cn/gk/tzgg/202109/t20210906_5682052.htm（列梅列区/三元区→三元区350404，国函〔2021〕9号）",
+  "实施边界：官方上述页面只载成文/公布及组织实施要求，未载行政实施/生效/挂牌日期；实施未知，不在本修正推断。",
+  "真实展示快照：规则 year=首个变更后年初快照；T2021三元区350403 featureId bcb9d43bad3123db45690f2b1037ca337f4257d9b0345824a5c4d54cdce4bfcc；T2022三元区350404 featureId 236ccecf9318d4dfa381ca2f69a735228aa883ecd0b82d598c78eb49a8f7aadc；v5基线 before=T2020 29733dbc/after=null，修正后 before=T2021 bcb9d43b/after=T2022 236ccecf。"
+ ],
+ "new_source_evidence_2021_004": {
+  "official_documents": [
+   {
+    "doc": "闽政文〔2021〕48号",
+    "url": "https://www.fujian.gov.cn/zwgk/zxwj/szfwj/202102/t20210203_5530847.htm",
+    "signed_date": "2021-02-02",
+    "website_publication": "2021-02-03 10:10",
+    "raw_sha256": "c5df79329309f3d026dbf16aba0c5396c8ed2a5639b73f47bdc7c92fe813e2f3"
+   },
+   {
+    "doc": "闽政文〔2021〕49号",
+    "url": "https://www.fujian.gov.cn/zwgk/zfxxgk/szfwj/jgzz/mzcjbzzc/202102/t20210203_5530849.htm",
+    "signed_date": "2021-02-02",
+    "website_publication": "2021-02-03 10:16",
+    "raw_sha256": "324527d43ed92b34b686c5dfb79da65652563b29442ef8bec0087a73c93ea5c0"
+   }
+  ],
+  "signed_date": "2021-02-02",
+  "publication_date": "2021-02-03",
+  "news_report_date": "2021-02-06",
+  "implementation_date": null,
+  "implementation_boundary": "official pages state no administrative implementation/effective/plaque date; keep unknown",
+  "display_snapshot_rule": "year is first New-Year snapshot after change (before=year-1, after=year); T2021 predecessor 350403, T2022 successor 350404",
+  "display_snapshot_before": {
+   "featureId": "bcb9d43bad3123db45690f2b1037ca337f4257d9b0345824a5c4d54cdce4bfcc",
+   "code": "350403",
+   "year": 2021
+  },
+  "display_snapshot_after": {
+   "featureId": "236ccecf9318d4dfa381ca2f69a735228aa883ecd0b82d598c78eb49a8f7aadc",
+   "code": "350404",
+   "year": 2022
+  }
+ }
 }
