@@ -238,7 +238,7 @@ python -B web-next/tools/test_ctamap_native_publish_ops.py
 
 ## 7. 代码改动最短已存在命令链（单 master → 有锁构建 → 同包预览 → 正式回执）
 
-本节只列当前环境已验证存在的入口，面向站点/Worker 代码改动，不是逐要素数据发布链。repo 的通用打包入口是 `web-next/cloud/package_site.py`（`--public-pages`，依赖 repo `npm ci`、`npm run build` 与 `web-next/README.md` 流程，本文不复制其逻辑）；本环境真实页面预览所用的是 **D 工位的轻量复用工具** `$ASSEMBLER`（迁移前已验证入口 `D:/ctamap-work/successor-kit/assemble_successor.py`，当前实际仍在该旧路径，物理迁移后更新 `$ASSEMBLER` 即可；不在 repo 中，不要假设 repo 有同名命令）。该工具只读导出单个 master 提交的 `web-next`、按硬链接复用 D 依赖及锁定旧包 13d7848 未变字节，不写 Git、不部署、不扫描 270MB legacy/42MB changes 内容；锁定的旧包与旧回执保持不变。以下步骤仅由代码/部署工位执行，本次文档工位不执行云写/Git 写：
+本节只列当前环境已验证存在的入口，面向站点/Worker 代码改动，不是逐要素数据发布链。repo 的通用打包入口是 `web-next/cloud/package_site.py`（`--public-pages`，依赖 repo `npm ci`、`npm run build` 与 `web-next/README.md` 流程，本文不复制其逻辑）；本环境真实页面预览所用的是 **D 工位的轻量复用工具** `$ASSEMBLER`（迁移前已验证入口 `D:/ctamap-work/successor-kit/assemble_successor.py`，当前实际仍在该旧路径，物理迁移后更新 `$ASSEMBLER`，并在下方两条命令显式传 `--work-parent`/`--changes-source`/`--public-years-source`；不在 repo 中，不要假设 repo 有同名命令）。该工具只读导出单个 master 提交的 `web-next`、按硬链接复用 D 依赖及锁定旧包 13d7848 未变字节，不写 Git、不部署、不扫描 270MB legacy/42MB changes 内容；锁定的旧包与旧回执保持不变。以下步骤仅由代码/部署工位执行，本次文档工位不执行云写/Git 写：
 
 1. **单一 master 全提交**：以共享裸库 master 的完整提交及树为准，不做脏工作树拼装：
 
@@ -247,24 +247,40 @@ FULL_SHA=$(git --git-dir=F:/SHENGSHIXIAN.COM/repo rev-parse master)
 TREE_SHA=$(git --git-dir=F:/SHENGSHIXIAN.COM/repo rev-parse "$FULL_SHA^{tree}")
 ```
 
-`assemble_successor.py` 的 gate 会检查 `head` 与该 `<FULL_SHA>` 相等、树等于 `--expected-tree`、是基线 `13d7848` 后代、关键对齐路径与 `web-next/package-lock.json` 未变，并拒绝重新锁定 `85fe4e4`（`85fe4e4` 仅做过 preview 部署 `b4509d71`，不是正式生产；当前正式生产/回滚基准仍为 `13d7848` / canonical deployment `8c2dd109`，`85fe4e4` 不可再锁）。
+`assemble_successor.py` 的 gate 会检查 `head` 与该 `<FULL_SHA>` 相等、树等于 `--expected-tree`、是基线 `13d7848` 后代、关键对齐路径与 `web-next/package-lock.json` 未变，并拒绝重新锁定 `85fe4e4`（`85fe4e4` 仅做过 preview 部署 `b4509d71`，不是正式生产；`13d7848` / `8c2dd109` 曾是正式部署，在 f5 晋级时留作留存回滚点（`release-13d7848` 旧包现仅作静态硬链接来源）；本次 phase 直接生产回滚点为 `fed8fac9` / `f5fc733`（经 `--production-rollback-release` 与 `--production-receipt` 校验真实生产回执），`85fe4e4` 不可再锁）。
 
-2. **有锁构建（本机最新脚本）**：先只读预检，再按同一 `<FULL_SHA>`/`<TREE_SHA>` 构建输出到 F 盘新 release；`--commit`、`--expected-tree`、`--public-years-source` 为本次真实必传，若按 transform spec 暂存输入则同传 `--years-transform-spec`：
+2. **有锁构建（本机最新脚本）**：先只读预检，再按同一 `<FULL_SHA>`/`<TREE_SHA>` 构建输出到 F 盘新 release；`--commit`、`--expected-tree`、`--work-parent`、`--changes-source`、`--public-years-source` 为本次真实必传；若输入需按 transform spec 暂存到 D，先 export `YEARS_TRANSFORM_SPEC_JSON` 再执行（未设置时不附加该参数）：
 
 ```bash
+# 先按本机实际目录 export 两个输入变量；未设置会明确报错，不依赖会被 shell 当作重定向的尖括号占位
+CHANGES_SOURCE_DIR="${CHANGES_SOURCE_DIR:?请先 export CHANGES_SOURCE_DIR 为已校验的41号changes输入目录}"
+PUBLIC_YEARS_INPUT_DIR="${PUBLIC_YEARS_INPUT_DIR:?请先 export PUBLIC_YEARS_INPUT_DIR 为78页公开年度输入目录}"
+TRANSFORM_ARGS=()
+if [ -n "${YEARS_TRANSFORM_SPEC_JSON:-}" ]; then
+  TRANSFORM_ARGS=(--years-transform-spec "$YEARS_TRANSFORM_SPEC_JSON")
+fi
+
 python "$ASSEMBLER" gate \
   --commit "$FULL_SHA" --expected-tree "$TREE_SHA" \
-  --public-years-source <PUBLIC_YEARS_INPUT_DIR> \
-  [--years-transform-spec <YEARS_TRANSFORM_SPEC_JSON>]
+  --work-parent "$CTA_WORK" \
+  --changes-source "$CHANGES_SOURCE_DIR" \
+  --public-years-source "$PUBLIC_YEARS_INPUT_DIR" \
+  "${TRANSFORM_ARGS[@]}"
 
 python "$ASSEMBLER" assemble \
   --commit "$FULL_SHA" --expected-tree "$TREE_SHA" \
-  --public-years-source <PUBLIC_YEARS_INPUT_DIR> \
-  [--years-transform-spec <YEARS_TRANSFORM_SPEC_JSON>]
+  --work-parent "$CTA_WORK" \
+  --changes-source "$CHANGES_SOURCE_DIR" \
+  --public-years-source "$PUBLIC_YEARS_INPUT_DIR" \
+  "${TRANSFORM_ARGS[@]}"
 ```
 
-`--public-years-source` 是显式的 78 页小输入目录（无默认值）；`--years-transform-spec` 仅在需要把输入按 exact-copy transform 暂存到 D 时给。`gate` 不写任何文件；`assemble` 生成 `F:/SHENGSHIXIAN.COM/release-<short>/cloud-pages-<short>`、`package-manifest.sha256`、`build-receipt.json`。`--commit` 必须是非已发布新主线全 SHA；已做过预览的 `85fe4e4`（仅 preview，非正式生产）的 manifest SHA-256 为 `d614d7b2d94f66a8808b8868f4ef821459726595b52c3491c004e7eef6aec816`，仅作历史对照；当前正式基线仍为 `13d7848`。
-
+- `--work-parent` 必须显式给本次任务根 `"$CTA_WORK"`（即 `D:/CTAmap/work/<job-id>`）；本参数本身不要求目录预先存在（`gate` 向最近已存在祖先探测 D 容量，`assemble` 按需创建其下 `build-<short>-fast`），但启动段的 `$CTA_WORK/tmp`、`$CTA_WORK/work` 仍按 §启动 预建给 CLI 使用；重跑其下 `build-<short>-fast` 必须不存在/为空，因此重跑请改用新的独占任务叶子。不得省略后落到脚本默认的旧 `D:/ctamap-work`。`assemble` 的临时工作目录、years staging 均在该新 D 路径下；F 盘只生成目标 release。
+- `--changes-source` 必须显式给已校验的 41号 changes 输入目录（即 `"$CHANGES_SOURCE_DIR"`；门禁核对 `index.json` SHA-256 `8b5179a062034e8ec4ed9afe93a66521118a7592187a2662a1329f0448f0debd`、2,019,318 字节、2447 条记录与 78 个年度 diffs）；迁前用当前已验证输入，迁后只改该值，不改包内摘要/版本 pin。
+- `--public-years-source` 必须显式给 78 页小输入目录（即 `"$PUBLIC_YEARS_INPUT_DIR"`，无默认值）；`--years-transform-spec` 仅在需要把输入按 exact-copy transform 暂存到 D 时给，原输入只读。
+- `--production-rollback-release` / `--production-receipt`：本次 phase 的直接生产回滚来源示例值分别为 `"F:/SHENGSHIXIAN.COM/release-f5fc733"`（包 `F:/SHENGSHIXIAN.COM/release-f5fc733/cloud-pages-f5fc733`，manifest SHA-256 `5deb93bb8410353d7be97744969c2042ed30f468a590a2beabda2fa7d7825eb3`，build-receipt SHA-256 `22258cd3208a624a62fc0d48e692464cd0f70018b00d6e07914e6d3f25c546ad`）与 `"D:/CTAmap/work/cf-f5fc733-production-20261219T123009Z-648/receipt-production-f5fc733.json"`（SHA-256 `7f8f54a36436bcd19aa7528b69101604f99218972b41ecf99e445ba22915c9e5`）；当前脚本默认值即指向该 `f5fc733` / `fed8fac9` 直接回滚目标，也可按需显式传参。
+- 重跑路径：重跑或物理迁移后只改变量（`REPO_CHECKOUT`/`ASSEMBLER`/`CTA_WORK` 以及 `CHANGES_SOURCE_DIR`/`PUBLIC_YEARS_INPUT_DIR`）及三个路径参数（`--work-parent`/`--changes-source`/`--public-years-source`）；旧 F 基线 `F:/SHENGSHIXIAN.COM/release-13d7848`、预览证据 `F:/SHENGSHIXIAN.COM/release-85fe4e4`、`--release-parent`/`--old-release`/`--preview-release` 与 Git/版本/数据 pin 均不随盘位漂移。
+- `gate` 不写任何文件；`assemble` 生成 `F:/SHENGSHIXIAN.COM/release-<short>/cloud-pages-<short>`、`package-manifest.sha256`、`build-receipt.json`。`--commit` 必须是非已发布新主线全 SHA；已做过预览的 `85fe4e4`（仅 preview，非正式生产）的 manifest SHA-256 为 `d614d7b2d94f66a8808b8868f4ef821459726595b52c3491c004e7eef6aec816`，仅作历史对照；`13d7848` / `8c2dd109` 曾是正式部署，在 f5 晋级时留作留存回滚点，旧包 `release-13d7848` 仅作静态硬链接来源；本次 phase 直接生产回滚目标是 `fed8fac9` / `f5fc733`，不是 `13d7848`/`8c2dd109`。
 3. **同包预览**：使用上一步生成的**同一个** `cloud-pages-<short>` 目录及其 manifest，构建后不重建、不改包；仅由唯一部署/云工位用既有受保护凭据和已验证本地 Wrangler 做 preview（不写生产、不改绑定，不在此处记录账号派生细节或 token）。已执行的真实预览已验证此命令形态（`85fe4e4` 仅预览、非正式生产；新提交会产生新的临时预览部署 ID，不把临时 ID 当默认）：
 
 ```bash
@@ -290,4 +306,4 @@ node "$WRANGLER_JS" pages deploy "$CANDIDATE" \
   --no-bundle
 ```
 
-晋级前记录实际上一版 canonical deployment ID（当前正式为 `13d7848` / `8c2dd109`，不要用临时预览 ID 充当）；晋级后核 `shengshixian.com` 与 `www.shengshixian.com` 两域，并在正式回执登记目标 deployment ID、commit、manifest SHA 与上一 canonical ID。实际执行以部署工位凭据与授权为准，本手册不代发请求。
+晋级前记录实际上一版 canonical deployment ID（`13d7848` / `8c2dd109` 曾是正式部署，在 f5 晋级时留作留存回滚点；本次 phase 直接生产回滚点为 `fed8fac9` / `f5fc733`，以 `--production-rollback-release` 与 `--production-receipt` 校验的真实生产回执为准，不要用临时预览 ID 充当上一版 canonical）；晋级后核 `shengshixian.com` 与 `www.shengshixian.com` 两域，并在正式回执登记目标 deployment ID、commit、manifest SHA 与上一 canonical ID。实际执行以部署工位凭据与授权为准，本手册不代发请求。
