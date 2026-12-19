@@ -1,0 +1,32 @@
+{
+  "schema": "ctamap.data-release.source-derived-z-backup.v1",
+  "createdLocal": "2026-12-20",
+  "status": "complete_verified",
+  "classification": "source-derived/local_verified",
+  "year": 1990,
+  "derivedArtifact": {
+    "fileName": "T1990.gpkg",
+    "bytes": 110587904,
+    "sha256": "17466ddeb6d46d209a8948010708dc8c89b4c5c95124d530af14bfb8acc3c93b"
+  },
+  "sourcePreimage": {
+    "relativePath": "R1_GPKG/T1990.gpkg",
+    "bytes": 110579712,
+    "sha256": "27c2d180ad85ec423f8dabd055cc749052384fd2eb70ee381e4c36f76de58055",
+    "originalPreserved": true
+  },
+  "archiveReceipt": {
+    "sequence": "derived-state-1990-remark-derived-20261220",
+    "fileName": "completion-receipt-derived-1990-remark-derived-20261220.json",
+    "sha256": "4c70af1c561c3a4ea0e09dc6de498244a4873db720abdb9f241a996758664109",
+    "status": "complete_verified"
+  },
+  "originalZAndDiffUnchanged": true,
+  "previousLocalRecord": "web-next/docs/releases/data-release-1990-remark-derived.local.json",
+  "boundaries": {
+    "containsLocalAbsolutePaths": false,
+    "containsPrivateItems": false,
+    "publicChangedAtAnyTime": false,
+    "cloudWritten": false
+  }
+}
