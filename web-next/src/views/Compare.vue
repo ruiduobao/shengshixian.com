@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, toRaw, watch } from 'vue'
 import RegionExport from '../components/RegionExport.vue'
 import * as atlasApi from '../atlas/api.js'
 import { project } from '../atlas/geo.js'
@@ -380,8 +380,21 @@ function projectPoint(pos) {
   const [x, y] = project(lon, lat)
   return Number.isFinite(x) && Number.isFinite(y) ? [x, y] : null
 }
+// 原精度几何只读：按 raw geometry 引用缓存投影与 path 构造，避免 Compare 首绘/交换/
+// 重复视图对同一 native 几何重复 projectPolygonRings/buildShape；不修改或简化源坐标。
+const projectedGeometryCache = new WeakMap()
+const shapeCoreCache = new WeakMap()
+function rawGeometryOf(geometry) {
+  if (!geometry || typeof geometry !== 'object') return null
+  const raw = toRaw(geometry)
+  return raw && typeof raw === 'object' ? raw : null
+}
 function projectPolygonRings(geometry) {
-  const polygons = geometry?.type === 'Polygon' ? [geometry.coordinates] : geometry?.type === 'MultiPolygon' ? geometry.coordinates : []
+  const rawGeometry = rawGeometryOf(geometry)
+  if (!rawGeometry) return []
+  const cached = projectedGeometryCache.get(rawGeometry)
+  if (cached) return cached
+  const polygons = rawGeometry.type === 'Polygon' ? [rawGeometry.coordinates] : rawGeometry.type === 'MultiPolygon' ? rawGeometry.coordinates : []
   const result = []
   for (const polygon of polygons || []) {
     if (!Array.isArray(polygon) || !polygon.length) continue
@@ -404,10 +417,15 @@ function projectPolygonRings(geometry) {
     }
     if (rings.length) result.push(rings)
   }
+  projectedGeometryCache.set(rawGeometry, result)
   return result
 }
-function buildShape(feature, index) {
-  const polygons = projectPolygonRings(feature.geometry)
+function buildShapeCore(geometry) {
+  const rawGeometry = rawGeometryOf(geometry)
+  if (!rawGeometry) return { path: '', parts: [] }
+  const cached = shapeCoreCache.get(rawGeometry)
+  if (cached) return cached
+  const polygons = projectPolygonRings(rawGeometry)
   const pathParts = []
   const parts = []
   for (const rings of polygons) {
@@ -422,7 +440,13 @@ function buildShape(feature, index) {
     }
     if (Number.isFinite(minX)) parts.push({ polygon: rings, bounds: [minX, minY, maxX, maxY] })
   }
-  return { feature, path: pathParts.join(''), parts, key: `${feature.properties?.featureId ?? feature.properties?.code ?? index}-${index}` }
+  const core = { path: pathParts.join(''), parts }
+  shapeCoreCache.set(rawGeometry, core)
+  return core
+}
+function buildShape(feature, index) {
+  const core = buildShapeCore(feature.geometry)
+  return { feature, path: core.path, parts: core.parts, key: `${feature.properties?.featureId ?? feature.properties?.code ?? index}-${index}` }
 }
 function insideRing(x, y, ring) {
   let inside = false
