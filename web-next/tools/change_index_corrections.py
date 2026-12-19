@@ -35,8 +35,14 @@ Corrections (strict pre-state checked, only these raw events change):
      adding the official State Council Gazette URL while keeping the valid MCA
      2001 citation. Retryable: exact new source is a no-op; any other source or
      protected field is refused.
+  13. early-1998-523b52515e (南城区 140102) and early-1998-2d34598b1a
+     (小店区 140105): for the 1997-05-08 Taiyuan five-to-six district reform
+     (State Council approval 国函〔1997〕33号 dated 1997-05-08), only the
+     reviewed title and source fields of these two raw early events replace
+     the erroneous 国函〔1997〕34号 with 33号. year/type/province/name/code/
+     level/before*/after* stay unchanged; 34号 is only their strict pre-state.
 
-Everything else (2435 index rows, supplement input) must stay unchanged.
+Everything else (2433 index rows, supplement input) must stay unchanged.
 Original inputs are read-only; output goes only to --out-dir.
 """
 
@@ -141,6 +147,49 @@ EXPECTED_RAW_YUHANG = {
     "afterName": "余杭区",
     "afterCode": "330110",
 }
+
+ID_TAIYUAN_NANCHENG_1998 = "early-1998-523b52515e"
+ID_TAIYUAN_XIAODIAN_1998 = "early-1998-2d34598b1a"
+TAIYUAN_SOURCE_FIX_NANCHENG = {
+    "title": "【年内批准待实施】: 1997-05-08 国函〔1997〕33号 批准重大县级几何调整：太原市原5区重组为新6区；相对TY1997(元旦)属年内后续事件，该研究快照保持前身状态；实施日未核定",
+    "source": "国函〔1997〕33号；1997-05-08；后继名称待核",
+}
+TAIYUAN_SOURCE_FIX_XIAODIAN = {
+    "title": "1997-05-08 国函〔1997〕33号 批准重大县级几何调整：太原市原5区重组为新6区；该研究快照采用后继状态；实施日未核定",
+    "source": "国函〔1997〕33号；1997-05-08；前身名称待核",
+}
+EXPECTED_RAW_TAIYUAN_NANCHENG = {
+    "year": 1998,
+    "title": "【年内批准待实施】: 1997-05-08 国函〔1997〕34号 批准重大县级几何调整：太原市原5区重组为新6区；相对TY1997(元旦)属年内后续事件，该研究快照保持前身状态；实施日未核定",
+    "type": "市辖区全面重组",
+    "province": "山西省",
+    "name": "南城区",
+    "code": "140102",
+    "level": "county",
+    "source": "国函〔1997〕34号；1997-05-08；后继名称待核",
+    "beforeName": "南城区",
+    "beforeCode": "140102",
+    "afterName": "",
+    "afterCode": "",
+}
+EXPECTED_RAW_TAIYUAN_XIAODIAN = {
+    "year": 1998,
+    "title": "1997-05-08 国函〔1997〕34号 批准重大县级几何调整：太原市原5区重组为新6区；该研究快照采用后继状态；实施日未核定",
+    "type": "市辖区全面重组",
+    "province": "山西省",
+    "name": "小店区",
+    "code": "140105",
+    "level": "county",
+    "source": "国函〔1997〕34号；1997-05-08；前身名称待核",
+    "beforeName": "",
+    "beforeCode": "",
+    "afterName": "小店区",
+    "afterCode": "140105",
+}
+TAIYUAN_1997_RAW_SPECS = (
+    (ID_TAIYUAN_NANCHENG_1998, EXPECTED_RAW_TAIYUAN_NANCHENG, TAIYUAN_SOURCE_FIX_NANCHENG),
+    (ID_TAIYUAN_XIAODIAN_1998, EXPECTED_RAW_TAIYUAN_XIAODIAN, TAIYUAN_SOURCE_FIX_XIAODIAN),
+)
 
 EARLY_2000_SPECS = (
     ('early-2000-cc0a92dccb', {
@@ -275,8 +324,9 @@ RAW_SPECS = (
     (ID_1973, EXPECTED_RAW_1973, FIX_1973),
     (ID_1984, EXPECTED_RAW_1984, FIX_1984),
     *EARLY_2000_SPECS,
+    *TAIYUAN_1997_RAW_SPECS,
 )
-EXPECTED_CORRECTED_IDS = {ID_1973, ID_1984, ID_MODERN, ID_ZIGONG, ID_YUHANG_2002, *(spec[0] for spec in EARLY_2000_SPECS)}
+EXPECTED_CORRECTED_IDS = {ID_1973, ID_1984, ID_MODERN, ID_ZIGONG, ID_YUHANG_2002, ID_TAIYUAN_NANCHENG_1998, ID_TAIYUAN_XIAODIAN_1998, *(spec[0] for spec in EARLY_2000_SPECS)}
 
 ALLOWED_FIELDS = {
     ID_1973: {"province", "name", "code", "afterName", "afterCode", "after"},
@@ -284,6 +334,8 @@ ALLOWED_FIELDS = {
     ID_MODERN: {"source"},
     ID_ZIGONG: {"source"},
     ID_YUHANG_2002: {"source"},
+    ID_TAIYUAN_NANCHENG_1998: {"title", "source"},
+    ID_TAIYUAN_XIAODIAN_1998: {"title", "source"},
     **{
         spec[0]: {"name", "code", "afterName", "afterCode", "after", "source"}
         for spec in EARLY_2000_SPECS
