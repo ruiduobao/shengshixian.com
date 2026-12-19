@@ -16,6 +16,12 @@ const RESEND_URL = 'https://api.resend.com/emails';
 const CLOUDFLARE_ACCOUNT_ID = 'acct-test-123';
 const CLOUDFLARE_EMAIL_API_TOKEN = 'cf_test_token_secret';
 const CLOUDFLARE_SEND_URL = `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/email/sending/send`;
+const TENCENT_SES_URL = 'https://ses.tencentcloudapi.com/';
+const TENCENT_SES_FROM = 'CTAmap <noreply@example.test>';
+const TENCENT_SES_SECRET_ID = 'AKIDfixtureSecretId000001';
+const TENCENT_SES_SECRET_KEY = 'fixtureSecretKey0000000000000001';
+const TENCENT_SES_REGION = 'ap-guangzhou';
+const TENCENT_SES_TEMPLATE_ID = '123456';
 const GITHUB_TOKEN_URL = 'https://github.com/login/oauth/access_token';
 const GITHUB_USER_URL = 'https://api.github.com/user';
 const GITHUB_EMAILS_URL = 'https://api.github.com/user/emails';
@@ -192,6 +198,107 @@ function cloudflareEnv(sql, extra = {}) {
     CLOUDFLARE_EMAIL_ACCOUNT_ID: CLOUDFLARE_ACCOUNT_ID,
     CLOUDFLARE_EMAIL_API_TOKEN: CLOUDFLARE_EMAIL_API_TOKEN,
     ...extra,
+  };
+}
+
+function tencentSesEnv(sql, extra = {}) {
+  return {
+    DB: d1(sql),
+    AUTH_ORIGIN: ORIGIN,
+    AUTH_EMAIL_FROM: TENCENT_SES_FROM,
+    AUTH_EMAIL_PROVIDER: 'tencent-ses',
+    TENCENT_SES_SECRET_ID,
+    TENCENT_SES_SECRET_KEY,
+    TENCENT_SES_REGION,
+    TENCENT_SES_OTP_TEMPLATE_ID: TENCENT_SES_TEMPLATE_ID,
+    ...extra,
+  };
+}
+
+function headerValue(options, name) {
+  const headers = options && options.headers;
+  if (!headers || typeof headers !== 'object') return undefined;
+  if (typeof headers.get === 'function') return headers.get(name) ?? undefined;
+  const target = name.toLowerCase();
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() === target) return value;
+  }
+  return undefined;
+}
+
+function tencentPayloadCode(payload) {
+  const template = payload && payload.Template;
+  const raw = template && template.TemplateData !== undefined
+    ? template.TemplateData
+    : payload && payload.TemplateData;
+  if (typeof raw !== 'string' || raw.length > 1024) return null;
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  return parsed && typeof parsed.code === 'string' ? parsed.code : null;
+}
+
+function mockTencentSes({
+  status = 200,
+  providerError = null,
+  missingMessageId = false,
+  networkError = false,
+  rejectBody = false,
+} = {}) {
+  const calls = [];
+  let code = null;
+  globalThis.fetch = async (url, options = {}) => {
+    assert.equal(String(url), TENCENT_SES_URL, 'Tencent adapter may only call the fixed SES endpoint');
+    let payload = null;
+    try { payload = JSON.parse(options.body); } catch { payload = null; }
+    calls.push({ url: String(url), options, payload });
+    if (networkError) throw new Error('fixture network failure secret-detail');
+    if (rejectBody) return new Response('<html>not json secret-detail</html>', { status: 200 });
+    if (status >= 500) return new Response('fixture provider down secret-detail', { status });
+    if (providerError) {
+      return Response.json({
+        Response: {
+          Error: { Code: providerError, Message: 'fixture provider message secret-detail' },
+          RequestId: 'fixture-ses-request-1',
+        },
+      }, { status });
+    }
+    if (missingMessageId) {
+      return Response.json({ Response: { RequestId: 'fixture-ses-request-1' } }, { status });
+    }
+    code = tencentPayloadCode(payload);
+    return Response.json({
+      Response: { RequestId: 'fixture-ses-request-1', MessageId: `fixture-ses-message-${calls.length}` },
+    }, { status });
+  };
+  return {
+    calls,
+    get code() { return code; },
+  };
+}
+
+async function startTencentEmail(env, email, mockOptions) {
+  const mock = mockTencentSes(mockOptions);
+  const started = await startEmail(env, email);
+  return { ...started, mock, code: mock.code };
+}
+
+async function loginTencentEmail(env, email) {
+  const started = await startTencentEmail(env, email);
+  assert.equal(started.status, 200, JSON.stringify(started.data));
+  assert.match(started.code, /^\d{6}$/);
+  const verified = await auth(env, '/api/auth/email/verify', {
+    method: 'POST',
+    body: { email, code: started.code },
+  });
+  assert.equal(verified.status, 200, JSON.stringify(verified.data));
+  return {
+    ...started,
+    verified,
+    token: tokenFromSetCookie({ headers: verified.headers }),
   };
 }
 
@@ -1829,5 +1936,273 @@ test('Cloudflare email 配置下 GitHub 回归：回调合同、换票、独立�
   assert.match(r.data.user.id, /^email:/);
   assert.notEqual(r.data.user.id, sql.prepare("SELECT id FROM account_users WHERE id LIKE 'github:%'").get().id);
   assert.equal(ghCalls.length, 3);
+  sql.close();
+});
+
+test('Tencent SES 配置门禁：缺 SecretKey/模板/区/发信人不标可用，冷配置不回落且 GitHub 保持可用', async () => {
+  let fetchCalls = 0;
+  globalThis.fetch = async () => { fetchCalls += 1; throw new Error('unexpected fetch'); };
+  const githubExtra = {
+    GITHUB_CLIENT_ID: 'github-client-id',
+    GITHUB_CLIENT_SECRET: 'github-client-secret',
+  };
+  const disabledCases = [
+    { name: 'missing-secret-key', omit: 'TENCENT_SES_SECRET_KEY' },
+    { name: 'missing-secret-id', omit: 'TENCENT_SES_SECRET_ID' },
+    { name: 'missing-otp-template', omit: 'TENCENT_SES_OTP_TEMPLATE_ID' },
+    { name: 'missing-region', omit: 'TENCENT_SES_REGION' },
+    { name: 'missing-sender', omit: 'AUTH_EMAIL_FROM' },
+    { name: 'selector-unset-no-auto-enable', omit: 'AUTH_EMAIL_PROVIDER' },
+    { name: 'unknown-provider', extra: { AUTH_EMAIL_PROVIDER: 'unknown-provider' } },
+    { name: 'cloudflare-selector-no-fallback', extra: { AUTH_EMAIL_PROVIDER: 'cloudflare', RESEND_API_KEY: 're_test_secret_key' } },
+    { name: 'region-not-allowed', extra: { TENCENT_SES_REGION: 'ap-shanghai' } },
+    { name: 'template-not-positive-decimal', extra: { TENCENT_SES_OTP_TEMPLATE_ID: '0' } },
+    { name: 'template-not-decimal', extra: { TENCENT_SES_OTP_TEMPLATE_ID: '12abc' } },
+    { name: 'secret-key-newline', extra: { TENCENT_SES_SECRET_KEY: 'key\ninjected' } },
+    { name: 'secret-key-non-string', extra: { TENCENT_SES_SECRET_KEY: 123 } },
+    { name: 'allowlist-malformed', extra: { TENCENT_SES_ALLOWED_RECIPIENTS: 'not-an-email' } },
+  ];
+  for (const item of disabledCases) {
+    const sql = freshDb();
+    const env = tencentSesEnv(sql, { ...githubExtra, ...(item.extra || {}) });
+    if (item.omit) delete env[item.omit];
+    let r = await auth(env, '/api/auth/session');
+    assert.equal(r.status, 200, item.name);
+    assert.equal(r.data.user, null, item.name);
+    assert.deepEqual(r.data.providers, { email: false, github: true }, item.name);
+    assert.equal(r.text.includes(TENCENT_SES_SECRET_KEY), false, item.name);
+    r = await startEmail(env, 'gate@example.com');
+    assert.equal(r.status, 503, item.name);
+    assert.equal(typeof r.data.error, 'string', item.name);
+    assert.equal(r.text.includes(TENCENT_SES_SECRET_KEY), false, item.name);
+    assert.equal(r.text.includes(TENCENT_SES_SECRET_ID), false, item.name);
+    r = await auth(env, '/api/auth/email/verify', { method: 'POST', body: { email: 'gate@example.com', code: '123456' } });
+    assert.equal(r.status, 503, item.name);
+    // GitHub remains selectable even while email is cold/disabled.
+    r = await auth(env, '/api/auth/github?returnTo=%2Fadmin%2F');
+    assert.equal(r.status, 302, item.name);
+    assert.match(r.headers.get('Location'), /^https:\/\/github\.com\/login\/oauth\/authorize\?/, item.name);
+    sql.close();
+  }
+  assert.equal(fetchCalls, 0);
+
+  // Complete synthetic config reports email available without any network call.
+  const sql = freshDb();
+  const env = tencentSesEnv(sql, githubExtra);
+  const session = await auth(env, '/api/auth/session');
+  assert.equal(session.status, 200);
+  assert.deepEqual(session.data, { user: null, providers: { email: true, github: true } });
+  assert.equal(fetchCalls, 0);
+
+  // Form entry state: email form is rendered only when providers.email is true;
+  // the false branch shows the unavailable notice (no clickable send button).
+  const loginView = readFileSync(new URL('../src/accounts/LoginView.vue', import.meta.url), 'utf8');
+  assert.match(loginView, /const emailProvider = computed\(\(\) => ready\.value && authState\.providers\.email === true\)/);
+  assert.match(loginView, /<template v-if="emailProvider">/);
+  assert.match(loginView, /<p v-else class="login-unavailable">邮件登录尚未配置，暂不可用。<\/p>/);
+  const formStart = loginView.indexOf('<template v-if="emailProvider">');
+  const fallback = loginView.indexOf('<p v-else class="login-unavailable">邮件登录尚未配置，暂不可用。</p>');
+  assert.ok(formStart >= 0 && fallback > formStart);
+  const emailFormBlock = loginView.slice(formStart, fallback);
+  assert.match(emailFormBlock, /发送验证码/);
+  assert.match(emailFormBlock, /验证并登录/);
+  sql.close();
+});
+
+test('Tencent SES 显式切换：同发信人、首次建号/既有邮箱回登录、原值保密与会话 cookie', async () => {
+  const sql = freshDb();
+  const env = tencentSesEnv(sql);
+  const session = await auth(env, '/api/auth/session');
+  assert.deepEqual(session.data, { user: null, providers: { email: true, github: false } });
+
+  const first = await startTencentEmail(env, '  Alice@Example.com ');
+  assert.equal(first.mock.calls.length, 1);
+  const call = first.mock.calls[0];
+  assert.equal(call.url, TENCENT_SES_URL);
+  assert.equal(call.options.method, 'POST');
+  assert.equal(call.options.redirect, 'error');
+  const authorization = String(headerValue(call.options, 'Authorization') || '');
+  assert.match(authorization, /^TC3-HMAC-SHA256\s/);
+  assert.ok(authorization.includes(`Credential=${TENCENT_SES_SECRET_ID}/`));
+  assert.equal(authorization.includes(TENCENT_SES_SECRET_KEY), false);
+  assert.equal(headerValue(call.options, 'X-TC-Action'), 'SendEmail');
+  assert.equal(headerValue(call.options, 'X-TC-Version'), '2020-10-02');
+  assert.equal(headerValue(call.options, 'X-TC-Region'), TENCENT_SES_REGION);
+  assert.match(String(headerValue(call.options, 'Content-Type') || ''), /^application\/json\b/i);
+
+  const payload = call.payload;
+  assert.ok(payload && typeof payload === 'object' && !Array.isArray(payload));
+  assert.equal(payload.FromEmailAddress, TENCENT_SES_FROM);
+  const destinations = Array.isArray(payload.Destination) ? payload.Destination : [payload.Destination];
+  assert.deepEqual(destinations, ['alice@example.com']);
+  assert.equal(payload.Subject, 'CTAmap 登录验证码');
+  assert.ok(payload.Template && typeof payload.Template === 'object');
+  assert.equal(String(payload.Template.TemplateID), TENCENT_SES_TEMPLATE_ID);
+  assert.equal(payload.Template.TemplateData, JSON.stringify({ code: first.code }));
+  assert.equal(payload.TriggerType, 1);
+  const serializedPayload = JSON.stringify(payload);
+  assert.equal(serializedPayload.includes(TENCENT_SES_SECRET_KEY), false);
+  assert.equal(serializedPayload.includes(TENCENT_SES_SECRET_ID), false);
+  assert.match(first.code, /^\d{6}$/);
+  assert.equal(first.text.includes(first.code), false);
+  assert.equal(first.text.includes(TENCENT_SES_SECRET_KEY), false);
+
+  const row = sql.prepare('SELECT * FROM account_email_codes').get();
+  assert.equal(row.email, 'alice@example.com');
+  assert.equal(row.code_hash, sha256(`code\x00alice@example.com\x00${first.code}`));
+  assert.notEqual(row.code_hash, first.code);
+  assert.equal(JSON.stringify(row).includes(first.code), false);
+  assert.equal(row.attempts, 0);
+  assert.equal(row.consumed_at, null);
+  assert.equal(new Date(row.expires_at).getTime() - new Date(row.created_at).getTime(), 10 * 60 * 1000);
+
+  const wrong = first.code === '000000' ? '111111' : '000000';
+  let r = await auth(env, '/api/auth/email/verify', { method: 'POST', body: { email: 'alice@example.com', code: wrong } });
+  assert.equal(r.status, 400);
+  assert.equal(sql.prepare('SELECT attempts FROM account_email_codes').get().attempts, 1);
+
+  r = await auth(env, '/api/auth/email/verify', { method: 'POST', body: { email: 'ALICE@example.com', code: first.code } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.deepEqual(Object.keys(r.data), ['user']);
+  assert.match(r.data.user.id, /^email:[0-9a-f]{64}$/);
+  assert.equal(r.data.user.id, `email:${sha256('email\x00alice@example.com')}`);
+  assert.equal(r.data.user.name, 'alice');
+  assert.equal(r.data.user.name.includes('@'), false);
+  const firstUser = r.data.user;
+  const setCookie = r.headers.get('Set-Cookie');
+  assert.match(setCookie, /^ctamap_auth=[A-Za-z0-9_-]{43};/);
+  assert.match(setCookie, /HttpOnly/);
+  assert.match(setCookie, /Secure/);
+  assert.match(setCookie, /SameSite=Lax/);
+  assert.match(setCookie, /Path=\//);
+  assert.match(setCookie, /Max-Age=2592000/);
+  assert.equal(/\bDomain=/i.test(setCookie), false);
+  const token = tokenFromSetCookie({ headers: r.headers });
+  assert.match(token, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal(sql.prepare('SELECT hash FROM account_sessions').get().hash, sha256(token));
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM account_users').get().n, 1);
+  assert.equal(sql.prepare("SELECT count(*) AS n FROM account_identities WHERE provider='email' AND subject='alice@example.com'").get().n, 1);
+  assert.notEqual(sql.prepare('SELECT consumed_at FROM account_email_codes ORDER BY id DESC LIMIT 1').get().consumed_at, null);
+
+  // Existing email logs in to the same account via the same sender; no second account is created.
+  const second = await loginTencentEmail(env, 'alice@example.com');
+  assert.equal(second.mock.calls.length, 1);
+  assert.equal(second.mock.calls[0].payload.FromEmailAddress, payload.FromEmailAddress);
+  assert.deepEqual(
+    Array.isArray(second.mock.calls[0].payload.Destination)
+      ? second.mock.calls[0].payload.Destination
+      : [second.mock.calls[0].payload.Destination],
+    ['alice@example.com'],
+  );
+  assert.equal(second.verified.data.user.id, firstUser.id);
+  assert.equal(second.verified.data.user.name, 'alice');
+  assert.notEqual(second.token, token);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM account_users').get().n, 1);
+  assert.equal(sql.prepare("SELECT count(*) AS n FROM account_identities WHERE provider='email' AND subject='alice@example.com'").get().n, 1);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM account_sessions').get().n, 2);
+  r = await auth(env, '/api/auth/session', { headers: cookieHeader(second.token) });
+  assert.equal(r.data.user.id, firstUser.id);
+  assert.equal(r.data.user.name, 'alice');
+
+  // Code is single-use; reusing the first code fails and issues no cookie.
+  r = await auth(env, '/api/auth/email/verify', { method: 'POST', body: { email: 'alice@example.com', code: first.code } });
+  assert.equal(r.status, 400);
+  assert.equal(r.headers.get('Set-Cookie'), null);
+
+  // A different email gets a new account and also uses the configured same sender.
+  const bob = await loginTencentEmail(env, 'bob@example.com');
+  assert.equal(bob.mock.calls[0].payload.FromEmailAddress, payload.FromEmailAddress);
+  assert.notEqual(bob.verified.data.user.id, firstUser.id);
+  assert.equal(bob.verified.data.user.name, 'bob');
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM account_users').get().n, 2);
+  sql.close();
+});
+
+test('Tencent SES 发送失败与收件人沙箱：非 accepted 均通用 502、清理验证码且不泄露细节', async () => {
+  const failureCases = [
+    { name: 'provider-error', opts: { providerError: 'RequestLimitExceeded' } },
+    { name: 'missing-message-id', opts: { missingMessageId: true } },
+    { name: 'non-json-body', opts: { rejectBody: true } },
+    { name: 'network-error', opts: { networkError: true } },
+    { name: 'http-500', opts: { status: 500 } },
+  ];
+  for (const item of failureCases) {
+    const sql = freshDb();
+    const env = tencentSesEnv(sql);
+    const mock = mockTencentSes(item.opts);
+    const r = await startEmail(env, `${item.name}@example.com`);
+    assert.equal(r.status, 502, item.name);
+    assert.equal(r.data.error, '验证码发送失败，请稍后再试', item.name);
+    assert.equal(r.text.includes('secret-detail'), false, item.name);
+    assert.equal(r.text.includes(TENCENT_SES_SECRET_KEY), false, item.name);
+    assert.equal(r.text.includes(TENCENT_SES_SECRET_ID), false, item.name);
+    assert.equal(r.text.includes(item.name), false, item.name);
+    assert.equal(sql.prepare('SELECT count(*) AS n FROM account_email_codes WHERE consumed_at IS NULL').get().n, 0, item.name);
+    assert.equal(sql.prepare('SELECT count(*) AS n FROM account_email_codes').get().n, 1, item.name);
+    assert.equal(mock.calls.length, 1, item.name);
+    sql.close();
+  }
+
+  // Optional exact-recipient sandbox: out-of-list destinations are rejected
+  // before any provider network call and cannot send arbitrary mail.
+  let sql = freshDb();
+  let env = tencentSesEnv(sql, { TENCENT_SES_ALLOWED_RECIPIENTS: 'allowed@example.com' });
+  let mock = mockTencentSes();
+  let r = await startEmail(env, 'blocked@example.com');
+  assert.equal(r.status, 502);
+  assert.equal(r.data.error, '验证码发送失败，请稍后再试');
+  assert.equal(r.text.includes('blocked@example.com'), false);
+  assert.equal(mock.calls.length, 0);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM account_email_codes WHERE consumed_at IS NULL').get().n, 0);
+  sql.close();
+
+  // In-list destination succeeds through the same adapter.
+  sql = freshDb();
+  env = tencentSesEnv(sql, { TENCENT_SES_ALLOWED_RECIPIENTS: 'allowed@example.com' });
+  mock = mockTencentSes();
+  r = await startEmail(env, ' allowed@example.com ');
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.deepEqual(r.data, { ok: true });
+  assert.equal(mock.calls.length, 1);
+  assert.match(mock.code, /^\d{6}$/);
+  sql.close();
+});
+
+test('Tencent SES 配置下 GitHub 回归：provider identity、owner 登录路径与跨 provider 不合并不变', async () => {
+  const sql = freshDb();
+  const env = tencentSesEnv(sql, {
+    GITHUB_CLIENT_ID: 'github-client-id',
+    GITHUB_CLIENT_SECRET: 'github-client-secret',
+  });
+  let r = await auth(env, '/api/auth/session');
+  assert.deepEqual(r.data, { user: null, providers: { email: true, github: true } });
+
+  mockGithub();
+  const started = await githubStart(env, '/admin/');
+  assert.equal(started.params.get('redirect_uri'), `${ORIGIN}/api/auth/callback/github`);
+  r = await auth(env, `/api/auth/callback/github?code=gh-code-owner&state=${started.params.get('state')}`, {
+    headers: started.oauthCookie,
+  });
+  assert.equal(r.status, 302, JSON.stringify(r.data));
+  assert.equal(r.headers.get('Location'), '/admin/');
+  const ghToken = tokenFromSetCookie({ headers: r.headers });
+  assert.match(ghToken, /^[A-Za-z0-9_-]{43}$/);
+  const ghId = `github:${sha256('github\x0012345')}`;
+  assert.equal(sql.prepare("SELECT id FROM account_users WHERE id LIKE 'github:%'").get().id, ghId);
+  const ghIdentity = sql.prepare("SELECT provider,subject,user_id FROM account_identities WHERE provider='github'").get();
+  assert.equal(ghIdentity.provider, 'github');
+  assert.equal(ghIdentity.subject, '12345');
+  assert.equal(ghIdentity.user_id, ghId);
+  r = await auth(env, '/api/auth/session', { headers: cookieHeader(ghToken) });
+  assert.equal(r.data.user.id, ghId);
+  assert.deepEqual(r.data.providers, { email: true, github: true });
+
+  // Email account with the same address stays separate (no auto-link/merge).
+  const emailLogin = await loginTencentEmail(env, 'octocat@example.com');
+  assert.match(emailLogin.verified.data.user.id, /^email:/);
+  assert.notEqual(emailLogin.verified.data.user.id, ghId);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM account_users').get().n, 2);
+  assert.equal(sql.prepare("SELECT count(*) AS n FROM account_identities WHERE provider='github'").get().n, 1);
+  assert.equal(sql.prepare("SELECT count(*) AS n FROM account_identities WHERE provider='email'").get().n, 1);
   sql.close();
 });

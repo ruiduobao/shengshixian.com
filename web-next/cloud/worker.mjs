@@ -375,7 +375,7 @@ async function callAuth(request, env, path) {
   }
 }
 
-async function callClues(request, env, path) {
+async function callClues(request, env, path, ctx) {
   const route = normalizeRoutePath(path);
   if (route !== '/api/clues' && !route.startsWith('/api/clues/')) return null;
   try {
@@ -383,7 +383,7 @@ async function callClues(request, env, path) {
     if (!mod || typeof mod.handleClues !== 'function') {
       return hardenPrivateResponse(errorJson(503, '线索服务暂不可用'));
     }
-    const response = await mod.handleClues(request, env);
+    const response = await mod.handleClues(request, env, ctx);
     if (!(response instanceof Response)) return hardenPrivateResponse(errorJson(404, '接口不存在'));
     return hardenPrivateResponse(response);
   } catch {
@@ -731,7 +731,7 @@ export default {
       }
       const authResponse = await callAuth(request, env, path);
       if (authResponse) return authResponse;
-      const cluesResponse = await callClues(request, env, path);
+      const cluesResponse = await callClues(request, env, path, ctx);
       if (cluesResponse) return cluesResponse;
       const nativeResponse = await callNativeFeatures(request, env, path, method, ctx);
       if (nativeResponse) return nativeResponse;
