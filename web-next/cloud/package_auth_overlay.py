@@ -5,7 +5,8 @@ Mode auth-only overlay on the existing static VuePress site.
 This script:
   * copies every existing old static asset byte-for-byte (never rewrites old
     HTML/CSS/JS/downloads; refuses links/junctions);
-  * verifies the frozen cloud/accounts.mjs SHA-256 before bundling;
+  * verifies the frozen cloud/accounts.mjs and cloud/mail-tencent-ses.mjs
+    SHA-256 bindings before bundling;
   * adds only ``_worker.js``, ``login/index.html`` and auth-only header rules,
     plus missing legacy URL alias rules in ``_redirects``;
   * merges (never blindly overwrites) an existing ``_headers``/``_redirects``:
@@ -42,12 +43,15 @@ import time
 import urllib.parse
 from pathlib import Path
 
-# Exact frozen objects for the auth/GitHub-callback candidate and fixed full
-# SHA-256 bindings. EOL variants (LF worktree vs CRLF archive) of the same
-# normalized object are distinguished and reported; no flag can skip a check.
-FROZEN_ACCOUNTS_KNOWN_RAW_SHA256 = "cb831f6bbbece43d621f7dae48a522df71d57ef811e239ad2b3a72d1eb3fd30c"
-FROZEN_ACCOUNTS_LF_SHA256 = "cb831f6bbbece43d621f7dae48a522df71d57ef811e239ad2b3a72d1eb3fd30c"
-FROZEN_ACCOUNTS_GIT_BLOB = "f299ebc6ac65d880027be25965998aba8523bd0b"
+# Exact frozen objects for the auth/Tencent-SES/GitHub-callback candidate and
+# fixed full SHA-256 bindings. EOL variants (LF worktree vs CRLF archive) of
+# the same normalized object are distinguished and reported; no flag can skip
+# a check.
+FROZEN_ACCOUNTS_KNOWN_RAW_SHA256 = "e4ddef9b253fa28947651be424ff13c3c95189c1ec8113f2d1526ca5c3841686"
+FROZEN_ACCOUNTS_LF_SHA256 = "e4ddef9b253fa28947651be424ff13c3c95189c1ec8113f2d1526ca5c3841686"
+FROZEN_ACCOUNTS_GIT_BLOB = "ac37696851fab91d5b35dbd7635db7a9bb9ac1b0"
+FROZEN_TENCENT_SES_LF_SHA256 = "b7ed2361473b8ae1a9db0ae69a9dc21320081c4ee5c516eafe322e11aa8a49b1"
+FROZEN_TENCENT_SES_GIT_BLOB = "a7d385e3ec879a33062b569c1159f4a213049d01"
 FROZEN_SESSION_LF_SHA256 = "4c8a77cbc7b044fd8d10b736ca70de53258aabfb9b866a1be7e557241f9c644d"
 FROZEN_SESSION_GIT_BLOB = "8c299fad3113e6410585f1659ebda91375c2a72e"
 FROZEN_IDENTITY_LF_SHA256 = "80375087063be07cb3ae2c5d296b40bd6b77358ebfbd3eb0f854d447eb3b0da3"
@@ -650,7 +654,12 @@ def _bundle_worker(accounts: Path, template: Path, compat: Path, esbuild: Path,
     support_dir = accounts.parent
     session = support_dir / "session.mjs"
     identity = support_dir / "review-identity.mjs"
-    for label, path in (("session.mjs", session), ("review-identity.mjs", identity)):
+    tencent_ses = support_dir / "mail-tencent-ses.mjs"
+    for label, path in (
+        ("session.mjs", session),
+        ("review-identity.mjs", identity),
+        ("mail-tencent-ses.mjs", tencent_ses),
+    ):
         if not path.is_file() or _is_link(path):
             raise OverlayError(f"{label} is missing next to accounts.mjs")
     stage = workdir / "bundle"
@@ -662,6 +671,7 @@ def _bundle_worker(accounts: Path, template: Path, compat: Path, esbuild: Path,
     shutil.copyfile(accounts, stage / "cloud" / "accounts.mjs")
     shutil.copyfile(session, stage / "cloud" / "session.mjs")
     shutil.copyfile(identity, stage / "cloud" / "review-identity.mjs")
+    shutil.copyfile(tencent_ses, stage / "cloud" / "mail-tencent-ses.mjs")
     shutil.copyfile(compat, stage / "compat" / "legacy-route-map.json")
     # Re-check staged copies against the same frozen objects.
     _verify_frozen_text_object(
@@ -676,6 +686,10 @@ def _bundle_worker(accounts: Path, template: Path, compat: Path, esbuild: Path,
     _verify_frozen_text_object(
         stage / "cloud" / "review-identity.mjs", "staged review-identity.mjs",
         lf_sha256=FROZEN_IDENTITY_LF_SHA256, git_blob_sha1=FROZEN_IDENTITY_GIT_BLOB,
+    )
+    _verify_frozen_text_object(
+        stage / "cloud" / "mail-tencent-ses.mjs", "staged mail-tencent-ses.mjs",
+        lf_sha256=FROZEN_TENCENT_SES_LF_SHA256, git_blob_sha1=FROZEN_TENCENT_SES_GIT_BLOB,
     )
     _verify_frozen_text_object(
         stage / "cloud" / "auth_overlay_worker.mjs", "staged worker template",
@@ -774,7 +788,12 @@ def build(static_root, output, accounts, compat, *, worker_template=None, esbuil
     # reported distinctly and no option can skip these checks.
     session_path = accounts_path.parent / "session.mjs"
     identity_path = accounts_path.parent / "review-identity.mjs"
-    for label, path in (("session.mjs", session_path), ("review-identity.mjs", identity_path)):
+    tencent_ses_path = accounts_path.parent / "mail-tencent-ses.mjs"
+    for label, path in (
+        ("session.mjs", session_path),
+        ("review-identity.mjs", identity_path),
+        ("mail-tencent-ses.mjs", tencent_ses_path),
+    ):
         _check_no_links(_lexical_abs(path), label)
         if not path.is_file():
             raise OverlayError(f"{label} is missing next to accounts.mjs")
@@ -791,6 +810,10 @@ def build(static_root, output, accounts, compat, *, worker_template=None, esbuil
         "review_identity": _verify_frozen_text_object(
             identity_path, "review-identity.mjs",
             lf_sha256=FROZEN_IDENTITY_LF_SHA256, git_blob_sha1=FROZEN_IDENTITY_GIT_BLOB,
+        ),
+        "tencent_ses_provider": _verify_frozen_text_object(
+            tencent_ses_path, "mail-tencent-ses.mjs",
+            lf_sha256=FROZEN_TENCENT_SES_LF_SHA256, git_blob_sha1=FROZEN_TENCENT_SES_GIT_BLOB,
         ),
         "route_map": _verify_frozen_text_object(
             compat_path, "legacy route map",
@@ -908,6 +931,9 @@ def build(static_root, output, accounts, compat, *, worker_template=None, esbuil
             "review_identity_sha256": bindings["review_identity"]["raw_sha256"],
             "review_identity_lf_sha256": bindings["review_identity"]["lf_sha256"],
             "review_identity_git_blob_sha1": bindings["review_identity"]["git_blob_sha1"],
+            "tencent_ses_provider_sha256": bindings["tencent_ses_provider"]["raw_sha256"],
+            "tencent_ses_provider_lf_sha256": bindings["tencent_ses_provider"]["lf_sha256"],
+            "tencent_ses_provider_git_blob_sha1": bindings["tencent_ses_provider"]["git_blob_sha1"],
             "template_sha256": bindings["worker_template"]["raw_sha256"],
             "template_lf_sha256": bindings["worker_template"]["lf_sha256"],
             "template_git_blob_sha1": bindings["worker_template"]["git_blob_sha1"],

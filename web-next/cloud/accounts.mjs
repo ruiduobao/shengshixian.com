@@ -1,5 +1,6 @@
-// Optional account login for CTAmap: email one-time codes via Resend (default)
-// or Cloudflare Email Sending (explicit AUTH_EMAIL_PROVIDER=cloudflare) and
+// Optional account login for CTAmap: email one-time codes via Resend (default),
+// Cloudflare Email Sending (explicit AUTH_EMAIL_PROVIDER=cloudflare) or
+// Tencent Cloud SES (explicit AUTH_EMAIL_PROVIDER=tencent-ses), plus
 // GitHub OAuth with PKCE/state. It integrates with session.mjs as a normal
 // cloud identity, but accounts always have role 'user'; reviewer/admin roles
 // are still granted only by the existing Cloudflare Access verification.
@@ -22,6 +23,13 @@
 //                                         delivers to verified destination
 //                                         addresses, arbitrary recipients require
 //                                         a paid plan
+//   AUTH_EMAIL_PROVIDER=tencent-ses          switch email delivery to Tencent
+//                                           Cloud SES OTP template; requires
+//                                           AUTH_EMAIL_FROM,
+//                                           TENCENT_SES_SECRET_ID,
+//                                           TENCENT_SES_SECRET_KEY,
+//                                           TENCENT_SES_REGION and
+//                                           TENCENT_SES_OTP_TEMPLATE_ID
 //   GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET GitHub OAuth (disabled unless all set)
 //   AUTH_ORIGIN or PUBLIC_ORIGIN          exact trusted origin; callback is
 //                                         <origin>/api/auth/callback/github
@@ -32,6 +40,7 @@
 //                                         stay on https://shengshixian.com.
 //   DB                                    D1 binding with accounts.sql applied
 
+import { sendTencentSesOtp, tencentSesConfigured } from './mail-tencent-ses.mjs';
 import { appendReviewIdentityKeys, emailIdentityKey } from './review-identity.mjs';
 
 const enc = new TextEncoder();
@@ -197,6 +206,9 @@ function emailProvider(env) {
       && secretOk(env.CLOUDFLARE_EMAIL_API_TOKEN)
       ? 'cloudflare'
       : null;
+  }
+  if (provider === 'tencent-ses') {
+    return tencentSesConfigured(env, 'otp') ? 'tencent-ses' : null;
   }
   return null;
 }
@@ -484,8 +496,22 @@ async function sendCloudflareEmail(env, email, message) {
   }
 }
 
+async function sendTencentSesEmail(env, email, code) {
+  let result;
+  try {
+    result = await sendTencentSesOtp(env, email, code);
+  } catch {
+    throw new HttpError(502, '验证码发送失败，请稍后再试');
+  }
+  if (!result || result.ok !== true || result.outcome !== 'accepted') {
+    throw new HttpError(502, '验证码发送失败，请稍后再试');
+  }
+  return result;
+}
+
 async function sendEmailCode(env, email, code) {
   const provider = emailProvider(env);
+  if (provider === 'tencent-ses') return await sendTencentSesEmail(env, email, code);
   const message = emailMessage(code);
   if (provider === 'cloudflare') return await sendCloudflareEmail(env, email, message);
   if (provider === 'resend') return await sendResendEmail(env, email, message);
