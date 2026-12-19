@@ -516,7 +516,26 @@ function sanitizeNativeCoverage(raw) {
     complete: raw.complete === true,
     fullCoverage: raw.fullCoverage === true,
     notNationwide: raw.notNationwide === true
-  }, ['years', 'levels', 'provinces', 'scopeIds', 'unsupported'])
+  }, ['years', 'levels', 'provinces', 'scopeIds', 'unsupported', 'completeScopeIds'])
+}
+
+export function nativeAvailableYears(meta) {
+  if (!meta || meta.fullCoverage !== false || meta.partial !== true) return []
+  const coverage = meta.coverage && typeof meta.coverage === 'object' ? meta.coverage : null
+  const raw = coverage && Array.isArray(coverage.years) ? coverage.years : []
+  return [...new Set(raw.map(Number).filter((year) =>
+    Number.isInteger(year) && year >= YEAR_MIN && year <= YEAR_MAX))].sort((a, b) => a - b)
+}
+
+// Partial roots may serve a nationwide province=all response only when the
+// contract explicitly attests that exact year/province/all scope as complete.
+export function nativeAllowsCompleteScopeAll(meta, year, level, province = 'all') {
+  if (!meta || meta.fullCoverage === true) return true
+  if (meta.partial !== true || String(province) !== 'all' || String(level) !== 'province') return false
+  const coverage = meta.coverage && typeof meta.coverage === 'object' ? meta.coverage : {}
+  const complete = Array.isArray(coverage.completeScopeIds) ? coverage.completeScopeIds : []
+  const y = Number(year)
+  return Number.isInteger(y) && complete.includes(`${y}/province/all`)
 }
 
 function sanitizeNativeOverlay(raw) {

@@ -28,6 +28,15 @@ const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
 const FULL_SCOPE_REGISTRY_KEY = '.native-features-full-scope-registry.json';
 const FULL_SCOPE_REGISTRY_SCHEMA = 'ctamap-native-full-scope-registry-v1';
 const MAX_SCOPE_REGISTRY_BYTES = 8 * 1024 * 1024;
+// Independent SHA-pinned phase metadata root. It is selected only when
+// NATIVE_FEATURES_PHASE_ROOT_SHA256 is set; canonical full root keys are never
+// touched/read in phase mode. Canonical full activation returns by removing
+// the phase env vars (explicit env switch) and uses the normal fixed root.
+const PHASE_ROOT_SCHEMA = 'ctamap-native-features-phase-v1';
+const PHASE_ROOT_DEFAULT_KEY = 'native-features/phase.json';
+const PHASE_ROOT_KEY_RE = /^native-features\/(?:phase\.json|phases\/[A-Za-z0-9._-]{1,64}\.json)$/;
+const MAX_PHASE_ROOT_BYTES = 512 * 1024;
+const PHASE_SCOPE_ID_RE = /^[0-9]{4}\/(?:province|prefecture|county)\/(?:all|[0-9]{6})$/;
 // Optional Cloudflare Cache API edge caching. The cache key is a fixed schema
 // plus verified root/year-index content pins, never a self-reported version.
 const EDGE_CACHE_SCHEMA = 'ctamap-native-feature-edge-cache-v1';
@@ -476,6 +485,10 @@ function publicCoverage(coverage) {
     out.scopeIds = [...new Set(coverage.scopeIds.filter((id) =>
       typeof id === 'string' && /^[0-9]{4}\/(?:province|prefecture|county)\/(?:all|[0-9]{6})$/.test(id)))];
   }
+  if (Array.isArray(coverage.completeScopeIds)) {
+    out.completeScopeIds = [...new Set(coverage.completeScopeIds.filter((id) =>
+      typeof id === 'string' && /^[0-9]{4}\/province\/all$/.test(id)))];
+  }
   if (Array.isArray(coverage.unsupported)) {
     out.unsupported = coverage.unsupported
       .filter((item) => typeof item === 'string' && item.length <= 120
@@ -584,6 +597,32 @@ function withContractHeaders(response, contract) {
 
 function ensureScopeAllowed(contract, year, level, province) {
   if (!contract || contract.fullCoverage === true) return;
+  if (contract.mode === 'phase') {
+    const cov = isObject(contract.coverage) ? contract.coverage : {};
+    const years = Array.isArray(cov.years) ? new Set(cov.years.map(String)) : null;
+    const levels = Array.isArray(cov.levels) ? new Set(cov.levels.map(String)) : null;
+    const provinces = Array.isArray(cov.provinces) ? new Set(cov.provinces.map(String)) : null;
+    const scopeIds = Array.isArray(cov.scopeIds) ? new Set(cov.scopeIds.map(String)) : null;
+    if ((years && !years.has(String(year))) || (levels && !levels.has(level))
+      || (province !== 'all' && provinces && !provinces.has(province))) {
+      fail(404, 'not_found', `当前阶段根（${contract.scope}）未声明范围 ${year}/${level}/${province}`, contract);
+    }
+    if (province === 'all') {
+      const complete = new Set(Array.isArray(cov.completeScopeIds) ? cov.completeScopeIds.map(String) : []);
+      if (level !== 'province' || !complete.has(`${year}/${level}/all`)
+        || (scopeIds && !scopeIds.has(`${year}/${level}/all`))) {
+        fail(409, 'partial_coverage_nationwide_unavailable',
+          `当前阶段根仅声明有限可用范围（${contract.scope}），${year}/${level}/all 未经全部范围证明，已拒绝`,
+          contract);
+      }
+      return;
+    }
+    const scopeId = `${year}/${level}/${province}`;
+    if (scopeIds && !scopeIds.has(scopeId)) {
+      fail(404, 'not_found', `当前阶段根（${contract.scope}）未声明范围 ${scopeId}`, contract);
+    }
+    return;
+  }
   if (province === 'all') {
     fail(409, 'partial_coverage_nationwide_unavailable',
       `当前根仅声明有限局部覆盖（${contract.scope}），province=all 不宣称全国，已拒绝`,
@@ -925,7 +964,118 @@ function verifyYearIndexAgainstScopeRegistry(contract, year, yearIndex) {
   contract.nationwideForYear = true;
 }
 
+function phaseRootConfig(env) {
+  const rawSha = typeof env?.NATIVE_FEATURES_PHASE_ROOT_SHA256 === 'string'
+    ? env.NATIVE_FEATURES_PHASE_ROOT_SHA256.trim().toLowerCase() : '';
+  const rawKey = typeof env?.NATIVE_FEATURES_PHASE_ROOT_KEY === 'string'
+    ? env.NATIVE_FEATURES_PHASE_ROOT_KEY.trim() : '';
+  if (!rawSha) {
+    if (rawKey) fail(503, 'phase_root_unconfigured', '阶段根配置缺少 NATIVE_FEATURES_PHASE_ROOT_SHA256');
+    return null;
+  }
+  if (!SHA_RE.test(rawSha)) fail(503, 'phase_root_unconfigured', 'NATIVE_FEATURES_PHASE_ROOT_SHA256 无效');
+  const key = rawKey || PHASE_ROOT_DEFAULT_KEY;
+  if (!PHASE_ROOT_KEY_RE.test(key)) fail(503, 'phase_root_unconfigured', '阶段根 key 不在白名单');
+  return { key, sha256: rawSha };
+}
+
+function parsePhaseRootDocument(doc, phaseKey, phaseSha) {
+  const failPhase = (message) => fail(503, 'phase_root_corrupt', `原生要素阶段根无效：${message}`);
+  if (!isObject(doc)) failPhase('根不是对象');
+  validateHeader(doc, '原生要素阶段根');
+  if (doc.schema !== PHASE_ROOT_SCHEMA) failPhase('schema 无效');
+  if (typeof doc.phase !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(doc.phase)) failPhase('phase 标识无效');
+  const scope = publicScope(doc.scope);
+  if (scope === 'unknown') failPhase('scope 无效');
+  const year = doc.year;
+  if (!Number.isInteger(year) || year < FIRST_YEAR || year > LAST_YEAR) failPhase('year 无效');
+  const yi = doc.yearIndex;
+  if (!isObject(yi) || yi.key !== `${PREFIX}index/${year}.json`
+    || !Number.isSafeInteger(yi.bytes) || yi.bytes < 1 || yi.bytes > NATIVE_FEATURE_LIMITS.maxYearIndexBytes
+    || typeof yi.sha256 !== 'string' || !SHA_RE.test(yi.sha256)) failPhase('yearIndex 锁定无效');
+  if (!isObject(doc.coverage)) failPhase('缺少 coverage');
+  const cov = doc.coverage;
+  if (cov.complete === true || cov.fullCoverage === true || cov.notNationwide === false) {
+    failPhase('coverage 不能自称完整或全时段');
+  }
+  if (!Array.isArray(cov.years) || cov.years.length !== 1 || cov.years[0] !== year) {
+    failPhase('coverage.years 必须仅绑定当前已验年份');
+  }
+  if (!Array.isArray(cov.levels) || cov.levels.length === 0
+    || !cov.levels.every((lv) => LEVELS.includes(lv)) || new Set(cov.levels).size !== cov.levels.length) {
+    failPhase('coverage.levels 无效');
+  }
+  const provinces = cov.provinces;
+  if (!Array.isArray(provinces) || provinces.some((c) => typeof c !== 'string' || !CODE_RE.test(c))
+    || new Set(provinces).size !== provinces.length) failPhase('coverage.provinces 无效');
+  const scopeIds = cov.scopeIds;
+  if (!Array.isArray(scopeIds) || scopeIds.length === 0
+    || scopeIds.some((id) => typeof id !== 'string' || !PHASE_SCOPE_ID_RE.test(id) || !id.startsWith(`${year}/`))
+    || new Set(scopeIds).size !== scopeIds.length) failPhase('coverage.scopeIds 无效');
+  const completeScopeIds = doc.completeScopeIds === undefined ? [] : doc.completeScopeIds;
+  if (!Array.isArray(completeScopeIds)
+    || completeScopeIds.some((id) => typeof id !== 'string' || !/^[0-9]{4}\/province\/all$/.test(id)
+      || !id.startsWith(`${year}/`) || !scopeIds.includes(id))
+    || new Set(completeScopeIds).size !== completeScopeIds.length) failPhase('completeScopeIds 无效');
+  if (completeScopeIds.length > 0 && !cov.levels.includes('province')) failPhase('completeScopeIds 需要 province 层');
+  const normalizedCoverage = {
+    mode: typeof cov.mode === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(cov.mode) ? cov.mode : scope,
+    complete: false,
+    fullCoverage: false,
+    notNationwide: true,
+    years: [year],
+    levels: [...cov.levels],
+    provinces: [...provinces],
+    scopeIds: [...scopeIds],
+    completeScopeIds: [...completeScopeIds],
+  };
+  const root = {
+    schemaVersion: 1,
+    format: FORMAT,
+    precision: 'native',
+    simplified: false,
+    version: doc.phase,
+    scope,
+    previewOnly: false,
+    complete: false,
+    coverage: normalizedCoverage,
+    years: { [String(year)]: { key: yi.key, bytes: yi.bytes, sha256: yi.sha256 } },
+  };
+  return { root, scope, coverage: normalizedCoverage, phase: doc.phase, year, phaseKey, phaseSha };
+}
+
+async function loadPhaseRootContract(env, config) {
+  const bucket = bucketOf(env);
+  const bytes = await readBytes(bucket, config.key, MAX_PHASE_ROOT_BYTES, '原生要素阶段根');
+  if (bytes === null) fail(503, 'phase_root_missing', '原生要素阶段根对象缺失');
+  const actualSha = await sha256Hex(bytes);
+  if (actualSha !== config.sha256) fail(503, 'phase_root_corrupt', '原生要素阶段根 SHA 与配置 pin 不一致');
+  const parsed = decodeAndParse(bytes, '原生要素阶段根').data;
+  const info = parsePhaseRootDocument(parsed, config.key, actualSha);
+  const versionId = await sha256Hex(new TextEncoder().encode(`phase:${actualSha}`));
+  const context = contractContext(info.root, actualSha, null, null, {
+    mode: 'phase',
+    scope: info.scope,
+    fullCoverage: false,
+    overlay: null,
+    coverage: info.coverage,
+    versionId,
+  });
+  context.rootIndexKey = config.key;
+  context._root = info.root;
+  context._phase = {
+    phase: info.phase,
+    year: info.year,
+    completeScopeIds: info.coverage.completeScopeIds,
+    phaseRootKey: config.key,
+    phaseRootSha256: actualSha,
+  };
+  return { contract: context, root: info.root };
+}
+
 async function loadBaseRootContract(env) {
+  const phaseConfig = phaseRootConfig(env);
+  if (phaseConfig !== null) return loadPhaseRootContract(env, phaseConfig);
   const bucket = bucketOf(env);
   const rootBytes = await readBytes(bucket, `${PREFIX}index.json`,
     NATIVE_FEATURE_LIMITS.maxIndexBytes, '原生要素索引');
@@ -1093,6 +1243,7 @@ async function loadBaseRootContract(env) {
 async function loadRootContract(env, options = {}) {
   const loaded = await loadBaseRootContract(env);
   const contract = loaded.contract;
+  if (contract.mode === 'phase') return loaded;
   const baseVersion = contract.versionId;
   contract.baseVersion = baseVersion;
   contract.updateState = null;
@@ -1156,6 +1307,17 @@ async function loadYearIndex(env, year, contract = null) {
   validateHeader(yearIndex, '原生要素索引');
   if (yearIndex.year !== year || !isObject(yearIndex.levels)) {
     fail(503, 'corrupt', '原生要素索引无效', contract);
+  }
+  if (contract.mode === 'phase') {
+    const complete = Array.isArray(contract.coverage?.completeScopeIds)
+      ? contract.coverage.completeScopeIds : [];
+    if (complete.includes(`${year}/province/all`)) {
+      const provinceEntries = isObject(yearIndex.levels) ? yearIndex.levels.province : null;
+      if (!isObject(provinceEntries) || !hasOwn(provinceEntries, 'all')) {
+        fail(503, 'year_scope_registry_mismatch', '阶段根声明的全国省级范围缺少 year index all 条目', contract);
+      }
+      parseEntry(provinceEntries.all, year, 'province', 'all');
+    }
   }
   if (contract.fullCoverage === true) {
     contract.nationwideForYear = false;
@@ -2317,7 +2479,7 @@ export async function handleNativeFeatures(request, env, ctx) {
     ensureScopeAllowed(activeContract, year, level, province);
     let applicable = false;
     try {
-      applicable = await overlayApplicable(scopedEnv, year, level, province);
+      applicable = activeContract.mode === 'phase' ? false : await overlayApplicable(scopedEnv, year, level, province);
     } catch (error) {
       if (error instanceof NativeFeaturesError) throw error;
       fail(503, 'unavailable', '修订叠加暂不可用');

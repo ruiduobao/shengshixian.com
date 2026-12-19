@@ -152,7 +152,37 @@ function parseJsonText(text, unavailableMessage) {
   }
 }
 
+function nativePhaseEnabled(env) {
+  const rawSha = typeof env?.NATIVE_FEATURES_PHASE_ROOT_SHA256 === 'string'
+    ? env.NATIVE_FEATURES_PHASE_ROOT_SHA256.trim() : '';
+  const rawKey = typeof env?.NATIVE_FEATURES_PHASE_ROOT_KEY === 'string'
+    ? env.NATIVE_FEATURES_PHASE_ROOT_KEY.trim() : '';
+  return rawSha !== '' || rawKey !== '';
+}
+
+async function nativePhaseYears(env) {
+  if (!nativePhaseEnabled(env)) return null;
+  const mod = await import('./native-features.mjs');
+  if (!mod || typeof mod.loadNativeRootContract !== 'function') {
+    throw new DataError(503, '目录暂不可用');
+  }
+  let contract;
+  try {
+    contract = await mod.loadNativeRootContract(env);
+  } catch (error) {
+    throw new DataError(error?.status || 503, error?.message || '目录暂不可用');
+  }
+  const years = Array.isArray(contract?.coverage?.years)
+    ? [...new Set(contract.coverage.years.map(Number).filter((year) =>
+      Number.isInteger(year) && year >= FIRST_YEAR && year <= LAST_YEAR))].sort((a, b) => a - b)
+    : [];
+  if (!years.length) throw new DataError(503, '目录暂不可用');
+  return years;
+}
+
 async function handleYears(env) {
+  const phaseYears = await nativePhaseYears(env);
+  if (phaseYears) return jsonResponse({ years: phaseYears });
   const text = await readR2Text(env, 'manifest.json', '目录暂不可用');
   if (text === null) throw new DataError(503, '目录暂不可用');
   const manifest = parseJsonText(text, '目录暂不可用');
@@ -172,6 +202,8 @@ async function handleYears(env) {
 async function handleCatalog(env, params) {
   const year = parseYearParam(params);
   if (year === null) return errorJson(400, 'year 必须是 1949 至 2026 的四位年份');
+  const phaseYears = await nativePhaseYears(env);
+  if (phaseYears && !phaseYears.includes(year)) return errorJson(404, '未找到该年份的目录');
   const text = await readR2Text(env, `packages/${year}/catalog.json`, '目录暂不可用');
   if (text === null) return errorJson(404, '未找到该年份的目录');
   const catalog = parseJsonText(text, '目录暂不可用');
@@ -208,6 +240,8 @@ async function handleSearch(env, params) {
   const term = rawTerm.trim();
   if (!term) return errorJson(400, '搜索关键词须为 1 至 64 个有效字符');
 
+  const phaseYears = await nativePhaseYears(env);
+  if (phaseYears && !phaseYears.includes(year)) return errorJson(404, '未找到该年份的搜索索引');
   const text = await readR2Text(env, `packages/${year}/search.json`, '目录暂不可用');
   if (text === null) return errorJson(404, '未找到该年份的搜索索引');
   const search = parseJsonText(text, '目录暂不可用');

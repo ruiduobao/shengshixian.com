@@ -10,6 +10,9 @@ import {
   fetchReviews,
   fetchYears,
   isAbortError,
+  nativeAllowsCompleteScopeAll,
+  nativeAvailableYears,
+  prepareNativeFeatures,
   qualityNotices
 } from '../atlas/api.js'
 import { buildScene, project } from '../atlas/geo.js'
@@ -643,7 +646,7 @@ function partialCoverageNote(meta, requestedProvince) {
   return '仅声明范围可用：' + scopeText + '（不宣称全国）' + requested
 }
 
-function nativeContractState(meta, requestedProvince) {
+function nativeContractState(meta, requestedProvince, requestedYear = null, requestedLevel = null) {
   if (!meta.rootVersion) return { ok: false, state: 'unavailable', note: '接口未返回完整覆盖标记（缺少 rootVersion）' }
   if (typeof meta.fullCoverage !== 'boolean') return { ok: false, state: 'unavailable', note: '接口未返回完整覆盖标记' }
   if (meta.fullCoverage === true) {
@@ -656,6 +659,9 @@ function nativeContractState(meta, requestedProvince) {
     return { ok: false, state: 'unavailable', note: '接口未返回完整覆盖标记（局部范围无有效 coverage）' }
   }
   if (String(requestedProvince) === 'all') {
+    if (nativeAllowsCompleteScopeAll(meta, requestedYear, requestedLevel, 'all')) {
+      return { ok: true, state: 'partial', note: partialCoverageNote(meta, requestedProvince) }
+    }
     return { ok: false, state: 'partial_unavailable', note: '局部覆盖（全国范围未覆盖）：当前版本仅声明有限局部覆盖，不宣称覆盖全国' }
   }
   return { ok: true, state: 'partial', note: partialCoverageNote(meta, requestedProvince) }
@@ -672,7 +678,7 @@ function isPartialNationwideError(error) {
 function scopeMatchesNativeResult(result, scope, targetId = '') {
   if (!result || typeof result !== 'object') return false
   if (normalizePrecision(result.precision) !== 'native') return false
-  if (!nativeContractState(nativeContractMeta(result), scope.province).ok) return false
+  if (!nativeContractState(nativeContractMeta(result), scope.province, scope.year, scope.level).ok) return false
   if (Number(result.year) !== Number(scope.year)) return false
   if (String(result.level) !== String(scope.level)) return false
   if (String(result.province) !== String(scope.province)) return false
@@ -1122,7 +1128,7 @@ function requestSupplement({ provinceCode, featureId: targetFeatureId = '', kind
       if (reason === 'viewport' && requestViewportSeq !== viewportSeq) return
       // 严格校验原图接口返回：缺 precision / 覆盖合同无效 / 范围错 / 重复冲突都不能冒充原图
       const contractMeta = nativeContractMeta(result)
-      const resultContract = nativeContractState(contractMeta, pv)
+      const resultContract = nativeContractState(contractMeta, pv, scope.year, scope.level)
       if (!scopeMatchesNativeResult(result, { year: scope.year, level: scope.level, province: pv }, safeTargetId)) {
         if (!resultContract.ok) {
           const contractError = new Error(resultContract.note || '原始精度数据校验未通过')
@@ -1431,7 +1437,7 @@ async function loadFeatures({ force = false } = {}) {
     const nationalDenseResult = result?.kind === 'national-dense'
     const rawPrecision = normalizePrecision(result?.precision)
     const contractMeta = nativeContractMeta(result)
-    const resultContract = nativeContractState(contractMeta, nationalDenseResult ? '' : pv)
+    const resultContract = nativeContractState(contractMeta, nationalDenseResult ? '' : pv, y, lv)
     // 只有明确返回 native 且覆盖合同/范围/年度/层级/标识/重复冲突全部吻合才标记原图
     const resultIsNative = !nationalDenseResult && rawPrecision === 'native' && resultContract.ok &&
       scopeMatchesNativeResult(result, { year: y, level: lv, province: pv })
@@ -1610,19 +1616,33 @@ async function runLoadCatalog(y, { forceFeatures = false } = {}) {
 async function boot() {
   yearsCtrl = new AbortController()
   let list
-  try {
-    list = await fetchYears(yearsCtrl.signal)
-  } catch (error) {
+  let nativeMeta = null
+  const [yearsResult, metaResult] = await Promise.allSettled([
+    fetchYears(yearsCtrl.signal),
+    prepareNativeFeatures(yearsCtrl.signal)
+  ])
+  if (yearsResult.status === 'fulfilled') {
+    list = yearsResult.value
+  } else {
+    const error = yearsResult.reason
     if (isAbortError(error)) return
     logLoadFailure('年份列表加载失败', error)
     list = [...FALLBACK_YEARS]
     yearsWarning.value = '年份列表暂时未能加载，已使用默认范围 1949–2026。'
   }
+  if (metaResult.status === 'fulfilled') nativeMeta = metaResult.value
+  const nativeYears = nativeAvailableYears(nativeMeta)
+  if (nativeYears.length) {
+    list = nativeYears
+    yearsWarning.value = `当前可用原始精度年份：${nativeYears.join('、')}。`
+  }
   years.value = list
-  // 地图年优先取 mapYear（有变更上下文时 year 为事件年），否则回退 year / 最新年份
-  const wantedMap = initialQuery.mapYear && list.includes(initialQuery.mapYear) ? initialQuery.mapYear : null
-  const wantedYear = initialQuery.year && list.includes(initialQuery.year) ? initialQuery.year : null
-  const chosen = wantedMap || wantedYear || list[list.length - 1]
+  // 地图年优先取 mapYear（有变更上下文时 year 为事件年），否则 year；
+  // 未明确选择年份时，若 phase meta 只声明实际可用年份，默认查该年份（1999）。
+  const requested = initialQuery.mapYear || initialQuery.year || null
+  const explicit = Number.isInteger(requested) && requested >= 1949 && requested <= 2026 ? requested : null
+  const fallback = nativeYears.length ? nativeYears[nativeYears.length - 1] : list[list.length - 1]
+  const chosen = explicit || fallback
   year.value = chosen
   scrubYear.value = chosen
   booted.value = true
