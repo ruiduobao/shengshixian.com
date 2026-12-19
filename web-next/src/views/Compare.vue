@@ -12,6 +12,8 @@ const to = ref(validYear(params.get('to'), 2019))
 const province = ref(/^\d{6}$/.test(params.get('province') || '') || params.get('province') === 'all' ? params.get('province') : '370000')
 const level = ref(['province', 'prefecture', 'county'].includes(params.get('level')) ? params.get('level') : 'prefecture')
 const levels = [{ value: 'province', label: '省级' }, { value: 'prefecture', label: '地级' }, { value: 'county', label: '县级' }]
+const COMPARE_LOAD_FAILED_TITLE = '地图暂时未能加载'
+const COMPARE_LOAD_FAILED_HINT = '请重试，底图与十段线仍可查看'
 const years = Array.from({ length: 78 }, (_, i) => 2026 - i)
 const catalog = ref([null, null])
 const data = ref([[], []])
@@ -146,12 +148,12 @@ const precisionInfo = computed(() => sides.value.map((side, index) => {
     const base = side.note || (noFeatures ? '该年该范围没有返回要素' : '该年返回的要素均无可用边界几何')
     return { ...meta, key: 'empty', label: noFeatures ? '无数据' : '无几何', note: withCounts(base) }
   }
-  if (state === 'partial_unavailable') return { ...meta, key: 'partial_unavailable', label: '局部覆盖（全国不可用）', note: withCounts(side.note || '当前根仅声明有限局部覆盖，province=all 不宣称全国') }
-  if (state === 'failed') return { ...meta, key: 'failed', label: '原始精度失败', note: withCounts(side.note || '原始精度请求失败') }
-  if (state === 'unavailable') return { ...meta, key: 'unavailable', label: '原始精度不可用', note: withCounts(side.note || '接口未提供原始坐标') }
+  if (state === 'partial_unavailable') return { ...meta, key: 'partial_unavailable', label: '局部原始精度', note: withCounts(side.note || '当前版本仅声明有限局部覆盖，不宣称覆盖全国') }
+  if (state === 'failed') return { ...meta, key: 'failed', label: '地图暂时未能加载', note: withCounts(COMPARE_LOAD_FAILED_HINT) }
+  if (state === 'unavailable') return { ...meta, key: 'unavailable', label: '地图暂时未能加载', note: withCounts(COMPARE_LOAD_FAILED_HINT) }
   if (state === 'native') return { ...meta, key: 'native', label: '原始精度', note: counts.text }
   if (state === 'partial') return { ...meta, key: 'partial', label: '局部原始精度', note: withCounts(side.note || '所选区为原始精度，其余区域未加载') }
-  return { ...meta, key: 'unavailable', label: '原始精度不可用', note: withCounts(side.note || '') }
+  return { ...meta, key: 'unavailable', label: '地图暂时未能加载', note: withCounts(COMPARE_LOAD_FAILED_HINT) }
 }))
 const reviewedCount = computed(() => receivedReviews.value.reduce((sum, list) => sum + (Array.isArray(list) ? list.length : 0), 0))
 const sharedRootVersion = computed(() => {
@@ -632,7 +634,8 @@ async function requestFeatures(sideYear, signal, rootVersion = '', scopeSnapshot
     raw: null
   }
   if (!native) {
-    return { ...emptyMeta, features: [], precision: '', useNative: true, unavailableNote: '原始精度接口不可用', unavailableKind: 'unavailable' }
+    logCompareFailure('原始精度接口缺失', { year: sideYear, level: levelValue, province: provinceValue })
+    return { ...emptyMeta, features: [], precision: '', useNative: true, unavailableNote: COMPARE_LOAD_FAILED_HINT, unavailableKind: 'unavailable' }
   }
   // 全国地级/县级不能整国请求原始精度：明确范围过大状态，不使用概览替代。
   if (provinceValue === 'all' && levelValue !== 'province') {
@@ -678,11 +681,14 @@ async function requestFeatures(sideYear, signal, rootVersion = '', scopeSnapshot
     const rejectionNote = Array.isArray(result?.warnings) && result.warnings[0]
       ? String(result.warnings[0])
       : '原始精度请求参数无效，已拒绝'
-    return { ...meta, features: [], unavailableNote: rejectionNote, unavailableKind: isOversizedText(rejectionNote) ? 'too_large' : 'unavailable' }
+    logCompareFailure('原始精度请求被拒绝', { year: sideYear, level: levelValue, province: provinceValue, rejectionNote })
+    const tooLarge = isOversizedText(rejectionNote)
+    return { ...meta, features: [], unavailableNote: tooLarge ? rejectionNote : COMPARE_LOAD_FAILED_HINT, unavailableKind: tooLarge ? 'too_large' : 'unavailable' }
   }
   if (precision !== 'native') {
     // 只承认接口明确返回的 native；非 native 响应不进入渲染，避免概览等精度补位。
-    return { ...meta, features: [], unavailableNote: '原始精度未返回（接口 precision 非 native）', unavailableKind: 'unavailable' }
+    logCompareFailure('原始精度响应未返回 native', { year: sideYear, level: levelValue, province: provinceValue, precision })
+    return { ...meta, features: [], unavailableNote: COMPARE_LOAD_FAILED_HINT, unavailableKind: 'unavailable' }
   }
   return { ...meta, features }
 }
@@ -722,7 +728,7 @@ function nativeContractState(meta, requestedProvince) {
     return { ok: false, state: 'unavailable', note: '接口未返回完整覆盖标记（局部范围无有效 coverage）' }
   }
   if (String(requestedProvince) === 'all') {
-    return { ok: false, state: 'partial_unavailable', note: '局部覆盖（全国不可用）：当前根仅声明有限局部覆盖，province=all 不宣称全国' }
+    return { ok: false, state: 'partial_unavailable', note: '局部覆盖（全国范围未覆盖）：当前版本仅声明有限局部覆盖，不宣称覆盖全国' }
   }
   return { ok: true, state: 'partial', note: partialCoverageNote(meta, requestedProvince) }
 }
@@ -730,7 +736,7 @@ function isPartialNationwideError(error) {
   const status = Number(error?.status ?? error?.response?.status ?? 0)
   const code = String(error?.code ?? error?.payload?.code ?? error?.response?.code ?? '')
   const message = String(error?.message || '')
-  return status === 409 || code === 'partial_coverage_nationwide_unavailable' || /partial_coverage_nationwide_unavailable|当前根仅声明有限局部覆盖|局部覆盖（全国不可用）/.test(message)
+  return status === 409 || code === 'partial_coverage_nationwide_unavailable' || /partial_coverage_nationwide_unavailable|当前根仅声明有限局部覆盖|当前版本仅声明有限局部覆盖|局部覆盖（全国(?:不可用|范围未覆盖)）/.test(message)
 }
 function classifySideState(features, precision, useNative, meta = {}) {
   const catalogueOnlyIds = normalizeCatalogueOnlyIds(meta.catalogueOnlyIds, features)
@@ -792,7 +798,7 @@ function classifySideState(features, precision, useNative, meta = {}) {
     return { ...base, precision: 'partial', note: notes.join('；'), hasGeometry: true }
   }
   // 请求原始精度但接口未返回 native：不得把可用几何或概览几何当作原图。
-  return { ...base, precision: 'unavailable', note: '接口未返回原始坐标', hasGeometry: false }
+  return { ...base, precision: 'unavailable', note: COMPARE_LOAD_FAILED_HINT, hasGeometry: false }
 }
 function nativeScopeMatches(result, { year, level, province }, expectedRootVersion = '') {
   if (!result || result.rejected || !Array.isArray(result.features)) return false
@@ -918,7 +924,7 @@ function mergeDenseBatchResults(batch) {
 async function requestFocusedDenseBatch(sideYear, levelValue, codes, signal, sideCatalogCodes = null, rootVersion = '') {
   const batch = await fetchNativeProvinceBatch(sideYear, levelValue, codes, signal, sideCatalogCodes, rootVersion)
   if (signal?.aborted) throw denseBatchAbortError()
-  if (!batch.results.length) throw batch.failed[0]?.error || new Error('原始精度数据暂不可用或未就绪')
+  if (!batch.results.length) throw batch.failed[0]?.error || new Error('原始精度暂时未能加载')
   const merged = mergeDenseBatchResults(batch)
   const failedCodes = batch.failed.map((item) => item.code)
   const loadedCodes = batch.results
@@ -928,14 +934,14 @@ async function requestFocusedDenseBatch(sideYear, levelValue, codes, signal, sid
     .filter((item) => !Array.isArray(item.result?.features) || item.result.features.length === 0)
     .map((item) => item.code)
   // 没有要素又存在真实失败/不可用时按失败边处理，不把失败伪装成空数据
-  if (!merged.features.length && failedCodes.length) throw batch.failed[0]?.error || new Error('原始精度数据暂不可用或未就绪')
+  if (!merged.features.length && failedCodes.length) throw batch.failed[0]?.error || new Error('原始精度暂时未能加载')
   const parts = []
   if (loadedCodes.length) parts.push(`可见省原始精度：${formatDenseProvinces(loadedCodes)}`)
   // 某省该年 native 成功返回 0 要素：明确标为“空”，不当作不可用；目录缺失本身也不预设为空/不可用
   if (emptyCodes.length) parts.push(`该年无要素（空）：${formatDenseProvinces(emptyCodes)}`)
   if (failedCodes.length) {
-    const reason = String(batch.failed[0]?.error?.message || '未就绪')
-    parts.push(`未加载/失败（不可用）：${formatDenseProvinces(failedCodes)}（${reason}）`)
+    logCompareFailure('部分省级原始精度未能加载', batch.failed.map((item) => ({ code: item.code, error: item.error?.message || String(item.error || '') })))
+    parts.push(`暂时未能加载：${formatDenseProvinces(failedCodes)}`)
   }
   parts.push('其余区域未加载，不使用概览替代')
   const contractFields = {
@@ -1019,6 +1025,11 @@ function setSideState(sideIndex, patch) {
   next[sideIndex] = { ...next[sideIndex], ...patch }
   sides.value = next
 }
+function logCompareFailure(context, detail) {
+  if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+    console.warn(`[Compare] ${context}`, detail)
+  }
+}
 function isOversizedText(value) {
   return /too.?large|oversized|超大|范围过大|范围太大|体积过大|数量过大|超出预算/.test(String(value || ''))
 }
@@ -1029,11 +1040,11 @@ function isOversizedError(error) {
 }
 // 取消或超大请求不应被误报为原始精度失败；超大（413/too_large/范围过大）单独给出说明。
 function focusFailureNote(error) {
-  if (isOversizedError(error)) return '原始精度数据过大或该范围未就绪'
-  return '原始精度请求失败'
+  if (isOversizedError(error)) return '原始精度范围过大，请选择省份后重试'
+  return COMPARE_LOAD_FAILED_HINT
 }
 // 已显示图层的侧：焦点请求失败只单独提示，不把图层精度标签从 native/partial 降级。
-function setFocusFailureState(sideIndex, { precision = 'failed', note = '原始精度数据不可用' } = {}) {
+function setFocusFailureState(sideIndex, { precision = 'failed', note = COMPARE_LOAD_FAILED_HINT } = {}) {
   const existing = sides.value[sideIndex]
   const layerVisible = Boolean(existing?.hasGeometry) &&
     Array.isArray(data.value[sideIndex]) && data.value[sideIndex].length > 0
@@ -1080,8 +1091,9 @@ async function loadFocusedNative(sideIndex) {
     if (result?.rejected) {
       const rejectionNote = Array.isArray(result?.warnings) && result.warnings[0]
         ? String(result.warnings[0])
-        : '原始精度数据不可用'
-      setFocusFailureState(sideIndex, { precision: 'failed', note: rejectionNote })
+        : '原始精度请求被拒绝'
+      logCompareFailure('聚焦原始精度请求被拒绝', { sideIndex, sideYear, featureId, rejectionNote })
+      setFocusFailureState(sideIndex, { precision: 'failed', note: COMPARE_LOAD_FAILED_HINT })
       return
     }
     const focusContract = nativeContractState(nativeContractMeta(result), focusProvince)
@@ -1135,11 +1147,13 @@ async function loadFocusedNative(sideIndex) {
       })
     } else {
       // 请求成功但接口未标明 native、featureId 不匹配或无几何：不算原图，明确标记失败。
-      setFocusFailureState(sideIndex, { precision: 'failed', note: '原始精度数据不可用' })
+      logCompareFailure('聚焦原始精度响应未通过校验', { sideIndex, sideYear, featureId, precision, incoming: incomingAll.length })
+      setFocusFailureState(sideIndex, { precision: 'failed', note: COMPARE_LOAD_FAILED_HINT })
     }
   } catch (error) {
     // 取消不报错；其余失败保留已加载数据，但必须让用户看到状态，不再静默。
     if (!isAborted(error, local.signal)) {
+      logCompareFailure('聚焦原始精度加载失败', error)
       const versionError = isStaleVersionError(error)
       const note = versionError ? versionFailureNote(error) : focusFailureNote(error)
       setFocusFailureState(sideIndex, { precision: versionError ? 'unavailable' : 'failed', note })
@@ -1169,13 +1183,14 @@ function applySideResult(sideIndex, features, state) {
 function failedSideState(error, fallback) {
   const partialUnavailable = isPartialNationwideError(error)
   const oversized = !partialUnavailable && isOversizedError(error)
+  if (error) logCompareFailure('对照侧加载失败', error)
   return {
     precision: partialUnavailable ? 'partial_unavailable' : (oversized ? 'too_large' : 'failed'),
     note: partialUnavailable
-      ? `局部覆盖（全国不可用）：${String(error?.message || '当前根仅声明有限局部覆盖，province=all 不宣称全国').trim()}`
+      ? '局部覆盖（全国范围未覆盖）：当前版本仅声明有限局部覆盖，不宣称覆盖全国'
       : (oversized
-        ? '原始精度范围过大或该范围未就绪，请选择省份后重试'
-        : (String(error?.message || '').trim() || fallback)),
+        ? '原始精度范围过大，请选择省份后重试'
+        : COMPARE_LOAD_FAILED_HINT),
     loading: false,
     hasGeometry: false,
     featureCount: 0,
@@ -1192,11 +1207,10 @@ function failedSideState(error, fallback) {
   }
 }
 function metaUnavailableSideState(error) {
-  const message = String(error?.message || '').trim() || '原始精度元数据不可用'
   return {
-    ...failedSideState(error, '原始精度元数据不可用'),
+    ...failedSideState(error, '元数据加载失败'),
     precision: 'unavailable',
-    note: `原始精度元数据不可用：${message}`
+    note: COMPARE_LOAD_FAILED_HINT
   }
 }
 async function load(resetView) {
@@ -1258,6 +1272,7 @@ async function load(resetView) {
     if (id !== requestNumber || signal.aborted) return
     if (preparedResult.error) {
       if (isAborted(preparedResult.error, signal)) return
+      recordSideFailure(index, `${sideYear} 年地图暂时未能加载`)
       applySideResult(index, [], metaUnavailableSideState(preparedResult.error))
       return
     }
@@ -1275,7 +1290,7 @@ async function load(resetView) {
         applySideResult(index, [], {
           ...failedSideState(catalogResult?.error || new Error(reason || '目录加载失败'), '目录加载失败'),
           precision: 'failed',
-          note: reason ? `目录加载失败：${reason}` : '目录加载失败'
+          note: COMPARE_LOAD_FAILED_HINT
         })
         return
       }
@@ -1417,7 +1432,7 @@ onBeforeUnmount(() => {
       </div>
       <p class="maritime-note">十段线为现代参考示意，独立于年度数据，不代表任何历史年度行政边界。</p>
       <p v-if="showLaiwuNote" class="case-note"><strong>案例说明</strong>2018 年莱芜市在地级层单列，2019 年并入济南市。</p>
-      <div v-if="errors.length" class="error" role="alert">{{ errors.join('；') }}。请检查本地数据服务。<button type="button" @click="load(false)">重试</button></div>
+      <div v-if="errors.length" class="error" role="alert">{{ COMPARE_LOAD_FAILED_TITLE }}，请<button type="button" @click="load(false)">重试</button></div>
       <div class="precision-strip" aria-live="polite">
         <span v-for="(info, index) in precisionInfo" :key="index" class="precision-line" :data-precision="info.key" :data-version="info.version || ''">
           <b>{{ index ? '右' : '左' }} · {{ info.year }}</b>
@@ -1446,7 +1461,7 @@ onBeforeUnmount(() => {
         <div class="actions"><a v-if="changesUrl" class="change-link" :href="changesUrl">查看变更 ↗</a><a :href="targetUrl('/atlas')">查看年度地图 ↗</a><a :href="targetUrl('/edit')">提交修订 ↗</a><RegionExport v-if="selectedFeatureId" :selected-only="true" :year="selectedYear" :level="level" :province="province" :feature-id="selectedFeatureId" /><a v-else :href="fullYearDownloadUrl">下载全年数据 ↗</a></div>
       </div>
       <div v-else class="empty-detail"><span>↖</span><p>点击地图上的区域<br><small>查看名称、代码及相关入口</small><br><a :href="fullYearDownloadUrl">下载全年数据 ↗</a></p></div>
-      <p class="caution">提示：年份间名称、代码及要素数量可能不同，差异需结合权威资料核实。每侧边界精度以地图上标注为准：原始精度保留采集坐标且未二次抽稀（仅完整覆盖根可标为原始精度；局部根须标明声明范围，不宣称全国），局部表示仅所选区/可见省为原图，失败/不可用表示原图未返回或该范围未就绪（不使用概览替代）；无几何表示该年接口未返回可用边界。历史及参考几何仅供研究参考，不代表官方测绘成果。</p>
+      <p class="caution">提示：年份间名称、代码及要素数量可能不同，差异需结合权威资料核实。每侧边界精度以地图上标注为准：原始精度保留采集坐标且未二次抽稀（仅完整覆盖根可标为原始精度，局部根须标明声明范围，不宣称全国），局部表示仅所选区或可见省为原图，暂时未能加载表示原图未返回或该范围暂未返回（不使用概览替代），无几何表示该年接口未返回可用边界。历史及参考几何仅供研究参考，不代表官方测绘成果。</p>
     </section>
   </div>
 </template>
