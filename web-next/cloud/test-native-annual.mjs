@@ -16,6 +16,49 @@ const PUBLIC_FORMATS = ['gpkg', ...FORMATS];
 const LAYERS = ['province', 'prefecture', 'county', 'maritime'];
 const LOCKED_MARITIME = 'maritime-v1-df79084baadc';
 const MARITIME_SOURCE = 'df79084baadcca17b61d5424b3b69f0d98c7182b2f3976f90b264fdcb20ab084';
+
+// Exact shape from the real generated 1999 native-annual index (shipped in the
+// release contract), so a mock-only fixture cannot silently drift from the
+// consumer's optional maritime successor contract again.
+const REAL_SUCCESSOR_MANIFEST = '509290fa34923def9f1fb00c9595b6978bc32a37bc8d97f71d72a23152c37359';
+const REAL_MARITIME_SUCCESSOR = Object.freeze({
+  schema: 'ctamap.maritime-release-zips-successor.v2',
+  releaseVersion: 'maritime-publiczip-v1-509290fa3492',
+  releaseObjectManifestSha256: REAL_SUCCESSOR_MANIFEST,
+  sourceMaterialVersion: LOCKED_MARITIME,
+  sourceObjectManifestSha256: 'aeb9ea568b9ae01334598d875775c9d31a3d559a72f972714a7b8f41be40fa95',
+  sourceGpkgSha256: 'bea2930ef9e37b2485b213fa60375c30290d9d7c86bede4944fce917bd745ec5',
+  sourceGpkgBytes: 106496,
+  source: {
+    dataset: 'CTAmap v2.0（2000–2026）',
+    file: '十段线/十段线.shp',
+    sha256: MARITIME_SOURCE,
+    license: 'CC BY 4.0（CTAmap v2.0 数据集发布许可）',
+    attributionSha256: '5621104896096a9659b84fba4043c891029fe95f550a8294cdf8e2bdb6e04b9b',
+    officialReviewStatus: 'candidate-pending-standard-map-review',
+  },
+  declaration: {
+    researchReference: true,
+    wechatText: '请关注公众号锐多宝',
+    preserveOriginalFormatReadme: true,
+    attachmentsIncludeSource: true,
+  },
+  geometry: { featureCount: 10, vertexCount: 199, gpkgUnchanged: true },
+  allYearsShared: true,
+  attachments: [
+    {
+      arcname: 'CITATION.txt',
+      bytes: 2551,
+      sha256: 'c11946abe54324f961294e1612d20c1d656deb8335eb396e921e5dd00aae6832',
+    },
+    {
+      arcname: 'README.txt',
+      bytes: 2854,
+      sha256: 'b1545f8505b899a766fb4377e1042d5d8774277846fcecc275145e1d74c14a98',
+    },
+  ],
+});
+const cloneRealSuccessor = () => JSON.parse(JSON.stringify(REAL_MARITIME_SUCCESSOR));
 const encoder = new TextEncoder();
 
 const bytesOf = (value) => {
@@ -179,6 +222,16 @@ function makeFixture({
 function reindex(fixture) {
   fixture.objects.set(`${PREFIX}index.json`, bytesOf(JSON.stringify(fixture.doc)));
   return fixture;
+}
+
+function addRealSuccessor(fixture) {
+  for (const entry of fixture.entries) {
+    const maritime = entry.layers.maritime;
+    maritime.objects.gpkg.bytes = REAL_MARITIME_SUCCESSOR.sourceGpkgBytes;
+    maritime.objects.gpkg.sha256 = REAL_MARITIME_SUCCESSOR.sourceGpkgSha256;
+    maritime.downloadZipSuccessor = cloneRealSuccessor();
+  }
+  return reindex(fixture);
 }
 
 function envFor(fixture) {
@@ -565,6 +618,76 @@ test('shared maritime lock rejects version, flags, source and cross-year drift',
     assert.equal(response.status, 503);
     assert.equal(data.code, 'corrupt');
   }
+});
+
+test('real generated annual index successor contract accepts exact shape and rejects drift', async () => {
+  const fixture = addRealSuccessor(makeFixture({ years: [1999, 2000], withLayers: true }));
+  const accepted = await call(envFor(fixture), '/api/files?year=1999');
+  assert.equal(accepted.response.status, 200);
+  assert.equal(accepted.data.precision, 'native');
+  assert.deepEqual(accepted.data.scope.availableYears, [1999, 2000]);
+  const maritime = accepted.data.files[0].layers.maritime;
+  assert.equal(maritime.materialVersion, LOCKED_MARITIME);
+  assert.equal(maritime.formats.gpkg.size, REAL_MARITIME_SUCCESSOR.sourceGpkgBytes);
+  assert.equal(maritime.formats.gpkg.sha256, REAL_MARITIME_SUCCESSOR.sourceGpkgSha256);
+
+  const mutations = [
+    ['unknown maritime field', (f) => { f.entries[0].layers.maritime.extraField = true; }],
+    ['successor on non-maritime layer', (f) => {
+      f.entries[0].layers.province.downloadZipSuccessor = cloneRealSuccessor();
+    }],
+    ['bad successor schema', (f) => {
+      f.entries[0].layers.maritime.downloadZipSuccessor.schema = 'ctamap.maritime-release-zips-successor.v1';
+    }],
+    ['bad releaseVersion formula', (f) => {
+      f.entries[0].layers.maritime.downloadZipSuccessor.releaseVersion = 'maritime-publiczip-v1-000000000000';
+    }],
+    ['source gpkg bytes mismatch', (f) => {
+      f.entries[0].layers.maritime.downloadZipSuccessor.sourceGpkgBytes = 1;
+    }],
+    ['missing required attachment', (f) => {
+      f.entries[0].layers.maritime.downloadZipSuccessor.attachments.pop();
+    }],
+    ['cross-year successor drift', (f) => {
+      const successor = f.entries[1].layers.maritime.downloadZipSuccessor;
+      successor.releaseObjectManifestSha256 = 'b'.repeat(64);
+      successor.releaseVersion = `maritime-publiczip-v1-${'b'.repeat(12)}`;
+    }],
+  ];
+  for (const [label, mutate] of mutations) {
+    const bad = addRealSuccessor(makeFixture({ years: [1999, 2000], withLayers: true }));
+    mutate(bad);
+    reindex(bad);
+    const env = envFor(bad);
+    const { response, data } = await call(env, '/api/files?year=1999');
+    assert.equal(response.status, 503, label);
+    assert.equal(data.code, 'corrupt', label);
+  }
+});
+
+test('real generated annual index raw-byte pin covers CRLF bytes and rejects LF-normalized pin', async () => {
+  const fixture = addRealSuccessor(makeFixture({ years: [1999], withLayers: true }));
+  const LF = String.fromCharCode(10);
+  const CRLF = String.fromCharCode(13) + LF;
+  const pretty = JSON.stringify(fixture.doc, null, 2).split(LF).join(CRLF);
+  const crlf = encoder.encode(pretty);
+  fixture.objects.set(`${PREFIX}index.json`, crlf);
+  const rawPin = sha256(crlf);
+  const lfPin = sha256(encoder.encode(pretty.split(CRLF).join(LF)));
+  assert.notEqual(rawPin, lfPin);
+  const bucket = new MockR2(fixture.objects);
+  const accepted = await call({
+    ANNUAL_DOWNLOADS: bucket,
+    ANNUAL_DOWNLOADS_INDEX_SHA256: rawPin,
+  }, '/api/files?year=1999');
+  assert.equal(accepted.response.status, 200);
+  assert.deepEqual(accepted.data.scope.availableYears, [1999]);
+  const wrong = await call({
+    ANNUAL_DOWNLOADS: new MockR2(fixture.objects),
+    ANNUAL_DOWNLOADS_INDEX_SHA256: lfPin,
+  }, '/api/files?year=1999');
+  assert.equal(wrong.response.status, 503);
+  assert.equal(wrong.data.code, 'index_pin_mismatch');
 });
 
 test('range requests on a layer object are forwarded to R2 and only expose the slice', async () => {

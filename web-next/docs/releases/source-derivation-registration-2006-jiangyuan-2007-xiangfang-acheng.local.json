@@ -1,0 +1,148 @@
+{
+  "schema": "ctamap.source-derivation-registration.v1",
+  "releaseRecordId": "source-derivation-registration-2006-jiangyuan-2007-xiangfang-acheng-local-v1",
+  "createdLocal": "2026-12-20",
+  "revision": 1,
+  "status": "real_derivation_verified_candidate_not_promoted_not_source_switch",
+  "classification": "source-derived/local_verified",
+  "recordScope": "Public-safe local registration for the verified real source-derived 2006 Jiangyuan docref approval-time correction and 2007 Xiangfang/Acheng administrative-history corrections. Entries are candidates only; national source selection remains unchanged and production is not promoted or published by this record.",
+  "containsLocalAbsolutePaths": false,
+  "containsPrivateItems": false,
+  "containsPersonalDataOrCredentials": false,
+  "privacyPolicy": "Public-safe registration fields only: public administrative geography facts, official document numbers/dates, change field names, verification verdicts and artifact-level derived GPKG sizes/SHA-256. No local/temp/executor paths, no internal per-row provenance identifiers or hashes, and no private environment or credential data.",
+  "entries": [
+    {
+      "acceptance_item": "2007-h1-xiangfang-acheng",
+      "year": 2007,
+      "layer": "county",
+      "table": "T2007_county",
+      "verification_verdict": "PASS",
+      "derivation_status": "verified_single_copy_derivative_candidate_not_promoted",
+      "targets": [
+        {
+          "code": "230112",
+          "name": "阿城区",
+          "changed_fields": [
+            "沿革摘要"
+          ],
+          "change_basis": {
+            "approval_doc": "国函〔2006〕73号",
+            "approval_date": "2006-08-15",
+            "event": "撤销阿城市，设立哈尔滨市阿城区",
+            "snapshot_relation": "research_state_at_snapshot",
+            "publication_wording_note": "新摘要不包含未证明的9月25日/10月24日公布表述"
+          }
+        },
+        {
+          "code": "230110",
+          "name": "香坊区",
+          "changed_fields": [
+            "关联文号",
+            "沿革摘要",
+            "沿革事件JSON"
+          ],
+          "change_basis": {
+            "approval_doc": "国函〔2006〕73号",
+            "approval_date": "2006-08-15",
+            "event": "撤销哈尔滨市动力区、香坊区，组建新的香坊区",
+            "snapshot_relation": "research_state_at_snapshot",
+            "residual_note": "摘要保留原格未触的10月24日公布文字，另记待核，不视为本轮新证"
+          }
+        }
+      ],
+      "unchanged_public_8field_model": true,
+      "target_geometry_blobs_unchanged": true,
+      "derived_artifact": {
+        "bytes": 102182912,
+        "sha256": "c37905cc1b478b63d0239f89b8aabb8dec25352ee92c4ae93409872cd69f00ae"
+      },
+      "official_references": [
+        {
+          "document": "国函〔2006〕73号",
+          "title": "国务院关于同意黑龙江省调整哈尔滨市部分行政区划的批复",
+          "date": "2006-08-15",
+          "locator": "gov.cn 2006年政府信息公开目录 PDF 第63页"
+        },
+        {
+          "document": "黑政发〔2006〕67号",
+          "title": "黑龙江省人民政府转发国务院关于同意黑龙江省调整哈尔滨市部分行政区划批复的通知",
+          "date": "2006-08-28",
+          "locator": "黑龙江省人民政府公开页面官方全文"
+        }
+      ]
+    },
+    {
+      "acceptance_item": "2006-jiangyuan-docref-approval-time",
+      "year": 2006,
+      "layer": "county",
+      "table": "T2006_county",
+      "verification_verdict": "PASS",
+      "derivation_status": "verified_single_copy_derivative_candidate_not_promoted",
+      "targets": [
+        {
+          "code": "220625",
+          "name": "江源县",
+          "changed_fields": [
+            "docref_approval_time"
+          ],
+          "old_value": "2006-04-17",
+          "new_value": "2006-06-05",
+          "change_basis": {
+            "approval_doc": "国函〔2006〕44号",
+            "approval_date": "2006-06-05",
+            "event": "撤销江源县，设立白山市江源区",
+            "snapshot_relation": "post_snapshot_pending",
+            "snapshot_note": "T2006为年初快照，保留前身江源县220625；2006-06-05批准为年内后续事件，仅修正审批日期元数据，实施生效日仍待核"
+          }
+        }
+      ],
+      "unchanged_public_8field_model": true,
+      "target_geometry_blobs_unchanged": true,
+      "derived_artifact": {
+        "bytes": 102383616,
+        "sha256": "8faab11a90a257b0fad898a7f47195b00908b6cb3e360576232e0f5a67e3ce0d"
+      },
+      "official_references": [
+        {
+          "document": "国函〔2006〕44号",
+          "title": "国务院关于同意吉林省撤销江源县设立白山市江源区的批复",
+          "date": "2006-06-05",
+          "locator": "gov.cn 2006年政府信息公开目录 PDF 第62页及国务院公报目录第59页"
+        }
+      ]
+    }
+  ],
+  "independentAcceptance": {
+    "2007-h1-xiangfang-acheng": {
+      "verdict": "PASS",
+      "checks_passed": 30,
+      "checks_total": 30
+    },
+    "2006-jiangyuan-docref-approval-time": {
+      "verdict": "PASS",
+      "checks_passed": 21,
+      "checks_total": 21
+    }
+  },
+  "nationalSourceAndPublicModel": {
+    "nationalOriginalPrecisionSourceReplaced": false,
+    "sourceSelectionChanged": false,
+    "publicWebsite8FieldModelChanged": false,
+    "publicFeaturesChanged": false,
+    "targetGeometryBlobsUnchanged": true,
+    "productionPromoted": false,
+    "published": false
+  },
+  "promotionNote": "Both entries remain verified single-copy derived candidates only; this record does not replace the national annual source, does not change any public 8-field/geometry feature, and does not promote or publish production.",
+  "boundaries": {
+    "sourceModified": false,
+    "geometryModified": false,
+    "annualSourceSelectionChanged": false,
+    "publicWebsite8FieldChange": false,
+    "productionPackageModified": false,
+    "cloudWritten": false,
+    "containsLocalAbsolutePaths": false,
+    "containsPrivateItems": false,
+    "containsPersonalDataOrCredentials": false
+  }
+}
