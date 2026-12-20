@@ -1,0 +1,749 @@
+{
+  "schema": "ctamap.source-derivation-registration.v1",
+  "releaseRecordId": "source-derivation-registration-t1997-t1998-taiyuan-r2-20261220-v1",
+  "createdLocal": "2026-12-20",
+  "revision": 2,
+  "status": "已记录两年真实R2单副本研究派生（1997/1998真实外部独立物理PASS齐；非正式切源，非公开地图修改）",
+  "classification": "source-derived/real-single-copy-verified",
+  "recordScope": "Public research registration metadata for the two-year real R2-derived research candidates for the 1997/1998 Taiyuan docref 33 correction. 1997: R2 source T1997.gpkg (108593152 B, sha256 9e82cccc9dbb632376ea81d3f7997deefca59fa5171c3585358f1d1754a36b3f) produced real single-copy T1997.gpkg (108593152 B, sha256 b8dc2dc9040d1c70c044049872cdee2bee6434b80621f394b0f0b66e670384bf); external apply raw sha256 1bcd4c4b277a4b4c8f6f2a4d70f71f4f15d40ed477412ce6e453f52d5134bfdc (9846 B); external independent physical verification PASS raw sha256 b490aaae1fc979335b429fec46f7701f086e24510e6ffe3e7e60f5879872da8f (7598 B); 7 tables / 3259 rows / 3247 geometry blobs; 1 affected county row (南城区 140102) / 3 research cells. 1998: R2 source T1998.gpkg (108920832 B, sha256 545fdc29ba31a9e4b58477f01a1741300d93e2e659bfe1badce6735fd3ae635f) produced real single-copy T1998.gpkg (108920832 B, sha256 74f180481d25c273a8246bf72b0269b0fa4f7960cbe7e55f6d28d7028d7f5506); external apply raw sha256 4ca5b15da07aad18ea6662c6d4ef5f6efb47fc8a4b0e5e2e2c27be3498efee1e (10215 B); external independent physical verification PASS raw sha256 85511e47c6944f199f9eb3f613459a1c41d02875a418d1ef3b2dd4ac5eda141d (8233 B); 7 tables / 3265 rows / 3253 geometry blobs; 1 affected county row (小店区 140105) / 4 research cells. Both years have actual external independent physical PASS. This is a local real single-copy research-registration record only; it does not represent a formal source switch and does not represent a public map or production modification. The previous R1-derived Taiyuan registration remains historical; this R2 registration replaces it only inside the research registration record boundary.",
+  "containsLocalAbsolutePaths": false,
+  "containsPrivateItems": false,
+  "containsPersonalDataOrCredentials": false,
+  "containsRealFeatureIds": false,
+  "containsZCredentials": false,
+  "containsResearcherPrivateGeometryOrSamples": false,
+  "privacyPolicy": "Public-safe research registration metadata: public administrative geography facts and codes/names only, official document numbers and dates, changed public research field names and values, artifact-level GPKG sizes and SHA-256 values, external apply-receipt raw SHA-256 values, external independent physical-verification receipt raw SHA-256 values, and public-safe invariant/count results. Omitted: local/temp/executor paths, credentials, environment data, private lock files or environment data, internal workflow identifiers, real feature IDs, per-feature geometry fingerprints or values, internal row-level source keys, and researcher-private geometry or samples.",
+  "previousRegistrationReplacementBoundary": {
+    "previousRegistration": {
+      "relativePath": "web-next/docs/releases/source-derivation-registration-1997-1998-taiyuan.local.json",
+      "bytes": 6503,
+      "sha256": "ddd64af944eab3de7698b3ab72c0dfcdc4df9f808d5062a2a7e3e096bd782751",
+      "scope": "previous R1-derived 1997/1998 Taiyuan docref candidate registration; historical only"
+    },
+    "previousR1HistoricalArtifacts": {
+      "1997": {
+        "sourceObjectName": "T1997.gpkg",
+        "sourceBytes": 106962944,
+        "sourceSha256": "a30aa4f65accc0b0ba388328e2310e3f8ed139a7962e66a5505b40a70dc32b53",
+        "derivedObjectName": "T1997.gpkg",
+        "derivedBytes": 106962944,
+        "derivedSha256": "6c6f303dbc811a69d119bc7e076ce2cf3bdb0e30f6cfa122add409bddbe7fb5a",
+        "publicGeography": {
+          "county_code": "140102",
+          "county_name": "南城区",
+          "prefecture": "太原市",
+          "province": "山西省"
+        },
+        "historicalChangedRows": 1,
+        "historicalChangedCells": 3,
+        "historicalChangedFields": [
+          "关联文号",
+          "沿革摘要",
+          "沿革事件JSON"
+        ],
+        "historicalBeforeAfter": {
+          "关联文号": {
+            "old": "国函〔1997〕34号",
+            "new": "国函〔1997〕33号"
+          },
+          "沿革摘要": {
+            "old": "【年内批准待实施】: 1997-05-08 国函〔1997〕34号 批准重大县级几何调整：太原市原5区重组为新6区；相对TY1997(元旦)属年内后续事件，该研究快照保持前身状态；实施日未核定",
+            "new": "【年内批准待实施】: 1997-05-08 国函〔1997〕33号 批准重大县级几何调整：太原市原5区重组为新6区；相对TY1997(元旦)属年内后续事件，该研究快照保持前身状态；实施日未核定"
+          },
+          "沿革事件JSON": {
+            "approval_doc": {
+              "old": "国函〔1997〕34号",
+              "new": "国函〔1997〕33号"
+            },
+            "other_json_keys_unchanged": true,
+            "public_safe_note": "Only the public approval_doc before/after value is recorded; internal source keys and other internal JSON values are omitted and traced in the local author binding."
+          },
+          "DOC_REF": {
+            "status": "untouched_project_roster_reference_not_a_document_number"
+          }
+        },
+        "oldR1ApplyReceipt": {
+          "bytes": 11456,
+          "sha256": "9a36817bd4824eb8024ecd6c58211da04979083aa1776eceee89c8deef02abd0"
+        },
+        "oldR1AcceptanceReceipt": {
+          "bytes": 12168,
+          "sha256": "8c346d8d9aa082c40776894627a7a59905bb4ec277ed1f44892d132c95a52b2f",
+          "verdict": "PASS"
+        },
+        "oldR1RulePin": {
+          "bytes": 7898,
+          "sha256": "7066d0b2a4c755271ce9aae6df702e76c3be78c228a556b02a0baa9dbedcefc6"
+        },
+        "oldR1WindowProofPin": {
+          "bytes": 2699,
+          "sha256": "7e25b297d31dd8ddf55d3e84a8868263654830c14df7d339cb0941d8f5e744cb"
+        },
+        "oldR1RollbackProvenance": {
+          "rollbackRecordedInApplyReceipt": true,
+          "rollbackExecuted": false,
+          "rollbackPreconditionOk": true,
+          "historicalOnly": true,
+          "publicRollbackCommandPathOmitted": true,
+          "basis": "old R1 apply receipt raw + old R1 rule/window pins; historical only; not current R2 rollback path"
+        },
+        "historicalGeometryResult": {
+          "tables": 7,
+          "rowsCompared": 3247,
+          "geometryBlobsCompared": 3235,
+          "geometryBlobsIdentical": true,
+          "schemaIdentical": true,
+          "allOtherRowsColumnsByteIdentical": true,
+          "perTargetGeometryFingerprintPublished": false,
+          "missingOrInternalNote": "Old R1 apply receipts set geometry_column_selected_for_update=false and old R1 acceptance receipts record geometry invariance/counts without a per-target geometry fingerprint; no per-target old-R1 geometry fingerprint is fabricated or published. Only old R1 historical invariance/count result and file-level artifact pins are public."
+        },
+        "historicalEvidenceVerification": "Verified item-by-item from stored old R1 apply receipt and acceptance receipt small evidence; no GPKG reread. Internal-only source_keys, roster filename text and local rollback command paths are omitted from public registration and traced in the local author binding."
+      },
+      "1998": {
+        "sourceObjectName": "T1998.gpkg",
+        "sourceBytes": 106811392,
+        "sourceSha256": "9a76b212b3b1ed824f02b8728eea7e55fe92c1e1b38e5381eb6158f45fc9cee7",
+        "derivedObjectName": "T1998.gpkg",
+        "derivedBytes": 106811392,
+        "derivedSha256": "869ae62c8ee04e8492dd283bfc42f19870096e55b61ef4e939a7749ad5aa67ff",
+        "publicGeography": {
+          "county_code": "140105",
+          "county_name": "小店区",
+          "prefecture": "太原市",
+          "province": "山西省"
+        },
+        "historicalChangedRows": 1,
+        "historicalChangedCells": 4,
+        "historicalChangedFields": [
+          "DOC_REF",
+          "关联文号",
+          "沿革摘要",
+          "沿革事件JSON"
+        ],
+        "historicalBeforeAfter": {
+          "DOC_REF": {
+            "old": "国函〔1997〕34号",
+            "new": "国函〔1997〕33号"
+          },
+          "关联文号": {
+            "old": "国函〔1997〕34号",
+            "new": "国函〔1997〕33号"
+          },
+          "沿革摘要": {
+            "old": "1997-05-08 国函〔1997〕34号 批准重大县级几何调整：太原市原5区重组为新6区；该研究快照采用后继状态；实施日未核定",
+            "new": "1997-05-08 国函〔1997〕33号 批准重大县级几何调整：太原市原5区重组为新6区；该研究快照采用后继状态；实施日未核定"
+          },
+          "沿革事件JSON": {
+            "approval_doc": {
+              "old": "国函〔1997〕34号",
+              "new": "国函〔1997〕33号"
+            },
+            "other_json_keys_unchanged": true,
+            "public_safe_note": "Only the public approval_doc before/after value is recorded; internal source keys and other internal JSON values are omitted and traced in the local author binding."
+          },
+          "docref_legacy_raw": {
+            "status": "preserved_unchanged"
+          }
+        },
+        "oldR1ApplyReceipt": {
+          "bytes": 13201,
+          "sha256": "86ca04c3be436edd2f6259c44a4edb9e524531fce0c7f350aeae43701b620229"
+        },
+        "oldR1AcceptanceReceipt": {
+          "bytes": 17728,
+          "sha256": "bf77f8a61a6c0d3ce4f1fb7b45f07655084db9783414eb4e5a7c1e7c8d9e5c44",
+          "verdict": "PASS"
+        },
+        "oldR1RulePin": {
+          "bytes": 8464,
+          "sha256": "b240c07cea5793c9456d12a8475937437498a1c5591550185ad6bd58246ab5ac"
+        },
+        "oldR1WindowProofPin": {
+          "bytes": 3459,
+          "sha256": "e4c666f8b3e6c396805b391e13da4edca2890ccbf0866d5803562bbbe9a1392d"
+        },
+        "oldR1RollbackProvenance": {
+          "rollbackRecordedInApplyReceipt": true,
+          "rollbackExecuted": false,
+          "rollbackPreconditionOk": true,
+          "historicalOnly": true,
+          "publicRollbackCommandPathOmitted": true,
+          "basis": "old R1 apply receipt raw + old R1 rule/window pins; historical only; not current R2 rollback path"
+        },
+        "historicalGeometryResult": {
+          "tables": 7,
+          "rowsCompared": 3249,
+          "geometryBlobsCompared": 3237,
+          "geometryBlobsIdentical": true,
+          "schemaIdentical": true,
+          "allOtherRowsColumnsByteIdentical": true,
+          "perTargetGeometryFingerprintPublished": false,
+          "missingOrInternalNote": "Old R1 apply receipts set geometry_column_selected_for_update=false and old R1 acceptance receipts record geometry invariance/counts without a per-target geometry fingerprint; no per-target old-R1 geometry fingerprint is fabricated or published. Only old R1 historical invariance/count result and file-level artifact pins are public."
+        },
+        "historicalEvidenceVerification": "Verified item-by-item from stored old R1 apply receipt and acceptance receipt small evidence; no GPKG reread. Internal-only source_keys, local legacy_raw filename text and local rollback command paths are omitted from public registration and traced in the local author binding."
+      }
+    },
+    "replacementScope": "This R2 registration supersedes the previous R1-derived registration as the current public research registration record for the 1997/1998 Taiyuan docref 33 research correction only. The old R1 record, old R1 source pins, old R1 derived artifacts, and old R1 receipts remain historical evidence; they are not sources, inputs, or outputs of this R2 registration. This registration boundary does not switch any formal data source, does not modify any public map or production package, and does not delete or rewrite old R1 history.",
+    "oldR1UsedAsSource": false,
+    "oldR1UsedAsOutput": false,
+    "oldR1UsedAsDerivationEvidence": false,
+    "oldR1ReceiptsModified": false,
+    "officialSourceSwitched": false,
+    "publicMapModified": false,
+    "productionPromoted": false,
+    "newR2RegistrationSupersedesOldRecordForCurrentResearchRegistrationOnly": true
+  },
+  "officialReferences": [
+    {
+      "document": "国函〔1997〕33号",
+      "title": "国务院关于同意山西省调整太原市市辖区行政区划的批复",
+      "approvalDate": "1997-05-08",
+      "gazettePublicationDate": "1997-05-27",
+      "locator": "中华人民共和国国务院公报 1997年第16号（总号868，1997-05-27），印页719-720，PDF第32-33页",
+      "url": "https://www.gov.cn/gongbao/shuju/1997/gwyb199716.pdf",
+      "role": "approved Taiyuan correction document"
+    },
+    {
+      "document": "国函〔1997〕34号",
+      "title": "国务院关于同意广东常平铁路客运口岸办理北京、上海至九龙直通旅客列车检查检验手续有关问题的批复",
+      "date": "1997-05-16",
+      "locator": "国务院办公厅政府信息公开目录（1997年）PDF第12页（页眉第10页）",
+      "url": "https://www.gov.cn/zhengce/pdfFile/1997_PDF.pdf",
+      "role": "lawful unrelated Guangdong counterexample; not Taiyuan; protected and not replaced"
+    }
+  ],
+  "dateAndDocumentUncertainty": {
+    "correctDocument": "国函〔1997〕33号",
+    "wrongDocument": "国函〔1997〕34号",
+    "approvalDate": "1997-05-08",
+    "gazettePublicationDate": "1997-05-27",
+    "snapshotTimes": {
+      "1997": "1997-01-01T00:00:00",
+      "1998": "1998-01-01T00:00:00"
+    },
+    "snapshotRelations": {
+      "1997": "early-year research snapshot retains pre-event state for 南城区 140102; snapshot_relation=post_snapshot_pending",
+      "1998": "early-year research snapshot uses research successor state for 小店区 140105; snapshot_relation=research_state_at_snapshot"
+    },
+    "implementationDate": "未核定",
+    "implementationDateUnverified": true,
+    "legalEffectiveDate": "待确证",
+    "noFakeImplementationDate": true,
+    "approvalNotImplementation": true,
+    "gazettePublicationNotImplementation": true,
+    "note": "1997-05-08 is the approval date and 1997-05-27 is the gazette publication date; neither is treated as an implementation, handover, or legal effective date. No implementation or effective date was added; the retained summary wording is 实施日未核定."
+  },
+  "legalDocumentProtection": {
+    "correctDocumentApplied": "国函〔1997〕33号",
+    "protectedGuangdong34": {
+      "document": "国函〔1997〕34号",
+      "approvalDate": "1997-05-16",
+      "event": "国务院关于同意广东常平铁路客运口岸办理北京、上海至九龙直通旅客列车检查检验手续有关问题的批复",
+      "protectedUnchanged": true,
+      "note": "Lawful unrelated Guangdong Changping port approval; not Taiyuan; not replaced."
+    },
+    "protectedZhongban34": {
+      "document": "中办厅字〔1997〕34号",
+      "protectedControlRowsUnchanged": true,
+      "protectedPublicCodes": [
+        "513523",
+        "500239"
+      ],
+      "note": "Lawful 中办厅字〔1997〕34号 references unchanged; no global 34 replacement."
+    },
+    "protectedSibling33ControlsUnchanged": true,
+    "protectedSiblingPublicCodes": [
+      "140112",
+      "140107"
+    ],
+    "global34ReplacementPerformed": false,
+    "scope": "Only the 1997 南城区 140102 and 1998 小店区 140105 research records are corrected from the old wrong 34 citation to approved 33; all lawful 34 references and sibling 33 controls remain unchanged."
+  },
+  "entries": [
+    {
+      "acceptance_item": "1997-taiyuan-docref-33-r2-3cell",
+      "entry_id": "1997-taiyuan-r2-docref-33-3cell",
+      "year": 1997,
+      "layer": "county",
+      "table": "T1997_county",
+      "verification_verdict": "PASS",
+      "derivation_status": "real_r2_single_copy_candidate_not_promoted_not_source_switched_not_public_map_modified",
+      "changed_rows": 1,
+      "changed_cells": 3,
+      "changed_fields": [
+        "关联文号",
+        "沿革摘要",
+        "沿革事件JSON"
+      ],
+      "targets": [
+        {
+          "code": "140102",
+          "name": "南城区",
+          "level": "county",
+          "county_type": "市辖区",
+          "prefecture": "太原市",
+          "prefecture_code": "140100",
+          "province": "山西省",
+          "province_code": "140000",
+          "changed_fields": [
+            "关联文号",
+            "沿革摘要",
+            "沿革事件JSON"
+          ],
+          "changed_cells": 3,
+          "old_values": {
+            "关联文号": "国函〔1997〕34号",
+            "沿革摘要": "【年内批准待实施】: 1997-05-08 国函〔1997〕34号 批准重大县级几何调整：太原市原5区重组为新6区；相对TY1997(元旦)属年内后续事件，该研究快照保持前身状态；实施日未核定"
+          },
+          "new_values": {
+            "关联文号": "国函〔1997〕33号",
+            "沿革摘要": "【年内批准待实施】: 1997-05-08 国函〔1997〕33号 批准重大县级几何调整：太原市原5区重组为新6区；相对TY1997(元旦)属年内后续事件，该研究快照保持前身状态；实施日未核定"
+          },
+          "json_subfield_edit": {
+            "column": "沿革事件JSON",
+            "json_path": [
+              "approval_doc"
+            ],
+            "old": "国函〔1997〕34号",
+            "new": "国函〔1997〕33号",
+            "other_json_keys_unchanged": true
+          },
+          "docref_policy": "project_roster_reference_untouched_not_a_document_number",
+          "change_basis": {
+            "event": "撤销太原市南城区、北城区、河西区、南郊区、北郊区，设立小店区、迎泽区、杏花岭区、尖草坪区、万柏林区、晋源区",
+            "approval_date": "1997-05-08",
+            "document": "国函〔1997〕33号",
+            "snapshot_time": "1997-01-01T00:00:00",
+            "snapshot_relation": "post_snapshot_pending",
+            "implementation_date": "未核定",
+            "implementation_date_unverified": true
+          }
+        }
+      ],
+      "unchanged_public_8field_model": true,
+      "publicEightFieldResult": {
+        "modelFields": [
+          "featureId",
+          "code",
+          "name",
+          "level",
+          "provinceCode",
+          "provinceName",
+          "year",
+          "kind"
+        ],
+        "modelChanged": false,
+        "changed": false,
+        "featureIdUnchanged": true,
+        "kindUnchanged": true,
+        "publicCode": "140102",
+        "publicName": "南城区",
+        "level": "county",
+        "provinceCode": "140000",
+        "provinceName": "山西省",
+        "year": 1997,
+        "result": "all eight public fields remain identical to the R2 source"
+      },
+      "targetGeometryResult": {
+        "changed": false,
+        "targetGeometryUnchanged": true,
+        "geometryBlobsCompared": 3247,
+        "allGeometryBlobsIdentical": true,
+        "fullTableResult": "7 tables / 3259 rows / 3247 geometry blobs; all geometry and all other rows and columns byte-identical",
+        "scope": "public-safe invariant/count result only; per-target geometry fingerprints omitted"
+      },
+      "source_artifact": {
+        "object_name": "T1997.gpkg",
+        "bytes": 108593152,
+        "sha256": "9e82cccc9dbb632376ea81d3f7997deefca59fa5171c3585358f1d1754a36b3f",
+        "source_version": "R2",
+        "source_label": "R2",
+        "role": "R2 source preimage artifact; retained unchanged; no local path recorded"
+      },
+      "derived_artifact": {
+        "object_name": "T1997.gpkg",
+        "bytes": 108593152,
+        "sha256": "b8dc2dc9040d1c70c044049872cdee2bee6434b80621f394b0f0b66e670384bf",
+        "role": "real R2 single-copy research derivative candidate; local research registration only; not promoted, not source-switched, not public-map-modified"
+      },
+      "processRawPins": {
+        "applyReceipt": {
+          "bytes": 9846,
+          "sha256": "1bcd4c4b277a4b4c8f6f2a4d70f71f4f15d40ed477412ce6e453f52d5134bfdc"
+        },
+        "windowProof": {
+          "bytes": 1479,
+          "sha256": "1102116478881b7bebd325912bb6546fb58490262eb227be1b65c4b34e69a3df"
+        },
+        "physicalVerificationReceipt": {
+          "bytes": 7598,
+          "sha256": "b490aaae1fc979335b429fec46f7701f086e24510e6ffe3e7e60f5879872da8f",
+          "verdict": "PASS"
+        }
+      },
+      "independentAcceptance": {
+        "verdict": "PASS",
+        "receiptBytes": 7598,
+        "receiptSha256": "b490aaae1fc979335b429fec46f7701f086e24510e6ffe3e7e60f5879872da8f",
+        "checksFailed": 0,
+        "tablesVerified": 7,
+        "rowsCompared": 3259,
+        "geometryBlobsCompared": 3247,
+        "changedRows": 1,
+        "changedCells": 3,
+        "unrelatedCellsChanged": 0,
+        "allGeometryBlobsIdentical": true,
+        "allOtherRowsColumnsByteIdentical": true,
+        "targetDocRefUntouched": true,
+        "scope": "external independent read-only physical verification of the real R2 single-copy 1997 output"
+      },
+      "rollback": {
+        "executed": false,
+        "basis": "external_apply_receipt_pin_plus_original_R2_source_preimage_binding_with_physical_evidence",
+        "restoreTarget": "original_R2_source_preimage_not_old_R1",
+        "originalR2SourcePreimage": {
+          "bytes": 108593152,
+          "sha256": "9e82cccc9dbb632376ea81d3f7997deefca59fa5171c3585358f1d1754a36b3f"
+        },
+        "derivedOutput": {
+          "bytes": 108593152,
+          "sha256": "b8dc2dc9040d1c70c044049872cdee2bee6434b80621f394b0f0b66e670384bf"
+        },
+        "externalApplyReceipt": {
+          "bytes": 9846,
+          "sha256": "1bcd4c4b277a4b4c8f6f2a4d70f71f4f15d40ed477412ce6e453f52d5134bfdc"
+        },
+        "oldR1ExcludedAsRollbackTarget": true,
+        "requiresTrustedScheduler": true,
+        "requiresObjectIdentityAndOutputBinding": true,
+        "registrationAloneAuthorizesRollback": false,
+        "note": "Rollback, if ever needed, restores/reverts to the original R2 source preimage artifact identified by the source bytes/SHA above, not to old R1. A trusted scheduler must supply the external original apply receipt raw SHA and verify source/output object identity and output binding before any rollback; this registration alone does not authorize or perform rollback; rollback executed=false; no recopy/deletion/modification performed.",
+        "physicalVerificationReceipt": {
+          "bytes": 7598,
+          "sha256": "b490aaae1fc979335b429fec46f7701f086e24510e6ffe3e7e60f5879872da8f"
+        }
+      }
+    },
+    {
+      "acceptance_item": "1998-taiyuan-docref-33-r2-4cell",
+      "entry_id": "1998-taiyuan-r2-docref-33-4cell",
+      "year": 1998,
+      "layer": "county",
+      "table": "T1998_county",
+      "verification_verdict": "PASS",
+      "derivation_status": "real_r2_single_copy_candidate_not_promoted_not_source_switched_not_public_map_modified",
+      "changed_rows": 1,
+      "changed_cells": 4,
+      "changed_fields": [
+        "DOC_REF",
+        "关联文号",
+        "沿革摘要",
+        "沿革事件JSON"
+      ],
+      "targets": [
+        {
+          "code": "140105",
+          "name": "小店区",
+          "level": "county",
+          "county_type": "市辖区",
+          "prefecture": "太原市",
+          "prefecture_code": "140100",
+          "province": "山西省",
+          "province_code": "140000",
+          "changed_fields": [
+            "DOC_REF",
+            "关联文号",
+            "沿革摘要",
+            "沿革事件JSON"
+          ],
+          "changed_cells": 4,
+          "old_values": {
+            "DOC_REF": "国函〔1997〕34号",
+            "关联文号": "国函〔1997〕34号",
+            "沿革摘要": "1997-05-08 国函〔1997〕34号 批准重大县级几何调整：太原市原5区重组为新6区；该研究快照采用后继状态；实施日未核定"
+          },
+          "new_values": {
+            "DOC_REF": "国函〔1997〕33号",
+            "关联文号": "国函〔1997〕33号",
+            "沿革摘要": "1997-05-08 国函〔1997〕33号 批准重大县级几何调整：太原市原5区重组为新6区；该研究快照采用后继状态；实施日未核定"
+          },
+          "json_subfield_edit": {
+            "column": "沿革事件JSON",
+            "json_path": [
+              "approval_doc"
+            ],
+            "old": "国函〔1997〕34号",
+            "new": "国函〔1997〕33号",
+            "other_json_keys_unchanged": true
+          },
+          "docref_policy": "curated_DOC_REF_corrected_from_34_to_33; docref_legacy_raw_preserved",
+          "legacy_raw_preserved": true,
+          "change_basis": {
+            "event": "撤销太原市南城区、北城区、河西区、南郊区、北郊区，设立小店区、迎泽区、杏花岭区、尖草坪区、万柏林区、晋源区",
+            "approval_date": "1997-05-08",
+            "document": "国函〔1997〕33号",
+            "snapshot_time": "1998-01-01T00:00:00",
+            "snapshot_relation": "research_state_at_snapshot",
+            "implementation_date": "未核定",
+            "implementation_date_unverified": true
+          }
+        }
+      ],
+      "unchanged_public_8field_model": true,
+      "publicEightFieldResult": {
+        "modelFields": [
+          "featureId",
+          "code",
+          "name",
+          "level",
+          "provinceCode",
+          "provinceName",
+          "year",
+          "kind"
+        ],
+        "modelChanged": false,
+        "changed": false,
+        "featureIdUnchanged": true,
+        "kindUnchanged": true,
+        "publicCode": "140105",
+        "publicName": "小店区",
+        "level": "county",
+        "provinceCode": "140000",
+        "provinceName": "山西省",
+        "year": 1998,
+        "result": "all eight public fields remain identical to the R2 source"
+      },
+      "targetGeometryResult": {
+        "changed": false,
+        "targetGeometryUnchanged": true,
+        "geometryBlobsCompared": 3253,
+        "allGeometryBlobsIdentical": true,
+        "fullTableResult": "7 tables / 3265 rows / 3253 geometry blobs; all geometry and all other rows and columns byte-identical",
+        "scope": "public-safe invariant/count result only; per-target geometry fingerprints omitted"
+      },
+      "source_artifact": {
+        "object_name": "T1998.gpkg",
+        "bytes": 108920832,
+        "sha256": "545fdc29ba31a9e4b58477f01a1741300d93e2e659bfe1badce6735fd3ae635f",
+        "source_version": "R2",
+        "source_label": "R2",
+        "role": "R2 source preimage artifact; retained unchanged; no local path recorded"
+      },
+      "derived_artifact": {
+        "object_name": "T1998.gpkg",
+        "bytes": 108920832,
+        "sha256": "74f180481d25c273a8246bf72b0269b0fa4f7960cbe7e55f6d28d7028d7f5506",
+        "role": "real R2 single-copy research derivative candidate; local research registration only; not promoted, not source-switched, not public-map-modified"
+      },
+      "processRawPins": {
+        "applyReceipt": {
+          "bytes": 10215,
+          "sha256": "4ca5b15da07aad18ea6662c6d4ef5f6efb47fc8a4b0e5e2e2c27be3498efee1e"
+        },
+        "windowProof": {
+          "bytes": 2266,
+          "sha256": "c5ebf42a2b6d429a418909d90e53fd8a2acd7375c292cc038b3223c9485899cc"
+        },
+        "physicalVerificationReceipt": {
+          "bytes": 8233,
+          "sha256": "85511e47c6944f199f9eb3f613459a1c41d02875a418d1ef3b2dd4ac5eda141d",
+          "verdict": "PASS"
+        }
+      },
+      "independentAcceptance": {
+        "verdict": "PASS",
+        "receiptBytes": 8233,
+        "receiptSha256": "85511e47c6944f199f9eb3f613459a1c41d02875a418d1ef3b2dd4ac5eda141d",
+        "checksFailed": 0,
+        "tablesVerified": 7,
+        "rowsCompared": 3265,
+        "geometryBlobsCompared": 3253,
+        "changedRows": 1,
+        "changedCells": 4,
+        "unrelatedCellsChanged": 0,
+        "allGeometryBlobsIdentical": true,
+        "allOtherRowsColumnsByteIdentical": true,
+        "targetDocRefChanged34To33": true,
+        "targetLegacyRawUnchanged": true,
+        "scope": "external independent read-only physical verification of the real R2 single-copy 1998 output"
+      },
+      "rollback": {
+        "executed": false,
+        "basis": "external_apply_receipt_pin_plus_original_R2_source_preimage_binding_with_physical_evidence",
+        "restoreTarget": "original_R2_source_preimage_not_old_R1",
+        "originalR2SourcePreimage": {
+          "bytes": 108920832,
+          "sha256": "545fdc29ba31a9e4b58477f01a1741300d93e2e659bfe1badce6735fd3ae635f"
+        },
+        "derivedOutput": {
+          "bytes": 108920832,
+          "sha256": "74f180481d25c273a8246bf72b0269b0fa4f7960cbe7e55f6d28d7028d7f5506"
+        },
+        "externalApplyReceipt": {
+          "bytes": 10215,
+          "sha256": "4ca5b15da07aad18ea6662c6d4ef5f6efb47fc8a4b0e5e2e2c27be3498efee1e"
+        },
+        "oldR1ExcludedAsRollbackTarget": true,
+        "requiresTrustedScheduler": true,
+        "requiresObjectIdentityAndOutputBinding": true,
+        "registrationAloneAuthorizesRollback": false,
+        "note": "Rollback, if ever needed, restores/reverts to the original R2 source preimage artifact identified by the source bytes/SHA above, not to old R1. A trusted scheduler must supply the external original apply receipt raw SHA and verify source/output object identity and output binding before any rollback; this registration alone does not authorize or perform rollback; rollback executed=false; no recopy/deletion/modification performed.",
+        "physicalVerificationReceipt": {
+          "bytes": 8233,
+          "sha256": "85511e47c6944f199f9eb3f613459a1c41d02875a418d1ef3b2dd4ac5eda141d"
+        }
+      }
+    }
+  ],
+  "verificationAnchor": {
+    "required": true,
+    "bindingStatus": "BOUND_TO_EXISTING_EXTERNAL_INDEPENDENT_PHYSICAL_VERIFICATION_RECEIPTS_BOTH_YEARS",
+    "overallVerdict": "PASS",
+    "perYear": {
+      "1997": {
+        "verdict": "PASS",
+        "receiptBytes": 7598,
+        "receiptSha256": "b490aaae1fc979335b429fec46f7701f086e24510e6ffe3e7e60f5879872da8f"
+      },
+      "1998": {
+        "verdict": "PASS",
+        "receiptBytes": 8233,
+        "receiptSha256": "85511e47c6944f199f9eb3f613459a1c41d02875a418d1ef3b2dd4ac5eda141d"
+      }
+    },
+    "note": "Bound to both years actual external independent read-only physical verification PASS raws; registration does not repeat file streaming or GPKG hashing."
+  },
+  "nationalSourceAndPublicModel": {
+    "nationalOriginalPrecisionSourceReplaced": false,
+    "sourceSelectionChanged": false,
+    "sourceSwitched": false,
+    "officialSourceSwitch": false,
+    "derivedNationallyActivated": false,
+    "derivedNationallyEnabled": false,
+    "derivedSelectedSourceEnabled": false,
+    "publicWebsite8FieldModelChanged": false,
+    "publicFeaturesChanged": false,
+    "publicMapModified": false,
+    "targetGeometryBlobsUnchanged": true,
+    "productionPromoted": false,
+    "published": false,
+    "activatedOrEnabled": false,
+    "rollbackExecuted": false,
+    "annualScalarOverride": false,
+    "localRealDerivativeOnly": true
+  },
+  "rollbackPolicy": {
+    "executed": false,
+    "basis": "external_apply_receipt_pin_plus_original_R2_source_preimage_binding_with_physical_evidence",
+    "perYear": {
+      "1997": {
+        "originalR2SourcePreimage": {
+          "bytes": 108593152,
+          "sha256": "9e82cccc9dbb632376ea81d3f7997deefca59fa5171c3585358f1d1754a36b3f"
+        },
+        "derivedOutput": {
+          "bytes": 108593152,
+          "sha256": "b8dc2dc9040d1c70c044049872cdee2bee6434b80621f394b0f0b66e670384bf"
+        },
+        "externalApplyReceipt": {
+          "bytes": 9846,
+          "sha256": "1bcd4c4b277a4b4c8f6f2a4d70f71f4f15d40ed477412ce6e453f52d5134bfdc"
+        },
+        "restoreTarget": "original_R2_source_preimage_not_old_R1",
+        "oldR1ExcludedAsRollbackTarget": true,
+        "physicalVerificationReceipt": {
+          "bytes": 7598,
+          "sha256": "b490aaae1fc979335b429fec46f7701f086e24510e6ffe3e7e60f5879872da8f"
+        }
+      },
+      "1998": {
+        "originalR2SourcePreimage": {
+          "bytes": 108920832,
+          "sha256": "545fdc29ba31a9e4b58477f01a1741300d93e2e659bfe1badce6735fd3ae635f"
+        },
+        "derivedOutput": {
+          "bytes": 108920832,
+          "sha256": "74f180481d25c273a8246bf72b0269b0fa4f7960cbe7e55f6d28d7028d7f5506"
+        },
+        "externalApplyReceipt": {
+          "bytes": 10215,
+          "sha256": "4ca5b15da07aad18ea6662c6d4ef5f6efb47fc8a4b0e5e2e2c27be3498efee1e"
+        },
+        "restoreTarget": "original_R2_source_preimage_not_old_R1",
+        "oldR1ExcludedAsRollbackTarget": true,
+        "physicalVerificationReceipt": {
+          "bytes": 8233,
+          "sha256": "85511e47c6944f199f9eb3f613459a1c41d02875a418d1ef3b2dd4ac5eda141d"
+        }
+      }
+    },
+    "requiresTrustedScheduler": true,
+    "requiresObjectIdentityAndOutputBinding": true,
+    "registrationAloneAuthorizesRollback": false,
+    "note": "Rollback basis is fixed per year to the original R2 source preimage artifact bytes/SHA, the derived R2 output bytes/SHA, the external original apply receipt raw, and the external physical-verification receipt raw. A trusted scheduler must supply the apply receipt raw SHA and verify source/output object identity and output binding. Old R1 artifacts are excluded as rollback targets. Registration alone does not authorize rollback; rollback executed=false; no copy/delete/modification performed."
+  },
+  "licenseAndUseScope": {
+    "originalLicenseScopePreserved": true,
+    "licenseScopeChanged": false,
+    "note": "沿用原 CTAmap 年度研究数据的既有许可与署名范围；研究参考，不替代法定界线或行政区划文件。"
+  },
+  "boundaries": {
+    "sourceModified": false,
+    "geometryModified": false,
+    "annualSourceSelectionChanged": false,
+    "sourceSwitched": false,
+    "annualScalarOverride": false,
+    "publicWebsite8FieldChange": false,
+    "publicMapModified": false,
+    "productionPackageModified": false,
+    "cloudWritten": false,
+    "activatedOrEnabled": false,
+    "derivedNationallyActivated": false,
+    "rollbackExecuted": false,
+    "extraGpkgCopyCreated": false,
+    "FWritten": false,
+    "containsLocalAbsolutePaths": false,
+    "containsPrivateItems": false,
+    "containsPersonalDataOrCredentials": false,
+    "containsRealFeatureIds": false,
+    "containsZCredentials": false,
+    "containsResearcherPrivateGeometryOrSamples": false
+  },
+  "independentVerification": {
+    "performedLocalDate": "2026-12-20",
+    "verificationKind": "independent_read_only_one_pass_physical_verification_actual_files",
+    "verdict": "PASS",
+    "bothYearsPhysicalPass": true,
+    "perYear": {
+      "1997": {
+        "receiptBytes": 7598,
+        "receiptSha256": "b490aaae1fc979335b429fec46f7701f086e24510e6ffe3e7e60f5879872da8f",
+        "tablesVerified": 7,
+        "rowsCompared": 3259,
+        "geometryBlobsCompared": 3247,
+        "geometryBlobsIdentical": true,
+        "changedRows": 1,
+        "changedCells": 3,
+        "unrelatedCellsChanged": 0,
+        "schemaIdentical": true,
+        "allOtherRowsColumnsByteIdentical": true
+      },
+      "1998": {
+        "receiptBytes": 8233,
+        "receiptSha256": "85511e47c6944f199f9eb3f613459a1c41d02875a418d1ef3b2dd4ac5eda141d",
+        "tablesVerified": 7,
+        "rowsCompared": 3265,
+        "geometryBlobsCompared": 3253,
+        "geometryBlobsIdentical": true,
+        "changedRows": 1,
+        "changedCells": 4,
+        "unrelatedCellsChanged": 0,
+        "schemaIdentical": true,
+        "allOtherRowsColumnsByteIdentical": true
+      }
+    },
+    "note": "Registration binds existing external independent physical-verification raw receipts for both years and does not repeat the streaming verification."
+  },
+  "observedLocalDate": "2026-12-20",
+  "promotionNote": "Public research registration (observed 2026-12-20): verified two-year 1997/1998 Taiyuan real R2 single-copy derivatives. 1997: source 108593152 B sha256 9e82cccc9dbb632376ea81d3f7997deefca59fa5171c3585358f1d1754a36b3f; output 108593152 B sha256 b8dc2dc9040d1c70c044049872cdee2bee6434b80621f394b0f0b66e670384bf; apply 1bcd4c4b277a4b4c8f6f2a4d70f71f4f15d40ed477412ce6e453f52d5134bfdc; physical PASS b490aaae1fc979335b429fec46f7701f086e24510e6ffe3e7e60f5879872da8f; 7 tables / 3259 rows / 3247 geometry blobs; 南城区 140102 1 row / 3 cells. 1998: source 108920832 B sha256 545fdc29ba31a9e4b58477f01a1741300d93e2e659bfe1badce6735fd3ae635f; output 108920832 B sha256 74f180481d25c273a8246bf72b0269b0fa4f7960cbe7e55f6d28d7028d7f5506; apply 4ca5b15da07aad18ea6662c6d4ef5f6efb47fc8a4b0e5e2e2c27be3498efee1e; physical PASS 85511e47c6944f199f9eb3f613459a1c41d02875a418d1ef3b2dd4ac5eda141d; 7 tables / 3265 rows / 3253 geometry blobs; 小店区 140105 1 row / 4 cells. Public 8-field model and target geometry unchanged; legal Guangdong 34 and 中办厅字〔1997〕34号 controls unchanged; implementation/effective dates remain unverified; old R1 registration and outputs are historical only and not used as R2 source/output/derivation evidence; rollback basis is original R2 source + output + external apply pin and excludes old R1; this local research registration is not a formal source switch, not a public map modification, and not published."
+}
