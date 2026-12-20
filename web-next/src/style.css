@@ -11,6 +11,7 @@
   --paper-raised: #ffffff;
   --line: #e3ded2;
   --line-strong: #cfc7b6;
+  --line-control: #8f8776; /* 控件边界对暖白对比度 3.38:1，满足 3:1 非文本对比 */
   --header-h: 72px;
   /* 全局控制尺寸/圆角：控件 6px（--radius-control）、卡片 12px（--radius-card）、
      小标签 4px（--radius-xs）或胶囊 999px（--radius-pill）、弹层 16px（--radius-dialog）；
@@ -25,14 +26,14 @@
   --radius-control: var(--radius-sm);
   --radius-card: var(--radius-lg);
   --radius-dialog: var(--radius-xl);
-  --shadow-soft: 0 1px 2px rgba(20, 47, 64, 0.04), 0 12px 32px rgba(20, 47, 64, 0.06);
+  --shadow-soft: 0 1px 2px rgba(20, 47, 64, 0.035), 0 10px 28px rgba(20, 47, 64, 0.05);
 
   /* 字体栈：中文现代无衬线优先；正文数字统一等宽（tabular-nums） */
-  --font-sans: "Noto Sans SC", "Source Han Sans SC", "HarmonyOS Sans SC", "PingFang SC",
-    "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", system-ui,
-    -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun",
-    Georgia, serif;
+  --font-sans: "Noto Sans SC", "Source Han Sans SC", "Noto Sans CJK SC", "HarmonyOS Sans SC",
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI",
+    system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-serif: "Noto Serif SC", "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC",
+    "STSong", "SimSun", Georgia, serif;
   --font-mono: "JetBrains Mono", "SFMono-Regular", "Cascadia Mono", Consolas, "Liberation Mono",
     Menlo, monospace;
 }
@@ -46,6 +47,7 @@
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+  scroll-padding-top: calc(var(--header-h) + 16px);
 }
 
 body {
@@ -92,6 +94,24 @@ a {
 
 a:hover {
   color: var(--teal);
+}
+
+::placeholder {
+  color: var(--ink-muted);
+  opacity: 1;
+}
+
+::selection {
+  background: rgba(8, 127, 120, 0.16);
+  color: var(--ink);
+}
+
+/* 触屏控件只去掉双击缩放等待，不改变可见尺寸与布局 */
+a,
+button,
+[role="button"],
+summary {
+  touch-action: manipulation;
 }
 
 /* 基础控件：统一继承字体与数字等宽；组件 scoped 规则可覆盖此处低优先级默认值 */
@@ -149,7 +169,7 @@ svg {
 
 @media (max-width: 720px) {
   .wrap {
-    padding-inline: 20px;
+    padding-inline: 16px;
   }
 }
 
@@ -160,6 +180,7 @@ svg {
   z-index: 50;
   height: var(--header-h);
   background: rgba(250, 249, 245, 0.92);
+  -webkit-backdrop-filter: saturate(140%) blur(10px);
   backdrop-filter: saturate(140%) blur(10px);
   border-bottom: 1px solid var(--line);
 }
@@ -243,6 +264,10 @@ svg {
   background: rgba(20, 47, 64, 0.05);
 }
 
+.nav-link:active {
+  color: var(--teal-deep);
+}
+
 .nav-link[aria-current="page"] {
   color: var(--teal-deep);
   font-weight: 600;
@@ -267,7 +292,7 @@ svg {
   min-height: 38px;
   margin-left: 6px;
   padding: 0 12px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line-control);
   border-radius: var(--radius-pill);
   color: var(--ink-soft);
   font-size: 13px;
@@ -279,6 +304,11 @@ svg {
 .nav-account:hover {
   border-color: var(--teal);
   background: rgba(8, 127, 120, 0.06);
+}
+
+.nav-account:active {
+  border-color: var(--teal-deep);
+  background: rgba(8, 127, 120, 0.1);
 }
 
 .nav-account__dot {
@@ -353,10 +383,11 @@ svg {
     align-items: center;
     gap: 7px;
     margin-left: auto;
-    height: 36px;
+    min-width: 44px;
+    min-height: 44px;
     padding: 0 12px;
     flex-shrink: 0;
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--line-control);
     border-radius: var(--radius-pill);
     background: transparent;
     color: var(--ink);
@@ -371,6 +402,11 @@ svg {
     border-color: var(--teal);
     color: var(--teal-deep);
     background: rgba(8, 127, 120, 0.06);
+  }
+
+  .menu-toggle:active {
+    border-color: var(--teal-deep);
+    background: rgba(8, 127, 120, 0.1);
   }
 
   .menu-toggle svg {
@@ -392,8 +428,10 @@ svg {
     background: var(--paper);
     border-bottom: 1px solid var(--line);
     box-shadow: 0 18px 36px rgba(20, 47, 64, 0.1);
+    max-height: calc(100vh - var(--header-h));
     max-height: calc(100dvh - var(--header-h));
     overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
     overscroll-behavior: contain;
   }
 
@@ -403,6 +441,7 @@ svg {
 
   .nav-link {
     height: 44px;
+    min-height: 44px;
     justify-content: flex-start;
     padding: 0 10px;
     font-size: 15px;
@@ -453,6 +492,7 @@ svg {
   /* 菜单内的搜索入口占满整行，保留可读标签 */
   #site-menu .quick-search-trigger {
     width: 100%;
+    min-height: 44px;
     justify-content: flex-start;
   }
 
@@ -468,6 +508,7 @@ svg {
 /* ---------- 主体 / 页脚 ---------- */
 .site-main {
   min-height: calc(100vh - var(--header-h) - 96px);
+  min-height: calc(100dvh - var(--header-h) - 96px);
 }
 
 .site-footer {
@@ -485,6 +526,11 @@ svg {
   padding-block: 20px 24px;
   font-size: 13px;
   color: var(--ink-muted);
+}
+
+.site-footer__inner p {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .site-footer__links {
@@ -515,8 +561,13 @@ svg {
     margin-top: 36px;
   }
 
+  .site-nav {
+    padding-inline: 16px;
+  }
+
   .site-footer__inner {
     flex-direction: column;
+    align-items: flex-start;
     gap: 6px;
     padding-block: 16px 20px;
   }
