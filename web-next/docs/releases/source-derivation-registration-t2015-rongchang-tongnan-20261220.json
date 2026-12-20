@@ -1,0 +1,262 @@
+{
+ "schema": "ctamap.source-derivation-registration.v1",
+ "releaseRecordId": "source-derivation-registration-t2015-rongchang-tongnan-20261220-v1",
+ "createdLocal": "2026-12-20",
+ "revision": 1,
+ "status": "已记录真实单副本研究派生",
+ "classification": "source-derived/real-single-copy-verified",
+ "recordScope": "Public research registration metadata for the verified T2015 real single-copy derivative generated from CTAmap 2015 R1 source T2015.gpkg (102076416 B, sha256 3ebfee52adafb062dad6a9e15b805356250cdd334ad488dab8e87e00e7cbc424). Observed 2026-12-20; bound to the existing external independent physical verification receipt sha256 7aed7d1381612c837cb54653ea2c09b10dc0c5fc0889c18a5fffb938710118a8 (66/66 checks; 7 tables / 3257 rows / 3245 geometry blobs; T2015_county 2 rows / 8 research cells changed; public 8-field model and geometry unchanged).",
+ "containsLocalAbsolutePaths": false,
+ "containsPrivateItems": false,
+ "containsPersonalDataOrCredentials": false,
+ "containsRealFeatureIds": false,
+ "containsZCredentials": false,
+ "containsResearcherPrivateGeometryOrSamples": false,
+ "privacyPolicy": "Public research registration metadata bound to the existing external independent physical verification receipt: public administrative geography facts, changed public research field names/values, artifact-level GPKG sizes and SHA-256 values, and stable research metadata derived from observed dates and existing verification evidence. Omitted: local/temp/executor paths, real feature IDs, internal row identifiers or row digests, internal source keys, private lock files or lock digests, Z credentials/journal evidence, researcher-private geometry or samples, environment/credential data, and internal workflow identifiers.",
+ "entries": [
+  {
+   "acceptance_item": "2015-rongchang-tongnan-docref-unverified-pending74",
+   "year": 2015,
+   "layer": "county",
+   "table": "T2015_county",
+   "verification_verdict": "PASS",
+   "derivation_status": "verified_real_single_copy_derivative",
+   "changed_rows": 2,
+   "changed_cells": 8,
+   "targets": [
+    {
+     "code": "500226",
+     "name": "荣昌县",
+     "level": "县",
+     "prefecture": "不统计",
+     "prefecture_code": "0",
+     "province": "重庆市",
+     "province_code": "500000",
+     "changed_fields": [
+      "docref_document",
+      "关联文号",
+      "沿革摘要",
+      "沿革事件JSON"
+     ],
+     "changed_cells": 4,
+     "old_values": {
+      "docref_document": "国函〔2015〕38号",
+      "关联文号": "国函〔2015〕74号",
+      "沿革摘要": "【年内批准待实施】: 2015-04-28 国函〔2015〕74号 批准；荣昌县；重庆市；4月28日国务院同意；撤销荣昌县，设立重庆市荣昌区；荣昌区；国函〔2015〕74号；相对TY2015(元旦)属年内后续事件，该研究快照保持前身状态；实施日未核定"
+     },
+     "new_values": {
+      "docref_document": "UNVERIFIED",
+      "关联文号": "国函〔2015〕74号(待核)",
+      "沿革摘要": "【年内批准待实施】: 2015-04-28 国函〔2015〕74号(待核) 批准；荣昌县；重庆市；4月28日国务院同意；撤销荣昌县，设立重庆市荣昌区；荣昌区；国函〔2015〕74号(待核)；相对TY2015(元旦)属年内后续事件，该研究快照保持前身状态；实施日未核定"
+     },
+     "json_subfield_edit": {
+      "column": "沿革事件JSON",
+      "json_path": [
+       "approval_doc"
+      ],
+      "old": "国函〔2015〕74号",
+      "new": "国函〔2015〕74号(待核)",
+      "other_json_keys_unchanged": true
+     },
+     "change_basis": {
+      "event": "撤销荣昌县，设立重庆市荣昌区",
+      "approval_date": "2015-04-28",
+      "approval_date_note": "2015-04-28 为原记录保留的国务院批准日口径，官方重庆市地方志/荣昌区公开页等确认事件与批准日期；未取得国务院批复原件/公报原文。",
+      "document_status": "国函〔2015〕74号仍为待核项，未获国务院批复原件或公报原文确证，不视为确证文号；本修复不将74号写入 docref_document 确证字段。",
+      "old_wrong_document_note": "原 docref_document/docref_legacy_raw 国函〔2015〕38号 经官方青海省人大常委会公报证明属于青海省海东市平安县撤县设区事件；旧值仅作为 docref_legacy_raw 原值保留，不属本事件有效文号。",
+      "docref_document_public_semantics": "UNVERIFIED",
+      "legacy_raw_preserved": "国函〔2015〕38号",
+      "docref_approval_time_preserved": "2015-04-28",
+      "docref_effective_time_preserved": "REVIEW_PENDING_EFFECTIVE_PROOF",
+      "implementation_date_unverified": true,
+      "snapshot_relation": "post_snapshot_pending",
+      "summary_wording_retained": "实施日未核定",
+      "legal_38_protection_note": "合法平安县（630221）国函〔2015〕38号未变；未做全局38号替换。"
+     }
+    },
+    {
+     "code": "500223",
+     "name": "潼南县",
+     "level": "县",
+     "prefecture": "不统计",
+     "prefecture_code": "0",
+     "province": "重庆市",
+     "province_code": "500000",
+     "changed_fields": [
+      "docref_document",
+      "关联文号",
+      "沿革摘要",
+      "沿革事件JSON"
+     ],
+     "changed_cells": 4,
+     "old_values": {
+      "docref_document": "国函〔2015〕38号",
+      "关联文号": "国函〔2015〕74号",
+      "沿革摘要": "【年内批准待实施】: 2015-04-28 国函〔2015〕74号 批准；潼南县；重庆市；4月28日国务院同意；撤销潼南县，设立重庆市潼南区；潼南区；国函〔2015〕74号；相对TY2015(元旦)属年内后续事件，该研究快照保持前身状态；实施日未核定"
+     },
+     "new_values": {
+      "docref_document": "UNVERIFIED",
+      "关联文号": "国函〔2015〕74号(待核)",
+      "沿革摘要": "【年内批准待实施】: 2015-04-28 国函〔2015〕74号(待核) 批准；潼南县；重庆市；4月28日国务院同意；撤销潼南县，设立重庆市潼南区；潼南区；国函〔2015〕74号(待核)；相对TY2015(元旦)属年内后续事件，该研究快照保持前身状态；实施日未核定"
+     },
+     "json_subfield_edit": {
+      "column": "沿革事件JSON",
+      "json_path": [
+       "approval_doc"
+      ],
+      "old": "国函〔2015〕74号",
+      "new": "国函〔2015〕74号(待核)",
+      "other_json_keys_unchanged": true
+     },
+     "change_basis": {
+      "event": "撤销潼南县，设立重庆市潼南区",
+      "approval_date": "2015-04-28",
+      "approval_date_note": "2015-04-28 为原记录保留的国务院批准日口径，官方重庆市地方志/潼南区公开页等确认事件与批准日期；未取得国务院批复原件/公报原文。",
+      "document_status": "国函〔2015〕74号仍为待核项，未获国务院批复原件或公报原文确证，不视为确证文号；本修复不将74号写入 docref_document 确证字段。",
+      "old_wrong_document_note": "原 docref_document/docref_legacy_raw 国函〔2015〕38号 经官方青海省人大常委会公报证明属于青海省海东市平安县撤县设区事件；旧值仅作为 docref_legacy_raw 原值保留，不属本事件有效文号。",
+      "docref_document_public_semantics": "UNVERIFIED",
+      "legacy_raw_preserved": "国函〔2015〕38号",
+      "docref_approval_time_preserved": "2015-04-28",
+      "docref_effective_time_preserved": "REVIEW_PENDING_EFFECTIVE_PROOF",
+      "implementation_date_unverified": true,
+      "snapshot_relation": "post_snapshot_pending",
+      "summary_wording_retained": "实施日未核定",
+      "legal_38_protection_note": "合法平安县（630221）国函〔2015〕38号未变；未做全局38号替换。"
+     }
+    }
+   ],
+   "unchanged_public_8field_model": true,
+   "target_geometry_blobs_unchanged": true,
+   "source_artifact": {
+    "object_name": "T2015.gpkg",
+    "bytes": 102076416,
+    "sha256": "3ebfee52adafb062dad6a9e15b805356250cdd334ad488dab8e87e00e7cbc424",
+    "snapshot_time": "2015-01-01T00:00:00",
+    "role": "CTAmap 2015 R1 source preimage artifact; retained unchanged",
+    "source_version": "CTAmap_年度研究交付_1980_2026_v9（ANNUAL_LAYER_MAP.json，edition 9）",
+    "source_version_label": "CTAmap R1 2015 年度研究图层（T2015.gpkg）",
+    "source_version_note": "正式引用采用公开 R1 年度交付版次与年度图层标签；输入的历史补正内容已并入该 R1 2015 年度研究图层，按公开年度图层口径引用，不引用内部构建任务名。",
+    "source_manifest_schema": "CTAMAP_VERIFIED_GPKG_DELIVERY_V1"
+   },
+   "derived_artifact": {
+    "object_name": "T2015.gpkg",
+    "bytes": 102096896,
+    "sha256": "02933618a8d99e3d8ca040661a96371a4bbc862b6a530c2e90d6626ed0a1b7a7",
+    "role": "real single-copy research derivative output; matches existing external independent physical verification receipt 7aed7d1381612c837cb54653ea2c09b10dc0c5fc0889c18a5fffb938710118a8"
+   },
+   "independentAcceptance": {
+    "verdict": "PASS",
+    "receiptSha256": "7aed7d1381612c837cb54653ea2c09b10dc0c5fc0889c18a5fffb938710118a8",
+    "checksPassed": 66,
+    "checksTotal": 66,
+    "rowsCompared": 3257,
+    "geometryBlobsCompared": 3245,
+    "changedRows": 2,
+    "changedCells": 8,
+    "unrelatedCellsChanged": 0,
+    "allGeometryBlobsIdentical": true,
+    "allOtherRowsColumnsByteIdentical": true,
+    "scope": "actual independent read-only one-pass physical verification of real T2015 single-copy output"
+   }
+  }
+ ],
+ "verificationAnchor": {
+  "required": true,
+  "bindingStatus": "BOUND_TO_EXISTING_EXTERNAL_INDEPENDENT_PHYSICAL_VERIFICATION_RECEIPT",
+  "receiptSha256": "7aed7d1381612c837cb54653ea2c09b10dc0c5fc0889c18a5fffb938710118a8",
+  "verdict": "PASS",
+  "boundAtLocalDate": "2026-12-20",
+  "note": "Bound 2026-12-20 to existing external independent read-only physical verification receipt raw 7aed7d... (66/66 PASS); registration does not repeat file streaming."
+ },
+ "nationalSourceAndPublicModel": {
+  "nationalOriginalPrecisionSourceReplaced": false,
+  "sourceSelectionChanged": false,
+  "sourceSwitched": false,
+  "derivedNationallyActivated": false,
+  "derivedNationallyEnabled": false,
+  "derivedSelectedSourceEnabled": false,
+  "publicWebsite8FieldModelChanged": false,
+  "publicFeaturesChanged": false,
+  "targetGeometryBlobsUnchanged": true,
+  "productionPromoted": false,
+  "published": false,
+  "activatedOrEnabled": false,
+  "rollbackExecuted": false,
+  "annualScalarOverride": false,
+  "localRealDerivativeOnly": true
+ },
+ "licenseAndUseScope": {
+  "originalLicenseScopePreserved": true,
+  "licenseScopeChanged": false,
+  "note": "沿用原 CTAmap R1/团队修订年度数据的既有许可与署名范围；研究参考，不替代法定界线或行政区划文件。"
+ },
+ "promotionNote": "Research registration metadata (observed 2026-12-20): verified T2015 real single-copy derivative from CTAmap 2015 R1 T2015.gpkg (102076416 B, sha256 3ebfee52adafb062dad6a9e15b805356250cdd334ad488dab8e87e00e7cbc424); derived T2015.gpkg (102096896 B, sha256 02933618a8d99e3d8ca040661a96371a4bbc862b6a530c2e90d6626ed0a1b7a7); bound to existing external independent physical verification receipt sha256 7aed7d1381612c837cb54653ea2c09b10dc0c5fc0889c18a5fffb938710118a8 reporting PASS 66/66 (7 tables / 3257 rows / 3245 geometry blobs; 2 rows / 8 cells changed; all geometry and public 8-field features unchanged). 国函〔2015〕74号 remains pending/unconfirmed; old 国函〔2015〕38号 is preserved only as legacy raw; legal Qinghai Haidong/Ping'an 38号 is protected; implementation/effective date remains unverified. License scope follows existing CTAmap data terms; research reference only, not a legal boundary source.",
+ "boundaries": {
+  "sourceModified": false,
+  "geometryModified": false,
+  "annualSourceSelectionChanged": false,
+  "sourceSwitched": false,
+  "annualScalarOverride": false,
+  "publicWebsite8FieldChange": false,
+  "productionPackageModified": false,
+  "activatedOrEnabled": false,
+  "derivedNationallyActivated": false,
+  "containsLocalAbsolutePaths": false,
+  "containsPrivateItems": false,
+  "containsPersonalDataOrCredentials": false,
+  "containsRealFeatureIds": false,
+  "containsZCredentials": false,
+  "containsResearcherPrivateGeometryOrSamples": false
+ },
+ "independentVerification": {
+  "performedLocalDate": "2026-12-20",
+  "verificationKind": "independent_read_only_one_pass_physical_verification_actual_files",
+  "verdict": "PASS",
+  "receiptSha256": "7aed7d1381612c837cb54653ea2c09b10dc0c5fc0889c18a5fffb938710118a8",
+  "receiptSchema": "ctamap.independent-physical-verification.t2015-rongchang-tongnan.real-single-copy.v1",
+  "checksPassed": 66,
+  "checksTotal": 66,
+  "scope": "Independent read-only one-pass physical verification of real T2015 single-copy derivative: streamed full SHA256 of source and derived, full schema/all-table/all-row/all-column/geometry BLOB compare, public 8-field recompute, and gate/recovery checks; no copy, no rerun, no rollback.",
+  "tablesVerified": 7,
+  "rowsCompared": 3257,
+  "geometryBlobsCompared": 3245,
+  "geometryBlobsIdentical": true,
+  "changedRows": 2,
+  "changedCells": 8,
+  "unrelatedCellsChanged": 0,
+  "schemaIdentical": true,
+  "gpkgMetadataTablesIdentical": true,
+  "allOtherRowsColumnsByteIdentical": true,
+  "note": "Registration binds the existing external independent physical-verification receipt raw SHA and does not repeat the streaming verification.",
+  "observedLocalDate": "2026-12-20",
+  "runStartedLocal": "2026-12-20T08:29:09",
+  "runFinishedLocal": "2026-12-20T08:29:11"
+ },
+ "dateAndDocumentUncertainty": {
+  "snapshot_time": "2015-01-01T00:00:00",
+  "snapshot_time_note": "T2015 年初（元旦）研究快照；荣昌县、潼南县保持年内后续事件的批复前身状态，snapshot_relation=post_snapshot_pending。",
+  "approval_date_and_document_note": "2015-04-28 为原记录保留的国务院批准日口径，官方重庆市地方志/区政府公开页等确认事件与批准日期；国函〔2015〕74号仍为待核项，未获国务院批复原件/公报原文确证；原 docref_document 国函〔2015〕38号 经官方青海省人大常委会公报证明属于青海省海东市平安县撤县设区事件，仅在 docref_legacy_raw 中保留原值。",
+  "approval_date_retained": "2015-04-28",
+  "approval_date_document_independently_verified": false,
+  "legacy_raw_old_wrong_document_preserved": "国函〔2015〕38号",
+  "implementation_date_unverified": true,
+  "no_fake_implementation_date": true,
+  "summary_wording_retained": "实施日未核定",
+  "note": "原日期/实施未证状态保持；未新增实施日期或生效日期；74号未确证为官方文号。",
+  "legal_38_protection": {
+   "protected_event": "撤销青海省海东市平安县，设立海东市平安区",
+   "protected_code": "630221",
+   "protected_name": "平安县",
+   "protected_approval_document": "国函〔2015〕38号",
+   "protected_approval_time": "2015-02-16",
+   "protected_row_unchanged": true,
+   "global_38_replacement_performed": false
+  },
+  "pending_document": "国函〔2015〕74号",
+  "pending_document_confirmed": false,
+  "pending_document_status": "待核；未获国务院批复原件或公报原文确证"
+ },
+ "localRealDerivativeOnly": true,
+ "productSourceSwitched": false,
+ "nationalSourceOrProductionAuthorization": false
+}
