@@ -2,13 +2,86 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import { generateKeyPairSync, sign } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import worker from './worker.mjs';
 
 const origin = 'https://example.test';
 const issuer = 'https://collaboration-test.cloudflareaccess.com';
 const audience = 'test-audience';
 const proposal = { year: 1950, level: 'county', province: '110000', featureId: 'a1', field: 'name', newValue: '新名称', reason: '私人理由', source: '私人来源' };
+
+// Minimal legal native root fixture reused from the existing repo test-worker
+// nativeFeatureFixture helper contract: root + manifest + year index + shard.
+function nativeFeatureFixture({ year = 1950, level = 'county', province = '110000', feature: fx } = {}) {
+  const encoder = new TextEncoder();
+  const sha = (v) => createHash('sha256').update(v).digest('hex');
+  const bytesOf = (t) => encoder.encode(t).byteLength;
+  const f = fx || {
+    type: 'Feature',
+    properties: {
+      featureId: 'a1', code: '110101', name: '原名称', level, provinceCode: province,
+      provinceName: '北京市', year, kind: '市辖区',
+    },
+    geometry: { type: 'Polygon', coordinates: [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]] },
+  };
+  const shard = { type: 'FeatureCollection', features: [f] };
+  const shardText = JSON.stringify(shard);
+  const shardKey = `native-features/shards/${year}/${level}/${province}.json`;
+  const yearIndex = {
+    schemaVersion: 1,
+    format: 'ctamap-native-features',
+    precision: 'native',
+    simplified: false,
+    year,
+    levels: {
+      [level]: {
+        [province]: { key: shardKey, bytes: bytesOf(shardText), sha256: sha(shardText), features: 1 },
+      },
+    },
+  };
+  const yearIndexText = JSON.stringify(yearIndex);
+  const yearIndexKey = `native-features/index/${year}.json`;
+  const scope = 'five-prefecture-layer-overlay';
+  const overlay = { kind: scope, notNationwide: true, years: [year], levels: ['province', 'prefecture', 'county'] };
+  const coverage = {
+    mode: scope, complete: false, fullCoverage: false, notNationwide: true,
+    years: [year], levels: ['province', 'prefecture', 'county'], provinces: [province],
+  };
+  const root = {
+    schemaVersion: 1,
+    format: 'ctamap-native-features',
+    precision: 'native',
+    simplified: false,
+    version: 'native-test-version',
+    scope,
+    fullCoverage: false,
+    overlay,
+    coverage,
+    years: { [String(year)]: { key: yearIndexKey, bytes: bytesOf(yearIndexText), sha256: sha(yearIndexText) } },
+  };
+  const rootText = JSON.stringify(root);
+  const rootKey = 'native-features/index.json';
+  const manifest = {
+    schemaVersion: 1,
+    format: 'ctamap-native-features',
+    precision: 'native',
+    simplified: false,
+    version: 'native-test-version',
+    scope,
+    fullCoverage: false,
+    overlay,
+    coverage,
+    entryIndex: { key: rootKey, bytes: bytesOf(rootText), sha256: sha(rootText) },
+    baselineDependency: { stateSha256: 'a'.repeat(64), journalSha256: 'b'.repeat(64) },
+  };
+  const entries = {
+    [rootKey]: rootText,
+    '.native-features-manifest.json': JSON.stringify(manifest),
+    [yearIndexKey]: yearIndexText,
+    [shardKey]: shardText,
+  };
+  return { entries, feature: f, keys: { root: rootKey, year: yearIndexKey, shard: shardKey } };
+}
 
 // Every request traverses the actual Worker, including authentication and R2 lookup.
 test('Worker 协作流程：Access、隔离、审阅、去重和来源校验', async () => {
@@ -20,11 +93,8 @@ test('Worker 协作流程：Access、隔离、审阅、去重和来源校验', a
     async run() { return sql.prepare(query).run(...params); },
   }; } }; } };
   const reads = [];
-  const objects = new Map([['packages/1950/features/county/110000.json', JSON.stringify({
-    type: 'FeatureCollection', features: [{ type: 'Feature', properties: {
-      featureId: 'a1', name: '原名称', code: '110101', provinceCode: '110000', year: 1950, level: 'county',
-    }, geometry: null }],
-  })]]);
+  const nativeRoot = nativeFeatureFixture({ year: 1950, level: 'county', province: '110000' });
+  const objects = new Map(Object.entries(nativeRoot.entries));
   const env = {
     DB: db, DATA: { async get(key) { reads.push(key); const text = objects.get(key); return text === undefined ? null : { async text() { return text; } }; } },
     PUBLIC_ORIGIN: origin, PROPOSALS_POSTING_MODE: 'authenticated', ACCESS_ISSUER: issuer,
@@ -79,7 +149,11 @@ test('Worker 协作流程：Access、隔离、审阅、去重和来源校验', a
     const id = r.data.proposal.id;
     assert.equal(r.data.proposal.oldValue, '原名称');
     assert.equal(r.data.proposal.name, '原名称');
-    assert.deepEqual(reads, ['packages/1950/features/county/110000.json']);
+    assert.deepEqual(reads, [
+      'native-features/index.json', '.native-features-manifest.json',
+      'native-features/updates/current.json', 'native-features/index/1950.json',
+      'native-features/shards/1950/county/110000.json',
+    ]);
     assert.equal((await post('/api/proposals', alice, proposal)).status, 409);
     assert.equal(count('web_proposals'), 1);
     assert.equal((await call('/api/proposals', { auth: alice, cookie: true })).data.proposals.length, 1);
