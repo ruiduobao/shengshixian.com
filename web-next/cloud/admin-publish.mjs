@@ -78,6 +78,23 @@ const jsonResponse = (data, status = 200) => Response.json(data, {
 });
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
+function phaseReadOnlyActive(env) {
+  // Mirror native-features/proposals phase activation. KEY-only also counts so
+  // a misconfigured phase deployment fails closed instead of publishing to the
+  // immutable preview root.
+  const rawSha = typeof env?.NATIVE_FEATURES_PHASE_ROOT_SHA256 === 'string'
+    ? env.NATIVE_FEATURES_PHASE_ROOT_SHA256.trim() : '';
+  const rawKey = typeof env?.NATIVE_FEATURES_PHASE_ROOT_KEY === 'string'
+    ? env.NATIVE_FEATURES_PHASE_ROOT_KEY.trim() : '';
+  return rawSha !== '' || rawKey !== '';
+}
+
+function rejectPhaseReadOnly(env) {
+  if (phaseReadOnlyActive(env)) {
+    fail(409, 'phase_readonly', '当前阶段根为只读预览，禁止创建、签发或导出管理员发布任务');
+  }
+}
+
 function normalizePath(pathname) {
   if (typeof pathname !== 'string') return '';
   return pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
@@ -396,6 +413,35 @@ async function featureIdentityHashLocal(feature) {
   return sha256HexText(canonicalStable(baselineProjection(feature)));
 }
 
+// Resolve the canonical base root pinned by the immutable read-only root
+// manifest/entries. New baselines store this canonical base root directly.
+// Already-existing legitimate baseline/approval rows that stored the old
+// composite public rootVersion are normalized only when their exact
+// updates:<baseActiveVersion>:<base pins> hash matches; anything else fails
+// closed instead of exporting a wrong base.version to the local CLI.
+async function resolveCanonicalBaseRootVersion(env, row) {
+  const storedRoot = typeof row?.base_root_version === 'string' ? row.base_root_version : '';
+  const storedActive = typeof row?.base_active_version === 'string' ? row.base_active_version : '';
+  if (!HEX64.test(storedRoot) || !HEX64.test(storedActive)) return null;
+  let mod;
+  try { mod = await import('./native-features.mjs'); } catch { return null; }
+  if (!mod || typeof mod.loadNativeRootContract !== 'function') return null;
+  let contract;
+  try { contract = await mod.loadNativeRootContract(env); } catch { return null; }
+  if (!isObject(contract)) return null;
+  const rootIndexSha = contract.rootIndexSha256;
+  const manifestSha = contract.manifestSha256 ?? null;
+  if (typeof rootIndexSha !== 'string' || !HEX64.test(rootIndexSha)) return null;
+  if (manifestSha !== null && (typeof manifestSha !== 'string' || !HEX64.test(manifestSha))) return null;
+  const baseText = manifestSha !== null
+    ? `manifest:${manifestSha}:root:${rootIndexSha}`
+    : `root:${rootIndexSha}`;
+  const canonical = await sha256HexText(baseText);
+  if (storedRoot === canonical) return canonical;
+  const legacyComposite = await sha256HexText(`updates:${storedActive}:${baseText}`);
+  return storedRoot === legacyComposite ? canonical : null;
+}
+
 async function defaultResolveNativeBaseline({ env, proposal, topologyBaseHash = null }) {
   let mod;
   try { mod = await import('./native-features.mjs'); } catch { fail(503, 'service_unavailable', '原生基线读取暂不可用'); }
@@ -410,6 +456,7 @@ async function defaultResolveNativeBaseline({ env, proposal, topologyBaseHash = 
   }
   if (ids.length > 512) fail(409, 'unsupported_scope', '拓扑批次目标过多，请分批提交');
   let rootVersion = '';
+  let baseRootVersion = '';
   let activeVersion = '';
   const features = [];
   for (const featureId of ids) {
@@ -421,12 +468,18 @@ async function defaultResolveNativeBaseline({ env, proposal, topologyBaseHash = 
     if (typeof result.rootVersion !== 'string' || !HEX64.test(result.rootVersion)) {
       fail(503, 'service_unavailable', '原生根版本无效');
     }
+    const idBaseRoot = typeof result.baseRootVersion === 'string' && HEX64.test(result.baseRootVersion)
+      ? result.baseRootVersion
+      : (typeof result.parentVersion === 'string' && HEX64.test(result.parentVersion)
+        ? result.parentVersion : result.rootVersion);
     const idActive = typeof result.activeVersion === 'string' && HEX64.test(result.activeVersion)
-      ? result.activeVersion : result.rootVersion;
+      ? result.activeVersion : idBaseRoot;
     if (!rootVersion) {
       rootVersion = result.rootVersion;
+      baseRootVersion = idBaseRoot;
       activeVersion = idActive;
-    } else if (rootVersion !== result.rootVersion || activeVersion !== idActive) {
+    } else if (rootVersion !== result.rootVersion
+      || baseRootVersion !== idBaseRoot || activeVersion !== idActive) {
       fail(409, 'baseline_conflict', '批次目标原生基线版本不一致，无法批准');
     }
     features.push({
@@ -443,6 +496,7 @@ async function defaultResolveNativeBaseline({ env, proposal, topologyBaseHash = 
     : await sha256HexText(canonicalStable(features.map((f) => ({ feature_id: f.feature_id, identity_ref: f.identity_ref }))));
   return {
     rootVersion,
+    baseRootVersion,
     activeVersion,
     baseRef,
     baseIdentityRef,
@@ -767,6 +821,7 @@ async function authenticateJobCredential(db, request, env) {
 }
 
 async function issueCredential(request, env, db, account) {
+  rejectPhaseReadOnly(env);
   const body = await readJsonBody(request);
   const keys = Object.keys(body);
   if (keys.length !== 2 || !keys.includes('id') || !keys.includes('version')) {
@@ -792,6 +847,9 @@ async function issueCredential(request, env, db, account) {
     fail(409, 'conflict', '当前批准记录不存在或已变化');
   }
   requireApprovalBaseline(approval);
+  if (!(await resolveCanonicalBaseRootVersion(env, approval))) {
+    fail(409, 'baseline_invalid', '批准记录基线版本无法按当前只读根链验证');
+  }
   await loadApprovedProposal(db, kind, id, approval, approval.proposal_version);
   const origin = trustedOriginForEnv(env);
   const ttlSeconds = credentialTtlSeconds(env);
@@ -851,6 +909,7 @@ async function decide(request, env, db, account, resolveNativeBaseline) {
     fail(400, 'invalid_request', 'decision 必须是 approve 或 reject');
   }
   const decision = body.decision;
+  if (decision === 'approve') rejectPhaseReadOnly(env);
   const row = await db.prepare(
     `SELECT id, owner, status, version FROM ${table} WHERE id = ?`,
   ).bind(id).first();
@@ -994,11 +1053,15 @@ async function decide(request, env, db, account, resolveNativeBaseline) {
       fail(409, 'baseline_conflict', '当前原生基线不可用或已变化，无法批准');
     }
     if (!resolved || typeof resolved.rootVersion !== 'string' || !HEX64.test(resolved.rootVersion)
+      || (resolved.baseRootVersion !== undefined
+        && (typeof resolved.baseRootVersion !== 'string' || !HEX64.test(resolved.baseRootVersion)))
       || typeof resolved.activeVersion !== 'string' || !HEX64.test(resolved.activeVersion)
       || typeof resolved.baseRef !== 'string' || !HEX64.test(resolved.baseRef)
       || typeof resolved.baseIdentityRef !== 'string' || !HEX64.test(resolved.baseIdentityRef)) {
       fail(409, 'baseline_conflict', '拓扑提案原生基线无效，无法批准');
     }
+    const resolvedBaseRootVersion = typeof resolved.baseRootVersion === 'string'
+      ? resolved.baseRootVersion : resolved.rootVersion;
     const resolvedFeatures = Array.isArray(resolved.features) && resolved.features.length
       ? resolved.features
       : batchMeta.ids.map((fid) => ({ feature_id: fid, baseline_ref: resolved.baseRef, identity_ref: resolved.baseIdentityRef }));
@@ -1019,7 +1082,7 @@ async function decide(request, env, db, account, resolveNativeBaseline) {
         AND typeof(l.base_hash) = 'text' AND l.base_hash = ?
       RETURNING job_id`).bind(
         jobId, account.id, now, changes[0].id,
-        resolved.baseRef, resolved.baseIdentityRef, resolved.rootVersion, resolved.activeVersion,
+        resolved.baseRef, resolved.baseIdentityRef, resolvedBaseRootVersion, resolved.activeVersion,
         JSON.stringify(baseFeatures),
         topologyProvince, id, version, account.id, lock.base_hash,
       );
@@ -1088,6 +1151,62 @@ function pickBaselineFields(source) {
   return out;
 }
 
+// Mirror worker.mjs applySearchChanges / SEARCH_PUBLIC_FIELDS exactly so
+// readback verifies the public search projection at the same activeVersion
+// without rewriting or trusting the immutable raw packages/<year>/search.json.
+function applyPublicSearchChanges(results, changes) {
+  if (!Array.isArray(results)) return null;
+  if (!Array.isArray(changes) || changes.length === 0) return results;
+  const project = (fields) => {
+    const row = {};
+    for (const field of BASELINE_FIELDS) {
+      const value = fields[field];
+      row[field] = value === undefined ? null : value;
+    }
+    return row;
+  };
+  const index = new Map();
+  for (let i = 0; i < results.length; i += 1) {
+    const item = results[i];
+    if (isObject(item) && typeof item.featureId === 'string' && !index.has(item.featureId)) {
+      index.set(item.featureId, i);
+    }
+  }
+  let next = results;
+  let copied = false;
+  const removed = new Set();
+  for (const change of changes) {
+    if (!isObject(change) || typeof change.featureId !== 'string' || !change.featureId) continue;
+    const id = change.featureId;
+    const at = index.get(id);
+    if (change.delete === true) {
+      if (at !== undefined) removed.add(at);
+      continue;
+    }
+    if (!isObject(change.fields)) continue;
+    if (at === undefined) {
+      const complete = BASELINE_FIELDS.every((field) =>
+        Object.prototype.hasOwnProperty.call(change.fields, field));
+      if (!complete) continue;
+      if (!copied) { next = results.slice(); copied = true; }
+      index.set(id, next.length);
+      next.push(project(change.fields));
+    } else {
+      if (!copied) { next = results.slice(); copied = true; }
+      const existing = next[at];
+      const row = {};
+      for (const field of BASELINE_FIELDS) {
+        row[field] = Object.prototype.hasOwnProperty.call(change.fields, field)
+          ? change.fields[field] : (existing ? existing[field] : undefined);
+      }
+      next[at] = row;
+    }
+  }
+  if (!copied) return results;
+  if (removed.size === 0) return next;
+  return next.filter((_item, idx) => !removed.has(idx));
+}
+
 function normalizeEvidenceFeatures(rawFeatures, expectedIds) {
   if (!Array.isArray(rawFeatures) || !Array.isArray(expectedIds) || !expectedIds.length) return null;
   const expected = [...new Set(expectedIds.map((id) => String(id)))].sort();
@@ -1130,6 +1249,7 @@ async function readback(request, env, db, account, verifyPublishedReadback, cred
   }
   const status = typeof body.status === 'string' ? body.status.trim() : '';
   if (status !== 'published' && status !== 'failed') fail(400, 'invalid_request', 'readback status 无效');
+  if (status === 'published') rejectPhaseReadOnly(env);
   const now = new Date().toISOString();
   const row = await db.prepare(
     'SELECT job_id, proposal_kind, proposal_id, status, version FROM admin_publish_jobs WHERE proposal_kind = ? AND proposal_id = ?',
@@ -1166,6 +1286,11 @@ async function readback(request, env, db, account, verifyPublishedReadback, cred
         JOIN topology_proposals p ON p.id = a.proposal_id
         WHERE a.proposal_kind = 'topology_proposal' AND a.proposal_id = ?`).bind(id).first();
     if (!proposalRow) fail(503, 'service_unavailable', '待发布任务缺少批准记录');
+    const canonicalBaseRootVersion = await resolveCanonicalBaseRootVersion(env, proposalRow);
+    if (!canonicalBaseRootVersion) {
+      fail(409, 'baseline_invalid', '批准记录基线版本无法按当前只读根链验证');
+    }
+    proposalRow.base_root_version = canonicalBaseRootVersion;
     let targetIds;
     if (kind === 'web_proposal') {
       targetIds = [String(proposalRow.feature_id)];
@@ -1216,7 +1341,9 @@ async function readback(request, env, db, account, verifyPublishedReadback, cred
     // Server recomputes the immutable job/version export core digest before
     // asking the trusted verifier; the published native version must contain
     // publication metadata matching this job/version/export/base/scope.
-    const currentExport = await exportApprovedTask(db, kind, id, version, env.PUBLIC_ORIGIN);
+    const currentExport = await exportApprovedTask(
+      db, kind, id, version, env.PUBLIC_ORIGIN, null, env,
+    );
     const exportDigestSha256 = currentExport.export_digest_sha256;
     if (typeof exportDigestSha256 !== 'string' || !HEX64.test(exportDigestSha256)) {
       fail(503, 'service_unavailable', '发布任务导出摘要无效');
@@ -1434,7 +1561,9 @@ function canonicalStable(value) {
   return JSON.stringify(value === undefined ? null : value);
 }
 
-async function exportApprovedTask(db, kind, id, requestedVersion, requestOrigin = null, credentialContext = null) {
+async function exportApprovedTask(
+  db, kind, id, requestedVersion, requestOrigin = null, credentialContext = null, env = null,
+) {
   const row = await db.prepare(`SELECT
       a.job_id, a.proposal_id, a.proposal_kind, a.proposal_version, a.decision,
       a.approved_by, a.approved_at, a.scope_year, a.scope_level, a.scope_province,
@@ -1452,6 +1581,10 @@ async function exportApprovedTask(db, kind, id, requestedVersion, requestOrigin 
   }
   if (requestedVersion !== null && Number(row.job_version) !== requestedVersion) {
     fail(409, 'conflict', '任务版本已变化，请刷新最新状态后再导出');
+  }
+  const canonicalBaseRootVersion = await resolveCanonicalBaseRootVersion(env, row);
+  if (!canonicalBaseRootVersion) {
+    fail(409, 'baseline_invalid', '批准记录基线版本无法按当前只读根链验证');
   }
   const proposalRow = kind === 'web_proposal'
     ? await db.prepare(`SELECT p.id, p.year, p.level, p.province, p.feature_id, p.field,
@@ -1513,8 +1646,8 @@ async function exportApprovedTask(db, kind, id, requestedVersion, requestOrigin 
       : { source: 'sealed_source_before_image', features: beforeItems };
   }
   const baseExport = {
-    version: row.base_root_version,
-    root_version: row.base_root_version,
+    version: canonicalBaseRootVersion,
+    root_version: canonicalBaseRootVersion,
     active_version: row.base_active_version,
     baseline_ref: row.base_ref,
     identity_ref: row.base_identity_ref,
@@ -1668,12 +1801,13 @@ export function createNativeFixedBucketReadbackVerifier() {
       || (Array.isArray(current.activatedVersions) && !current.activatedVersions.includes(current.version))) {
       return { ok: false };
     }
-    if (job.baseActiveVersion && current.version === job.baseActiveVersion) return { ok: false };
     if (typeof job.baseRef !== 'string' || !HEX64.test(job.baseRef)
       || typeof job.baseIdentityRef !== 'string' || !HEX64.test(job.baseIdentityRef)
-      || typeof job.baseRootVersion !== 'string' || !HEX64.test(job.baseRootVersion)) {
+      || typeof job.baseRootVersion !== 'string' || !HEX64.test(job.baseRootVersion)
+      || typeof job.baseActiveVersion !== 'string' || !HEX64.test(job.baseActiveVersion)) {
       return { ok: false };
     }
+    if (current.version === job.baseActiveVersion) return { ok: false };
     let snapshot;
     let snapshotText;
     try {
@@ -1725,7 +1859,20 @@ export function createNativeFixedBucketReadbackVerifier() {
       || publication.patch_collection_sha256 !== patchCollectionSha256) return { ok: false };
     let mod;
     try { mod = await import('./native-features.mjs'); } catch { return { ok: false }; }
-    if (!mod || typeof mod.lookupNativeFeatureForProposal !== 'function') return { ok: false };
+    if (!mod || typeof mod.lookupNativeFeatureForProposal !== 'function'
+      || typeof mod.loadNativeSearchVisibility !== 'function') return { ok: false };
+    let visibility;
+    try {
+      visibility = await mod.loadNativeSearchVisibility(env, job.year);
+    } catch { return { ok: false }; }
+    if (!isObject(visibility) || visibility.phase === true
+      || visibility.activeVersion !== current.version
+      || visibility.baseRootVersion !== job.baseRootVersion
+      || typeof visibility.rootVersion !== 'string' || !HEX64.test(visibility.rootVersion)
+      || (visibility.changes !== null && visibility.changes !== undefined
+        && !Array.isArray(visibility.changes))) {
+      return { ok: false };
+    }
     let search;
     try {
       const searchObj = await env?.DATA?.get?.(`packages/${job.year}/search.json`);
@@ -1733,8 +1880,13 @@ export function createNativeFixedBucketReadbackVerifier() {
       search = JSON.parse(await searchObj.text());
     } catch { return { ok: false }; }
     if (!isObject(search) || !Array.isArray(search.results)) return { ok: false };
+    // Public search is raw base rows plus the active-version visibility
+    // projection. Geometry-only updates may leave all 8 public fields equal to
+    // the baseline; compare the actual projected row to the active feature,
+    // never requiring a name/code delta or trusting the untouched raw file.
+    const visibleResults = applyPublicSearchChanges(search.results, visibility.changes);
+    if (!Array.isArray(visibleResults)) return { ok: false };
     let rootVersion = '';
-    let packageActiveVersion = typeof current.version === 'string' ? current.version : '';
     const featuresEvidence = [];
     const featureHashes = [];
     const searchHashes = [];
@@ -1745,12 +1897,17 @@ export function createNativeFixedBucketReadbackVerifier() {
       } catch { return { ok: false }; }
       if (!result || !result.feature) return { ok: false };
       if (typeof result.rootVersion !== 'string' || !HEX64.test(result.rootVersion)) return { ok: false };
-      if (typeof result.activeVersion === 'string' && result.activeVersion && result.activeVersion !== current.version) {
+      if (typeof result.activeVersion !== 'string' || result.activeVersion !== current.version) {
         return { ok: false };
       }
+      const lookupBaseRoot = typeof result.baseRootVersion === 'string' && HEX64.test(result.baseRootVersion)
+        ? result.baseRootVersion
+        : (typeof result.parentVersion === 'string' && HEX64.test(result.parentVersion)
+          ? result.parentVersion : null);
+      if (!lookupBaseRoot || lookupBaseRoot !== job.baseRootVersion) return { ok: false };
       if (!rootVersion) rootVersion = result.rootVersion;
       else if (rootVersion !== result.rootVersion) return { ok: false };
-      if (job.baseRootVersion && result.rootVersion === job.baseRootVersion) return { ok: false };
+      if (result.rootVersion !== visibility.rootVersion) return { ok: false };
       const feature = result.feature;
       if (!feature || feature.type !== 'Feature' || !isObject(feature.properties)) return { ok: false };
       const fields = pickBaselineFields(feature.properties);
@@ -1776,7 +1933,7 @@ export function createNativeFixedBucketReadbackVerifier() {
           if (String(fields[field]) !== String(target.afterFields[field])) return { ok: false };
         }
       }
-      const rows = search.results.filter((row) => isObject(row) && String(row.featureId) === String(target.featureId));
+      const rows = visibleResults.filter((row) => isObject(row) && String(row.featureId) === String(target.featureId));
       if (rows.length !== 1) return { ok: false };
       const row = rows[0];
       const searchFields = pickBaselineFields(row);
@@ -1797,6 +1954,7 @@ export function createNativeFixedBucketReadbackVerifier() {
       featureHashes.push({ feature_id: target.featureId, feature_sha256: featureSha });
       searchHashes.push({ feature_id: target.featureId, search_row_hash: rowSha });
     }
+    if (rootVersion !== visibility.rootVersion) return { ok: false };
     featuresEvidence.sort((a, b) => (a.feature_id < b.feature_id ? -1 : a.feature_id > b.feature_id ? 1 : 0));
     featureHashes.sort((a, b) => (a.feature_id < b.feature_id ? -1 : a.feature_id > b.feature_id ? 1 : 0));
     searchHashes.sort((a, b) => (a.feature_id < b.feature_id ? -1 : a.feature_id > b.feature_id ? 1 : 0));
@@ -1863,6 +2021,7 @@ export function createAdminPublishHandler({ authenticateOwnerAdmin, verifyPublis
       }
       if (path === `${ADMIN_PATH}/export`) {
         if (method !== 'GET') return jsonResponse({ error: '仅支持 GET 请求', code: 'method_not_allowed' }, 405);
+        rejectPhaseReadOnly(env);
         const idParam = url.searchParams.get('id');
         if (!idParam || url.searchParams.getAll('id').length !== 1) fail(400, 'invalid_request', '缺少 id 参数');
         const versionParams = url.searchParams.getAll('version');
@@ -1883,10 +2042,12 @@ export function createAdminPublishHandler({ authenticateOwnerAdmin, verifyPublis
             fail(409, 'credential_binding', '发布凭据与任务或版本不一致');
           }
           exported = await exportApprovedTask(
-            env.DB, parsedId.kind, parsedId.id, requestedVersion, env.PUBLIC_ORIGIN, credentialContext,
+            env.DB, parsedId.kind, parsedId.id, requestedVersion, env.PUBLIC_ORIGIN, credentialContext, env,
           );
         } else {
-          exported = await exportApprovedTask(env.DB, parsedId.kind, parsedId.id, requestedVersion, env.PUBLIC_ORIGIN);
+          exported = await exportApprovedTask(
+            env.DB, parsedId.kind, parsedId.id, requestedVersion, env.PUBLIC_ORIGIN, null, env,
+          );
         }
         return jsonResponse(exported);
       }

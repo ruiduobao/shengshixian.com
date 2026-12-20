@@ -2274,8 +2274,9 @@ export async function loadNativeFeatures(env, year, level, province, featureId =
 // Original-precision lookup used by proposal/review baselines. Returns the
 // active native feature (base root + active incremental update, no reviewed
 // topology overlay) together with the real contract bindings: composite public
-// rootVersion, parent baseVersion and actual active updateVersion. Phase roots
-// are immutable preview roots with no updateState and keep their own phase pin.
+// rootVersion, canonical baseRootVersion (manifest/root-derived base pin),
+// parentVersion and actual active updateVersion. Phase roots are immutable
+// preview roots with no updateState and keep their own phase pin.
 export async function lookupNativeFeatureForProposal(env, year, level, province, featureId) {
   const normalizedYear = normalizeYear(year);
   const normalizedLevel = normalizeLevel(level);
@@ -2297,13 +2298,16 @@ export async function lookupNativeFeatureForProposal(env, year, level, province,
     break;
   }
   const contract = result.contract;
+  const baseRootVersion = typeof contract.baseVersion === 'string' && contract.baseVersion
+    ? contract.baseVersion : contract.versionId;
   return {
     feature: match,
     source: 'native',
     precision: 'native',
     rootVersion: contract.versionId,
+    baseRootVersion,
     activeVersion: contractActiveVersion(contract),
-    parentVersion: typeof contract.baseVersion === 'string' ? contract.baseVersion : contract.versionId,
+    parentVersion: baseRootVersion,
   };
 }
 
@@ -2692,7 +2696,11 @@ export async function handleNativeFeatures(request, env, ctx) {
       features = overlaid.features;
       // Active original-precision source (raw native base + active incremental
       // updates, WITHOUT reviewed topology replacement) is the exact reference
-      // for accepted attribute base_ref validation.
+      // for accepted attribute base_ref validation. Attribute baseline
+      // base_root_version binds the canonical base root, not the composite
+      // public rootVersion that rolls with each active update.
+      const activeBaseRootVersion = typeof activeContract.baseVersion === 'string' && activeContract.baseVersion
+        ? activeContract.baseVersion : activeContract.versionId;
       let activeNativeFeatures = base.features;
       let baseCatalogueOnlyIds = base.catalogueOnlyIds || [];
       if (activeContract.updateState) {
@@ -2713,7 +2721,7 @@ export async function handleNativeFeatures(request, env, ctx) {
           if (patches.length) {
             const reviewedIds = await reviewedFeatureIds(scopedEnv.DB, year, level);
             const reviewedAttr = await reviewedAttributePatches(scopedEnv.DB, year, level);
-            const currentRootVersion = activeContract.versionId;
+            const currentRootVersion = activeBaseRootVersion;
             const currentActiveVersion = contractActiveVersion(activeContract);
             for (const patch of patches) {
               if (reviewedIds.has(patch.featureId)) {
@@ -2774,7 +2782,7 @@ export async function handleNativeFeatures(request, env, ctx) {
           const attributeApplied = await topology.applyReviewedAttributesToFeatures(
             features, activeNativeFeatures, snapshot,
             {
-              rootVersion: activeContract.versionId,
+              rootVersion: activeBaseRootVersion,
               activeVersion: contractActiveVersion(activeContract),
               enforceNative: true,
             },
@@ -3074,7 +3082,10 @@ export async function loadNativeSearchVisibility(env, year) {
     // contract working from packages/YYYY/search.json. Every other failure
     // (corrupt/inconsistent chain, unavailable bucket) fails closed.
     if (error instanceof NativeFeaturesError && error.code === 'not_built') {
-      return { phase: false, years: null, changes: null, year: explicitYear };
+      return {
+        phase: false, years: null, changes: null, year: explicitYear,
+        rootVersion: null, baseRootVersion: null, activeVersion: null,
+      };
     }
     throw error;
   }
@@ -3092,6 +3103,8 @@ export async function loadNativeSearchVisibility(env, year) {
   }
   const normalizedYear = explicitYear;
   const rootVersion = contract.versionId;
+  const baseRootVersion = typeof contract.baseVersion === 'string' && contract.baseVersion
+    ? contract.baseVersion : contract.versionId;
   const activeVersion = contract.updateState ? searchContractActiveVersion(contract) : null;
   const changes = new Map();
   if (contract.updateState) {
@@ -3136,7 +3149,10 @@ export async function loadNativeSearchVisibility(env, year) {
   }
 
   if (!changes.size) {
-    return { phase: false, years: null, changes: null, year: normalizedYear, rootVersion, activeVersion };
+    return {
+      phase: false, years: null, changes: null, year: normalizedYear,
+      rootVersion, baseRootVersion, activeVersion,
+    };
   }
   return {
     phase: false,
@@ -3144,6 +3160,7 @@ export async function loadNativeSearchVisibility(env, year) {
     changes: [...changes.values()],
     year: normalizedYear,
     rootVersion,
+    baseRootVersion,
     activeVersion,
   };
 }
