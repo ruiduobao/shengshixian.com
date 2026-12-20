@@ -59,6 +59,21 @@ function adminPublishQueueBlocked(env, row, decision) {
     || (decision === 'revert' && row.status === 'accepted');
 }
 
+async function hasAdminPublishReservation(db, kind, id) {
+  // An approval/job row is authoritative even if the deployment flag is
+  // missing or misconfigured: once an admin publish flow owns a proposal,
+  // legacy review must never mutate the effective overlay for it.
+  try {
+    const row = await db.prepare(
+      'SELECT 1 AS present FROM admin_publish_approvals WHERE proposal_kind = ? AND proposal_id = ? LIMIT 1',
+    ).bind(kind, id).first();
+    return Boolean(row);
+  } catch (error) {
+    if (/no such table/i.test(String(error))) return false;
+    throw error;
+  }
+}
+
 function sourceCheck(request, env) {
   let configured;
   try { configured = new URL(env.PUBLIC_ORIGIN); } catch { fail(503, '服务来源未配置'); }
@@ -414,7 +429,10 @@ async function review(request, env, db, account, lookupFeature) {
     if (!requestId && last && last.actor===account.id && last.action===d.decision && last.reason===reason && last.new_status===row.status) return json({proposal:result(row,true)});
     fail(409, '提案状态已发生变化，请刷新后重试');
   }
-  if (adminPublishQueueBlocked(env, row, d.decision)) {
+  const legacyOverlayMutation = (d.decision === 'accept' && row.status === 'pending')
+    || (d.decision === 'revert' && row.status === 'accepted');
+  if (legacyOverlayMutation && (adminPublishQueueBlocked(env, row, d.decision)
+      || await hasAdminPublishReservation(db, 'web_proposal', row.id))) {
     fail(409, '公开地图属性修订已切换为管理员发布队列，旧审阅入口不直接改有效叠加；请在管理员后台批准并由本机发布读回后再查看');
   }
   if (phaseBlockedAttributeReview(env, row, d.decision)) {

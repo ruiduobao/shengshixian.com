@@ -36,6 +36,21 @@ function adminPublishQueueBlocked(env, row, decision) {
   return (decision === 'accept' && row?.status === 'pending')
     || (decision === 'revert' && row?.status === 'accepted');
 }
+
+async function hasAdminPublishReservation(db, kind, id) {
+  // An approval/job row is authoritative even if the deployment flag is
+  // missing or misconfigured: once an admin publish flow owns a proposal,
+  // legacy topology review must never mutate the effective overlay for it.
+  try {
+    const row = await db.prepare(
+      'SELECT 1 AS present FROM admin_publish_approvals WHERE proposal_kind = ? AND proposal_id = ? LIMIT 1',
+    ).bind(kind, id).first();
+    return Boolean(row);
+  } catch (error) {
+    if (/no such table/i.test(String(error))) return false;
+    throw error;
+  }
+}
 const json = (data, status = 200, headers = {}) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers } });
 const featureId = f => String(f?.properties?.featureId ?? f?.id ?? '');
 const validId = id => typeof id === 'string' && /^[A-Za-z0-9_.:-]{1,256}$/.test(id);
@@ -593,7 +608,10 @@ export async function handleTopology(request, env, loadBase) {
       let independent = false;
       try { independent = await independentReviewer(env.DB, row.owner, account.id) === true; } catch { independent = false; }
       if (!independent) fail(403, '不能审阅与自己身份关联的提案');
-      if (adminPublishQueueBlocked(env, row, d.decision)) {
+      const legacyOverlayMutation = (d.decision === 'accept' && row.status === 'pending')
+        || (d.decision === 'revert' && row.status === 'accepted');
+      if (legacyOverlayMutation && (adminPublishQueueBlocked(env, row, d.decision)
+          || await hasAdminPublishReservation(env.DB, 'topology_proposal', row.id))) {
         fail(409, '公开地图拓扑修订已切换为管理员发布队列，旧审阅入口不直接改有效叠加；请在管理员后台批准并由本机发布读回后再查看');
       }
       if (phaseBlockedTopologyReview(env, row, d.decision)) {
