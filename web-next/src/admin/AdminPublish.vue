@@ -6,7 +6,7 @@
  *   GET  /api/owner-admin/session  -> owner + elevated
  *   POST /api/owner-admin/verify   -> 管理员口令二次验证（提权 cookie）
  *   POST /api/owner-admin/logout   -> 清除提权
- *   GET  /api/admin/publish        -> 待处理/待发布/已发布/失败/已拒绝列表
+ *   GET  /api/admin/publish        -> 待处理/待发布/历史发布验收/失败/已拒绝列表
  *   POST /api/admin/publish/decision -> 仅 {id, version, decision:'approve'|'reject'}
  *   POST /api/admin/publish/credential -> 仅 {id, version}，签发短期 job/version 凭据
  *
@@ -313,7 +313,7 @@ async function refreshOwnerState({ fromButton = false } = {}) {
     if (!mounted) return
     const ok = await applySession(session, { silent: Boolean(items.value.length) })
     if (ok && fromButton && mounted) {
-      actionNotice.value = '已按服务端最新状态刷新；是否已发布/生效以服务端真实 worker 核验结果为准。'
+      actionNotice.value = '已按服务端最新状态刷新；这里仅展示历史发布验收记录，不代表当前有效版本；当前有效版本以实际读取公开 current/meta 为准。'
     }
   } catch (error) {
     if (error?.name === 'AbortError' || !mounted) return
@@ -369,7 +369,7 @@ async function decide(decision) {
         : '已提交重试，但服务端未返回可复制命令；请刷新确认，页面不会自行拼接命令。'
     } else if (decision === 'approve') {
       actionNotice.value = canCopyCommand(updated)
-        ? '已同意并批准：请复制下方服务端生成的固定命令，在本地校验并同步 Cloudflare；完成前尚未生效。'
+        ? '已同意并批准：请复制下方服务端生成的固定命令，在本地校验并同步 Cloudflare；完成前尚未完成发布验收。'
         : '已同意并批准，但服务端未返回可复制命令；请刷新确认，页面不会自行拼接命令。'
     } else {
       actionNotice.value = '已拒绝该提案；正式数据不受影响。'
@@ -837,7 +837,7 @@ onBeforeUnmount(() => {
               </section>
 
               <section class="admin-sec">
-                <h3>发布读回状态</h3>
+                <h3>历史发布验收（读回记录）</h3>
                 <p>
                   <span class="admin-pill" :class="selected.verification?.ok === true ? 'check-ok' : selected.verification?.ok === false ? 'check-failed' : 'check-unknown'">
                     {{ verificationLabel(selected) }}
@@ -851,20 +851,20 @@ onBeforeUnmount(() => {
                   <div v-if="selected.verification.failureCode"><dt>失败代码</dt><dd><code>{{ selected.verification.failureCode }}</code></dd></div>
                   <div v-if="selected.verification.revision"><dt>修订版本</dt><dd>{{ selected.verification.revision }}</dd></div>
                   <div v-if="selected.verification.generation !== null"><dt>发布代数</dt><dd>{{ selected.verification.generation }}</dd></div>
-                  <div v-if="selected.verification.activeVersion"><dt>同版本当前版本（activeVersion）</dt><dd><code>{{ selected.verification.activeVersion }}</code></dd></div>
+                  <div v-if="selected.verification.activeVersion"><dt>历史发布时 activeVersion</dt><dd><code>{{ selected.verification.activeVersion }}</code></dd></div>
                   <div v-if="selected.verification.rootVersion"><dt>根版本</dt><dd><code>{{ selected.verification.rootVersion }}</code></dd></div>
                   <div v-if="selected.verification.featureHash"><dt>要素哈希</dt><dd><code>{{ selected.verification.featureHash }}</code></dd></div>
                   <div v-if="selected.verification.searchRowHash"><dt>搜索读回摘要</dt><dd><code>{{ selected.verification.searchRowHash }}</code></dd></div>
                   <div v-if="selected.verification.exportDigestSha256"><dt>任务导出摘要</dt><dd><code>{{ selected.verification.exportDigestSha256 }}</code></dd></div>
                   <div v-if="selected.verification.updateManifestSha256"><dt>更新清单摘要</dt><dd><code>{{ selected.verification.updateManifestSha256 }}</code></dd></div>
                   <div v-if="selected.verification.expectedBaseRootVersion"><dt>预期基线根版本</dt><dd><code>{{ selected.verification.expectedBaseRootVersion }}</code></dd></div>
-                  <div v-if="selected.verification.expectedBaseActiveVersion"><dt>预期基线当前版本</dt><dd><code>{{ selected.verification.expectedBaseActiveVersion }}</code></dd></div>
+                  <div v-if="selected.verification.expectedBaseActiveVersion"><dt>预期基线活跃版本（activeVersion）</dt><dd><code>{{ selected.verification.expectedBaseActiveVersion }}</code></dd></div>
                   <div v-if="selected.verification.readbackSha256"><dt>读回摘要</dt><dd><code>{{ selected.verification.readbackSha256 }}</code></dd></div>
                   <div v-if="selected.verification.message"><dt>核验说明</dt><dd>{{ selected.verification.message }}</dd></div>
                 </dl>
                 <div v-if="selected.verification?.publicationBinding" class="admin-proof-block">
                   <p class="admin-note">
-                    <strong>同版本发布回执：</strong>{{ hasSameVersionProof(selected) ? '服务端同版本凭据与覆盖目标齐全' : '同版本回执字段不完整，暂不能视为正式生效' }}
+                    <strong>历史发布回执：</strong>{{ hasSameVersionProof(selected) ? '服务端同版本凭据与覆盖目标齐全' : '同版本回执字段不完整，暂不能作为历史发布验收记录' }}
                   </p>
                   <dl class="admin-meta">
                     <div v-if="selected.verification.publicationBinding.schema"><dt>回执格式</dt><dd><code>{{ selected.verification.publicationBinding.schema }}</code></dd></div>
@@ -927,11 +927,11 @@ onBeforeUnmount(() => {
                   已批准待发布：请复制固定命令到本地受控 Agent 校验并同步 Cloudflare，再刷新查看服务端结果。
                 </p>
                 <p v-else-if="selected.status === 'published'" class="admin-note">
-                  服务端已登记发布；是否生效以服务端可信读回核验结果为准。
+                  服务端已登记历史发布验收记录；仅代表该次发布验收，不代表当前有效版本。
                 </p>
                 <template v-else-if="selected.status === 'failed'">
                   <p class="admin-note admin-warn">
-                    发布失败（failed）：{{ failureText(selected) }}。正式数据未变；当前版本 {{ selected.version }}。
+                    发布失败（failed）：{{ failureText(selected) }}。正式数据未变；任务版本 {{ selected.version }}。
                   </p>
                   <div class="admin-actions-row">
                     <button
@@ -943,7 +943,7 @@ onBeforeUnmount(() => {
                       {{ actionBusy === 'retry' ? '重试中…' : '重试发布' }}
                     </button>
                   </div>
-                  <p class="admin-note">重试会以当前版本做版本校验；若版本已变化会提示冲突并刷新，重试成功后旧命令与旧凭据失效，需复制新命令并重新生成/补发短期凭据后再执行。</p>
+                  <p class="admin-note">重试会以当前任务版本做版本校验；若版本已变化会提示冲突并刷新，重试成功后旧命令与旧凭据失效，需复制新命令并重新生成/补发短期凭据后再执行。</p>
                 </template>
                 <p v-else-if="selected.status === 'rejected'" class="admin-note">已拒绝，无可用操作。</p>
                 <p v-else class="admin-note">未知状态，暂不提供操作；请刷新确认。</p>

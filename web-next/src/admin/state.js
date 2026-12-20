@@ -11,9 +11,9 @@ export const STATUS_META = Object.freeze({
   approved_pending_publish: {
     label: '已批准 · 待发布',
     tone: 'approved',
-    hint: '已批准但尚未生效；需复制命令在本地校验并同步 Cloudflare。'
+    hint: '已批准但尚未完成发布验收；需复制命令在本地校验并同步 Cloudflare。'
   },
-  published: { label: '已发布', tone: 'accepted', hint: '服务端可信读回核验通过后显示已发布/生效。' },
+  published: { label: '历史发布验收', tone: 'accepted', hint: '服务端可信读回核验通过；这里仅展示该次发布的历史验收记录，不代表当前有效版本。' },
   rejected: { label: '已拒绝', tone: 'rejected', hint: '已拒绝；不影响原数据。' },
   unknown: { label: '未知状态', tone: 'unknown', hint: '无法识别当前状态，暂不能操作；请刷新确认。' }
 })
@@ -22,7 +22,7 @@ export const FILTER_TABS = Object.freeze([
   { value: 'all', label: '全部' },
   { value: 'pending', label: '待处理' },
   { value: 'approved_pending_publish', label: '待发布' },
-  { value: 'published', label: '已发布' },
+  { value: 'published', label: '历史发布' },
   { value: 'failed', label: '失败' },
   { value: 'rejected', label: '已拒绝' }
 ])
@@ -52,7 +52,7 @@ export function countForTab(items, tab) {
 export function statusLabel(item) {
   if (!item) return '未知状态'
   if (item.status === 'published') {
-    if (item.verification?.ok === true) return '已发布'
+    if (item.verification?.ok === true) return '历史发布验收'
     if (item.verification?.ok === false) return '核验未通过'
     return '待核验'
   }
@@ -72,7 +72,7 @@ export function statusTone(item) {
 export function statusHint(item) {
   if (!item) return ''
   if (item.status === 'published' && item.verification?.ok !== true) {
-    return '服务端尚未返回可信读回核验通过结果；暂不能视为已发布/生效。'
+    return '服务端尚未返回可信读回核验通过结果；暂不能作为历史发布验收记录。'
   }
   return statusMeta(item.status).hint
 }
@@ -197,10 +197,10 @@ export function hasSameVersionProof(item) {
 
 export function effectiveText(item) {
   if (!item) return ''
-  if (isEffective(item)) return '已发布：服务端可信读回核验确认当前版本与预期数据一致。'
-  if (item.status === 'published') return '服务端状态为 published，但缺少可信读回核验通过结果；暂不能视为正式生效。'
+  if (isEffective(item)) return '历史发布验收通过：服务端可信读回核验确认该次发布时目标与预期数据一致；仅作历史记录，不代表当前有效版本；当前有效版本需实际读取公开 current/meta 确认。'
+  if (item.status === 'published') return '服务端状态为 published，但缺少可信读回核验通过结果；暂不能作为历史发布验收记录。'
   if (item.status === 'approved_pending_publish') {
-    return '尚未生效：批准只生成受约束命令与待发布任务；需下载短期凭据、复制固定命令在本地校验并同步 Cloudflare，再刷新查看服务端核验结果。'
+    return '尚未完成发布验收：批准只生成受约束命令与待发布任务；需下载短期凭据、复制固定命令在本地校验并同步 Cloudflare，再刷新查看服务端核验结果。'
   }
   if (item.status === 'pending') return '尚未批准：不影响原数据与公开读取。'
   if (item.status === 'failed') return '发布失败（failed）：正式数据未变，未写入有效版；可重试发布，重试后旧命令与旧凭据失效，需重新生成短期凭据。'
