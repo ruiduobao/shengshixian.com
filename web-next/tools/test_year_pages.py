@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import html
 import json
 import os
@@ -1288,6 +1289,244 @@ class PublicProductWordingTest(unittest.TestCase):
         self.assertIn("分区名义快照·参考级", page)
         for old in ("公开简化版", "公开简化页", "简化版", "简化页", "公开简化"):
             self.assertNotIn(old, page)
+
+
+class NativeStatsPublicTest(unittest.TestCase):
+    """Native records_total/catalogueOnly/scope breakdown replaces legacy catalog counts."""
+
+    PINS = {
+        "manifest": "1" * 64,
+        "root_index": "2" * 64,
+        "registry": "3" * 64,
+    }
+
+    @staticmethod
+    def _level(total, co, scope000, scopes):
+        return (
+            {
+                "records_total": total,
+                "catalogue_only_ids": co,
+                "scopes_with_catalogue_only": sum(1 for v in scopes.values() if v["catalogue_only_ids"]),
+                "scope_000000_records": scope000,
+                "records_excluding_000000": total - scope000,
+                "old_simplified_catalog_equivalent": total - scope000 - co,
+            },
+            scopes,
+        )
+
+    def _make_artifact(self, root: Path) -> tuple[Path, str, dict]:
+        stats = {}
+        scope_counts = {}
+        pins = {}
+        for year in YEARS:
+            prov, pc = self._level(0, 0, 0, {"110000": {"features": 0, "catalogue_only_ids": 0}})
+            pref, rc = self._level(0, 0, 0, {"000000": {"features": 0, "catalogue_only_ids": 0}})
+            county, cc = self._level(0, 0, 0, {"000000": {"features": 0, "catalogue_only_ids": 0}})
+            if year == 1949:
+                prov, pc = self._level(2, 0, 0, {"110000": {"features": 1, "catalogue_only_ids": 0}, "130000": {"features": 1, "catalogue_only_ids": 0}})
+                pref, rc = self._level(10, 0, 1, {"000000": {"features": 1, "catalogue_only_ids": 0}, "110000": {"features": 1, "catalogue_only_ids": 0}, "130000": {"features": 8, "catalogue_only_ids": 0}})
+                county, cc = self._level(135, 6, 1, {"000000": {"features": 1, "catalogue_only_ids": 0}, "110000": {"features": 9, "catalogue_only_ids": 3}, "130000": {"features": 125, "catalogue_only_ids": 3}})
+            elif year == 1950:
+                prov, pc = self._level(2, 0, 0, {"110000": {"features": 1, "catalogue_only_ids": 0}, "130000": {"features": 1, "catalogue_only_ids": 0}})
+                pref, rc = self._level(10, 0, 1, {"000000": {"features": 1, "catalogue_only_ids": 0}, "110000": {"features": 1, "catalogue_only_ids": 0}, "130000": {"features": 8, "catalogue_only_ids": 0}})
+                county, cc = self._level(131, 1, 1, {"000000": {"features": 1, "catalogue_only_ids": 0}, "110000": {"features": 9, "catalogue_only_ids": 0}, "130000": {"features": 121, "catalogue_only_ids": 1}})
+            stats[str(year)] = {
+                "year": year, "precision": "native", "simplified": False,
+                "levels": {"province": prov, "prefecture": pref, "county": county},
+            }
+            scope_counts[str(year)] = {"province": pc, "prefecture": rc, "county": cc}
+            pins[str(year)] = {"bytes": 1, "sha256": "a" * 64}
+        digest = hashlib.sha256(json.dumps(stats, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+        artifact = {
+            "schema": "ctamap.year_page.native_stats_artifact.v1",
+            "created_local": "2026-12-20",
+            "precision": "native", "simplified": False, "scope": "full-national",
+            "years_checked": 78, "first_year": 1949, "last_year": 2026,
+            "native_root": {
+                "full_root_manifest_sha256": self.PINS["manifest"],
+                "root_index_sha256": self.PINS["root_index"],
+                "full_scope_registry_sha256": self.PINS["registry"],
+                "years_checked": 78,
+            },
+            "stats_digest_sha256": digest,
+            "per_year_index_pins": pins,
+            "stats": stats,
+            "scope_counts": scope_counts,
+        }
+        path = root / "native-stats-fixture.json"
+        raw = (json.dumps(artifact, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+        path.write_bytes(raw)
+        return path, hashlib.sha256(raw).hexdigest(), artifact
+
+    def _env(self, artifact_path: Path, artifact_sha: str):
+        return {
+            "CTAMAP_NATIVE_STATS_ARTIFACT": str(artifact_path),
+            "CTAMAP_NATIVE_STATS_ARTIFACT_SHA256": artifact_sha,
+            "CTAMAP_NATIVE_MANIFEST_SHA256": self.PINS["manifest"],
+            "CTAMAP_NATIVE_ROOT_INDEX_SHA256": self.PINS["root_index"],
+            "CTAMAP_NATIVE_REGISTRY_SHA256": self.PINS["registry"],
+        }
+
+    def test_native_stats_public_counts_scope_breakdown_and_historical_note(self):
+        with tempfile.TemporaryDirectory(prefix="ctamap_native_stats_") as tmp:
+            root = Path(tmp)
+            YearPagesTest._make_public_fixture(YearPagesTest(), root)
+            artifact_path, artifact_sha, _ = self._make_artifact(root)
+            env = self._env(artifact_path, artifact_sha)
+            with mock.patch.dict(os.environ, env, clear=False):
+                all_data = byp.collect_public_data(root)
+                by = {int(x["year"]): x for x in all_data}
+                contract = {
+                    "schema": "ctamap.public-availability-contract.v1",
+                    "map": {"years": [1999]}, "files": {"availableYears": [1999], "downloadsEnabled": True},
+                }
+                p1949 = byp.render_public_year_html(by[1949], all_data, contract)
+                p1950 = byp.render_public_year_html(by[1950], all_data, contract)
+            self.assertIn("id=\"stat-province\" data-count=\"2\"", p1949)
+            self.assertIn("id=\"stat-prefecture\" data-count=\"10\"", p1949)
+            self.assertIn("id=\"stat-county\" data-count=\"135\"", p1949)
+            self.assertIn('data-count="135" data-catalogue-only="6" data-stats-source="native-index"', p1949)
+            self.assertIn("其中仅名录（catalogueOnly）6 条", p1949)
+            self.assertIn("原生原始精度索引 records_total", p1949)
+            self.assertIn("旧公开目录统计为历史统计口径", p1949)
+            self.assertIn("县级 135", p1949)
+            self.assertIn("地级 10", p1949)
+            self.assertIn("省级 2", p1949)
+            self.assertNotIn("公开目录省级", p1949)
+            self.assertIn("data-contract-present=\"true\"", p1949)
+            self.assertNotIn("/atlas/?year=1949", p1949)
+            self.assertNotIn("/download/?year=1949", p1949)
+            # scope 000000 appears in others, 1949 county row uses native 125 not catalog 120
+            self.assertIn("<code>000000</code>：地级 1 条、县级 1 条", p1949)
+            self.assertIn("河北省</span><code>130000</code></span><span class=\"prov-count\">地级 <b>8</b></span><span class=\"prov-count\">县级 <b>125</b>", p1949)
+            # 1950 native county 131 differs from old catalog 130
+            self.assertIn("县级 131", p1950)
+            self.assertIn('data-count="131" data-catalogue-only="1" data-stats-source="native-index"', p1950)
+            # H1 remains the product title, metadata/JSON-LD use native counts
+            self.assertIn("<h1>1950 年中国省市县行政区划数据（团队修订公开版）</h1>", p1950)
+            ld = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', p1950, re.S).group(1))
+            self.assertIn("原生原始精度索引记录", ld["description"])
+            self.assertIn("县级 131", ld["description"])
+
+    def test_native_stats_independent_of_map_files_contract(self):
+        with tempfile.TemporaryDirectory(prefix="ctamap_native_contract_") as tmp:
+            root = Path(tmp)
+            YearPagesTest._make_public_fixture(YearPagesTest(), root)
+            artifact_path, artifact_sha, _ = self._make_artifact(root)
+            env = self._env(artifact_path, artifact_sha)
+            c_none = {"schema": "ctamap.public-availability-contract.v1",
+                      "map": {"years": []}, "files": {"availableYears": [], "downloadsEnabled": False}}
+            c_1999 = {"schema": "ctamap.public-availability-contract.v1",
+                      "map": {"years": [1999]}, "files": {"availableYears": [1999], "downloadsEnabled": True}}
+            with mock.patch.dict(os.environ, env, clear=False):
+                all_data = byp.collect_public_data(root)
+                by = {int(x["year"]): x for x in all_data}
+                pages = [byp.render_public_year_html(by[1950], all_data, c) for c in (None, c_none, c_1999)]
+            for page in pages:
+                self.assertIn("id=\"stat-county\" data-count=\"131\"", page)
+                self.assertIn("县级 131", page)
+                self.assertIn("原生原始精度索引 records_total", page)
+            self.assertNotIn('data-contract-present="true"', pages[0])
+            self.assertIn('data-contract-present="true"', pages[2])
+
+    def test_native_stats_wrong_pin_or_incomplete_config_fails_before_output(self):
+        with tempfile.TemporaryDirectory(prefix="ctamap_native_wrongpin_") as tmp:
+            root = Path(tmp)
+            YearPagesTest._make_public_fixture(YearPagesTest(), root)
+            artifact_path, artifact_sha, _ = self._make_artifact(root)
+            base_env = self._env(artifact_path, artifact_sha)
+            # Partial env must fail closed.
+            for partial in (
+                {"CTAMAP_NATIVE_STATS_ARTIFACT": str(artifact_path)},
+                {"CTAMAP_NATIVE_STATS_ARTIFACT": "", "CTAMAP_NATIVE_STATS_ARTIFACT_SHA256": artifact_sha},
+                {**base_env, "CTAMAP_NATIVE_STATS_ARTIFACT_SHA256": "0" * 64},
+                {**base_env, "CTAMAP_NATIVE_MANIFEST_SHA256": "0" * 64},
+                {**base_env, "CTAMAP_NATIVE_ROOT_INDEX_SHA256": "0" * 64},
+                {**base_env, "CTAMAP_NATIVE_REGISTRY_SHA256": "0" * 64},
+                {k: v for k, v in base_env.items() if k != "CTAMAP_NATIVE_REGISTRY_SHA256"},
+            ):
+                with mock.patch.dict(os.environ, partial, clear=True):
+                    with self.assertRaises(RuntimeError):
+                        byp.load_native_stats_from_env()
+            # Builder CLI wrong pin leaves no output dir.
+            env = {**base_env, "CTAMAP_NATIVE_STATS_ARTIFACT_SHA256": "0" * 64}
+            with mock.patch.dict(os.environ, env, clear=False):
+                rc = 0
+                try:
+                    with self.assertRaises(RuntimeError):
+                        byp.main(["--public-root", str(root), "--dist", str(root / "dist-bad")])
+                except AssertionError:
+                    raise
+            self.assertFalse((root / "dist-bad").exists())
+            # Incomplete years artifact rejected.
+            bad_art = json.loads(artifact_path.read_text(encoding="utf-8"))
+            del bad_art["stats"]["1950"]
+            bad_path = root / "bad-artifact.json"
+            raw = (json.dumps(bad_art, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+            bad_path.write_bytes(raw)
+            with mock.patch.dict(os.environ, {**self._env(bad_path, hashlib.sha256(raw).hexdigest())}, clear=False):
+                with self.assertRaises(RuntimeError):
+                    byp.collect_public_data(root)
+
+
+class NativeProvinceNameLookupRegressionTest(unittest.TestCase):
+    """Same-year province names win; never borrow other years/levels; missing name shows code only."""
+
+    def test_same_year_province_name_and_missing_name_code_only(self):
+        entry = {
+            "levels": {
+                "province": [
+                    {"code": "650000", "name": "新疆维吾尔自治区", "count": 1},
+                    {"code": "110000", "name": "北京市", "count": 1},
+                ],
+                "prefecture": [
+                    {"code": "650000", "name": "乌鲁木齐市", "count": 5},
+                    {"code": "110000", "name": "北京市", "count": 1},
+                    {"code": "710000", "name": "外层级名称不可借", "count": 0},
+                ],
+                "county": [
+                    {"code": "650000", "name": "新疆省旧名不可借", "count": 10},
+                    {"code": "110000", "name": "北京市", "count": 2},
+                    {"code": "710000", "name": "外层级名称不可借", "count": 0},
+                ],
+            }
+        }
+        ystats = {"levels": {
+            "prefecture": {"records_total": 6},
+            "county": {"records_total": 12},
+        }}
+        yscopes = {
+            "province": {
+                "650000": {"features": 1, "catalogue_only_ids": 0},
+                "110000": {"features": 1, "catalogue_only_ids": 0},
+                "710000": {"features": 1, "catalogue_only_ids": 0},
+            },
+            "prefecture": {
+                "650000": {"features": 5, "catalogue_only_ids": 0},
+                "110000": {"features": 1, "catalogue_only_ids": 0},
+                "710000": {"features": 0, "catalogue_only_ids": 0},
+            },
+            "county": {
+                "650000": {"features": 10, "catalogue_only_ids": 0},
+                "110000": {"features": 2, "catalogue_only_ids": 0},
+                "710000": {"features": 0, "catalogue_only_ids": 0},
+            },
+        }
+        provinces, others = byp.build_native_province_directory(entry, ystats, yscopes)
+        by_code = {x["code"]: x for x in provinces}
+        self.assertEqual(by_code["650000"]["name"], "新疆维吾尔自治区")
+        self.assertEqual(by_code["110000"]["name"], "北京市")
+        self.assertEqual(by_code["710000"]["name"], "")
+        page = byp._render_province_section({
+            "year": 1999, "province": provinces, "others": others,
+            "provinces": provinces, "native_stats": {"levels": {}},
+        }, map_available=False)
+        self.assertIn("新疆维吾尔自治区", page)
+        self.assertNotIn("新疆省旧名不可借", page)
+        self.assertNotIn("乌鲁木齐市", page)
+        self.assertNotIn("外层级名称不可借", page)
+        self.assertIn('<span class="prov-name"><code>710000</code></span>', page)
+        self.assertEqual(page.count("710000</code></span>"), 1)
 
 
 if __name__ == "__main__":

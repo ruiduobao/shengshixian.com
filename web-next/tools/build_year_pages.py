@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import html
 import json
 import os
@@ -45,6 +46,14 @@ LAST_YEAR = 2026
 YEARS = tuple(range(FIRST_YEAR, LAST_YEAR + 1))
 PRODUCT_VERSION_LABEL = "CTAmap 团队修订公开版（1949–2026）"
 PRODUCT_VERSION_SHORT = "团队修订公开版"
+NATIVE_STATS_SCHEMA = "ctamap.year_page.native_stats_artifact.v1"
+NATIVE_STATS_ENV = {
+    "artifact": "CTAMAP_NATIVE_STATS_ARTIFACT",
+    "artifact_sha256": "CTAMAP_NATIVE_STATS_ARTIFACT_SHA256",
+    "manifest_sha256": "CTAMAP_NATIVE_MANIFEST_SHA256",
+    "root_index_sha256": "CTAMAP_NATIVE_ROOT_INDEX_SHA256",
+    "registry_sha256": "CTAMAP_NATIVE_REGISTRY_SHA256",
+}
 GRADE_YEARS = frozenset(range(1949, 1980))
 R2_YEARS = frozenset(range(1995, 2000))
 AVAILABILITY_CONTRACT_SCHEMA = "ctamap.public-availability-contract.v1"
@@ -702,29 +711,276 @@ def discover_public_years(public_root: Path) -> list[int]:
     return sorted(set(years))
 
 
-def collect_public_data(public_root: Path) -> list[dict]:
-    """从公开根目录生成团队修订公开版年度页数据；不读取任何本机私有配置/年库。"""
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _canonical_digest(obj) -> str:
+    raw = json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return _sha256_bytes(raw)
+
+
+def _is_sha256_hex(value) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+def resolve_native_stats_config(artifact=None, artifact_sha256=None, manifest_sha256=None,
+                                root_index_sha256=None, registry_sha256=None) -> dict | None:
+    """Resolve optional native stats inputs; all absent => legacy flow; partial => fail closed."""
+    explicit = {
+        "artifact": artifact,
+        "artifact_sha256": artifact_sha256,
+        "manifest_sha256": manifest_sha256,
+        "root_index_sha256": root_index_sha256,
+        "registry_sha256": registry_sha256,
+    }
+    vals = {}
+    present = False
+    for key, env_name in NATIVE_STATS_ENV.items():
+        if explicit[key] is not None:
+            present = True
+            raw = explicit[key]
+        elif env_name in os.environ:
+            present = True
+            raw = os.environ.get(env_name, "")
+        else:
+            vals[key] = None
+            continue
+        vals[key] = os.fspath(raw) if isinstance(raw, os.PathLike) else str(raw)
+        vals[key] = vals[key].strip()
+    if not present:
+        return None
+    required = ("artifact", "artifact_sha256", "manifest_sha256", "root_index_sha256", "registry_sha256")
+    missing = [k for k in required if not vals.get(k)]
+    if missing:
+        raise RuntimeError("native stats config incomplete: missing " + ", ".join(missing))
+    for key in ("artifact_sha256", "manifest_sha256", "root_index_sha256", "registry_sha256"):
+        vals[key] = vals[key].lower()
+        if not _is_sha256_hex(vals[key]):
+            raise RuntimeError(f"native stats {key} must be 64 lowercase hex chars")
+    return vals
+
+def load_native_stats_artifact(artifact_path, artifact_sha256: str, manifest_sha256: str,
+                               root_index_sha256: str, registry_sha256: str | None = None) -> dict:
+    """Validate a pinned native-stats artifact and return year->{stats,scope_counts}."""
+    p = Path(artifact_path).expanduser().resolve()
+    if not p.is_file():
+        raise RuntimeError(f"native stats artifact missing: {p}")
+    raw = p.read_bytes()
+    actual_sha = _sha256_bytes(raw)
+    if actual_sha != artifact_sha256:
+        raise RuntimeError(f"native stats artifact SHA mismatch: {actual_sha} != {artifact_sha256}")
+    try:
+        obj = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise RuntimeError(f"native stats artifact invalid JSON: {exc}") from exc
+    if not isinstance(obj, dict) or obj.get("schema") != NATIVE_STATS_SCHEMA:
+        raise RuntimeError("native stats artifact schema mismatch")
+    if obj.get("precision") != "native" or obj.get("simplified") is not False or obj.get("scope") != "full-national":
+        raise RuntimeError("native stats artifact precision/simplified/scope mismatch")
+    nr = obj.get("native_root")
+    if not isinstance(nr, dict):
+        raise RuntimeError("native stats artifact native_root missing")
+    if nr.get("full_root_manifest_sha256") != manifest_sha256:
+        raise RuntimeError("native stats root manifest pin mismatch")
+    if nr.get("root_index_sha256") != root_index_sha256:
+        raise RuntimeError("native stats root index pin mismatch")
+    registry_pin = nr.get("full_scope_registry_sha256")
+    if not _is_sha256_hex(registry_pin):
+        raise RuntimeError("native stats artifact registry pin missing/invalid")
+    if not _is_sha256_hex(registry_sha256) or registry_pin != registry_sha256:
+        raise RuntimeError("native stats registry pin missing/mismatch")
+    if obj.get("years_checked") != 78 or nr.get("years_checked") != 78:
+        raise RuntimeError("native stats artifact years_checked must be 78")
+    if obj.get("first_year") != FIRST_YEAR or obj.get("last_year") != LAST_YEAR:
+        raise RuntimeError("native stats artifact year range mismatch")
+    future_years = {str(y) for y in YEARS}
+    per_year = obj.get("per_year_index_pins")
+    stats = obj.get("stats")
+    scopes = obj.get("scope_counts")
+    for label, value in (("per_year_index_pins", per_year), ("stats", stats), ("scope_counts", scopes)):
+        if not isinstance(value, dict) or set(value) != future_years:
+            raise RuntimeError(f"native stats artifact {label} must cover exactly 1949..2026")
+    digest = obj.get("stats_digest_sha256")
+    if not _is_sha256_hex(digest) or digest != _canonical_digest(stats):
+        raise RuntimeError("native stats artifact stats digest mismatch")
+    years_out = {}
+    for y in YEARS:
+        key = str(y)
+        pin = per_year[key]
+        if (not isinstance(pin, dict) or isinstance(pin.get("bytes"), bool) or not isinstance(pin.get("bytes"), int)
+                or pin["bytes"] < 0 or not _is_sha256_hex(pin.get("sha256"))):
+            raise RuntimeError(f"native stats per-year pin invalid for {y}")
+        st = stats[key]
+        sc = scopes[key]
+        if (not isinstance(st, dict) or st.get("year") != y or st.get("precision") != "native"
+                or st.get("simplified") is not False):
+            raise RuntimeError(f"native stats year metadata mismatch for {y}")
+        levels = st.get("levels")
+        if not isinstance(levels, dict) or set(levels) != set(LEVELS):
+            raise RuntimeError(f"native stats levels mismatch for {y}")
+        if not isinstance(sc, dict) or set(sc) != set(LEVELS):
+            raise RuntimeError(f"native scope_counts levels mismatch for {y}")
+        for level in LEVELS:
+            lv = levels[level]
+            smap = sc[level]
+            if not isinstance(lv, dict) or not isinstance(smap, dict) or not smap:
+                raise RuntimeError(f"native stats missing {y}/{level}")
+            for k in ("records_total", "catalogue_only_ids", "scope_000000_records", "records_excluding_000000"):
+                v = lv.get(k)
+                if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+                    raise RuntimeError(f"native stats invalid {y}/{level}/{k}: {v!r}")
+            if lv["records_excluding_000000"] != lv["records_total"] - lv["scope_000000_records"]:
+                raise RuntimeError(f"native stats scope000 arithmetic mismatch {y}/{level}")
+            sum_features = 0
+            sum_catalogue = 0
+            for code, sv in smap.items():
+                if not isinstance(code, str) or re.fullmatch(r"\d{6}", code) is None or code == "all":
+                    raise RuntimeError(f"native scope code invalid {y}/{level}: {code!r}")
+                if not isinstance(sv, dict):
+                    raise RuntimeError(f"native scope value invalid {y}/{level}/{code}")
+                f = sv.get("features")
+                c = sv.get("catalogue_only_ids")
+                if (isinstance(f, bool) or not isinstance(f, int) or f < 0
+                        or isinstance(c, bool) or not isinstance(c, int) or c < 0 or c > f):
+                    raise RuntimeError(f"native scope counts invalid {y}/{level}/{code}")
+                sum_features += f
+                sum_catalogue += c
+            if sum_features != lv["records_total"]:
+                raise RuntimeError(f"native scope feature sum mismatch {y}/{level}")
+            if sum_catalogue != lv["catalogue_only_ids"]:
+                raise RuntimeError(f"native scope catalogueOnly sum mismatch {y}/{level}")
+            if int((smap.get("000000") or {}).get("features", 0)) != lv["scope_000000_records"]:
+                raise RuntimeError(f"native scope 000000 mismatch {y}/{level}")
+        years_out[y] = {"stats": st, "scope_counts": sc}
+    return {
+        "artifact_path": p.as_posix(),
+        "artifact_sha256": artifact_sha256,
+        "manifest_sha256": manifest_sha256,
+        "root_index_sha256": root_index_sha256,
+        "registry_sha256": registry_pin,
+        "stats_digest_sha256": digest,
+        "years": years_out,
+    }
+
+
+def load_native_stats_from_env(**overrides) -> dict | None:
+    cfg = resolve_native_stats_config(**overrides)
+    if cfg is None:
+        return None
+    return load_native_stats_artifact(
+        cfg["artifact"], cfg["artifact_sha256"], cfg["manifest_sha256"],
+        cfg["root_index_sha256"], cfg["registry_sha256"],
+    )
+
+
+def build_native_province_directory(entry: dict, year_stats: dict, year_scopes: dict) -> tuple[list[dict], list[dict]]:
+    legacy_provinces, legacy_others = build_province_directory(entry)
+    # Same-year credible province-level names only; never borrow across years or levels.
+    province_names = {}
+    for item in (entry.get("levels") or {}).get("province", []):
+        code = item.get("code")
+        name = item.get("name")
+        if not code or code in province_names or not isinstance(name, str):
+            continue
+        cleaned = name.strip()
+        if cleaned and not cleaned.isdigit():
+            province_names[code] = cleaned
+    legacy_other_names = {}
+    for item in legacy_others:
+        code = item.get("code")
+        name = item.get("name")
+        if code and code not in legacy_other_names and isinstance(name, str) and name and not name.isdigit():
+            legacy_other_names[code] = name
+    prov_scopes = year_scopes["province"]
+    pref_scopes = year_scopes["prefecture"]
+    county_scopes = year_scopes["county"]
+    native_prov_codes = {code for code in prov_scopes if code != "000000"}
+    ordered = []
+    for item in legacy_provinces:
+        code = item.get("code")
+        if code in native_prov_codes and code not in ordered:
+            ordered.append(code)
+    ordered.extend(sorted(code for code in native_prov_codes if code not in ordered))
+    provinces = []
+    for code in ordered:
+        provinces.append({
+            "code": code,
+            "name": province_names.get(code, ""),
+            "prefecture": int((pref_scopes.get(code) or {}).get("features", 0)),
+            "county": int((county_scopes.get(code) or {}).get("features", 0)),
+            "link": bool(_CODE6_RE.match(code) and code != "000000"),
+        })
+    used = set(ordered)
+    other_codes = sorted((set(prov_scopes) | set(pref_scopes) | set(county_scopes)) - used)
+    others = []
+    for code in other_codes:
+        name = legacy_other_names.get(code, "")
+        if code == "000000":
+            name = ""
+        others.append({
+            "code": code,
+            "name": name,
+            "prefecture": int((pref_scopes.get(code) or {}).get("features", 0)),
+            "county": int((county_scopes.get(code) or {}).get("features", 0)),
+            "link": False,
+        })
+    pref_sum = sum(int(x["prefecture"]) for x in provinces) + sum(int(x["prefecture"]) for x in others)
+    county_sum = sum(int(x["county"]) for x in provinces) + sum(int(x["county"]) for x in others)
+    if pref_sum != int(year_stats["levels"]["prefecture"]["records_total"]):
+        raise RuntimeError("native province directory prefecture sum mismatch")
+    if county_sum != int(year_stats["levels"]["county"]["records_total"]):
+        raise RuntimeError("native province directory county sum mismatch")
+    return provinces, others
+
+def collect_public_data(public_root: Path, native_stats: dict | None = None) -> list[dict]:
+    """从公开根目录生成团队修订公开版年度页数据；不读取任何本机私有配置/年库。
+
+    When a pinned native stats artifact is configured (explicit or via env), native
+    records_total / catalogueOnly / per-scope breakdown replace the legacy public
+    catalog counts; otherwise the existing legacy flow is preserved unchanged.
+    """
     root = Path(public_root)
     years = discover_public_years(root)
     downloads = load_public_downloads(root)
+    entries = [(year, load_public_catalog(root, year)) for year in years]
+    if native_stats is None:
+        native_stats = load_native_stats_from_env()
     all_data = []
-    for year in years:
-        entry = load_public_catalog(root, year)
+    for year, entry in entries:
         display = level_totals(entry)
         provinces, others = build_province_directory(entry)
-        all_data.append(
-            {
+        item = {
+            "year": year,
+            "sourceYear": entry["sourceYear"],
+            "inherited": entry["inherited"],
+            "display": display,
+            "provinces": provinces,
+            "others": others,
+            "downloads": downloads.get(year, []),
+        }
+        if native_stats is not None:
+            ymeta = native_stats["years"].get(year)
+            if ymeta is None:
+                raise RuntimeError(f"native stats artifact missing year {year}")
+            ystats = ymeta["stats"]
+            yscopes = ymeta["scope_counts"]
+            provinces, others = build_native_province_directory(entry, ystats, yscopes)
+            item["provinces"] = provinces
+            item["others"] = others
+            item["native_stats"] = {
+                "precision": "native",
+                "simplified": False,
                 "year": year,
-                "sourceYear": entry["sourceYear"],
-                "inherited": entry["inherited"],
-                "display": display,
-                "provinces": provinces,
-                "others": others,
-                "downloads": downloads.get(year, []),
+                "levels": ystats["levels"],
+                "stats_digest_sha256": native_stats["stats_digest_sha256"],
+                "manifest_sha256": native_stats["manifest_sha256"],
+                "root_index_sha256": native_stats["root_index_sha256"],
+                "registry_sha256": native_stats["registry_sha256"],
+                "artifact_sha256": native_stats["artifact_sha256"],
             }
-        )
+        all_data.append(item)
     return all_data
-
 
 # ---------------------------------------------------------------------------
 # HTML 渲染
@@ -1088,14 +1344,19 @@ def _render_province_section(data: dict, map_available: bool = True) -> str:
     year = data["year"]
     provinces = data["provinces"]
     others = data["others"]
+    native = isinstance(data.get("native_stats"), dict)
     rows_html = []
     for item in provinces:
         code = item["code"]
-        name = item["name"] or code
-        if item["link"] and map_available:
-            name_html = f'<a href="{esc(_atlas_link(year, code))}">{esc(name)}</a>'
+        name = item["name"]
+        if native and not name:
+            name_html = ""
         else:
-            name_html = f"<span>{esc(name)}</span>"
+            name = name or code
+            if item["link"] and map_available:
+                name_html = f'<a href="{esc(_atlas_link(year, code))}">{esc(name)}</a>'
+            else:
+                name_html = f"<span>{esc(name)}</span>"
         rows_html.append(
             f'<li class="prov-row"><span class="prov-name">{name_html}<code>{esc(code)}</code></span>'
             f'<span class="prov-count">地级 <b>{item["prefecture"]}</b></span>'
@@ -1127,18 +1388,25 @@ def _render_province_section(data: dict, map_available: bool = True) -> str:
             " 1995–1999 年 R1 省级目录缺少的上级载体在 R2 下载版本中已补齐，"
             "因此本页省级目录与 R2 下载层数可能不同，详见“R2 下载与 R1 展示差异”。"
         )
-    if map_available:
-        province_help = f"按当年省级载体列出地图集要素数量，共 {len(provinces)} 个省级条目；点击省级名称可在新站地图集中按年份与省级代码筛选查看。"
+    if native:
+        if map_available:
+            province_help = f"按当年省级 scope 列出原生原始精度索引 records_total，共 {len(provinces)} 个省级条目；点击省级名称可在新站地图集中按年份与省级代码筛选查看。"
+        else:
+            province_help = f"按当年省级 scope 列出原生原始精度索引 records_total，共 {len(provinces)} 个省级条目；当前未提供本年专属地图入口，省级名称不提供地图跳转，请使用动态地图总页。"
+        note_base = "地级、县级数字为原生原始精度索引各 scope 的 records_total（含 000000 scope 与仅名录记录）；不等同几何面数（geometry rows）或法定行政单位数。"
     else:
-        province_help = f"按当年省级载体列出地图集要素数量，共 {len(provinces)} 个省级条目；当前未提供本年专属地图入口，省级名称不提供地图跳转，请使用动态地图总页。"
+        if map_available:
+            province_help = f"按当年省级载体列出地图集要素数量，共 {len(provinces)} 个省级条目；点击省级名称可在新站地图集中按年份与省级代码筛选查看。"
+        else:
+            province_help = f"按当年省级载体列出地图集要素数量，共 {len(provinces)} 个省级条目；当前未提供本年专属地图入口，省级名称不提供地图跳转，请使用动态地图总页。"
+        note_base = "地级、县级数字为地图集要素数（与地图集筛选口径一致）。"
     return f"""
 <section class="card" id="provinces" aria-labelledby="provinces-title">
   <h2 id="provinces-title">{year} 年省级目录</h2>
   <p>{esc(province_help)}</p>
   <ul class="prov-list">{''.join(rows_html)}</ul>{other_html}
-  <p class="note">地级、县级数字为地图集要素数（与地图集筛选口径一致）。{esc(note_extra)}</p>
+  <p class="note">{esc(note_base)}{esc(note_extra)}</p>
 </section>"""
-
 
 def _render_all_years(year: int, years: tuple[int, ...] | list[int] | None = None) -> str:
     items = tuple(YEARS) if years is None else tuple(sorted(int(y) for y in years))
@@ -1854,21 +2122,37 @@ def _render_year_page_content(year: int) -> str:
 
 def _render_public_note(data: dict, downloads_available: bool = True) -> str:
     year = data["year"]
+    native = isinstance(data.get("native_stats"), dict)
     inherit = ""
     if data.get("inherited") or data.get("sourceYear", year) != year:
         inherit = f" 本年度目录为继承目录，源年份为 {data.get('sourceYear', year)} 年。"
-    if downloads_available:
-        source_html = f"  <p>本页由云端公开目录 <code>packages/{year}/catalog.json</code> 与公开下载索引 <code>downloads/index.json</code> 直接生成，仅展示公开的省地县统计、省级目录与公开下载条目。</p>"
+    if native:
+        if downloads_available:
+            source_html = (
+                f"  <p>省地县统计来自已按外部原生清单/根索引原始 SHA 固定的逐年原生原始精度年度索引（native year index）；"
+                f"公开目录 <code>packages/{year}/catalog.json</code> 与公开下载索引 <code>downloads/index.json</code> "
+                "仅用于省级名称/链接与公开下载条目。旧公开目录统计为历史统计口径（不含 000000 与仅名录记录），不作为本页当前统计。</p>"
+            )
+        else:
+            source_html = (
+                f"  <p>省地县统计来自已按外部原生清单/根索引原始 SHA 固定的逐年原生原始精度年度索引（native year index）；"
+                f"公开目录 <code>packages/{year}/catalog.json</code> 仅用于省级名称/链接与历史目录对照；"
+                "旧公开目录统计为历史统计口径（不含 000000 与仅名录记录），不作为本页当前统计。</p>"
+            )
+        title = "公开目录与统计口径说明"
     else:
-        update_suffix = "与江源县批复说明" if year == 2006 else ""
-        source_html = f"  <p>本页由云端公开目录 <code>packages/{year}/catalog.json</code> 直接生成，仅展示公开的省地县统计、省级目录{update_suffix}。</p>"
+        if downloads_available:
+            source_html = f"  <p>本页由云端公开目录 <code>packages/{year}/catalog.json</code> 与公开下载索引 <code>downloads/index.json</code> 直接生成，仅展示公开的省地县统计、省级目录与公开下载条目。</p>"
+        else:
+            update_suffix = "与江源县批复说明" if year == 2006 else ""
+            source_html = f"  <p>本页由云端公开目录 <code>packages/{year}/catalog.json</code> 直接生成，仅展示公开的省地县统计、省级目录{update_suffix}。</p>"
+        title = "公开目录说明"
     return f"""
 <section class="card" id="public-note" aria-labelledby="public-title">
-  <h2 id="public-title">公开目录说明</h2>
+  <h2 id="public-title">{title}</h2>
 {source_html}
   <p>目录年份 {year}。{esc(inherit.strip())}</p>
 </section>"""
-
 
 def _render_public_downloads(data: dict) -> str:
     year = data["year"]
@@ -1907,12 +2191,26 @@ def render_public_year_html(data: dict, all_data: list[dict] | None = None, avai
     if year not in YEARS:
         raise ValueError(f"年份超出范围：{year}")
     display = data["display"]
+    native_stats = data.get("native_stats") if isinstance(data.get("native_stats"), dict) else None
+    is_native = native_stats is not None
+    totals = (
+        {level: int(native_stats["levels"][level]["records_total"]) for level in LEVELS}
+        if is_native else {level: int(display[level]) for level in LEVELS}
+    )
+    catalogue_only = (
+        {level: int(native_stats["levels"][level]["catalogue_only_ids"]) for level in LEVELS}
+        if is_native else None
+    )
+    county_catalogue_note = (
+        f"（县级其中仅名录 catalogueOnly {catalogue_only['county']} 条）"
+        if is_native and catalogue_only["county"] > 0 else ""
+    )
     years = sorted(int(item["year"]) for item in all_data) if all_data else [year]
     canonical = f"{SITE_ORIGIN}/years/{year}/"
     availability = _availability_for_year(year, availability_contract)
     title = (
-        f"{year} 年中国省市县行政区划数据（{PRODUCT_VERSION_SHORT}）｜{LEVEL_CN['province']} {display['province']} · "
-        f"{LEVEL_CN['prefecture']} {display['prefecture']} · {LEVEL_CN['county']} {display['county']}｜CTAmap"
+        f"{year} 年中国省市县行政区划数据（{PRODUCT_VERSION_SHORT}）｜{LEVEL_CN['province']} {totals['province']} · "
+        f"{LEVEL_CN['prefecture']} {totals['prefecture']} · {LEVEL_CN['county']} {totals['county']}｜CTAmap"
     )
     if year == FIRST_YEAR:
         title = "1949 年中国省市县行政区划数据（分区名义快照·参考级）｜CTAmap"
@@ -1920,37 +2218,69 @@ def render_public_year_html(data: dict, all_data: list[dict] | None = None, avai
             online_text = "1949 年专属地图/下载入口按实际公开合同生成。"
         else:
             online_text = "1949 年专属地图/下载入口尚未纳入当前公开范围，可查看动态地图总页与下载总页的实际可用年份。"
-        description = (
-            "1949 年中国省市县行政区划数据（CTAmap）：1949 为分区建国初期名义快照，日期分区待核；"
-            "证据等级 reference，原生县面存在严重错位，不把县面当法定界线。"
-            + online_text
-            + " 同团队 1949–2026 年度产品序列保持不变。"
-        )
+        if is_native:
+            description = (
+                "1949 年中国省市县行政区划数据（CTAmap）：1949 为分区建国初期名义快照，日期分区待核；"
+                "证据等级 reference，原生县面存在严重错位，不把县面当法定界线。"
+                f"原生原始精度索引记录 省级 {totals['province']} 条、地级 {totals['prefecture']} 条、县级 {totals['county']} 条{county_catalogue_note}。"
+                + online_text
+                + " 同团队 1949–2026 年度产品序列保持不变。"
+            )
+        else:
+            description = (
+                "1949 年中国省市县行政区划数据（CTAmap）：1949 为分区建国初期名义快照，日期分区待核；"
+                "证据等级 reference，原生县面存在严重错位，不把县面当法定界线。"
+                + online_text
+                + " 同团队 1949–2026 年度产品序列保持不变。"
+            )
     else:
         if year == 2006:
             map_text = "地图入口按公开合同提供" if availability["map_available"] else "当前公开地图合同未包含 2006 年专属地图入口"
             files_text = "下载条目按公开合同提供" if availability["files_available"] else "当前公开下载合同未包含 2006 年专属下载条目"
-            description = (
-                f"{year} 年中国省市县行政区划数据（{PRODUCT_VERSION_SHORT}，CTAmap）：公开目录省级 {display['province']} 条、"
-                f"地级 {display['prefecture']} 条、县级 {display['county']} 条。"
-                f"含公开省级目录与江源县批复说明；{map_text}；{files_text}。"
-            )
+            if is_native:
+                description = (
+                    f"{year} 年中国省市县行政区划数据（{PRODUCT_VERSION_SHORT}，CTAmap）：原生原始精度索引记录 省级 {totals['province']} 条、"
+                    f"地级 {totals['prefecture']} 条、县级 {totals['county']} 条{county_catalogue_note}。"
+                    f"含公开省级目录与江源县批复说明；{map_text}；{files_text}。"
+                )
+            else:
+                description = (
+                    f"{year} 年中国省市县行政区划数据（{PRODUCT_VERSION_SHORT}，CTAmap）：公开目录省级 {display['province']} 条、"
+                    f"地级 {display['prefecture']} 条、县级 {display['county']} 条。"
+                    f"含公开省级目录与江源县批复说明；{map_text}；{files_text}。"
+                )
         else:
             download_text = "含公开省级目录与公开下载条目。" if availability["files_available"] else "含公开省级目录。"
-            description = (
-                f"{year} 年中国省市县行政区划数据（{PRODUCT_VERSION_SHORT}，CTAmap）：公开目录省级 {display['province']} 条、"
-                f"地级 {display['prefecture']} 条、县级 {display['county']} 条。{download_text}"
-            )
+            if is_native:
+                description = (
+                    f"{year} 年中国省市县行政区划数据（{PRODUCT_VERSION_SHORT}，CTAmap）：原生原始精度索引记录 省级 {totals['province']} 条、"
+                    f"地级 {totals['prefecture']} 条、县级 {totals['county']} 条{county_catalogue_note}。{download_text}"
+                )
+            else:
+                description = (
+                    f"{year} 年中国省市县行政区划数据（{PRODUCT_VERSION_SHORT}，CTAmap）：公开目录省级 {display['province']} 条、"
+                    f"地级 {display['prefecture']} 条、县级 {display['county']} 条。{download_text}"
+                )
     keywords = (
         f"{year}年行政区划,{year}年省市县,{year}年中国行政区划,CTAmap,{year}年公开数据"
     )
     stat_cards = []
     for level in LEVELS:
-        stat_cards.append(
-            f'<div class="stat"><span class="stat-label">{LEVEL_CN[level]}</span>'
-            f'<strong class="stat-num" id="stat-{level}" data-count="{display[level]}">{display[level]}</strong>'
-            f'<span class="stat-unit">条公开目录记录</span></div>'
-        )
+        if is_native:
+            co = int(catalogue_only[level])
+            sub = f'<span class="stat-sub">其中仅名录（catalogueOnly）{co} 条</span>' if co > 0 else ""
+            stat_cards.append(
+                f'<div class="stat"><span class="stat-label">{LEVEL_CN[level]}</span>'
+                f'<strong class="stat-num" id="stat-{level}" data-count="{totals[level]}" '
+                f'data-catalogue-only="{co}" data-stats-source="native-index">{totals[level]}</strong>'
+                f'<span class="stat-unit">条原生索引记录</span>{sub}</div>'
+            )
+        else:
+            stat_cards.append(
+                f'<div class="stat"><span class="stat-label">{LEVEL_CN[level]}</span>'
+                f'<strong class="stat-num" id="stat-{level}" data-count="{display[level]}">{display[level]}</strong>'
+                f'<span class="stat-unit">条公开目录记录</span></div>'
+            )
     jsonld_name = (
         f"{year} 年中国省市县行政区划数据（{PRODUCT_VERSION_SHORT}）"
         if year != FIRST_YEAR
@@ -1995,7 +2325,11 @@ def render_public_year_html(data: dict, all_data: list[dict] | None = None, avai
             '<li>年度：1949 / 1949–2026</li>'
             '</ul>'
         )
-        note_text = "数字为公开目录记录数，记录数描述目录内容，不等同法定行政单位数。"
+        note_text = (
+            "数字为原生原始精度索引 records_total（含仅名录 catalogueOnly 记录与 000000 scope 记录），具体各层仅名录数见统计卡；不是几何面数，也不等同法定行政单位数。"
+            "旧公开目录统计为历史统计口径（不含 000000 与仅名录记录），不作为本页当前统计。"
+            if is_native else "数字为公开目录记录数，记录数描述目录内容，不等同法定行政单位数。"
+        )
         footer_note = "研究参考，不替代法定界线或行政区划文件；数据以对应版本为准。"
     else:
         map_available_year = availability["map_available"]
@@ -2054,17 +2388,25 @@ def render_public_year_html(data: dict, all_data: list[dict] | None = None, avai
                 footer_note = f"{PRODUCT_VERSION_SHORT} · 研究参考，不替代法定界线或行政区划文件。年度专属入口以实际公开 map/files 合同为准。"
             else:
                 footer_note = f"{PRODUCT_VERSION_SHORT} · 研究参考，不替代法定界线或行政区划文件。数据以公开目录与公开下载索引为准。"
+        if is_native:
+            lead_text = lead_text.replace("公开目录记录数量", "原生原始精度索引记录数量")
+            lead_text = lead_text.replace("来源为公开目录与公开下载索引", "统计来自原生原始精度索引，下载条目来自公开下载索引")
         chips_html = (
             '<ul class="chips">'
             f'<li>{PRODUCT_VERSION_LABEL}</li>'
-            f'<li>年度：{year}</li>'
-            f'<li>目录：packages/{year}/catalog.json</li>'
-            '</ul>'
+            + ('<li>统计：原生原始精度索引</li>' if is_native else '')
+            + f'<li>年度：{year}</li>'
+            + f'<li>目录：packages/{year}/catalog.json</li>'
+            + '</ul>'
         )
-        note_text = "数字为公开目录要素记录数，记录数描述目录内容，不等同法定行政单位数。"
+        note_text = (
+            "数字为原生原始精度索引 records_total（含仅名录 catalogueOnly 记录与 000000 scope 记录），具体各层仅名录数见统计卡；不是几何面数，也不等同法定行政单位数。"
+            if is_native else "数字为公开目录要素记录数，记录数描述目录内容，不等同法定行政单位数。"
+        )
     update_2006 = _render_public_2006_update() if year == 2006 else ""
     update_2010 = _render_public_2010_update() if year == 2010 else ""
     content_section = _render_year_page_content(year)
+    stats_aria = "省地县原生原始精度索引记录数量" if is_native else "省地县公开目录数量"
     return f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -2112,7 +2454,7 @@ def render_public_year_html(data: dict, all_data: list[dict] | None = None, avai
     <p class="lead">{lead_text}</p>
     {chips_html}
   </section>
-  <section class="stats" aria-label="省地县公开目录数量">{''.join(stat_cards)}</section>
+  <section class="stats" aria-label="{stats_aria}">{''.join(stat_cards)}</section>
   <p class="note">{note_text}</p>
   {availability_section}{update_2006}{update_2010}{content_section}
   {actions_html}
@@ -2137,7 +2479,6 @@ def render_public_year_html(data: dict, all_data: list[dict] | None = None, avai
 </body>
 </html>
 """
-
 
 # ---------------------------------------------------------------------------
 # sitemap 与写文件
@@ -2200,8 +2541,9 @@ def write_public_outputs(all_data: list[dict], dist_dir: Path, availability_cont
     return {"pages": written_pages, "sitemap": str(sitemap), "dist": str(dist_dir)}
 
 
-def build_public(public_root: Path, dist_dir: Path, availability_contract: dict | None = None) -> dict:
-    all_data = collect_public_data(public_root)
+def build_public(public_root: Path, dist_dir: Path, availability_contract: dict | None = None,
+                 native_stats: dict | None = None) -> dict:
+    all_data = collect_public_data(public_root, native_stats=native_stats)
     return write_public_outputs(all_data, dist_dir, availability_contract)
 
 
@@ -2221,6 +2563,11 @@ def main(argv: list[str] | None = None) -> int:
         "--public-root",
         help="云端公开根目录（含 packages/YYYY/catalog.json 与 downloads/index.json）；指定后仅用公开数据生成团队修订公开版年度页，默认输出到该目录（可用 --dist 覆盖）",
     )
+    parser.add_argument("--native-stats-artifact", help="可选：已固定的逐年原生统计数据 artifact JSON 路径")
+    parser.add_argument("--native-stats-artifact-sha256", help="可选：native stats artifact 原始 SHA-256 pin")
+    parser.add_argument("--native-manifest-sha256", help="可选：sealed native root manifest 原始 SHA-256 pin")
+    parser.add_argument("--native-root-index-sha256", help="可选：sealed native root index 原始 SHA-256 pin")
+    parser.add_argument("--native-registry-sha256", help="可选：sealed native full-scope registry 原始 SHA-256 pin")
     args = parser.parse_args(argv)
 
     contract_arg = args.availability_contract or os.environ.get("CTAMAP_AVAILABILITY_CONTRACT")
@@ -2235,7 +2582,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.public_root:
         public_root = Path(args.public_root).expanduser().resolve()
         dist_dir = Path(args.dist).expanduser().resolve() if args.dist else public_root
-        result = build_public(public_root, dist_dir, availability_contract)
+        native_stats = load_native_stats_from_env(
+            artifact=args.native_stats_artifact,
+            artifact_sha256=args.native_stats_artifact_sha256,
+            manifest_sha256=args.native_manifest_sha256,
+            root_index_sha256=args.native_root_index_sha256,
+            registry_sha256=args.native_registry_sha256,
+        )
+        result = build_public(public_root, dist_dir, availability_contract, native_stats=native_stats)
         print(
             f"已生成 {result['pages']} 个团队修订公开版年度页 → {Path(result['dist']) / 'years'}"
             f"；sitemap → {result['sitemap']}"
