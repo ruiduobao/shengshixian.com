@@ -341,7 +341,33 @@ def _handle_years(handler):
     _send_json(handler, 200, {"years": list(YEARS)})
 
 
+def _metadata_consumer_pin_error():
+    cfg_present = "CTAMAP_METADATA_CONSUMER_CONFIG" in os.environ
+    sha_present = "CTAMAP_METADATA_CONSUMER_CONFIG_SHA256" in os.environ
+    if not cfg_present and not sha_present:
+        return None
+    cfg = os.environ.get("CTAMAP_METADATA_CONSUMER_CONFIG", "")
+    cfg_sha = os.environ.get("CTAMAP_METADATA_CONSUMER_CONFIG_SHA256", "")
+    if not cfg_present or not sha_present or not cfg.strip() or not cfg_sha.strip():
+        return "metadata_consumer_config_incomplete"
+    tools_dir = str(Path(__file__).resolve().parents[1] / "tools")
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    try:
+        import native_metadata_consumer_pin as consumer_pin
+        consumer_pin.verify_consumer_entry(
+            "catalog", catalog_path_override=CATALOG_PATH
+        )
+    except Exception as exc:
+        return getattr(exc, "code", "metadata_consumer_pin_failed")
+    return None
+
+
 def _handle_catalog(handler, query):
+    pin_error = _metadata_consumer_pin_error()
+    if pin_error is not None:
+        _send_json(handler, 409, {"error": "元数据版本 pin 校验失败", "code": pin_error})
+        return
     year = _parse_year(query)
     if year is None:
         _send_json(handler, 400, {"error": "year 必须是 1949 至 2026 的四位年份"})
@@ -369,6 +395,10 @@ def _handle_catalog(handler, query):
 
 
 def _handle_features(handler, query):
+    pin_error = _metadata_consumer_pin_error()
+    if pin_error is not None:
+        _send_json(handler, 409, {"error": "元数据版本 pin 校验失败", "code": pin_error})
+        return
     year = _parse_year(query)
     if year is None:
         _send_json(handler, 400, {"error": "year 必须是 1949 至 2026 的四位年份"})

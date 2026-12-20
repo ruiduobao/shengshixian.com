@@ -1,5 +1,7 @@
 """核对历史条文中的上级市，遇到同名市辖区时不自动推断归属。"""
 import json
+import os
+import sys
 from collections import defaultdict
 from functools import lru_cache
 from pathlib import Path
@@ -34,6 +36,21 @@ def findings(events):
 
 
 def check_diffs():
+    config_present = "CTAMAP_METADATA_CONSUMER_CONFIG" in os.environ
+    sha_present = "CTAMAP_METADATA_CONSUMER_CONFIG_SHA256" in os.environ
+    if config_present or sha_present:
+        config_path = os.environ.get("CTAMAP_METADATA_CONSUMER_CONFIG", "")
+        config_sha = os.environ.get("CTAMAP_METADATA_CONSUMER_CONFIG_SHA256", "")
+        if not config_present or not sha_present or not config_path.strip() or not config_sha.strip():
+            raise ValueError("metadata_consumer_config_incomplete")
+        tools_dir = str(Path(__file__).resolve().parents[1] / "tools")
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        try:
+            import native_metadata_consumer_pin as consumer_pin
+            consumer_pin.verify_consumer_entry("diffs", diff_root_override=str(ROOT / "public"))
+        except Exception as exc:
+            raise ValueError(f"metadata pin invalid: {getattr(exc, 'code', exc)}") from exc
     previous = {}
     seen = set()
     links = 0

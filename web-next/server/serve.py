@@ -1415,6 +1415,27 @@ ul {{ padding-left:1.2rem; }}
         )
         return True
 
+    def _metadata_consumer_diff_error(self, year: int):
+        cfg_present = "CTAMAP_METADATA_CONSUMER_CONFIG" in os.environ
+        sha_present = "CTAMAP_METADATA_CONSUMER_CONFIG_SHA256" in os.environ
+        if not cfg_present and not sha_present:
+            return None
+        cfg = os.environ.get("CTAMAP_METADATA_CONSUMER_CONFIG", "")
+        cfg_sha = os.environ.get("CTAMAP_METADATA_CONSUMER_CONFIG_SHA256", "")
+        if not cfg_present or not sha_present or not cfg.strip() or not cfg_sha.strip():
+            return "metadata_consumer_config_incomplete"
+        tools_dir = str(Path(__file__).resolve().parents[1] / "tools")
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        try:
+            import native_metadata_consumer_pin as consumer_pin
+            consumer_pin.verify_consumer_entry(
+                "diffs", diff_root_override=str(self.server.dist_root), diff_year=year
+            )
+        except Exception as exc:
+            return getattr(exc, "code", "metadata_consumer_pin_failed")
+        return None
+
     def _route_special(self, path: str) -> bool:
         dist = self.server.dist_root
 
@@ -1429,6 +1450,10 @@ ul {{ padding-left:1.2rem; }}
             if match:
                 year = int(match.group(1))
                 if CHANGES_DIFF_FIRST_YEAR <= year <= CHANGES_DIFF_LAST_YEAR:
+                    pin_error = self._metadata_consumer_diff_error(year)
+                    if pin_error is not None:
+                        self._error(409, "元数据版本 pin 校验失败", f"changes/diffs/{year}.json: {pin_error}")
+                        return True
                     return self._serve_dist_exact(
                         f"changes/diffs/{year}.json",
                         route=f"changes-diff:{year}",
