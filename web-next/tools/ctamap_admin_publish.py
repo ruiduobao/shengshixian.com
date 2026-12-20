@@ -564,8 +564,8 @@ def validate_task(raw: dict) -> dict:
     review = raw.get("review")
     require_keys(review, REVIEW_FIELDS, "task.review")
     proposal_version = require_int(review["proposal_version"], "review.proposal_version", minimum=0)
-    if version != proposal_version + 1:
-        raise EntryError("task_invalid", "job.version 必须等于 review.proposal_version + 1")
+    if version < proposal_version + 1:
+        raise EntryError("task_invalid", "job.version 必须不小于 review.proposal_version + 1")
     if review["decision"] != "approved":
         raise EntryError("task_invalid", "review.decision 必须为 approved")
     require_str(review["approved_by"], "review.approved_by", max_len=512)
@@ -881,8 +881,8 @@ def validate_export_document(raw: dict, *, expected_origin: str, expected_job_id
 
     review = raw["review"]
     proposal_version = require_int(review["proposal_version"], "export.review.proposal_version", minimum=0)
-    if version != proposal_version + 1:
-        raise EntryError("export_invalid", "export.job.version 必须等于 review.proposal_version + 1")
+    if version < proposal_version + 1:
+        raise EntryError("export_invalid", "export.job.version 必须不小于 review.proposal_version + 1")
     if review["decision"] != "approved":
         raise EntryError("export_invalid", "export.review.decision 必须为 approved")
     require_str(review["approved_by"], "export.review.approved_by", max_len=512)
