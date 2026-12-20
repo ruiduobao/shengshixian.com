@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { ref, computed, watch, nextTick } from 'vue';
+import * as drilldown from '../src/atlas/drilldown.js';
 
 const ROOT = 'a'.repeat(64);
 const META = {
@@ -106,6 +107,7 @@ function createSearchAtlas(initialUrl = '/atlas/?year=1999&level=province') {
     nativeAvailableYears: () => [1999],
     nativeAllowsCompleteScopeAll: () => true,
     qualityNotices: () => [],
+    ...drilldown,
     buildScene: () => ({ bbox: null }),
     project: () => [0, 0],
     geometryGate: () => false, isGeometryProposal: () => false, looksLikeGeometry: () => false, proposalFeatureId: () => '',

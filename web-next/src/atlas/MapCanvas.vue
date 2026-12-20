@@ -75,7 +75,7 @@ const props = defineProps({
   nameOverrides: { type: Object, default: null }
 })
 
-const emit = defineEmits(['select', 'hover', 'viewport-change'])
+const emit = defineEmits(['select', 'drill', 'hover', 'viewport-change'])
 
 const FILLS = ['#e9e3d5', '#e5dece', '#ede7da', '#e7e0d1', '#ebe4d5', '#e3dccb']
 const LEVEL_ARIA = { province: '省级', prefecture: '地级', county: '县级' }
@@ -527,13 +527,47 @@ function onPointerLeave() {
   if (pointers.size === 0 && props.hoverId) emit('hover', '')
 }
 
-function onPathClick(id) {
+// 单击与双击区分：单击延后极短窗口确认不是双击；双击取消待选并发出下钻事件，
+// 路径自身阻止默认事件，避免地图双击放大与单击选择冲突。
+const CLICK_CONFIRM_MS = 240
+let clickTimer = null
+let pendingSelectId = ''
+
+function clearPendingClick() {
+  if (clickTimer) {
+    clearTimeout(clickTimer)
+    clickTimer = null
+  }
+  pendingSelectId = ''
+}
+
+function onPathClick(id, event) {
   if (moved) return
-  emit('select', id)
+  const detail = Number(event?.detail || 1)
+  if (detail > 1 && pendingSelectId === id) {
+    clearPendingClick()
+    return
+  }
+  clearPendingClick()
+  pendingSelectId = id
+  clickTimer = setTimeout(() => {
+    clickTimer = null
+    const pending = pendingSelectId
+    pendingSelectId = ''
+    if (pending) emit('select', pending)
+  }, CLICK_CONFIRM_MS)
+}
+
+function onPathDblClick(id, event) {
+  if (moved) return
+  if (event && typeof event.preventDefault === 'function') event.preventDefault()
+  clearPendingClick()
+  emit('drill', id)
 }
 
 function onBackgroundClick() {
   if (moved) return
+  clearPendingClick()
   emit('select', '')
 }
 
@@ -558,6 +592,7 @@ function onKeydown(event) {
   else if (event.key === '-' || event.key === '_') zoomAt(view.cx, view.cy, 1.33)
   else if (event.key === 'Home' || event.key === '0') fit()
   else if (event.key === 'Escape') {
+    clearPendingClick()
     emit('select', '')
     emit('hover', '')
   } else handled = false
@@ -760,6 +795,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  clearPendingClick()
   if (viewportTimer) {
     clearTimeout(viewportTimer)
     viewportTimer = null
@@ -825,7 +861,8 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
             vector-effect="non-scaling-stroke"
             @pointerenter="onEnter(item.id)"
             @pointerleave="onLeave(item.id)"
-            @click.stop="onPathClick(item.id)"
+            @click.stop="onPathClick(item.id, $event)"
+            @dblclick.stop.prevent="onPathDblClick(item.id, $event)"
           ><title>{{ unitAriaLabel(item) }}</title></path>
         </g>
 

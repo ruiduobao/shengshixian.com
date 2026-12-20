@@ -21,6 +21,7 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { buildScene } from '../src/atlas/geo.js';
 import { requestNativeImmutable } from '../src/atlas/immutable-fullscope-cache.js';
+import * as drilldown from '../src/atlas/drilldown.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = 'a'.repeat(64);
@@ -255,6 +256,7 @@ function createAtlasBatchHarness(server) {
     nativeAvailableYears: () => [1999],
     nativeAllowsCompleteScopeAll: () => false,
     qualityNotices: () => [],
+    ...drilldown,
     buildScene: () => ({ bbox: null, items: [], pointCount: 0 }),
     project: () => [0, 0],
     geometryGate: () => false, isGeometryProposal: () => false, looksLikeGeometry: () => false, proposalFeatureId: () => '',

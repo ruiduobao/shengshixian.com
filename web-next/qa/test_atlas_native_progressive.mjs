@@ -12,6 +12,7 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { requestNativeImmutable } from '../src/atlas/immutable-fullscope-cache.js';
 import * as atlasApi from '../src/atlas/api.js';
+import * as drilldown from '../src/atlas/drilldown.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const encoder = new TextEncoder();
@@ -356,6 +357,7 @@ function createAtlas(initialUrl, { allowYear2000 = false, countsHook: initialCou
       return Number.isInteger(Number(year)) && complete.includes(`${Number(year)}/${level}/all`);
     },
     qualityNotices: () => [],
+    ...drilldown,
     buildScene: () => ({ bbox: null }),
     project: () => [0, 0],
     geometryGate: () => false, isGeometryProposal: () => false, looksLikeGeometry: () => false, proposalFeatureId: () => '',

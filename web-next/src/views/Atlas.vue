@@ -22,6 +22,13 @@ import {
   looksLikeGeometry,
   proposalFeatureId
 } from '../atlas/revisions.js'
+import {
+  filterFeaturesForDrill,
+  nextDrillLevel,
+  normalizeDrillLevel,
+  drillReturnTarget,
+  drillLevelLabel
+} from '../atlas/drilldown.js'
 
 const LEVELS = [
   { key: 'province', label: '省级', short: '省' },
@@ -100,6 +107,11 @@ function readQuery() {
   const rawProvince = query.get('province') || ''
   const feature = (query.get('featureId') || '').trim().slice(0, 160)
   const rawView = (query.get('view') || '').trim().toLowerCase()
+  const rawDrillLevel = (query.get('drillLevel') || '').trim().toLowerCase()
+  const drillLevel = normalizeDrillLevel(rawDrillLevel)
+  const drillFeatureId = (query.get('drillId') || '').trim().slice(0, 160)
+  const rawDrillCode = (query.get('drillCode') || '').trim()
+  const drillCode = /^\d{6}$/.test(rawDrillCode) ? rawDrillCode : ''
   return {
     year: yearValue,
     mapYear: mapYearValue,
@@ -107,8 +119,41 @@ function readQuery() {
     province: normProvince(rawProvince),
     featureId: feature,
     changesView: CHANGES_VIEW_KEYS[rawView] || '',
-    changesId: (query.get('id') || '').trim().slice(0, 120)
+    changesId: (query.get('id') || '').trim().slice(0, 120),
+    drillLevel,
+    drillFeatureId,
+    drillCode
   }
+}
+
+function buildDrillParentFromQuery(query) {
+  const parentLevel = normalizeDrillLevel(query && query.drillLevel)
+  if (!parentLevel) return null
+  if (String(query.level || '') !== nextDrillLevel(parentLevel)) return null
+  const provinceParam = String(query.province || '').trim()
+  if (!/^\d{6}$/.test(provinceParam)) return null
+  const featureId = String(query.drillFeatureId || '').trim().slice(0, 160)
+  if (!featureId) return null
+  const code = query.drillCode || (parentLevel === 'province' ? provinceParam : '')
+  return {
+    level: parentLevel,
+    featureId,
+    code,
+    provinceCode: provinceParam,
+    name: '',
+    year: null
+  }
+}
+
+// 仅接受与当前 level/province 匹配的深链下钻父属；无效参数在 syncUrl 时清理。
+function initialDrillParent() {
+  return buildDrillParentFromQuery({
+    drillLevel: initialQuery.drillLevel,
+    drillFeatureId: initialQuery.drillFeatureId,
+    drillCode: initialQuery.drillCode,
+    level: initialQuery.level,
+    province: initialQuery.province
+  })
 }
 
 const initialQuery = readQuery()
@@ -131,6 +176,12 @@ const province = ref(initialProvince)
 const lastProvince = ref(initialProvince)
 const featureId = ref(initialQuery.featureId)
 const hoverId = ref('')
+// 双击下钻父属：{ level:'province'|'prefecture', featureId, code, provinceCode, name, year }
+const drillParent = ref(initialDrillParent())
+const drillParentFeature = ref(null)
+const drillParentError = ref('')
+let drillParentSeq = 0
+let drillParentCtrl = null
 
 // 区划变更面板：默认收起；/changes 路径或 ?view=…|?id= 旧入口默认打开
 // Changes.vue 仅在面板首次打开时动态加载；保留既有 changesMounted/changesOpen 行为，
@@ -262,10 +313,28 @@ const catalogMatchesYear = computed(() => Boolean(catalog.value && Number(catalo
 const catalogInherited = computed(() => catalogMatchesYear.value && Boolean(catalog.value?.inherited))
 const catalogSourceYear = computed(() => (catalogMatchesYear.value ? catalog.value?.sourceYear : null))
 const selectedId = computed(() => featureId.value)
+// 下钻父属过滤后的可见要素；未下钻时与已加载要素完全一致。
+// 不接入 relations：地级 -> 县级使用同年面几何包含关系，载体空下级不猜测、无前缀兜底。
+const visibleFeatures = computed(() => filterFeaturesForDrill(features.value, {
+  level: level.value,
+  year: year.value,
+  drillParent: drillParent.value,
+  parentFeature: drillParentFeature.value
+}))
 const selected = computed(() => {
   if (!featureId.value) return null
-  return features.value.find((item) => item.featureId === featureId.value) || null
+  return visibleFeatures.value.find((item) => item.featureId === featureId.value) || null
 })
+const drillParentName = computed(() => {
+  const parent = drillParent.value
+  if (!parent) return ''
+  if (parent.name) return parent.name
+  if (parent.level === 'province') return provinceDisplayName(parent.code || parent.provinceCode)
+  return String(drillParentFeature.value?.name || parent.code || '')
+})
+const drillBackTarget = computed(() => drillReturnTarget(drillParent.value, {
+  provinceName: provinceDisplayName(province.value)
+}))
 // 省级单省应保留所选六位省码；只有明确为全国（all/空）时才按 all 处理
 const activeProvince = computed(() => {
   if (level.value === 'province') {
@@ -487,8 +556,9 @@ const scenePrecision = computed(() => (precision.value === 'native' || precision
 // 仅名录要素（边界待核）默认不参与绘制；需用户明确开启“原始参考”才按真实数据查看
 const sceneFeatures = computed(() => {
   const hidden = catalogueOnlyIds.value
-  if (showCatalogueReference.value || !hidden.size) return features.value
-  return features.value.filter((feature) => !hidden.has(feature.featureId))
+  const list = visibleFeatures.value
+  if (showCatalogueReference.value || !hidden.size) return list
+  return list.filter((feature) => !hidden.has(feature.featureId))
 })
 const scene = computed(() => buildScene(sceneFeatures.value, {
   precision: scenePrecision.value,
@@ -607,14 +677,28 @@ const emptyState = computed(() => {
     return { kind: 'unavailable', title: '当前范围原始精度未加载', text, canRetry: true }
   }
   // 仅在没有可绘制要素时用 emptyState 呈现目录失败；native 成功时目录错误只留 rail 提示，不遮挡地图。
-  if (catalogError.value && !features.value.length) {
+  if (catalogError.value && !visibleFeatures.value.length) {
     return { kind: 'error', title: LOAD_FAILED_TITLE, text: LOAD_FAILED_TEXT, canRetry: true }
   }
   if (!features.value.length && precision.value === 'mixed') {
     const text = [precisionMessage.value || '仅部分范围已加载原始精度', catalogError.value].filter(Boolean).join('；')
     return { kind: 'partial', title: '当前范围原始精度未完整加载', text, canRetry: true }
   }
-  if (!features.value.length) {
+  if (!visibleFeatures.value.length) {
+    if (drillParent.value) {
+      const parentName = drillParentName.value || '所选上级'
+      const parentLabel = drillLevelLabel(drillParent.value.level)
+      const hasPendingParent = drillParent.value.level === 'prefecture'
+        && !drillParentFeature.value && !drillParentError.value
+      return {
+        kind: 'empty',
+        title: `${year.value || ''} 年${parentName}下暂无${levelLabel.value}数据`,
+        text: hasPendingParent
+          ? '正在读取同级父属范围。'
+          : (drillParentError.value || `当前所选${parentLabel}在此年份没有可见${levelLabel.value}下级单位，可返回上一级或切换年份查看。`),
+        canRetry: Boolean(drillParentError.value)
+      }
+    }
     const scopeText = province.value === 'all' ? '全国' : `${provinceName.value}（${province.value}）`
     return {
       kind: 'empty',
@@ -1436,13 +1520,19 @@ function resolvePendingSelection() {
   const shouldFocus = pendingFocus
   pendingFeatureId = ''
   pendingFocus = false
-  const match = features.value.find((item) => item.featureId === wanted)
+  const match = visibleFeatures.value.find((item) => item.featureId === wanted)
   if (match) {
     featureId.value = wanted
     rememberProvinceSelection(match)
     // 仅名录条目只定位名录与属性，不把待核边界当作真实边界自动聚焦
     if (shouldFocus && !catalogueOnlyIds.value.has(wanted)) focusSelection(wanted)
     scheduleSelectedNative(match)
+    return
+  }
+  if (drillParent.value) {
+    pendingFeatureId = ''
+    pendingFocus = false
+    if (featureId.value === wanted) featureId.value = ''
     return
   }
   const scope = currentScope()
@@ -1601,6 +1691,10 @@ async function loadFeatures({ force = false } = {}) {
   }
 
   try {
+    if (drillParent.value && drillParent.value.level === 'prefecture' && lv === 'county') {
+      await ensureDrillParentFeature(y)
+      if (seq !== featureSeq) return
+    }
     const result = await loader
     if (seq !== featureSeq) return
     // 目标键保护：在途期间可见省集合/范围已变化时，迟到结果不得提交
@@ -1688,7 +1782,10 @@ async function loadFeatures({ force = false } = {}) {
     if (hoverId.value && !features.value.some((item) => item.featureId === hoverId.value)) {
       hoverId.value = ''
     }
-    const scope = `${lv}|${pv}`
+    const drillScope = drillParent.value
+      ? `|drill:${drillParent.value.level}:${drillParent.value.featureId}:${drillParent.value.year ?? ''}`
+      : ''
+    const scope = `${lv}|${pv}${drillScope}`
     if (!nationalDense && scope !== lastFitScope) {
       lastFitScope = scope
       fitToken += 1
@@ -1704,7 +1801,7 @@ async function loadFeatures({ force = false } = {}) {
     if (
       featureId.value &&
       locatingFeatureId !== featureId.value &&
-      !features.value.some((item) => item.featureId === featureId.value) &&
+      !visibleFeatures.value.some((item) => item.featureId === featureId.value) &&
       !nationalDense
     ) {
       featureId.value = ''
@@ -1834,6 +1931,7 @@ async function boot() {
   const chosen = explicit || fallback
   year.value = chosen
   scrubYear.value = chosen
+  if (drillParent.value) drillParent.value = { ...drillParent.value, year: Number(chosen) }
   booted.value = true
   hasBooted = true
   syncUrl()
@@ -1865,6 +1963,17 @@ function syncUrl() {
   else params.delete('province')
   if (featureId.value) params.set('featureId', featureId.value)
   else params.delete('featureId')
+  const drill = drillParent.value
+  if (drill && drill.level && drill.featureId) {
+    params.set('drillLevel', drill.level)
+    params.set('drillId', drill.featureId)
+    if (/^\d{6}$/.test(String(drill.code || ''))) params.set('drillCode', String(drill.code))
+    else params.delete('drillCode')
+  } else {
+    params.delete('drillLevel')
+    params.delete('drillId')
+    params.delete('drillCode')
+  }
   const inChangesContext = params.has('view') || params.has('id')
   const yearText = String(year.value)
   if (inChangesContext) {
@@ -1891,6 +2000,8 @@ function setYear(value, { fromUrl = false, fromPlay = false } = {}) {
     scrubYear.value = next
     return
   }
+  // 切年清理旧父属与下钻状态，绝不复用上一年父级边界过滤。
+  clearDrill()
   year.value = next
   scrubYear.value = next
   featureId.value = ''
@@ -1911,6 +2022,7 @@ function setLevel(value) {
   stopPlay()
   const next = normLevel(value)
   if (next === level.value) return
+  clearDrill()
   level.value = next
   featureId.value = ''
   pendingFeatureId = ''
@@ -1943,6 +2055,7 @@ function setProvince(code) {
   stopPlay()
   const next = String(code || '')
   if (!(next === 'all' || /^\d{6}$/.test(next)) || next === province.value) return
+  clearDrill()
   province.value = next
   lastProvince.value = next
   featureId.value = ''
@@ -1961,7 +2074,7 @@ function selectFeature(id, { focus = false } = {}) {
     clearSelection()
     return
   }
-  const feature = features.value.find((item) => item.featureId === next)
+  const feature = visibleFeatures.value.find((item) => item.featureId === next)
   if (!feature) return
   featureId.value = next
   pendingFeatureId = ''
@@ -1977,6 +2090,190 @@ function clearSelection() {
   featureId.value = ''
   pendingFeatureId = ''
   syncUrl()
+}
+
+/* ---------- 双击下钻（省 -> 地级；地级 -> 县级） ---------- */
+
+function clearDrill() {
+  drillParentSeq += 1
+  if (drillParentCtrl) {
+    const controller = drillParentCtrl
+    drillParentCtrl = null
+    controller.abort()
+  }
+  drillParent.value = null
+  drillParentFeature.value = null
+  drillParentError.value = ''
+}
+
+function adoptDrillParent(parent, targetYear) {
+  if (!parent || !parent.level) {
+    clearDrill()
+    return
+  }
+  const next = { ...parent, year: Number(targetYear) }
+  const cached = drillParentFeature.value
+  const keepCached = Boolean(
+    cached && String(cached.featureId) === String(next.featureId)
+      && (cached.year == null || Number(cached.year) === Number(targetYear))
+  )
+  const previous = drillParent.value
+  if (!keepCached) {
+    drillParentSeq += 1
+    if (drillParentCtrl) {
+      const controller = drillParentCtrl
+      drillParentCtrl = null
+      controller.abort()
+    }
+    drillParentFeature.value = null
+  } else if (!next.name && cached.name) {
+    next.name = cached.name
+  }
+  if (!next.name && previous && String(previous.featureId) === String(next.featureId)) {
+    next.name = previous.name || ''
+  }
+  drillParent.value = next
+  drillParentError.value = ''
+}
+
+async function ensureDrillParentFeature(targetYear) {
+  const parent = drillParent.value
+  if (!parent || parent.level !== 'prefecture') return true
+  const y = Number(targetYear)
+  const existing = drillParentFeature.value
+  if (existing && String(existing.featureId) === String(parent.featureId)
+    && (existing.year == null || Number(existing.year) === y)) {
+    return true
+  }
+  const prov = String(parent.provinceCode || province.value || '').trim()
+  if (!/^\d{6}$/.test(prov) || !parent.featureId) {
+    drillParentError.value = '父级边界范围无效，请返回上一级重试'
+    drillParentFeature.value = null
+    return false
+  }
+  const token = ++drillParentSeq
+  if (drillParentCtrl) drillParentCtrl.abort()
+  const controller = new AbortController()
+  drillParentCtrl = controller
+  drillParentError.value = ''
+  try {
+    const result = await fetchNativeFeatures({
+      year: y,
+      level: 'prefecture',
+      province: prov,
+      featureId: parent.featureId
+    }, controller.signal)
+    if (token !== drillParentSeq || controller.signal.aborted) return false
+    if (normalizePrecision(result?.precision) !== 'native') throw new Error('父级边界精度标识无效')
+    if (Number(result.year) !== y || String(result.level) !== 'prefecture'
+      || String(result.province) !== prov) throw new Error('父级边界范围不匹配')
+    if (!Array.isArray(result.features) || result.features.length !== 1) throw new Error('父级边界返回数量无效')
+    const feature = result.features[0]
+    if (!feature || String(feature.featureId) !== String(parent.featureId)
+      || (feature.level && String(feature.level) !== 'prefecture')
+      || (feature.year != null && Number(feature.year) !== y)) {
+      throw new Error('父级边界身份不匹配')
+    }
+    drillParentFeature.value = feature
+    if (drillParent.value && String(drillParent.value.featureId) === String(parent.featureId)) {
+      drillParent.value = {
+        ...drillParent.value,
+        name: drillParent.value.name || feature.name || '',
+        code: drillParent.value.code || feature.code || ''
+      }
+      syncUrl()
+    }
+    return true
+  } catch (error) {
+    if (isAbortError(error) || token !== drillParentSeq || controller.signal.aborted) return false
+    drillParentError.value = '父级边界加载失败，请返回上一级重试'
+    drillParentFeature.value = null
+    return false
+  } finally {
+    if (drillParentCtrl === controller) drillParentCtrl = null
+  }
+}
+
+function onMapDrill(id) {
+  const next = id == null ? '' : String(id)
+  if (!next) return
+  const feature = visibleFeatures.value.find((item) => item.featureId === next)
+  if (!feature) return
+  const currentLevel = String(level.value || '')
+  if (feature.level && String(feature.level) !== currentLevel) return
+  const targetLevel = nextDrillLevel(currentLevel)
+  if (!targetLevel) {
+    // 县级或末级：双击不触发默认放大，按单击选择展示完整属性。
+    selectFeature(next)
+    return
+  }
+  const yearValue = Number(year.value)
+  if (!Number.isInteger(yearValue)) return
+  let parent = null
+  if (currentLevel === 'province') {
+    const code = /^\d{6}$/.test(String(feature.code || '')) ? String(feature.code) : ''
+    if (!code) return
+    parent = {
+      level: 'province',
+      featureId: feature.featureId,
+      code,
+      provinceCode: code,
+      name: feature.name || provinceDisplayName(code),
+      year: yearValue
+    }
+  } else if (currentLevel === 'prefecture') {
+    const explicitProvince = /^\d{6}$/.test(String(feature.provinceCode || '')) ? String(feature.provinceCode) : ''
+    const scopeProvince = /^\d{6}$/.test(String(province.value || '')) ? String(province.value) : ''
+    const code = explicitProvince || scopeProvince
+    if (!code) return
+    parent = {
+      level: 'prefecture',
+      featureId: feature.featureId,
+      code: String(feature.code || ''),
+      provinceCode: code,
+      name: feature.name || '',
+      year: yearValue
+    }
+  }
+  if (!parent) return
+  stopPlay()
+  // 切换下钻前先取消旧父级加载，并将当前真实父级要素作为同年几何依据。
+  drillParentSeq += 1
+  if (drillParentCtrl) {
+    const controller = drillParentCtrl
+    drillParentCtrl = null
+    controller.abort()
+  }
+  drillParent.value = parent
+  drillParentFeature.value = feature
+  drillParentError.value = ''
+  level.value = targetLevel
+  province.value = parent.provinceCode
+  lastProvince.value = parent.provinceCode
+  featureId.value = ''
+  pendingFeatureId = ''
+  hoverId.value = ''
+  searchQuery.value = ''
+  searchOpen.value = false
+  syncUrl()
+  if (year.value) loadFeatures()
+}
+
+function backFromDrill() {
+  const target = drillBackTarget.value
+  if (!target || !drillParent.value) return
+  stopPlay()
+  clearDrill()
+  level.value = target.level
+  province.value = target.province
+  lastProvince.value = target.province === 'all' ? 'all' : target.province
+  featureId.value = ''
+  pendingFeatureId = ''
+  hoverId.value = ''
+  searchQuery.value = ''
+  searchOpen.value = false
+  syncUrl()
+  if (year.value) loadFeatures()
 }
 
 /* ---------- 区划变更面板 ---------- */
@@ -2052,6 +2349,7 @@ function locateFromChanges(payload) {
   const nextFeature = String(payload.featureId ?? '').trim().slice(0, 160)
   if (!nextFeature) return
   stopPlay()
+  clearDrill()
   const nextYear = Number(payload.year)
   const nextLevel = normLevel(payload.level)
   const nextProvinceRaw = String(payload.provinceCode ?? '').trim()
@@ -2142,6 +2440,15 @@ function onPopState() {
   pendingFeatureId = query.featureId
   pendingFocus = Boolean(query.featureId)
   hoverId.value = ''
+  const priorDrillKey = drillParent.value
+    ? `${drillParent.value.level}|${drillParent.value.featureId}|${drillParent.value.year ?? ''}`
+    : ''
+  const parentFromQuery = buildDrillParentFromQuery(query)
+  if (parentFromQuery) adoptDrillParent(parentFromQuery, nextYear)
+  else clearDrill()
+  const nextDrillKey = drillParent.value
+    ? `${drillParent.value.level}|${drillParent.value.featureId}|${drillParent.value.year ?? ''}`
+    : ''
   if (yearChanged || !catalog.value) {
     loadCatalog(nextYear)
     return
@@ -2151,7 +2458,7 @@ function onPopState() {
     ? (/^\d{6}$/.test(String(province.value || '')) ? String(province.value) : 'all')
     : province.value
   const key = `${nextYear}|${level.value}|${scopeProvince}`
-  if (key !== featuresKey.value) {
+  if (key !== featuresKey.value || priorDrillKey !== nextDrillKey) {
     loadFeatures({ force: true })
   } else {
     resolvePendingSelection()
@@ -2215,7 +2522,7 @@ const searchResults = computed(() => {
   if (!query) return []
   const lower = query.toLowerCase()
   const scored = []
-  for (const item of features.value) {
+  for (const item of visibleFeatures.value) {
     const name = item.name || ''
     const code = item.code || ''
     let score = -1
@@ -2235,6 +2542,7 @@ const searchResults = computed(() => {
     return a.item.code.localeCompare(b.item.code)
   })
   const local = scored.slice(0, 30).map((entry) => entry.item)
+  if (drillParent.value) return local
   if (searchRemoteQuery.value !== query || Number(searchRemoteYear.value) !== Number(year.value)) return local
   const merged = []
   const seen = new Set()
@@ -2387,6 +2695,7 @@ function onSearchKeydown(event) {
 function selectSearchResult(item) {
   if (!item) return
   stopPlay()
+  clearDrill()
   const rosterOnly = catalogueOnlyIds.value.has(item.featureId) || isRosterOnlyItem(item)
   const shouldFocus = !rosterOnly
   const itemProvince = provinceCodeOfFeature(item)
@@ -3016,6 +3325,7 @@ onBeforeUnmount(() => {
   if (scrubTimer) clearTimeout(scrubTimer)
   if (shareTimer) clearTimeout(shareTimer)
   if (fitResetTimer) clearTimeout(fitResetTimer)
+  clearDrill()
 })
 </script>
 
@@ -3177,7 +3487,7 @@ onBeforeUnmount(() => {
     </aside>
 
     <!-- 地图舞台 -->
-    <div class="stage" :class="{ 'has-detail': Boolean(selected) && !changesOpen, 'has-changes': changesOpen }">
+    <div class="stage" :class="{ 'has-detail': Boolean(selected) && !changesOpen, 'has-changes': changesOpen, 'has-drill': Boolean(drillParent) }">
       <MapCanvas
         ref="mapRef"
         :items="items"
@@ -3191,6 +3501,7 @@ onBeforeUnmount(() => {
         :revised-ids="attributeRevisedIds"
         :name-overrides="nameOverrides"
         @select="selectFeature"
+        @drill="onMapDrill"
         @hover="hoverId = $event"
         @viewport-change="onViewportChange"
       />
@@ -3203,7 +3514,7 @@ onBeforeUnmount(() => {
           <span class="stage__year-unit">年 · {{ levelLabel }}</span>
           <span class="stage__year-sub">
             <template v-if="loading">加载中…</template>
-            <template v-else>{{ features.length }} 个单元</template>
+            <template v-else>{{ visibleFeatures.length }} 个单元</template>
           </span>
           <span v-if="catalogInherited" class="tag tag--amber">继承自 {{ catalogSourceYear ?? '—' }} 年</span>
           <span
@@ -3218,6 +3529,11 @@ onBeforeUnmount(() => {
             :title="precisionInfo.title"
           >{{ precisionInfo.note }}</span>
         </div>
+      </div>
+
+      <div v-if="drillParent && drillBackTarget" class="drill-bar" role="navigation" aria-label="下钻返回路径">
+        <span class="drill-bar__scope">{{ drillLevelLabel(drillParent.level) }}：{{ drillParentName }}</span>
+        <button type="button" class="drill-bar__back" @click="backFromDrill">← {{ drillBackTarget.label }}</button>
       </div>
 
       <div
@@ -4129,6 +4445,72 @@ onBeforeUnmount(() => {
 
 .stage.has-detail .info {
   right: calc(var(--detail-offset) + var(--changes-offset) + 16px);
+}
+
+/* 下钻返回路径：工具栏操作优先（工具栏 z-index:12 高于返回条 11），详情/变更展开时
+   落到底部左侧，避免与让位后的工具栏或右侧/底部抽屉重叠。 */
+.drill-bar {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  z-index: 11;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(420px, calc(100% - 32px));
+  padding: 5px 10px;
+  transform: translateX(-50%);
+  border: 1px solid var(--line, #e3ded2);
+  border-radius: 999px;
+  background: rgba(250, 249, 245, 0.94);
+  box-shadow: 0 4px 14px rgba(20, 47, 64, 0.12);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.stage.has-detail .drill-bar,
+.stage.has-changes .drill-bar {
+  top: auto;
+  bottom: 88px;
+  left: 16px;
+  transform: none;
+  max-width: calc(100% - var(--detail-offset, 0px) - var(--changes-offset, 0px) - 32px);
+}
+
+.drill-bar__scope {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-soft, #3c5766);
+}
+
+.drill-bar__back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px solid var(--teal, #087f78);
+  border-radius: 999px;
+  background: var(--teal, #087f78);
+  color: #fff;
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+
+.drill-bar__back:hover {
+  background: var(--teal-deep, #05635e);
+}
+
+.drill-bar__back:focus-visible {
+  outline: 2px solid var(--teal-deep, #05635e);
+  outline-offset: 2px;
 }
 
 .stage__progress {
@@ -5631,6 +6013,30 @@ onBeforeUnmount(() => {
     min-width: 32px;
     height: 32px;
     padding: 0 6px;
+  }
+
+  /* 窄屏返回条落到底部、位于时间轴上方且低于工具栏/详情层级；详情抽屉 bottom:140px 不会被遮挡 */
+  .drill-bar,
+  .stage.has-detail .drill-bar,
+  .stage.has-changes .drill-bar {
+    top: auto;
+    bottom: 68px;
+    left: 8px;
+    right: 8px;
+    max-width: none;
+    padding: 5px 10px;
+    transform: none;
+    z-index: 11;
+  }
+
+  .drill-bar__back {
+    min-height: 32px;
+    padding: 0 12px;
+  }
+
+  .stage.has-drill.has-changes .changes-dock {
+    bottom: 118px;
+    max-height: min(60%, calc(100% - 118px));
   }
 
   .timeline {
