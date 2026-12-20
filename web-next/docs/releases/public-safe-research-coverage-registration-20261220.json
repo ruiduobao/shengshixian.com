@@ -1,0 +1,181 @@
+{
+  "schema": "ctamap.research-coverage.public-registration.v1",
+  "created_local": "2026-12-20",
+  "status": "PUBLIC_SAFE_CANDIDATE_PENDING_INDEPENDENT_REVIEW_NOT_WRITTEN_TO_GIT",
+  "revision": "v3-successor-from-coverage-v2",
+  "purpose": "Minimal public-safe research coverage registration for 37-year same-period code/name comparison breadth and historical unresolved items; not a derived/online/production release record.",
+  "privacy_policy": {
+    "contains_local_absolute_paths": false,
+    "contains_private_work_paths": false,
+    "contains_identity_or_account_data": false,
+    "contains_geometry_or_boundary_data": false,
+    "contains_credentials": false,
+    "contains_only": [
+      "public official source URLs, sizes, SHA-256 and observed HTTP Last-Modified headers",
+      "public administrative codes and names",
+      "coverage breadth, verification verdicts and historical unresolved categories"
+    ]
+  },
+  "coverage_summary": {
+    "years_registered": 37,
+    "year_range": "1990-2026",
+    "same_period_thin_code_name_comparison_years": 37,
+    "official_full_code_name_years": 35,
+    "official_full_code_name_range": "1990-2024",
+    "trusted_transcription_full_years": 2,
+    "trusted_transcription_years": [
+      2025,
+      2026
+    ],
+    "official_aggregate_bounded_only_years": 0,
+    "coverage_basis": "named samples/bounded checks plus 37-year thin code/name comparisons; 35 years official full code/name (1990-2024), 2 years trusted transcription full code/name comparison (2025-2026, non-official); no full-year boundary/history/implementation audit; NOT 37 years all-official or all-pass",
+    "coverage_meaning": "Breadth of same-period provincial/prefectural/county code-and-name comparison against official or trusted material.",
+    "coverage_does_not_mean_derived_online": true,
+    "derived_or_online_claim": false,
+    "official_source_table_coverage": "province/prefecture/county three-level 6-digit codes and names only; no township/village levels; Taiwan/Hong Kong/Macao lack prefecture/county rows; development zones excluded per 2023 official note"
+  },
+  "public_official_sources": [
+    {
+      "source_year_label": "2022",
+      "title": "2022年中华人民共和国县以上行政区划代码",
+      "url": "https://www.mca.gov.cn/mzsj/xzqh/2022/202201xzqh.html",
+      "bytes": 1383414,
+      "sha256": "7a1df37454454784f23c3248b2287e5eddd3ae1a924c5dd1350079dc04a56e56",
+      "http_headers_sha256": "3407c19503621bca83a9f1cb22b8b4e7929e1dac2bb26500c51dd56a4fe63e91",
+      "last_modified_header_observed": "Sun, 23 Apr 2023 09:18:34 GMT",
+      "last_modified_treated_as_page_publication_date": false,
+      "document_number": null,
+      "in_page_publication_date": null
+    },
+    {
+      "source_year_label": "2023",
+      "title": "2023年中华人民共和国县以上行政区划代码",
+      "url": "https://www.mca.gov.cn/mzsj/xzqh/2023/202301xzqh.html",
+      "bytes": 1449027,
+      "sha256": "4909c8bc2384429a5da76c954c13bc3c7dec4bf2153b4a6dabaf0d1ce332771f",
+      "http_headers_sha256": "aefbcc316e062623cccd54ccb06174225bf786047d374e64c28fca6e8ffdd10e",
+      "last_modified_header_observed": "Tue, 23 Jul 2024 09:28:08 GMT",
+      "last_modified_treated_as_page_publication_date": false,
+      "document_number": null,
+      "in_page_publication_date": null
+    }
+  ],
+  "code_name_coverage": [
+    {
+      "snapshot_year": 2023,
+      "official_source_year_label": "2022",
+      "official_coded_rows": {
+        "total": 3208,
+        "province": 34,
+        "prefecture": 333,
+        "county": 2841
+      },
+      "official_blank_code_rows_count": 2,
+      "blank_code_rows": [
+        {
+          "name": "西沙区",
+          "official_code": null,
+          "parent_prefecture_code": "460300",
+          "public_candidate_code": "460302",
+          "status": "NAME_MATCHED_ONLY_OFFICIAL_CODE_UNVERIFIED"
+        },
+        {
+          "name": "南沙区",
+          "official_code": null,
+          "parent_prefecture_code": "460300",
+          "public_candidate_code": "460303",
+          "status": "NAME_MATCHED_ONLY_OFFICIAL_CODE_UNVERIFIED"
+        }
+      ],
+      "coded_formal_diff0": true,
+      "raw_name_diff_count": 0,
+      "normalized_name_diff_count": 0,
+      "footnote_normalization_count": 0,
+      "independent_verification_verdict": "PASS"
+    },
+    {
+      "snapshot_year": 2024,
+      "official_source_year_label": "2023",
+      "official_coded_rows": {
+        "total": 3209,
+        "province": 34,
+        "prefecture": 333,
+        "county": 2842
+      },
+      "official_blank_code_rows_count": 2,
+      "blank_code_rows": [
+        {
+          "name": "西沙区",
+          "official_code": null,
+          "parent_prefecture_code": "460300",
+          "public_candidate_code": "460302",
+          "status": "NAME_MATCHED_ONLY_OFFICIAL_CODE_UNVERIFIED"
+        },
+        {
+          "name": "南沙区",
+          "official_code": null,
+          "parent_prefecture_code": "460300",
+          "public_candidate_code": "460303",
+          "status": "NAME_MATCHED_ONLY_OFFICIAL_CODE_UNVERIFIED"
+        }
+      ],
+      "coded_formal_diff0": true,
+      "raw_name_diff_count": 32,
+      "normalized_name_diff_count": 0,
+      "footnote_normalization_count": 32,
+      "footnote_rule_public": "Official note 2: marked * codes have positions 3-4=90 for province-direct county summary code; raw display preserved; trailing * footnote marker only.",
+      "independent_verification_verdict": "PASS"
+    }
+  ],
+  "code_name_switch_consistency": {
+    "white_popotamus_city": {
+      "name": "白杨市",
+      "code": "659012",
+      "relation": "absent in 2022 official table/T2023; present in 2023 official table/T2024 (raw display 白杨市*, footnote marker only)"
+    },
+    "milend": {
+      "name": "米林市",
+      "code": "540481",
+      "predecessor": {
+        "name": "米林县",
+        "code": "540422"
+      },
+      "relation": "T2023 predecessor -> T2024 successor"
+    },
+    "cuona": {
+      "name": "错那市",
+      "code": "540581",
+      "predecessor": {
+        "name": "错那县",
+        "code": "540530"
+      },
+      "relation": "T2023 predecessor -> T2024 successor"
+    },
+    "all_consistent": true
+  },
+  "independent_verification_evidence": {
+    "verdict": "PASS",
+    "independent_machine_receipt_bytes": 41315,
+    "independent_machine_receipt_sha256": "346e6392c949671a270fb04df5da840a71d045ce34a74bb5fe8d03fedb3ee421",
+    "independent_proposal_bytes": 10562,
+    "independent_proposal_sha256": "e7f394f8cb2c1021b04b7f558dc8442dbea1fec36df2d1cc76e564f3835f41c4",
+    "scope": "Independent local raw-table plus normal tool re-verification for T2023/T2024; coded formal diff0; 2 blank-code name holds each."
+  },
+  "historical_unresolved": [
+    "T2023/T2024: two official name-only blank-code rows (西沙区/南沙区 under 460300) have no official 6-digit code; 460302/460303 are name-matched candidates only and remain hold.",
+    "Historical classified differences/holds remain in several years of the 37-year register; coverage is not 37 years all-pass or zero-diff.",
+    "1993/1994 four county-level missing features remain under open historical-source limit; no automatic boundary restoration.",
+    "1995 Chongqing five-item split/merge candidate remains pending time proof and is not applied.",
+    "2021/2022 Fujian publication-date candidates remain pending/not applied; Sanyuan display-year semantics remain separate.",
+    "2025/2026 coverage uses trusted mirror transcriptions (non-official); source citation archive remains partially pending; 2025/2026 are not official full-table confirmation.",
+    "No year has a full-year boundary or implementation-day audit; registration records code/name comparison breadth only."
+  ],
+  "not_claimed": [
+    "NOT 37 years all-official or all-pass",
+    "NOT boundary/geometry/implementation-day verification",
+    "NOT page publication date or document number inferred from HTTP Last-Modified",
+    "NOT proof that 2024/2025 official tables do not exist from bounded HEAD 404",
+    "NOT derived single-copy promotion, source switch, national activation, or online availability"
+  ],
+  "promotion_note": "Coverage registration only; no derived copy, source switch, or online release is implied or recorded here. Candidate requires independent review before a unique Git writer applies it."
+}
