@@ -1,0 +1,16 @@
+{
+  "schema": "ctamap-native-feature-verified-list-v1",
+  "fixture": true,
+  "targets": [
+    {
+      "year": 2000,
+      "level": "county",
+      "province": "130000",
+      "featureId": "ctamap|2000|county|130102|桥东区",
+      "sourceFid": {
+        "base": 2,
+        "next": 2
+      }
+    }
+  ]
+}

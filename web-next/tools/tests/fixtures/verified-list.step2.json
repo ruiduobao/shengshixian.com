@@ -1,0 +1,14 @@
+{
+  "schema": "ctamap-native-feature-verified-list-v1",
+  "fixture": true,
+  "targets": [
+    {
+      "year": 2001,
+      "level": "county",
+      "province": "110000",
+      "featureId": "ctamap|2001|county|110101|东城区",
+      "baseFid": 11,
+      "nextFid": 11
+    }
+  ]
+}

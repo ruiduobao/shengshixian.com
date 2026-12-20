@@ -1,0 +1,52 @@
+{
+  "schema": "ctamap-native-feature-verified-list-v1",
+  "fixture": true,
+  "targets": [
+    {
+      "year": 2000,
+      "level": "county",
+      "province": "110000",
+      "featureId": "ctamap|2000|county|110101|东城区",
+      "baseFid": 1,
+      "nextFid": 1,
+      "review": {
+        "decision": "accepted",
+        "selfApproval": true
+      }
+    },
+    {
+      "year": 2000,
+      "level": "county",
+      "province": "130000",
+      "featureId": "ctamap|2000|county|130102|桥东区",
+      "sourceFid": {
+        "base": 2,
+        "next": 2
+      }
+    },
+    {
+      "year": 2000,
+      "level": "county",
+      "province": "320000",
+      "featureId": "ctamap|2000|county|320102|甲区",
+      "baseFid": 3,
+      "nextFid": null
+    },
+    {
+      "year": 2000,
+      "level": "county",
+      "province": "430000",
+      "featureId": "ctamap|2000|county|430102|丁区",
+      "baseFid": null,
+      "nextFid": 5
+    },
+    {
+      "year": 2000,
+      "level": "county",
+      "province": "110000",
+      "featureId": "ctamap|2000|county|990001|unicode-decimal",
+      "baseFid": 6,
+      "nextFid": 6
+    }
+  ]
+}

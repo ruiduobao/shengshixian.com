@@ -1,0 +1,14 @@
+{
+  "schema": "ctamap-native-feature-verified-list-v1",
+  "fixture": true,
+  "targets": [
+    {
+      "year": 2000,
+      "level": "county",
+      "province": "330000",
+      "featureId": "ctamap|2000|county|330102|丙区",
+      "baseFid": 4,
+      "nextFid": 4
+    }
+  ]
+}
