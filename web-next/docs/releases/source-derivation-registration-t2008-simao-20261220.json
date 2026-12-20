@@ -1,0 +1,311 @@
+{
+ "schema": "ctamap.source-derivation-registration.v1",
+ "releaseRecordId": "source-derivation-registration-t2008-simao-20261220-v1",
+ "createdLocal": "2026-12-20",
+ "revision": 2,
+ "status": "INDEPENDENTLY_VERIFIED_LOCAL_RESEARCH_DERIVATION",
+ "classification": "source-derived/local_research_derivative_independently_verified",
+ "recordScope": "Public-safe registration of an independently physical-verified real T2008 single-copy research derivative: T2008_county 思茅区 530802; 翠云区 530802→思茅区 530802 renamed under 国函〔2007〕8号 approved 2007-01-21; 1 row / 12 research fields changed; 3,263 rows and 3,251 geometry blobs compared; 宁洱哈尼族彝族自治县 530821 protected; public 8-field model and geometry unchanged. Verification object is the local T2008 real single-copy derivative; observed local date 2026-12-20, bound to independent physical acceptance receipt raw 0a1af6db5d04df9f6aff06b98f06c2a23907f6185959db1d0d675fe8a0b42ff5.",
+ "containsLocalAbsolutePaths": false,
+ "containsPrivateItems": false,
+ "containsPersonalDataOrCredentials": false,
+ "containsRealFeatureIds": false,
+ "containsZCredentials": false,
+ "containsResearcherPrivateGeometryOrSamples": false,
+ "privacyPolicy": "Public-safe registration of an independently verified local real derivative: public administrative geography facts, public research field names/values, artifact-level GPKG sizes and SHA-256 values, independent verification verdict/counts, and explicit non-promotion/non-source-switch scope. Omitted: local/temp/executor paths, real feature IDs, internal row identifiers or hashes, private lock files or lock digests, Z credentials/journal evidence, researcher-private geometry or samples, and environment or credential data.",
+ "entries": [
+  {
+   "acceptance_item": "2008-simao-cuiyun-rename-alias-event",
+   "year": 2008,
+   "layer": "county",
+   "table": "T2008_county",
+   "verification_verdict": "PASS",
+   "derivation_status": "independently_verified_local_research_derivative",
+   "public_geography": {
+    "code": "530802",
+    "name": "思茅区",
+    "level": "市辖区",
+    "prefecture": "普洱市",
+    "prefecture_code": "530800",
+    "province": "云南省",
+    "province_code": "530000",
+    "snapshot_year": 2008,
+    "english_name": "Simao"
+   },
+   "predecessor": {
+    "year": 2007,
+    "code": "530802",
+    "name": "翠云区",
+    "level": "市辖区",
+    "prefecture": "思茅市",
+    "prefecture_code": "530800",
+    "province": "云南省",
+    "province_code": "530000",
+    "relation": "更名",
+    "note": "T2007_county 翠云区 530802 是 T2008 思茅区 530802 的县级直接前身；不是地级思茅市 530800 本身。县级思茅市（532701）与翠云区 530802 的历史名均保留在曾用名/已核历史别名中。"
+   },
+   "changed_rows": 1,
+   "changed_cells": 12,
+   "changed_fields": [
+    "曾用名",
+    "备注",
+    "已核历史别名",
+    "DOC_REF",
+    "关联文号",
+    "沿革摘要",
+    "沿革事件类型",
+    "实施时态依据",
+    "变动状态标记",
+    "沿革来源",
+    "前身实体",
+    "沿革事件JSON"
+   ],
+   "old_values": {
+    "曾用名": "思茅市",
+    "备注": "2003年撤销思茅市，设立翠云区",
+    "已核历史别名": "思茅市",
+    "DOC_REF": null,
+    "关联文号": null,
+    "沿革摘要": "当前已审事件表未命中；未命中不等于无变动",
+    "沿革事件类型": "当前已审事件表未命中",
+    "实施时态依据": "当前已审事件表未命中",
+    "变动状态标记": "INHERITED_STABLE"
+   },
+   "new_values": {
+    "曾用名": "思茅市、翠云区",
+    "备注": "2003年撤销思茅市，设立翠云区；2007年翠云区更名为思茅区",
+    "已核历史别名": "思茅市、翠云区",
+    "DOC_REF": "国函〔2007〕8号",
+    "关联文号": "国函〔2007〕8号",
+    "沿革摘要": "2007-01-21 国函〔2007〕8号 批准；翠云区；云南省思茅市；1月21日中华人民共和国国务院同意；思茅市翠云区更名为普洱市思茅区；思茅区；国函〔2007〕8号；该研究快照采用后继状态；实施日未核定",
+    "沿革事件类型": "更名",
+    "实施时态依据": "实施日未核定，按已接受研究快照保留",
+    "变动状态标记": "EVENT_APPLIED"
+   },
+   "structured_event_fields_sanitized": {
+    "沿革来源": {
+     "old": null,
+     "new": "registered official gov.cn 国函〔2007〕8号 approval-text source"
+    },
+    "前身实体": {
+     "old": null,
+     "new": {
+      "level": "county",
+      "province": "云南省",
+      "code": "530802",
+      "name": "翠云区",
+      "parent": "思茅市",
+      "relation": "更名",
+      "source_role": "registered official approval-text evidence"
+     }
+    },
+    "沿革事件JSON": {
+     "old": null,
+     "new": {
+      "approval_doc": "国函〔2007〕8号",
+      "approval_date": "2007-01-21",
+      "announcement_date": null,
+      "implementation_date": null,
+      "snapshot_relation": "research_state_at_snapshot",
+      "source_role": "registered official approval-text evidence"
+     }
+    }
+   },
+   "change_basis": {
+    "batch_event": "国函〔2007〕8号：同意思茅市更名为普洱市，普洱哈尼族彝族自治县更名为宁洱哈尼族彝族自治县，思茅市翠云区更名为普洱市思茅区。",
+    "target_event": "思茅市翠云区更名为普洱市思茅区（县级直接前身 翠云区 530802 → 思茅区 530802）。",
+    "approval_doc": "国函〔2007〕8号",
+    "approval_date": "2007-01-21",
+    "scope_note": "仅修复 T2008 思茅区该行 12 个研究字段；不自动铺同批宁洱或其他行。",
+    "aliases_note": "曾用名与已核历史别名分别独立维护，二者均为“思茅市、翠云区”；保留县级思茅市/翠云区历史并避免与地级思茅市 530800 更名混淆。"
+   },
+   "implementation_and_report_time": {
+    "approval_date": "2007-01-21",
+    "approval_doc": "国函〔2007〕8号",
+    "implementation_date": null,
+    "implementation_date_status": "unknown/未核定; not filled in machine fields",
+    "announcement_date": null,
+    "summary_wording": "实施日未核定",
+    "snapshot_relation": "research_state_at_snapshot",
+    "background_implementation_evidence_only": {
+     "publisher": "普洱党史",
+     "title": "思茅撤地设市和更名",
+     "url": "https://www.peds.gov.cn/zx_nr.asp?id=3563",
+     "observed": "页面载“从４月８日起，思茅市改为普洱市，普洱市市级机关所在的翠云区也随之更名为思茅区……”，对应 2007-04-08。",
+     "usage": "仅作外部沿革背景证据保留，不写入机器 implementation_date/挂牌字段，不自动扩展到宁洱或同批其他行。"
+    },
+    "official_page_publish_time": {
+     "publisher": "中国政府网",
+     "url": "https://www.gov.cn/zhengce/content/2008-03/28/content_6736.htm",
+     "page_publish_date": "2008-03-28",
+     "usage": "页面发布日期/报道时点，不作为事件批准日或实施日。"
+    },
+    "time_point_clarification": {
+     "approval_time_2007_01_21_is_approval_not_implementation": true,
+     "background_2007_04_08_is_external_history_only_not_machine_implementation_date": true,
+     "govcn_page_2008_03_28_is_page_publish_or_report_time_not_event_or_implementation_date": true,
+     "machine_implementation_date_is_null_and_unknown": true
+    }
+   },
+   "protected_rows": [
+    {
+     "code": "530821",
+     "name": "宁洱哈尼族彝族自治县",
+     "level": "自治县",
+     "prefecture": "普洱市",
+     "prefecture_code": "530800",
+     "province": "云南省",
+     "province_code": "530000",
+     "unchanged": true,
+     "note": "同批事件中的宁洱行保持原样，未被本登记修复扩散修改。"
+    },
+    {
+     "code": "510802",
+     "name": "利州区",
+     "level": "市辖区",
+     "prefecture": "广元市",
+     "prefecture_code": "510800",
+     "province": "四川省",
+     "province_code": "510000",
+     "unchanged": true,
+     "note": "保护行保持原样。"
+    }
+   ],
+   "public_model_scope": {
+    "public8Fields": [
+     "featureId",
+     "code",
+     "name",
+     "level",
+     "provinceCode",
+     "provinceName",
+     "year",
+     "kind"
+    ],
+    "public8FieldsChanged": false,
+    "publicModelChanged": false,
+    "targetGeometryBlobsUnchanged": true,
+    "note": "仅改变研究/沿革字段；公开八字段模型及目标几何不变。"
+   },
+   "open_source_evidence_references": [
+    {
+     "publisher": "中国政府网",
+     "title": "国务院关于同意云南省思茅市及相关县区更名的批复",
+     "url": "https://www.gov.cn/zhengce/content/2008-03/28/content_6736.htm",
+     "doc_no": "国函〔2007〕8号",
+     "chengwen_date": "2007-01-21",
+     "govcn_publish_date": "2008-03-28",
+     "observed": "官方原文确认国函〔2007〕8号、成文日期2007-01-21及三条更名；网页发布日期2008-03-28不当作事件日/实施日。"
+    },
+    {
+     "publisher": "民政部",
+     "title": "2007年中华人民共和国行政区划代码（截止2007年12月31日）",
+     "url": "https://www.mca.gov.cn/article/sj/tjbz/a/201713/201708220939.html",
+     "observed": "年末代码表列530800普洱市、530802思茅区、530821宁洱哈尼族彝族自治县。"
+    },
+    {
+     "publisher": "民政部",
+     "title": "2005年中华人民共和国行政区划代码（截止2005年12月31日）",
+     "url": "https://www.mca.gov.cn/article/sj/tjbz/a/201713/201708220935.html",
+     "observed": "历史代码表列530802翠云区、530821普洱哈尼族彝族自治县（宁洱前名）。"
+    }
+   ],
+   "source_artifact": {
+    "object_name": "T2008.gpkg",
+    "bytes": 102039552,
+    "sha256": "4f5d86780e177ce85ae093c48a2541c096bd7827d083c4b407169e3b5fe617f6",
+    "role": "immutable R1 source preimage retained untouched"
+   },
+   "derived_artifact": {
+    "object_name": "T2008.gpkg",
+    "bytes": 102076416,
+    "sha256": "78f6f6c2a82aa28a69cb28ddf56984311d176546238ababee5ab251b59889d06",
+    "role": "independently verified real single-copy local research derivative; verification object observed on 2026-12-20"
+   }
+  }
+ ],
+ "realExecutionEvidence": {
+  "single_copy_performed": 1,
+  "one_transaction": true,
+  "apply_receipt_sha256": "84caf7890dd2ef3e769ef1a4c3a93c9e3f8f247c44c9daf5d0794bbd9080553e",
+  "recovery_record_sha256": "88d305697fb1239fe3467c515d86079594ab403c7b08aae9aaa8862bd96cba8b",
+  "source_sha256_verified_streamed": "4f5d86780e177ce85ae093c48a2541c096bd7827d083c4b407169e3b5fe617f6",
+  "source_modified": false,
+  "dual_headroom": {
+   "pre_copy_free_bytes": 567128064,
+   "pre_copy_required_bytes": 522846208,
+   "pre_transaction_free_bytes": 465088512,
+   "pre_transaction_required_bytes": 420806656
+  }
+ },
+ "independentPhysicalVerification": {
+  "verdict": "PASS",
+  "receiptSha256": "0a1af6db5d04df9f6aff06b98f06c2a23907f6185959db1d0d675fe8a0b42ff5",
+  "receiptSchema": "ctamap.independent-recheck.t2008-simao.physical-acceptance.v1",
+  "rowsCompared": 3263,
+  "geometryBlobsCompared": 3251,
+  "geometryBlobsIdentical": true,
+  "changedRows": 1,
+  "changedCells": 12,
+  "unrelatedCellsChanged": 0,
+  "schemaIdentical": true,
+  "gpkgMetadataTablesIdentical": true,
+  "allOtherRowsColumnsByteIdentical": true,
+  "applyReceiptFullCompareMatchesIndependent": true,
+  "noRestreamPerformedByRegistration": true,
+  "note": "登记直接绑定既有 2026-12-20 独立物理验收 PASS 回执 raw 0a1af6db5d04df9f6aff06b98f06c2a23907f6185959db1d0d675fe8a0b42ff5，不重复流式核验。"
+ },
+ "nationalSourceAndPublicModel": {
+  "nationalOriginalPrecisionSourceReplaced": false,
+  "sourceSelectionChanged": false,
+  "sourceSwitched": false,
+  "derivedNationallyActivated": false,
+  "derivedNationallyEnabled": false,
+  "publicWebsite8FieldModelChanged": false,
+  "publicFeaturesChanged": false,
+  "targetGeometryBlobsUnchanged": true,
+  "productionPromoted": false,
+  "published": false,
+  "activatedOrEnabled": false,
+  "rollbackExecuted": false,
+  "annualScalarOverride": false,
+  "localRealDerivativeOnly": true,
+  "observationDate": "2026-12-20",
+  "observationScope": "T2008.gpkg local real single-copy derivative object (思茅区 530802 1 row / 12 research fields); statements above are observed for this object on this date."
+ },
+ "licenseAndUseScope": {
+  "originalLicenseScopePreserved": true,
+  "licenseScopeChanged": false,
+  "note": "沿用原 CTAmap R1/团队修订年度数据的既有许可与署名范围；研究参考，不替代法定界线或行政区划文件。"
+ },
+ "promotionNote": "Actual independent physical acceptance PASS is bound by external receipt raw 0a1af6db5d04df9f6aff06b98f06c2a23907f6185959db1d0d675fe8a0b42ff5. This record registers a local real single-copy research derivative only, for object scope T2008.gpkg / T2008_county 思茅区 530802 (1 row, 12 research fields), observed in local physical verification on 2026-12-20. Formal source switching, activation, production promotion and production rollback require separate actual evidence. Public 8-field model and geometry are unchanged; implementation date remains unverified.",
+ "boundaries": {
+  "sourceModified": false,
+  "geometryModified": false,
+  "annualSourceSelectionChanged": false,
+  "sourceSwitched": false,
+  "annualScalarOverride": false,
+  "publicWebsite8FieldChange": false,
+  "productionPackageModified": false,
+  "cloudWritten": false,
+  "activatedOrEnabled": false,
+  "derivedNationallyActivated": false,
+  "rollbackExecuted": false,
+  "extraGpkgCopyCreated": false,
+  "FWritten": false,
+  "independentVerificationCompleted": true,
+  "containsLocalAbsolutePaths": false,
+  "containsPrivateItems": false,
+  "containsPersonalDataOrCredentials": false,
+  "containsRealFeatureIds": false,
+  "containsZCredentials": false,
+  "containsResearcherPrivateGeometryOrSamples": false
+ },
+ "derivation_status": "independently_verified_local_research_derivative",
+ "observationContext": {
+  "observedLocalDate": "2026-12-20",
+  "objectScope": "T2008.gpkg local real single-copy derivative (T2008_county 思茅区 530802, 1 row / 12 research fields; 3,263 rows / 3,251 geometry blobs compared)",
+  "observedStateAtLocalAcceptance": "Local real derivative only; no national source selection change, source switch, activation, promotion, publication or production rollback was performed or observed for this object on 2026-12-20.",
+  "boundaryRule": "Formal source switching, activation, production promotion and production rollback require separate actual evidence."
+ }
+}
