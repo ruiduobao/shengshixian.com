@@ -1,0 +1,423 @@
+{
+  "schema": "ctamap.annual-delivery-registration.candidate.v1",
+  "releaseRecordId": "annual-1961-public-version-manifest-candidate-20261220-r2",
+  "createdLocal": "2026-12-20",
+  "generatedAt": "2026-12-20T04:51:11+0000",
+  "status": "built_verified_currently_not_enabled",
+  "candidateScope": {
+    "authoringOnly": true,
+    "writtenOnlyToExclusiveHandoffLeaf": true,
+    "changesOld1999Or1960LockOrPackage": false,
+    "changesFormalWebsiteConfig": false,
+    "containsLocalAbsolutePaths": false,
+    "containsControlledAuthorizationOrInternalEvidence": false,
+    "containsPersonalDataOrCredentials": false,
+    "containsPrivateKeys": false,
+    "containsInternalStorageKeysOrBucketIds": false,
+    "cloudWritePerformed": false,
+    "uploadPerformed": false,
+    "enabled": false,
+    "online": false,
+    "doesNotAssume1960Enabled": true,
+    "old1960IsLocalCandidateOnly": true
+  },
+  "hygiene": {
+    "policy": "Public-safe version manifest candidate reusing existing annual-delivery-registration candidate shell. Binds public product version/license scope, generation-code hash pins, 20 object sizes/SHA-256, staged index pin, predecessor rollback pins and public verification verdicts. Omitted: local absolute paths, controlled authorization identifiers/internal approval-evidence pins, storage object keys/private bucket identifiers, deployment IDs/config secrets, internal row-level identifiers/hashes, credentials/private keys.",
+    "redacted": [
+      "local absolute paths",
+      "controlled authorization identifiers and internal approval/evidence pins",
+      "storage object keys and private bucket identifiers",
+      "deployment IDs and private config values",
+      "internal row-level identifiers/hashes",
+      "credentials/private keys"
+    ],
+    "included": [
+      "public year/scope/counts",
+      "public product data version and license scope",
+      "generation-source hash pins",
+      "20 object sizes/SHA-256 and index pin",
+      "predecessor rollback scope",
+      "independent verification verdict/pins",
+      "pending public scheduling fields"
+    ]
+  },
+  "delivery": {
+    "year": 1961,
+    "product": "CTAmap team revised 1949-2026 original-precision dataset, year 1961 (one year of same team version full-1949-2026-macau-composed-v1)",
+    "productVersion": "full-1949-2026-macau-composed-v1",
+    "precision": "native",
+    "layers": [
+      "province",
+      "prefecture",
+      "county",
+      "maritime"
+    ],
+    "formats": [
+      "gpkg",
+      "shp",
+      "kml",
+      "geojson"
+    ],
+    "counts": {
+      "province": 31,
+      "prefecture": 271,
+      "county": 2129,
+      "maritime": 10,
+      "catalogOnlyCounty": 414
+    },
+    "useScope": "site public download only; research reference; no reader redistribution/relicense; no independent CC BY for current team package; no standard map approval number; shared modern ten-dash-line is modern reference only",
+    "sourceProvenance": {
+      "sourceVersion": "R1",
+      "sourceLabel": "R1",
+      "sourceBytes": 101974016,
+      "sourceSha256": "c7943ed0ab7cf083b1be952afcda1e8ebc0767b9d4583c68741d327fc1bf2957",
+      "note": "R1 is provenance trace only; 1961 is one year of the team revised 1949-2026 version; built as new 1961 four-layer/four-format native package."
+    },
+    "generationSource": {
+      "packageSchema": "native-annual",
+      "splitAdminRecoveryLegacyRootSha256": "49a7bb1be2f3eff0d44f362eaf475895a0651614c3bda51537039fcc81dcd50b",
+      "stitchHardlinkGeneratorSha256": "d747da7e46ab8a33ff6a8c415c3e5920119361a9434a811b11154a3d83fc6a63",
+      "frozenBuilderSha256": "47d72f54bacba9e2505fdc56b58075cb6265c99b5ed123bf1822f650281258d4",
+      "frozenConverterSha256": "f6caa7dd3c4b6f3ceab53b7ced4a816522371d95b91e4cc792b48c5dff46cfee",
+      "sharedMaritimeManifestSha256": "906b5c3dbd31651531e918ef9cf06f59071e0c0f9bd38581bedb8c6d5822e719",
+      "sharedMaritimeMetadataSha256": "5e9204fce585b459dae3c02ebc9bba648b986c2ddeb6c98bc6e76fbcc9eaadba",
+      "releaseConfigSha256": "32dd838d246ac3eb7ea68f373e622e3309277be91ab7fd2020a9b531ab5db3ae"
+    },
+    "publicCitation": {
+      "dataSource": "CTAmap 项目组. CTAmap 中国时序行政区划数据集（1949–2026 团队修订原始精度版）[数据]. 项目主页：https://www.shengshixian.com/；数据下载（站内正式入口）：https://www.shengshixian.com/download/；使用说明：https://www.shengshixian.com/guide/；网站代码仓库：https://github.com/ruiduobao/shengshixian.com（MIT License 仅适用于该代码仓库代码，不等同于数据许可或数据 DOI）。当前 1949–2026 团队版本尚无独立公开 DOI；旧公开 Zenodo 记录仅覆盖 2000–2026。",
+      "doiRefs": [
+        "10.5281/zenodo.22179207",
+        "10.1117/12.3059430"
+      ],
+      "eiPaperDoi": "10.1117/12.3059430",
+      "oldZenodoDisclaimer": "Old Zenodo record covers 2000-2026; its CC BY 4.0 applies only to that old record and is not mapped to the current 1949-2026 team package.",
+      "researchReference": "本压缩包属于 CTAmap 当前团队 1949–2026 修订原始精度版本；具体年份与层级以压缩包内实际文件为准；坐标系以所含图层文件为准（WGS 84 / EPSG:4326）。数据为研究性重建与团队修订成果，不替代法定界线；部分年份或区域可能存在错位、拓扑或属性误差，使用前请叠加核对并说明版本与不确定性，不对所有年份的一致性作统一保证。当前团队版本尚无独立公开 DOI；当前团队版本仅按项目方授权本站提供公开下载的范围说明，不附带读者再许可或旧历史许可；旧 Zenodo 记录标注的 CC BY 4.0 仅适用于该旧 2000–2026 记录，不映射当前 1949–2026 团队包。",
+      "wechatLine": "请关注公众号锐多宝",
+      "version": "full-1949-2026-macau-composed-v1",
+      "versionCoverage": "1949–2026"
+    }
+  },
+  "localArtifacts": {
+    "candidatePackageSummary": {
+      "files": 21,
+      "objects": 20,
+      "zips": 15,
+      "gpkgs": 5,
+      "sharedObjects": 4,
+      "newAdminDataObjects": 12,
+      "newWholeDataObjects": 4,
+      "totalObjectBytes": 737600380,
+      "totalFileBytes": 737608627,
+      "allObjectsVerified": true
+    },
+    "staged1961Index": {
+      "bytes": 8247,
+      "sha256": "ed80a05f551afedb96dcb497162004ea43e1d09a35cec6ee091e60f8ae7d1fd6",
+      "years": [
+        1961
+      ],
+      "scopes": [
+        "whole",
+        "province",
+        "prefecture",
+        "county",
+        "maritime"
+      ],
+      "formats": [
+        "gpkg",
+        "shp",
+        "kml",
+        "geojson"
+      ]
+    },
+    "objects": [
+      {
+        "role": "whole_gpkg",
+        "format": "gpkg",
+        "bytes": 101924864,
+        "sha256": "00f852ff2cff8cc52cc32e2ed77b3956390cf04c425d3f5cbd57cfb6ec195b98"
+      },
+      {
+        "role": "whole_shp",
+        "format": "shp",
+        "bytes": 75109313,
+        "sha256": "08edaa11281f4108ba468ddc97545580b39dfb1ffd4ebb97b1670905a29db8a8"
+      },
+      {
+        "role": "whole_kml",
+        "format": "kml",
+        "bytes": 95324207,
+        "sha256": "abb938f66cb6de32f86cde0c7cff55d60227ff833140126362ea29c0d278ee98"
+      },
+      {
+        "role": "whole_geojson",
+        "format": "geojson",
+        "bytes": 96315342,
+        "sha256": "ef97edd12e4b87c981b32229e7a319dbb196020a0065fceadac0264bb31306f2"
+      },
+      {
+        "role": "layer_province_gpkg",
+        "format": "gpkg",
+        "bytes": 11780096,
+        "sha256": "4a9513475850f2d6dad44b8df4523ff2ad16dbbbbf49678d4d224ae35de19ee0"
+      },
+      {
+        "role": "layer_province_shp",
+        "format": "shp",
+        "bytes": 8941998,
+        "sha256": "8bf11052debfa5621b69daffaef8f1c17b88968284d8bc76f517cbf1931cb175"
+      },
+      {
+        "role": "layer_province_kml",
+        "format": "kml",
+        "bytes": 11158842,
+        "sha256": "f9b50ae508df2568c70a8f38c1c2e23f2abcfde60bf4cf2a9ee3d4bda93cf5a7"
+      },
+      {
+        "role": "layer_province_geojson",
+        "format": "geojson",
+        "bytes": 11306435,
+        "sha256": "9a0c15abe72028fd91d8e891e6d85227b8a385f809d9b3847e6b70ca8c2309bb"
+      },
+      {
+        "role": "layer_prefecture_gpkg",
+        "format": "gpkg",
+        "bytes": 30826496,
+        "sha256": "839e23b57f8afb51db19ff8301e8f139b8647aa0202f93d723236f14d8064b50"
+      },
+      {
+        "role": "layer_prefecture_shp",
+        "format": "shp",
+        "bytes": 23339887,
+        "sha256": "06b27357e04a2b49c291b0fd61eb739ac3d69d775a14f4a674a11af4324bf5b7"
+      },
+      {
+        "role": "layer_prefecture_kml",
+        "format": "kml",
+        "bytes": 29230346,
+        "sha256": "ae2a99f3a324b9b20c5a3d19deb743a3dae1bec0d4f5dbb509153e9911a114aa"
+      },
+      {
+        "role": "layer_prefecture_geojson",
+        "format": "geojson",
+        "bytes": 29580555,
+        "sha256": "0968ea12e6c8c8cfdcf01856080cb1f028a1c8c6a083e51b2d42d9f6e4350346"
+      },
+      {
+        "role": "layer_county_gpkg",
+        "format": "gpkg",
+        "bytes": 59437056,
+        "sha256": "d1d27c9c9e8d5ff10379f6f379ee2349a3e16ad954e5905624e065fd52c228fe"
+      },
+      {
+        "role": "layer_county_shp",
+        "format": "shp",
+        "bytes": 42828520,
+        "sha256": "1bbd199ab59507ff42fab132d7d739ce73c586488241a36c5f14dd407a74322b"
+      },
+      {
+        "role": "layer_county_kml",
+        "format": "kml",
+        "bytes": 54935069,
+        "sha256": "f4ecc9952139ca03dde2b89890994314a0a2d06c16116fd3200fe3a16b670459"
+      },
+      {
+        "role": "layer_county_geojson",
+        "format": "geojson",
+        "bytes": 55428128,
+        "sha256": "8ef08ba0b0d12d7818d4dbd5313f9ae9ca2f1745bf42a304e48ad5d959c7b69a"
+      },
+      {
+        "role": "layer_maritime_gpkg",
+        "format": "gpkg",
+        "bytes": 106496,
+        "sha256": "bea2930ef9e37b2485b213fa60375c30290d9d7c86bede4944fce917bd745ec5"
+      },
+      {
+        "role": "layer_maritime_shp",
+        "format": "shp",
+        "bytes": 8122,
+        "sha256": "8e43d7b71977d0889b0577ac5545adc9802c35e953b41c1eb575a6021bc308f8"
+      },
+      {
+        "role": "layer_maritime_kml",
+        "format": "kml",
+        "bytes": 9164,
+        "sha256": "ac983640213caaf8db590cf927fc7743e70398b3f9e7dfb4ba7b50e59b08d766"
+      },
+      {
+        "role": "layer_maritime_geojson",
+        "format": "geojson",
+        "bytes": 9444,
+        "sha256": "04b74fc2d3fe2771df0e6e9e07568dbc070b6f1306c05067d617a039d52bd5a5"
+      }
+    ],
+    "sharedMaritime": {
+      "materialVersion": "maritime-v1-df79084baadc",
+      "manifestSha256": "906b5c3dbd31651531e918ef9cf06f59071e0c0f9bd38581bedb8c6d5822e719",
+      "sourceGpkgSha256": "bea2930ef9e37b2485b213fa60375c30290d9d7c86bede4944fce917bd745ec5",
+      "sourceLicense": "CC BY 4.0（CTAmap v2.0 数据集发布许可）",
+      "officialReviewStatus": "candidate-pending-standard-map-review",
+      "geometries": {
+        "featureCount": 10,
+        "vertexCount": 199,
+        "historicalUse": false
+      },
+      "objects": [
+        {
+          "role": "layer_maritime_gpkg",
+          "format": "gpkg",
+          "bytes": 106496,
+          "sha256": "bea2930ef9e37b2485b213fa60375c30290d9d7c86bede4944fce917bd745ec5"
+        },
+        {
+          "role": "layer_maritime_shp",
+          "format": "shp",
+          "bytes": 8122,
+          "sha256": "8e43d7b71977d0889b0577ac5545adc9802c35e953b41c1eb575a6021bc308f8"
+        },
+        {
+          "role": "layer_maritime_kml",
+          "format": "kml",
+          "bytes": 9164,
+          "sha256": "ac983640213caaf8db590cf927fc7743e70398b3f9e7dfb4ba7b50e59b08d766"
+        },
+        {
+          "role": "layer_maritime_geojson",
+          "format": "geojson",
+          "bytes": 9444,
+          "sha256": "04b74fc2d3fe2771df0e6e9e07568dbc070b6f1306c05067d617a039d52bd5a5"
+        }
+      ],
+      "reuseNote": "4 shared maritime layer objects are read-only reused; same bytes/SHA as old predecessors; never overwrite/relabel; accurate attribution/license wording preserved."
+    },
+    "predecessorRollbackScope": {
+      "onlinePredecessorAndProductionRollback": {
+        "old1999DefaultIndex": {
+          "bytes": 8339,
+          "sha256": "65d278ac1e90b679b6156b5dabbfba0cd3e4903970edbb8af42ca2e65779d165",
+          "years": [
+            1999
+          ],
+          "objectsRetained": 21,
+          "unchanged": true,
+          "status": "ACTUAL_ONLINE_PREDECESSOR_AND_PRODUCTION_ROLLBACK_BASIS_AT_THIS_CUTOFF"
+        },
+        "scope": "At this cutoff the only actual online predecessor and production rollback basis is the preserved old 1999 default index 65d278ac (8339 B, years [1999], 21 objects). The 1960 package is not uploaded/enabled and is not part of production rollback."
+      },
+      "localCandidateOnlyNotInRollback": {
+        "old1960Index": {
+          "bytes": 8247,
+          "sha256": "b3b0bbd8c3e8bc5dca2470c579e0547b86311dcd1efd0d5620861e78395c171e",
+          "years": [
+            1960
+          ],
+          "objectsRetained": 20,
+          "unchanged": true,
+          "status": "LOCAL_CANDIDATE_ONLY_NOT_UPLOADED_NOT_ENABLED_NOT_PRODUCTION_ROLLBACK",
+          "note": "Separate local candidate only. Not uploaded/enabled in actual cloud, not a rollback predecessor pair, and must not be assumed to be enabled in future by default."
+        },
+        "scope": "Old 1960 index b3b0bbd8 is preserved as a separate local/unuploaded candidate; it is not included in the current production rollback basis and does not imply future 1960 enablement."
+      },
+      "sharedMaritimeReusedUnchanged": true,
+      "rollbackConclusion": "Actual production rollback scope is old 1999 default index 65d278ac only at this cutoff; 1960 b3b0bbd8 remains local candidate-only and unuploaded."
+    }
+  },
+  "licenseEvidence": {
+    "licenseScope": "site public download only; research reference; no reader redistribution/relicense; no independent CC BY for current team package; no standard map approval number; shared modern ten-dash-line is modern reference only",
+    "useRights": [
+      "public-download"
+    ],
+    "readerRights": "not-declared-and-not-granted",
+    "license": "公开授权状态：依据项目方对本站公开团队修订 1949–2026 年数据（同一团队版本，含 1961 年 R1 来源）的总体公开下载授权；署名：CTAmap 团队修订 1961 年度数据（R1 仅为来源追溯标识，产品为团队修订 1949–2026 年版本 full-1949-2026-macau-composed-v1 的一年）；仅限本站直接公开下载，不授予读者再分发/改许可，未套用或声明 CC BY 4.0 及其他独立许可标识，不声明标准地图审图号；1961 年数据为研究参考（R1 旧版研究输出，未逐界证实），县级仅名录（catalog_only）414 条；共享现代十段线仅作现代参考、非 1961 年历史边界，其现有准确许可/署名与待审说明保持不变；数据不替代法定界线或行政区划文件。",
+    "attribution": "CTAmap 团队修订年度数据（1961 年；R1 仅为来源追溯标识，产品为团队修订 1949–2026 年版本 full-1949-2026-macau-composed-v1 的一年；共享现代十段线为现代参考，保留其现有准确许可/署名；数据为研究参考，不替代法定界线或行政区划文件）。",
+    "sharedMaritimeLicense": "CC BY 4.0（CTAmap v2.0 数据集发布许可）",
+    "sharedMaritimeReviewStatus": "candidate-pending-standard-map-review",
+    "sharedMaritimeAttributionPreserved": true,
+    "thirdPartyLegalApproval": false,
+    "standardMapApprovalNumberAsserted": false,
+    "independentCcByLicense": false
+  },
+  "verificationSummary": {
+    "localTechnicalVerification": "PASS",
+    "independentVerification": {
+      "verifier": "71f",
+      "verdict": "PASS",
+      "checks": {
+        "total": 40,
+        "passed": 40,
+        "failed": 0
+      },
+      "finalVerificationReportSha256": "131e68bf98157ece6fa0e1f254476c516ae611443ab0a97b55995792a88fc796",
+      "independentReceiptSha256": "4c56f90e996ff733379ee2c6228c51db390275795581318e988b617b94430f24",
+      "windowReleaseSha256": "43591cda5663184956a4724f739a525620f81106847141b1eb0225ff6a5b089d",
+      "zipExactContentVerified": true,
+      "sharedMaritimeUnchanged": true
+    },
+    "new4Layer4FormatActualVerificationPassed": true,
+    "oldPredecessorOutputsUntouched": true,
+    "source1961Unchanged": true,
+    "buildStages": {
+      "splitAdmin": "rc0",
+      "composeFour": "rc0",
+      "stitch": "rc0",
+      "hardlinkSealSameInode": true
+    },
+    "verificationBoundary": "Local technical build and 71f independent verification PASS only; 1961 candidate is built_verified_currently_not_enabled; no upload, cloud write, deployment, activation, or online claim."
+  },
+  "publicDelivery": {
+    "status": "PENDING_SCHEDULING_AND_ACTUAL_CLOUD_WINDOW_NOT_ONLINE",
+    "enabled": false,
+    "uploaded": false,
+    "cloudWritePerformed": false,
+    "deployed": false,
+    "online": false,
+    "publicUrl": null,
+    "actualCloudSlot": null,
+    "pendingActualCloudFields": [
+      "scheduling by 1548 and explicit main/coordinator window assignment",
+      "actual private independent annual storage upload/readback receipts",
+      "actual immutable index key and config index-key + SHA-256 pair update together",
+      "actual public HTTP/API readback acceptance after cloud window",
+      "actual public release record registration after cloud activation"
+    ],
+    "plannedPreservation": {
+      "old1999DefaultIndexSha256": "65d278ac1e90b679b6156b5dabbfba0cd3e4903970edbb8af42ca2e65779d165",
+      "old1999ObjectsRetained": 21,
+      "old1999Untouched": true,
+      "old1999ProductionRollbackBasis": true,
+      "old1960IndexSha256": "b3b0bbd8c3e8bc5dca2470c579e0547b86311dcd1efd0d5620861e78395c171e",
+      "old1960ObjectsRetained": 20,
+      "old1960Untouched": true,
+      "old1960Status": "LOCAL_CANDIDATE_ONLY_NOT_UPLOADED_NOT_ENABLED_NOT_PRODUCTION_ROLLBACK",
+      "old1960AssumedEnabledInFuture": false
+    },
+    "rollback": {
+      "basis": "At this cutoff the actual production rollback basis is only the preserved old 1999 default index 65d278ac and predecessor 1999 package/config baseline. Old 1960 index b3b0bbd8 is a separate local/unuploaded candidate; it is not a rollback pair and no future 1960 enablement is assumed.",
+      "productionRollbackIndexSha256": "65d278ac1e90b679b6156b5dabbfba0cd3e4903970edbb8af42ca2e65779d165",
+      "old1960IncludedInRollback": false
+    },
+    "noNewBucketOrBindingChange": true
+  },
+  "limitations": [
+    "Sanitized public version manifest candidate only; 1961 candidate is built_verified_currently_not_enabled and is not scheduled, uploaded, deployed, or online.",
+    "1961 is R1 old research output reference-grade; research reference; county catalog-only 414 rows; shared modern ten-dash-line is modern reference not a 1961 historical boundary; no map approval number; no reader redistribution.",
+    "Old Zenodo CC BY 4.0 applies only to the old 2000-2026 record and is not mapped to the current team package.",
+    "No local absolute paths, controlled authorization identifiers/internal approval-evidence pins, storage object keys/private bucket identifiers, deployment IDs/config secrets, internal row-level identifiers, or credentials included.",
+    "At this cutoff old 1999 default index 65d278ac is the only actual online production rollback basis; old 1960 index b3b0bbd8 is a separate local/unuploaded candidate only, not uploaded/enabled, not part of production rollback, and future 1960 enablement is not assumed."
+  ],
+  "handoff": {
+    "candidateOnly": true,
+    "notPromoted": true,
+    "notEnabled": true,
+    "notOnline": true,
+    "queueOwner": "1548",
+    "schedulingStatus": "pending_1548_scheduling",
+    "purpose": "Narrow public version manifest candidate for 1548 scheduling/main review; must not be treated as enabled or online.",
+    "ruleBasis": "Reuses existing ctamap.annual-delivery-registration.candidate.v1 public-safe registration shell; no new schema type; independent verification by 71f bound by hashes only.",
+    "r2Correction": "Corrected predecessorRollbackScope/publicDelivery rollback semantics; old 1960 local candidate is not production rollback; r1 manifest preserved byte-identical and remains superseded.",
+    "r1PreservedSha256": "c3129d039005903bd693a0424afac563e95c86b32e19307d0e272b45d2aa23d1",
+    "r2ProductionRollbackOnlyOld1999": true,
+    "r2Old1960IsLocalCandidateOnly": true
+  }
+}
