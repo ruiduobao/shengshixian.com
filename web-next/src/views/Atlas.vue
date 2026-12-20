@@ -202,6 +202,7 @@ const playSpeed = ref(2)
 let catalogSeq = 0
 let featureSeq = 0
 let reviewSeq = 0
+let unmounted = false
 let catalogCtrl = null
 let featureCtrl = null
 let supplementSeq = 0
@@ -1436,6 +1437,7 @@ function cancelFeatureLoad() {
 }
 
 async function loadFeatures({ force = false } = {}) {
+  if (unmounted) return
   const y = year.value
   const lv = level.value
   let pv = lv === 'province'
@@ -1682,7 +1684,7 @@ function loadCatalog(y, { forceFeatures = false } = {}) {
 }
 
 async function runLoadCatalog(y, { forceFeatures = false } = {}) {
-  if (!y) return
+  if (!y || unmounted) return
   const seq = ++catalogSeq
   catalogCtrl?.abort()
   catalogCtrl = new AbortController()
@@ -1727,6 +1729,7 @@ async function runLoadCatalog(y, { forceFeatures = false } = {}) {
 }
 
 async function boot() {
+  if (unmounted) return
   yearsCtrl = new AbortController()
   let list
   let nativeMeta = null
@@ -1734,6 +1737,7 @@ async function boot() {
     fetchYears(yearsCtrl.signal),
     prepareNativeFeatures(yearsCtrl.signal)
   ])
+  if (unmounted) return
   if (yearsResult.status === 'fulfilled') {
     list = yearsResult.value
   } else {
@@ -1743,6 +1747,7 @@ async function boot() {
     list = [...FALLBACK_YEARS]
     yearsWarning.value = '年份列表暂时未能加载，已使用默认范围 1949–2026。'
   }
+  if (unmounted) return
   if (metaResult.status === 'fulfilled') nativeMeta = metaResult.value
   const nativeYears = nativeAvailableYears(nativeMeta)
   if (nativeYears.length) {
@@ -1775,7 +1780,7 @@ function retry() {
 /* ---------- URL 状态 ---------- */
 
 function syncUrl() {
-  if (!hasBooted || !year.value || typeof window === 'undefined') return
+  if (unmounted || !hasBooted || !year.value || typeof window === 'undefined') return
   // 参数归属（不互相覆盖）：
   // - 本页管理 level/province/featureId；
   // - 无变更上下文（view/id）时 year=地图年，mapYear 冗余删除；
@@ -2869,6 +2874,10 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  unmounted = true
+  catalogSeq += 1
+  featureSeq += 1
+  reviewSeq += 1
   unlockWorkspaceScroll()
   window.removeEventListener('popstate', onPopState)
   window.removeEventListener('keydown', onGlobalKey)
