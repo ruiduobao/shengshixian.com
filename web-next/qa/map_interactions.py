@@ -493,14 +493,45 @@ def scenario_atlas_levels(context, run: Run) -> Case:
 
         page.locator(".seg__btn", has_text="省级").first.click()
         wait_atlas_ready(page, 2019, "省级")
-        wait_for_url_params(page, {"level": "province"})
+        wait_for_url_params(page, {"year": "2019", "level": "province", "province": "370000"})
         page.wait_for_timeout(200)
         province_state = atlas_state(page)
         case.check(province_state["units"] > 0, f"province map restored ({province_state['units']})")
-        case.check(page.locator("#atlas-province").count() == 0, "province selector is hidden at province level")
+        province_select = page.locator("#atlas-province")
         case.check(
-            "province" not in query_of(province_state["url"]),
-            "URL drops province when returning to province level",
+            province_select.count() == 1 and province_select.is_visible(),
+            "province selector is visible at single-province province level",
+        )
+        case.check(
+            province_select.input_value() == "370000",
+            "province selector keeps 370000 at province level",
+        )
+        case.check(
+            page.locator("#atlas-province option[value='all']").first.text_content().strip() == "全国",
+            "province selector offers explicit 全国 option",
+        )
+        single_province_units = province_state["units"]
+
+        # 显式选择全国仍应回到全国省级总览，并恢复隐藏省份选择器。
+        page.select_option("#atlas-province", "all")
+        wait_atlas_ready(page, 2019, "省级")
+        page.wait_for_function(
+            "() => { const p = new URLSearchParams(location.search); return p.get('level') === 'province' && !p.has('province'); }",
+            timeout=10000,
+        )
+        page.wait_for_timeout(200)
+        national_state = atlas_state(page)
+        case.check(
+            national_state["units"] > single_province_units,
+            f"explicit 全国 loads all province units ({national_state['units']} > {single_province_units})",
+        )
+        case.check(
+            page.locator("#atlas-province").count() == 0,
+            "province selector is hidden again in national province view",
+        )
+        case.check(
+            "province" not in query_of(national_state["url"]),
+            "URL drops province after explicit 全国 at province level",
         )
     except CheckFailure as exc:
         case.error = str(exc)
