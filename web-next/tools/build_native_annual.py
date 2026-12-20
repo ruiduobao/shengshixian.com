@@ -97,7 +97,7 @@ _SOURCE_SELECTION_ENTRY_KEYS = frozenset({
     "changed_fields", "verification_receipt", "independent_acceptance",
 })
 _SOURCE_SELECTION_ENTRY_OPTIONAL = frozenset({
-    "notes", "rule_id", "rule_sha256", "rollback", "admission",
+    "notes", "rule_id", "rule_sha256", "rollback", "admission", "parentChain",
 })
 _SELECTION_BINDING_SCHEMA = "ctamap.native-annual.selection-binding.v1"
 _PUBLIC_MODEL_COLUMNS = frozenset({
@@ -294,12 +294,67 @@ def _load_source_selection(manifest_path, expected_sha256=None):
         preimage_path = _selection_path(raw.get("preimage_path"), manifest_dir, "年度原始前像源")
         if source_path == preimage_path:
             raise ValueError(f"{year} 年派生候选源不能与前像源同一路径")
+        # Optional parentChain for same-year cumulative parent replacement:
+        # trusted raw preimage -> verified parent step(s) -> final source.
+        # Each step is an intermediate derived GPKG whose receipts bind the
+        # previous state and that step; final receipts bind the immediate parent
+        # plus final source. No step may be reused as the final source.
+        parent_chain = None
+        final_parent_sha = raw["preimage_sha256"]
+        if raw.get("parentChain") is not None:
+            steps = raw.get("parentChain")
+            if not isinstance(steps, list) or not steps or len(steps) > 8:
+                raise ValueError(f"{year} 年 parentChain 必须是非空步骤列表（最多 8 步）")
+            parent_chain = []
+            seen_paths = {source_path, preimage_path}
+            seen_shas = {raw["source_sha256"], raw["preimage_sha256"]}
+            prev_sha = raw["preimage_sha256"]
+            for index, step in enumerate(steps):
+                label = f"{year} 年 parentChain[{index}]"
+                if (not isinstance(step, dict)
+                        or set(step) != {"path", "bytes", "sha256",
+                                         "verification_receipt", "independent_acceptance"}):
+                    raise ValueError(f"{label} 必须仅含 path/bytes/sha256/verification_receipt/independent_acceptance")
+                if not _sha256_text(step.get("sha256")):
+                    raise ValueError(f"{label} sha256 无效")
+                if type(step.get("bytes")) is not int or step["bytes"] <= 0:
+                    raise ValueError(f"{label} bytes 无效")
+                step_path = _selection_path(step.get("path"), manifest_dir, label)
+                if step_path in seen_paths:
+                    raise ValueError(f"{label} 路径重复或不能等于前像/最终派生源（禁止将 former parent 直接作为公开最终源）")
+                if step["sha256"] in seen_shas:
+                    raise ValueError(f"{label} SHA 重复或不能等于前像/最终派生源（禁止将 former parent 直接作为公开最终源）")
+                if step_path.stat().st_size != step["bytes"]:
+                    raise ValueError(f"{label} 文件 bytes 不匹配")
+                step_verification = _validate_selection_evidence(
+                    step.get("verification_receipt"), manifest_dir,
+                    f"{label} 核验回执", [prev_sha, step["sha256"]])
+                step_acceptance = _validate_selection_evidence(
+                    step.get("independent_acceptance"), manifest_dir,
+                    f"{label} 独立验收回执", [prev_sha, step["sha256"]])
+                parent_chain.append({
+                    "path": str(step_path),
+                    "bytes": step["bytes"],
+                    "sha256": step["sha256"],
+                    "verification_receipt": {
+                        "path": str(step_verification["path"]),
+                        "sha256": step_verification["sha256"],
+                    },
+                    "independent_acceptance": {
+                        "path": str(step_acceptance["path"]),
+                        "sha256": step_acceptance["sha256"],
+                    },
+                })
+                seen_paths.add(step_path)
+                seen_shas.add(step["sha256"])
+                prev_sha = step["sha256"]
+            final_parent_sha = prev_sha
         verification = _validate_selection_evidence(
             raw.get("verification_receipt"), manifest_dir,
-            f"{year} 年派生核验回执", [raw["source_sha256"], raw["preimage_sha256"]])
+            f"{year} 年派生核验回执", [raw["source_sha256"], final_parent_sha])
         acceptance = _validate_selection_evidence(
             raw.get("independent_acceptance"), manifest_dir,
-            f"{year} 年独立验收回执", [raw["source_sha256"], raw["preimage_sha256"]])
+            f"{year} 年独立验收回执", [raw["source_sha256"], final_parent_sha])
         admission = None
         if raw.get("admission") is not None:
             raw_admission = raw.get("admission")
@@ -318,6 +373,8 @@ def _load_source_selection(manifest_path, expected_sha256=None):
             "independent_acceptance": acceptance,
             "admission": admission,
         }
+        if parent_chain is not None:
+            normalized[year]["parentChain"] = parent_chain
     return {
         "manifest_path": path,
         "manifest_sha256": manifest_sha,
@@ -586,6 +643,8 @@ def _effective_clean_source_record(year, trusted_entry, selection_entry,
         },
         "admission": selection_entry.get("admission"),
     }
+    if selection_entry.get("parentChain") is not None:
+        binding["parentChain"] = selection_entry["parentChain"]
     return {
         "path": effective["path"],
         "bytes": effective["bytes"],

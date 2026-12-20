@@ -1,0 +1,14 @@
+{
+  "schema": "ctamap-native-feature-verified-list-v1",
+  "fixture": true,
+  "targets": [
+    {
+      "year": 2000,
+      "level": "county",
+      "province": "110000",
+      "featureId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "baseFid": 1,
+      "nextFid": 1
+    }
+  ]
+}

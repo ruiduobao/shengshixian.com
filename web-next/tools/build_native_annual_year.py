@@ -286,6 +286,29 @@ def _validate_selection_binding(year: int, raw: dict, normalized: dict, *,
         raise Refusal(f"{year} 年 derived pin 与 effectiveSource 不一致")
     if _binding_path_key(raw_path) == _binding_path_key(eff_path) or raw_sha == eff_sha:
         raise Refusal(f"{year} 年 rawPreimage 与 effectiveSource 混同（必须保留独立 raw 前像与派生后像）")
+    chain_pins_to_verify = []
+    parent_chain = binding.get("parentChain")
+    if parent_chain is not None:
+        if not isinstance(parent_chain, list) or not parent_chain or len(parent_chain) > 8:
+            raise Refusal(f"{year} 年 selectionBinding.parentChain 必须是非空步骤列表（最多 8 步）")
+        seen_paths = {_binding_path_key(raw_path), _binding_path_key(eff_path)}
+        seen_shas = {raw_sha, eff_sha}
+        for index, step in enumerate(parent_chain):
+            label = f"{year} 年 selectionBinding.parentChain[{index}]"
+            if (not isinstance(step, dict)
+                    or set(step) != {"path", "bytes", "sha256",
+                                     "verification_receipt", "independent_acceptance"}):
+                raise Refusal(f"{label} 必须仅含 path/bytes/sha256/verification_receipt/independent_acceptance")
+            step_path, step_sha = _require_binding_pin(step, label)
+            if _binding_path_key(step_path) in seen_paths or step_sha in seen_shas:
+                raise Refusal(f"{label} 路径/SHA 重复或不能等于前像/最终有效源（禁止将 former parent 直接作为公开最终源）")
+            step_verification = step.get("verification_receipt")
+            step_acceptance = step.get("independent_acceptance")
+            _require_binding_pin(step_verification, f"{label} verification_receipt", require_bytes=False)
+            _require_binding_pin(step_acceptance, f"{label} independent_acceptance", require_bytes=False)
+            chain_pins_to_verify.append((step, step_verification, step_acceptance, label))
+            seen_paths.add(_binding_path_key(step_path))
+            seen_shas.add(step_sha)
     approval = binding.get("approval")
     if not isinstance(approval, dict):
         raise Refusal(f"{year} 年 selectionBinding.approval 缺失")
@@ -309,6 +332,10 @@ def _validate_selection_binding(year: int, raw: dict, normalized: dict, *,
                                  f"{year} 年 approval.independentAcceptance", require_bytes=False)
         if admission is not None:
             _verify_binding_pin_file(admission, f"{year} 年 admission", require_bytes=False)
+        for step, step_verification, step_acceptance, label in chain_pins_to_verify:
+            _verify_binding_pin_file(step, f"{label} 实际文件")
+            _verify_binding_pin_file(step_verification, f"{label} verification_receipt", require_bytes=False)
+            _verify_binding_pin_file(step_acceptance, f"{label} independent_acceptance", require_bytes=False)
     return binding
 
 

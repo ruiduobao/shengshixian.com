@@ -1,0 +1,312 @@
+{
+  "schema": "ctamap.public-release-record.v1",
+  "record_id": "ctamap-release-be1a17f5-20261220",
+  "record_version": "2026-12-20-be1a17f5-r3",
+  "revision": 3,
+  "generated_at": "2026-12-20T12:52:14+08:00",
+  "draft_status": "FINAL_REGISTERED_PUBLIC_RELEASE_RECORD",
+  "website_activation_status": "production_deployed_verified",
+  "deployment_status": "production_live",
+  "record_scope_note": "Public-safe public release registration r3 for target 6aa8308 on 20 December 2026: source commit 6aa83087..., tree 1bf5312b..., frozen package manifest 347db8e7..., worker 12041773..., production deployment be1a17f5-ecdc-4f38-a567-91ba95340b1b at public dual domains https://shengshixian.com and https://www.shengshixian.com. Two-level retained rollback: the direct rollback for this be1a17f5 production is pre-promotion canonical 06b9e4ad-4701-477f-b98f-4858098ba2ae (commit dd62631a...); da69aaf5-257c-4876-bd51-f2ef04afafcc is its predecessor rollback retained as the older/second-level rollback. Production promotion started 2026-12-20T03:57:23.582406+00:00, deployment created_on 2026-12-20T03:57:55.7709Z, deploy-stage finished 2026-12-20T03:57:55.360117+00:00, and promotion finished_utc 2026-12-20T04:01:13.016307+00:00. The same real national data baseVersion f7169a2a... binds continuous map years 1949-2026 (count 78) and files available only 1999 (downloadsEnabled true); no 1960 annual-download availability or approval-email delivery is claimed. Formal production acceptance is in-scope PASS with actual author page/figure pins (78/78 pages, 15/15 figures on canonical and both public domains), actual e9 production browser evidence raw 55d45a73... plus supplement raw 3b40706e... (actual www 1952 county 万县市 click and apex Compare 1999/2026 Beijing drawn 1/1 with 20 black maritime paths and no all request), optional entry-usage raw 94699a6c... (1999 GPKG direct href visible but not clicked; 1960 year page has a map button but zero 1960 download API links), quick switch/reuse/leave, black ten-segment line, and real historical search links; 304c relayed dual-domain API/range observations and f8 download-contract originals are included. One unintended nationwide fetch (1999 province all, 27,726,948 decoded bytes) was triggered during a normal UI level-switch probe where the user intentionally switched level and did not select nationwide; current release code resets province to all in that flow, observed once and not repeated, and no claim is made that nationwide requests were absent. Current release retains that known level-switch behavior; the R6 candidate patch is not applied in be1a17f5. Production-live designation is limited to the observed window and is not a promise of future state. Contains no local absolute paths, internal deployment URLs, config values, credentials, secrets, or private user material.",
+  "contains_local_absolute_paths": false,
+  "contains_personal_data_or_credentials": false,
+  "components": {
+    "website_release": {
+      "version": "6aa8308",
+      "commit": "6aa8308771af31f15bef0b359ce2dba2fe58974d",
+      "tree": "1bf5312b5c34ac3a5edf1c3726257ef47611e533",
+      "changes_index_sha256": "7aee1de3d453e13e9315012bd34aec7fa821f2315a57c20999562515b5693afe",
+      "sha256": {
+        "manifest": "347db8e755a952b6f2caa5a9ca46a8dd8538fe1ccbaff0b50099370f3dd2801c",
+        "worker": "120417736bdc9e2271b4accea15a7ab70b1fe1dff4255519f5b0fd232fd76dad",
+        "build_receipt": "a0c32caaf680c9c78b4b4e61afe7a1b6b03f98ba67b76e6d5b28ce11bb3ada33"
+      },
+      "package": {
+        "files": 1101,
+        "total_bytes": 324882470,
+        "build_receipt_sha256": "a0c32caaf680c9c78b4b4e61afe7a1b6b03f98ba67b76e6d5b28ce11bb3ada33",
+        "frozen_unchanged": true
+      },
+      "window_utc": {
+        "production_started": "2026-12-20T03:57:23.582406+00:00",
+        "production_created": "2026-12-20T03:57:55.7709Z",
+        "production_deploy_stage_finished": "2026-12-20T03:57:55.360117+00:00",
+        "production_finished": "2026-12-20T04:01:13.016307+00:00",
+        "e9_core_first_capture": "2026-12-20T04:17:58.676188Z",
+        "e9_core_last_capture": "2026-12-20T04:27:06.507835Z",
+        "e9_core_finished": "2026-12-20T04:28:04Z",
+        "e9_supplement_finished": "2026-12-20T04:37:30.073215+00:00",
+        "e9_entry_usage_finished": "2026-12-20T04:46:03.554293+00:00"
+      },
+      "preview": {
+        "deployment_id": "d1933f37-2c0a-4665-a8c1-fe8b12f926f5",
+        "short_id": "d1933f37",
+        "environment": "preview",
+        "manifest_sha256": "347db8e755a952b6f2caa5a9ca46a8dd8538fe1ccbaff0b50099370f3dd2801c",
+        "worker_sha256": "120417736bdc9e2271b4accea15a7ab70b1fe1dff4255519f5b0fd232fd76dad",
+        "build_receipt_sha256": "a0c32caaf680c9c78b4b4e61afe7a1b6b03f98ba67b76e6d5b28ce11bb3ada33",
+        "final_admission_pointer_sha256": "f2f25ba9d06c6223abca84457eb4d8e3f8b85db9861caebe889ec95d8461f6f9",
+        "same_package_as_production": true,
+        "note": "Final admission pointer f2f25ba9... retained; preview config untouched by production promotion."
+      },
+      "production": {
+        "deployment_id": "be1a17f5-ecdc-4f38-a567-91ba95340b1b",
+        "short_id": "be1a17f5",
+        "environment": "production",
+        "url": "https://shengshixian.com",
+        "aliases": [
+          "https://shengshixian.com",
+          "https://www.shengshixian.com"
+        ],
+        "branch": "master",
+        "stage_status": "success",
+        "created_on": "2026-12-20T03:57:55.7709Z",
+        "canonical": true,
+        "upload_attempt_count": 1,
+        "no_retry_no_redeploy": true,
+        "promotion_started_utc": "2026-12-20T03:57:23.582406+00:00",
+        "deploy_stage_finished_utc": "2026-12-20T03:57:55.360117+00:00",
+        "promotion_finished_utc": "2026-12-20T04:01:13.016307+00:00",
+        "promotion_receipt_sha256": "ed05943bbeded5de5343e6cbbefea3fbbf812fe8407f601d1a0e737c8397c491",
+        "promotion_receipt_ok": true,
+        "promotion_receipt_failures": [],
+        "e9_production_browser_raw_sha256": "55d45a731bb078a3c5560f058e9ccc4cc6482e174a66402ed820ef12ff7dc16e",
+        "e9_production_browser_signal_sha256": "f8f990145e861cd7007e6a2ba2176f161ae62d26a491e6805642b89dcb2413b1",
+        "e9_production_browser_supplement_raw_sha256": "3b40706e50108b87b860068cc392fc665730bc96e18f05b42c0fb78e2078ee41",
+        "e9_supplement_signal_sha256": "ac3fe70efb6b66cc8071113a606862d537f82c9179b7973fc8cdb5d583a86f76",
+        "e9_entry_usage_optional_raw_sha256": "94699a6c3ef0f8161e6c9023b0ea367ea6c6b1bb26e5cd70dd1fbaab0f9505c6",
+        "e9_entry_usage_optional_signal_sha256": "18fe2a441e69ff2e023a769d01aae63aad785bffdc664ced2da8bd9946ea1696"
+      },
+      "direct_rollback": {
+        "deployment_id": "06b9e4ad-4701-477f-b98f-4858098ba2ae",
+        "short_id": "06b9e4ad",
+        "environment": "production",
+        "version": "dd62631",
+        "commit": "dd62631a2414373ac6e177f430085e365e4c1573",
+        "manifest_sha256": "e9b3d1cfa50f557160e31f31955f3553214a84d73435925eb2256fa9ea768d5b",
+        "worker_sha256": "5eaaa2b3d2418e4f9a4b3653feda7f913fb73381c6ffdfa07017b285f25dabfb",
+        "build_receipt_sha256": "d9cee075b211265a1471959fe5d8c1c56a26f8117af71bb51a2a19958249be2f",
+        "retained": true,
+        "retained_live_production_success": true,
+        "role": "direct_production_rollback_target"
+      },
+      "predecessor_rollback": {
+        "deployment_id": "da69aaf5-257c-4876-bd51-f2ef04afafcc",
+        "short_id": "da69aaf5",
+        "environment": "production",
+        "version": "3b9f915",
+        "commit": "3b9f9154a2101296654d5feadb5415b815b8f11d",
+        "manifest_sha256": "8feab630e41a5e5e1662e33dc1f256ae1707bd62d712b0559b68af396d0c1465",
+        "worker_sha256": "8faa750bac88c56204772aeb7ae85a6969ffaa0b2deaf037e8b9905c03d7217a",
+        "build_receipt_sha256": "e9b9f63a1c3fc8f4f9b35e8e8200be645975950b8a1d58c63ccb05d33f281c58",
+        "retained": true,
+        "retained_live_production_success": true,
+        "role": "predecessor_rollback_retained_second_level"
+      },
+      "rollback_retention": {
+        "policy": "two_level_retention",
+        "direct_rollback_for_current_production": "06b9e4ad-4701-477f-b98f-4858098ba2ae",
+        "predecessor_rollback_retained": "da69aaf5-257c-4876-bd51-f2ef04afafcc",
+        "production_rollback_rehearsal_performed": false,
+        "note": "Direct rollback for be1a17f5 is the pre-promotion canonical 06b9e4ad (dd62631); da69aaf5 is its predecessor rollback retained as the older/second-level rollback."
+      },
+      "config_patch": {
+        "performed": true,
+        "production_config_patch_performed": true,
+        "production_masked_sha256_before": "060839aa3ee8dab954efe4512943840f6a41a01f831fbbbf1dda9c4412d40a84",
+        "production_masked_sha256_after": "feff8695fdda50ded04d29ba1201f1c2fafa3c90db83bedf89cc69cd3ddff6fe",
+        "preview_config_untouched_by_promotion": true,
+        "preview_config_unchanged_after_deploy": true,
+        "production_config_matches_planned_after_deploy": true,
+        "owner_ids_appended": true,
+        "owner_ids_values_emitted": false,
+        "otp_real_send_performed": false,
+        "note": "Production-only config delta applied; preview untouched; no secret/config values emitted; owner administration/notification remains unenabled (credentials/recipient not guessed or added)."
+      },
+      "availability_scope": {
+        "baseVersion": "f7169a2a9e71a126fbc4447df2eabf27494218a6dc7b67b253ced649c7d32257",
+        "national_data_base_version": "f7169a2a9e71a126fbc4447df2eabf27494218a6dc7b67b253ced649c7d32257",
+        "same_package_same_national_data": true,
+        "maps_continuous_year_range": [
+          1949,
+          2026
+        ],
+        "maps_continuous": true,
+        "maps_year_count": 78,
+        "files_available_years": [
+          1999
+        ],
+        "downloads_enabled": true,
+        "year_1960_download_available": false,
+        "approval_email_delivery_claimed": false,
+        "note": "Same real national data baseVersion f7169a2a... binds continuous map years 1949-2026 with count 78 and files available only 1999; downloadsEnabled true. Optional e9 entry evidence confirms visible 1999 GPKG direct href not clicked and 1960 year page has a map button but zero 1960 download API links. No 1960 annual-download availability or approval-email delivery is claimed."
+      },
+      "known_scope": {
+        "current_release_level_switch_behavior": "Current be1a17f5/6aa8308 Atlas setLevel province branch still resets an explicit six-digit province to all, so an ordinary UI level switch to province can trigger a nationwide all request.",
+        "r6_candidate": {
+          "handoff_sha256": "da053588b3f0a91bb0f7eba8639b3abe475831b345927e511e5bd583f78143aa",
+          "atlas_postimage_sha256": "3b9fea344484e899070451cc49d30ff420ea8aa6ab298942305f69a43f40658b",
+          "test_postimage_sha256": "580c658db448330b860d99f76fe28bad806cce43a24aaf37a26606d61ee6e7f1",
+          "tests": {
+            "old_r5": {
+              "passed": 24,
+              "total": 25
+            },
+            "candidate_r6": {
+              "passed": 25,
+              "total": 25
+            }
+          },
+          "applied_to_shipped_release": false,
+          "status": "Candidate independently verified at component/test level only; not deployed and not part of be1a17f5/6aa8308."
+        },
+        "existing_e2e_note": "Existing F qa/e2e/province_switch.py expects the old auto-reset-to-all behavior; original author is updating UI/e2e fixtures. No browser/e2e run or formal release change is claimed for R6.",
+        "scope_note": "No repeated real nationwide fetch was performed after the single disclosed level-switch observation."
+      },
+      "public_pages_and_assets": {
+        "domains": [
+          "shengshixian.com",
+          "www.shengshixian.com"
+        ],
+        "author_page_figure_pins": {
+          "canonical_and_both_public_domains": {
+            "pages_passed": 78,
+            "pages_total": 78,
+            "figures_passed": 15,
+            "figures_total": 15,
+            "ok": true
+          }
+        },
+        "formal_browser_summary": {
+          "status": "PASS_IN_SCOPE",
+          "e9_core_raw_sha256": "55d45a731bb078a3c5560f058e9ccc4cc6482e174a66402ed820ef12ff7dc16e",
+          "e9_supplement_raw_sha256": "3b40706e50108b87b860068cc392fc665730bc96e18f05b42c0fb78e2078ee41",
+          "e9_entry_usage_optional_raw_sha256": "94699a6c3ef0f8161e6c9023b0ea367ea6c6b1bb26e5cd70dd1fbaab0f9505c6",
+          "note": "Actual formal production browser checks on targeted 1949/1960/1999/2026 scopes, quick switch/reuse/leave, black ten-segment line, real historical search links, actual www 1952 county click, apex Compare 1999/2026 Beijing, and optional entry-usage checks; no login/comment/email/form/write."
+        },
+        "scope": {
+          "national_maps_continuous": [
+            1949,
+            2026
+          ],
+          "national_maps_year_count": 78,
+          "files_available_years": [
+            1999
+          ],
+          "note": "Formal production run does not claim a full-package download click; stats remain maps 78 years and files available 1999 only."
+        }
+      },
+      "authentication_and_clues": {
+        "otp_real_send_performed": false,
+        "otp_real_delivery_claimed": false,
+        "note": "Formal minimal production run was anonymous read-only: no login/comment/email/form/write performed, no private user data accessed, no approval-email delivery tested."
+      },
+      "observation_time_only": {
+        "e9_core_observed_window_utc": {
+          "first_capture": "2026-12-20T04:17:58.676188Z",
+          "last_capture": "2026-12-20T04:27:06.507835Z",
+          "finished": "2026-12-20T04:28:04Z"
+        },
+        "e9_supplement_observed_time_utc": {
+          "raw_finished_utc": "2026-12-20T04:37:30.073215+00:00",
+          "www_1952_click_screenshot_mtime_utc": "2026-12-20T04:36:07.682019+00:00",
+          "www_1952_click_obs_mtime_utc": "2026-12-20T04:36:07.682523+00:00",
+          "apex_compare_screenshot_mtime_utc": "2026-12-20T04:36:48.177274+00:00",
+          "apex_compare_obs_mtime_utc": "2026-12-20T04:36:48.177802+00:00"
+        },
+        "e9_entry_usage_observed_time_utc": {
+          "raw_finished_utc": "2026-12-20T04:46:03.554293+00:00",
+          "download_screenshot_mtime_utc": "2026-12-20T04:45:03.935186+00:00",
+          "year_1960_screenshot_mtime_utc": "2026-12-20T04:45:28.099747+00:00"
+        },
+        "note": "These are capture/mtime observations only; no promise of current or future state."
+      }
+    }
+  },
+  "verification_summary": {
+    "result": "PASS_IN_SCOPE_PRODUCTION_ACCEPTANCE",
+    "e9_core_acceptance_pass_retained": true,
+    "author_production_receipt_sha256": "ed05943bbeded5de5343e6cbbefea3fbbf812fe8407f601d1a0e737c8397c491",
+    "author_pins": {
+      "canonical_and_both_public_domains": {
+        "pages_passed": 78,
+        "pages_total": 78,
+        "figures_passed": 15,
+        "figures_total": 15,
+        "ok": true
+      }
+    },
+    "e9_production_browser_raw_sha256": "55d45a731bb078a3c5560f058e9ccc4cc6482e174a66402ed820ef12ff7dc16e",
+    "e9_production_browser_signal_sha256": "f8f990145e861cd7007e6a2ba2176f161ae62d26a491e6805642b89dcb2413b1",
+    "e9_browser_checks": [
+      "targeted single-province pages: apex 1999 Beijing featureId ad73f57c..., apex 2026 Beijing featureId 74c6ec1a..., www 1949 Macau featureId 8774e8f6..., www 1960 Macau featureId 3f354f83...; each target used only scoped 110000/820000 requests with allRequests=0",
+      "first-render loading observed for apex 1999/2026; same-scope 1960->1961->1960 no second 1960 feature request; 1960->1961->1962 abort/final 1962; leave 1962->1963 to 1949 final only 1949",
+      "black ten-segment line: 10 black paths on 4 Atlas pages with reference note",
+      "historical search: apex q=110000 dialog links and API row include real featureId 74c6ec1a...; www 万县市 dialog/API include real 1952 two distinct IDs 247d1d01.../db3a0a2d...; actual apex Quick Find click retained exact featureId in destination URL and started page reload; post-click content was loading, not settled",
+      "read-only anonymous: no login/comment/email/form/write; one screenshot tab timeout recovered with fresh same-IAB tab, no alternate backend"
+    ],
+    "e9_production_browser_supplement_raw_sha256": "3b40706e50108b87b860068cc392fc665730bc96e18f05b42c0fb78e2078ee41",
+    "e9_supplement_signal_sha256": "ac3fe70efb6b66cc8071113a606862d537f82c9179b7973fc8cdb5d583a86f76",
+    "e9_supplement_checks": [
+      "www Quick Find actual click on 1952 county 万县市 result -> final URL year=1952&province=550000&level=county&featureId=247d1d01...; selected 万县市/559001 verified; selected record disclosed as catalogueOnly/仅名录 (not among 6 drawn polygons); allRequestCount=0",
+      "apex Compare /compare/?year=1999&to=2026&level=province&province=110000 -> Beijing 1999 drawn 1, 2026 drawn 1, 20 black maritime paths, allRequestCount=0"
+    ],
+    "e9_entry_usage_optional_raw_sha256": "94699a6c3ef0f8161e6c9023b0ea367ea6c6b1bb26e5cd70dd1fbaab0f9505c6",
+    "e9_entry_usage_optional_signal_sha256": "18fe2a441e69ff2e023a769d01aae63aad785bffdc664ced2da8bd9946ea1696",
+    "e9_entry_usage_optional_checks": [
+      "1999 GPKG direct href /api/download?year=1999&format=gpkg visible on download page; not clicked to avoid a large package download",
+      "1960 year page shows a map button /atlas/?year=1960 but zero 1960 download API links; page states 1960 is not included in the public download contract; stats remain maps 78 years and files available 1999 only"
+    ],
+    "national_data_binding": {
+      "baseVersion": "f7169a2a9e71a126fbc4447df2eabf27494218a6dc7b67b253ced649c7d32257",
+      "maps_continuous_year_range": [
+        1949,
+        2026
+      ],
+      "maps_continuous": true,
+      "maps_year_count": 78,
+      "files_available_years": [
+        1999
+      ],
+      "downloads_enabled": true,
+      "year_1960_download_available": false,
+      "approval_email_delivery_claimed": false
+    },
+    "disclosed_national_fetch_observation": {
+      "occurred": true,
+      "count": 1,
+      "user_intent": "The user intentionally performed an ordinary level-switch probe (clicked prefecture then province) and did not click nationwide/all.",
+      "unintended_behavior": "Current Atlas level-switch code resets province to all when switching to province level, causing one nationwide request.",
+      "request_path": "/api/native-features?year=1999&level=province&province=all",
+      "transfer_bytes": 11232407,
+      "decoded_bytes": 27726948,
+      "effect": "loaded 35 nationwide province units; not repeated after discovery",
+      "claim_boundary": "Do not report that no nationwide request occurred; normal targeted pages used only tiny scoped 110000/820000 requests."
+    },
+    "304c_relayed_actual_observations": "12:14:12-12:15:55 read production receipt ed05943b, 1960 Beijing, 1999 Macau, first/last 206, out-of-range 416, If-Range 206, dual-domain permissions, API 78/1999; no standalone 304c HTTP file original.",
+    "download_if_none_match_observation": "Matching If-None-Match no-Range whole-package GET returned 200 with bounded 65B client read; current implementation uses Cache-Control: no-store plus strong ETag and has no If-None-Match 304 branch; observation matches current no-store/Range/ETag contract, no change required."
+  },
+  "limitations": {
+    "release_scope": "Production deployment be1a17f5/6aa8308 has continuous national maps 1949-2026 (count 78) and files available only 1999 with downloadsEnabled true; no 1960 annual-download availability or approval-email delivery is claimed; no full-package download click is claimed.",
+    "browser_scope": "Formal production browser evidence covers e9 core, supplement, and optional entry-usage captures; one IAB tab screenshot timeout was recovered with a fresh same-IAB tab and no alternate backend. No repeated real nationwide fetch was performed after the single disclosed level-switch observation.",
+    "rollback_scope": "Two-level retention: direct rollback for be1a17f5 is pre-promotion canonical 06b9e4ad (commit dd62631); da69aaf5 is its predecessor rollback retained as the older/second-level rollback. No production rollback rehearsal was performed.",
+    "known_scope_r6_level_switch": "Current be1a17f5/6aa8308 still contains the old Atlas setLevel province branch that resets an explicit six-digit province to all during ordinary level switching; R6 candidate handoff da053588... (red 24/25, green 25/25) is not applied to this release and existing qa/e2e/province_switch.py old expectation awaits original-author fixture updates.",
+    "email_otp": "No real email/OTP send or delivery was performed or claimed.",
+    "observation_time": "Supplement and entry-usage times are capture/mtime observations only; production-live designation is limited to the observed window and is not a promise of current or future state.",
+    "evidence_attribution": "Author production receipt and probes; e9 core/supplement/entry raw browser evidence; 304c observations are coordinator-relayed with no standalone HTTP file original; f8 download originals support no-store/Range/ETag contract."
+  },
+  "deployment_status_observed_window": {
+    "production_deployment_created_utc": "2026-12-20T03:57:55.7709Z",
+    "production_deploy_stage_finished_utc": "2026-12-20T03:57:55.360117+00:00",
+    "production_promotion_started_utc": "2026-12-20T03:57:23.582406+00:00",
+    "production_promotion_finished_utc": "2026-12-20T04:01:13.016307+00:00",
+    "browser_first_capture_utc": "2026-12-20T04:17:58.676188Z",
+    "browser_last_capture_utc": "2026-12-20T04:27:06.507835Z",
+    "browser_finished_utc": "2026-12-20T04:28:04Z",
+    "supplement_raw_finished_utc": "2026-12-20T04:37:30.073215+00:00",
+    "supplement_www_1952_click_observed_utc": "2026-12-20T04:36:07.682019+00:00",
+    "supplement_apex_compare_observed_utc": "2026-12-20T04:36:48.177274+00:00",
+    "entry_usage_raw_finished_utc": "2026-12-20T04:46:03.554293+00:00",
+    "scope_note": "Production-live applies only to this observed window. production_promotion_finished_utc uses the author receipt top-level finished_utc; deployment created_on and deploy-stage finished_utc are recorded separately from their raw fields."
+  }
+}
