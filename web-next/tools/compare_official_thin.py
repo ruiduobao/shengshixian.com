@@ -276,6 +276,71 @@ def official_levels(table: dict[str, str]) -> dict[str, dict[str, str]]:
     return {"province": province, "prefecture": prefecture, "county": county}
 
 
+STAR_FOOTNOTE_RULE_SCHEMA = "ctamap.official-star-footnote-normalization.v1"
+
+
+def detect_star_footnote_rule(official_path: Path) -> str | None:
+    """Return exact sentence of an explicit same-table '*' footnote rule, else None.
+
+    Requires marker '*', '行政区划代码', code positions 3-4 ('第三、四位'),
+    rule value 90, and '汇总码' in the same sentence of the same official table.
+    """
+    text, _ = decode_official_bytes(official_path.read_bytes(), official_path)
+    plain = html.unescape(re.sub(r"<[^>]+>", " ", text)).replace("\xa0", " ")
+    plain = re.sub(r"\s+", " ", plain)
+    for sentence in re.split(r"(?<=[。；;])", plain):
+        s = sentence.strip()
+        if (
+            "标记" in s
+            and "*" in s
+            and "行政区划代码" in s
+            and re.search(r"第[三3]\s*[、,，]?\s*[四4]\s*位", s)
+            and re.search(r"90\s*表示", s)
+            and "汇总码" in s
+        ):
+            return s
+    return None
+
+
+def build_star_footnote_comparison(
+    table: dict[str, str], rule_sentence: str | None
+) -> tuple[dict[str, str], list[dict], list[dict]]:
+    """Narrow comparison-key normalization authorized by the same-table note.
+
+    Raw table/display names are never mutated. Only a single trailing '*' on a
+    6-digit code whose positions 3-4 are '90' is normalized; every other star
+    shape or mismatching code stays untouched and therefore still reports.
+    """
+    all_star_codes = [c for c, n in table.items() if "*" in n]
+    if not rule_sentence:
+        return table, [], [{"code": c, "official_display_raw": table[c]} for c in sorted(all_star_codes)]
+    entries: list[dict] = []
+    untouched: list[dict] = []
+    compare_table = dict(table)
+    for code in sorted(all_star_codes):
+        raw_name = table[code]
+        eligible = (
+            bool(re.fullmatch(r"\d{6}", code))
+            and code[2:4] == "90"
+            and raw_name.endswith("*")
+            and raw_name.count("*") == 1
+            and len(raw_name) > 1
+        )
+        if eligible:
+            base = raw_name[:-1]
+            compare_table[code] = base
+            entries.append({
+                "code": code,
+                "code_positions_3_4": code[2:4],
+                "official_display_raw": raw_name,
+                "official_comparison_name": base,
+                "class": "authorized_star_footnote_marker_only",
+            })
+        else:
+            untouched.append({"code": code, "official_display_raw": raw_name})
+    return compare_table, entries, untouched
+
+
 def infer_level(row: dict) -> str:
     lv = str(row.get("level") or row.get("层级") or "").strip().lower()
     if lv in ("province", "prefecture", "county"):
@@ -308,7 +373,13 @@ def compare(year: int, official_path: Path, thin_path: Path, snapshot_date: str,
         raise SystemExit(f"thin sha256 mismatch: got {thin_sha}, expected {expected_thin_sha}")
 
     table, dups, off_meta = parse_official_with_dups(official_path)
-    off = official_levels(table)
+    star_footnote_rule = detect_star_footnote_rule(official_path)
+    compare_table, star_footnote_entries, untouched_star_rows = build_star_footnote_comparison(
+        table, star_footnote_rule
+    )
+    off_display = official_levels(table)
+    off = official_levels(compare_table)
+    footnote_normalized_matches: list[dict] = []
 
     raw_thin = json.loads(thin_path.read_text(encoding="utf-8"))
     rows = raw_thin.get("results") if isinstance(raw_thin, dict) else raw_thin
@@ -347,20 +418,31 @@ def compare(year: int, official_path: Path, thin_path: Path, snapshot_date: str,
     prov_missing = sorted(set(off["province"]) - set(prov_m))
     prov_nd = []
     for c in sorted(prov_m):
-        if prov_m[c] == off["province"][c]:
+        off_raw, off_cmp = off_display["province"][c], off["province"][c]
+        if prov_m[c] == off_raw:
             continue
-        if name_match_key(prov_m[c]) == name_match_key(off["province"][c]):
+        if off_raw != off_cmp and prov_m[c] == off_cmp:
+            footnote_normalized_matches.append({
+                "level": "province", "code": c, "cta_raw": prov_m[c],
+                "official_display_raw": off_raw, "official_comparison_name": off_cmp,
+                "class": "authorized_star_footnote_marker_only_match",
+            })
+            continue
+        if name_match_key(prov_m[c]) == name_match_key(off_cmp):
             normalized_cjk_space_matches.append({
-                "level": "province", "code": c, "cta_raw": prov_m[c], "official_raw": off["province"][c],
-                "match_key": name_match_key(off["province"][c]), "class": "normalized_cjk_internal_space_match",
+                "level": "province", "code": c, "cta_raw": prov_m[c], "official_raw": off_raw,
+                "match_key": name_match_key(off_cmp), "class": "normalized_cjk_internal_space_match",
             })
         else:
-            prov_nd.append({"code": c, "cta": prov_m[c], "official": off["province"][c], "class": "province_name_diff_review"})
+            item = {"code": c, "cta": prov_m[c], "official": off_raw, "class": "province_name_diff_review"}
+            if off_raw != off_cmp:
+                item["official_comparison_name"] = off_cmp
+            prov_nd.append(item)
     province = {
         "official_count": len(off["province"]),
         "cta_rows": len(prov_rows),
         "matched_codes": len(prov_m),
-        "missing": [{"code": c, "official": off["province"][c], "class": "province_missing_review"} for c in prov_missing],
+        "missing": [{"code": c, "official": off_display["province"][c], "class": "province_missing_review"} for c in prov_missing],
         "extra_carriers": prov_extra_carriers,
         "extra_review": prov_extra_review,
         "name_diff": prov_nd,
@@ -384,20 +466,31 @@ def compare(year: int, official_path: Path, thin_path: Path, snapshot_date: str,
     pref_missing = sorted(set(off["prefecture"]) - set(pref_m))
     pref_nd = []
     for c in sorted(pref_m):
-        if pref_m[c] == off["prefecture"][c]:
+        off_raw, off_cmp = off_display["prefecture"][c], off["prefecture"][c]
+        if pref_m[c] == off_raw:
             continue
-        if name_match_key(pref_m[c]) == name_match_key(off["prefecture"][c]):
+        if off_raw != off_cmp and pref_m[c] == off_cmp:
+            footnote_normalized_matches.append({
+                "level": "prefecture", "code": c, "cta_raw": pref_m[c],
+                "official_display_raw": off_raw, "official_comparison_name": off_cmp,
+                "class": "authorized_star_footnote_marker_only_match",
+            })
+            continue
+        if name_match_key(pref_m[c]) == name_match_key(off_cmp):
             normalized_cjk_space_matches.append({
-                "level": "prefecture", "code": c, "cta_raw": pref_m[c], "official_raw": off["prefecture"][c],
-                "match_key": name_match_key(off["prefecture"][c]), "class": "normalized_cjk_internal_space_match",
+                "level": "prefecture", "code": c, "cta_raw": pref_m[c], "official_raw": off_raw,
+                "match_key": name_match_key(off_cmp), "class": "normalized_cjk_internal_space_match",
             })
         else:
-            pref_nd.append({"code": c, "cta": pref_m[c], "official": off["prefecture"][c], "class": "prefecture_name_diff_review"})
+            item = {"code": c, "cta": pref_m[c], "official": off_raw, "class": "prefecture_name_diff_review"}
+            if off_raw != off_cmp:
+                item["official_comparison_name"] = off_cmp
+            pref_nd.append(item)
     prefecture = {
         "official_count": len(off["prefecture"]),
         "cta_rows": len(pref_rows),
         "matched_codes": len(pref_m),
-        "missing": [{"code": c, "official": off["prefecture"][c], "class": "prefecture_missing_review"} for c in pref_missing],
+        "missing": [{"code": c, "official": off_display["prefecture"][c], "class": "prefecture_missing_review"} for c in pref_missing],
         "extra_carriers": pref_carriers,
         "extra_review": pref_review,
         "name_diff": pref_nd,
@@ -437,14 +530,18 @@ def compare(year: int, official_path: Path, thin_path: Path, snapshot_date: str,
     missing_codes = sorted(set(off["county"]) - set(cty_formal))
     review_items = []
     for c in missing_codes:
-        on = off["county"][c]
-        other_cta = sorted(cta_name_codes.get(name_match_key(on), []))
+        on_cmp = off["county"][c]
+        on_display = off_display["county"][c]
+        other_cta = sorted(cta_name_codes.get(name_match_key(on_cmp), []))
         cls = "same_name_other_cta_code_position_review" if other_cta else "county_missing_name_absent_review"
-        review_items.append({
-            "kind": "missing_official_code", "code": c, "official_name": on,
+        item = {
+            "kind": "missing_official_code", "code": c, "official_name": on_display,
             "cta_same_name_codes": other_cta, "class": cls,
             "status": "needs_evidence_not_confirmed_error",
-        })
+        }
+        if on_display != on_cmp:
+            item["official_name_comparison"] = on_cmp
+        review_items.append(item)
     for c in extra_codes:
         cn = cty_formal[c]["name"]
         other_off = sorted(off_name_codes.get(name_match_key(cn), []))
@@ -456,27 +553,37 @@ def compare(year: int, official_path: Path, thin_path: Path, snapshot_date: str,
         })
     name_diff_items = []
     for c in sorted(matched):
-        cn, on = cty_formal[c]["name"], off["county"][c]
-        if cn == on:
+        cn = cty_formal[c]["name"]
+        on_display, on_cmp = off_display["county"][c], off["county"][c]
+        if cn == on_display:
             continue
-        if name_match_key(cn) == name_match_key(on):
+        if on_display != on_cmp and cn == on_cmp:
+            footnote_normalized_matches.append({
+                "level": "county", "code": c, "cta_raw": cn,
+                "official_display_raw": on_display, "official_comparison_name": on_cmp,
+                "class": "authorized_star_footnote_marker_only_match",
+            })
+            continue
+        if name_match_key(cn) == name_match_key(on_cmp):
             normalized_cjk_space_matches.append({
-                "level": "county", "code": c, "cta_raw": cn, "official_raw": on,
-                "match_key": name_match_key(on), "class": "normalized_cjk_internal_space_match",
+                "level": "county", "code": c, "cta_raw": cn, "official_raw": on_display,
+                "match_key": name_match_key(on_cmp), "class": "normalized_cjk_internal_space_match",
             })
             continue
         cta_other = sorted(off_name_codes.get(name_match_key(cn), []))
-        off_other = sorted(cta_name_codes.get(name_match_key(on), []))
+        off_other = sorted(cta_name_codes.get(name_match_key(on_cmp), []))
         if cta_other or off_other:
             cls = "same_name_code_pair_swap_or_rebind_hold"
         else:
             cls = "same_code_name_text_diff_review"
         item = {
-            "kind": "same_code_name_diff", "code": c, "cta": cn, "official": on,
+            "kind": "same_code_name_diff", "code": c, "cta": cn, "official": on_display,
             "cta_name_in_official_codes": cta_other,
             "official_name_in_cta_codes": off_other,
             "class": cls, "status": "needs_evidence_not_confirmed_error",
         }
+        if on_display != on_cmp:
+            item["official_comparison_name"] = on_cmp
         name_diff_items.append(item)
         review_items.append(item)
 
@@ -487,7 +594,7 @@ def compare(year: int, official_path: Path, thin_path: Path, snapshot_date: str,
         off_codes = sorted(off_name_codes[nm_key])
         if set(cta_codes) != set(off_codes):
             cta_raw_names = sorted({cty_formal[c]["name"] for c in cta_codes})
-            off_raw_names = sorted({off["county"][c] for c in off_codes})
+            off_raw_names = sorted({off_display["county"][c] for c in off_codes})
             code_position_groups.append({
                 "name": nm_key, "cta_raw_names": cta_raw_names, "official_raw_names": off_raw_names,
                 "cta_codes": cta_codes, "official_codes": off_codes,
@@ -537,7 +644,7 @@ def compare(year: int, official_path: Path, thin_path: Path, snapshot_date: str,
     class_counts["same_name_code_position_groups"] = len(code_position_groups)
     class_counts["normalized_cjk_internal_space_matches"] = len(normalized_cjk_space_matches)
 
-    return {
+    result = {
         "schema": SCHEMA,
         "created_local": datetime.now().date().isoformat(),
         "status": "READ_ONLY_THIN_COMPARE_NOT_APPLIED",
@@ -597,6 +704,21 @@ def compare(year: int, official_path: Path, thin_path: Path, snapshot_date: str,
             "not_full_year_history_or_geometry_pass": True,
         },
     }
+    if star_footnote_rule is not None and (star_footnote_entries or untouched_star_rows):
+        result["footnote_normalization"] = {
+            "schema": STAR_FOOTNOTE_RULE_SCHEMA,
+            "enabled": bool(star_footnote_entries),
+            "trigger": "same official table explicit note + code positions 3-4=90 + single trailing '*' marker",
+            "evidence_note_sentence": star_footnote_rule,
+            "raw_display_preserved": True,
+            "raw_html_modified": False,
+            "generic_strip": False,
+            "normalized_count": len(star_footnote_entries),
+            "normalized_rows": star_footnote_entries,
+            "untouched_star_rows": untouched_star_rows,
+            "normalized_matches": footnote_normalized_matches,
+        }
+    return result
 
 
 def main(argv: list[str] | None = None) -> int:
