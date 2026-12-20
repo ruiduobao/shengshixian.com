@@ -1,0 +1,475 @@
+{
+  "schema": "ctamap.f-version-registration.desensitized-entry.v2",
+  "created_local": "2026-12-20",
+  "entry_id": "f-version-registration-desensitized-t1990-t1993-20261220",
+  "status": "CANDIDATE_ONLY_DESENSITIZED_F_VERSION_REGISTRATION_V2_FOUR_YEAR_NOT_PUBLISHED_NOT_GIT",
+  "public_safe": true,
+  "scope": "T1990-T1993 Leling/Dezhou four-year light-research registration entry; T1992/T1993 added only after actual physical PASS; T1990-T1991 entry preserved for rollback.",
+  "version_record": {
+    "version_number": 2,
+    "single_current_version_record": true,
+    "supersedes": {
+      "label": "t1990-t1991-two-year-desensitized-entry-v1",
+      "sha256": "ac12a777ba8ebafdca0a7665913e9b54269978b8433eee72cf7eac9a21903339",
+      "preserved_unchanged": true
+    },
+    "change_summary": "Adds T1992 and T1993 exact source pins, successor summaries, official tables, protection and actual process limitations after d8bf actual physical PASS; keeps T1990/T1991 facts and rollback target unchanged.",
+    "rollback": {
+      "registration_rollback": "Restore registration pointer to previous two-year entry SHA ac12a777ba8ebafdca0a7665913e9b54269978b8433eee72cf7eac9a21903339; no parallel version record; no data mutation.",
+      "previous_entry_sha256": "ac12a777ba8ebafdca0a7665913e9b54269978b8433eee72cf7eac9a21903339",
+      "real_data_rollback": "No GPKG/data changed by this registration update. If physical research data ever needs rollback, restore the year from its recorded parent preimage using the apply receipt rollback procedure; preserve sealed originals and do not perform public/online rollback without separate authorization.",
+      "rollback_changed_gpkg": false,
+      "rollback_requires_git_or_cloud": false
+    }
+  },
+  "online_activation": false,
+  "local_research_only": true,
+  "evidence_sufficient_for_f_data_registration_candidate": true,
+  "registered": false,
+  "private_library_or_unauthorized_download": false,
+  "public_literature": [
+    {
+      "title": "1989年中华人民共和国行政区划代码（截至1989年12月31日）",
+      "authority": "中华人民共和国民政部",
+      "as_of": "1989-12-31",
+      "url": "https://www.mca.gov.cn/mzsj/tjbz/a/201713/201708041017.html",
+      "sha256": "5126305a365b8dc566825f92402c3ae0a5b1c4023e709bf953e997d1e5564cda",
+      "bytes": 1811253,
+      "role": "T1990-01-01 year-start official code/name anchor"
+    },
+    {
+      "title": "1990年中华人民共和国行政区划代码（截至1990年12月31日）",
+      "authority": "中华人民共和国民政部",
+      "as_of": "1990-12-31",
+      "url": "https://www.mca.gov.cn/mzsj/tjbz/a/201713/201708041018.html",
+      "sha256": "d7ac5205861669d67ce942b24e181189133c4b80bf750bb433264642fbf6532e",
+      "bytes": 1841974,
+      "role": "T1991-01-01 year-start official code/name anchor"
+    },
+    {
+      "title": "1991年中华人民共和国行政区划代码（截至1991年12月31日）",
+      "authority": "中华人民共和国民政部",
+      "as_of": "1991-12-31",
+      "url": "https://www.mca.gov.cn/mzsj/tjbz/a/201713/201708041020.html",
+      "sha256": "b29885451ba6116e35a1b2aa8d7a4986c3e0251f292a0a1c7f66b4969bd744d9",
+      "bytes": 1843531,
+      "role": "T1992-01-01 year-start official code/name anchor"
+    },
+    {
+      "title": "1992年中华人民共和国行政区划代码（截至1992年12月31日）",
+      "authority": "中华人民共和国民政部",
+      "as_of": "1992-12-31",
+      "sha256": "d743158d34fe7810bf41447aa9237653b2eab8c35fdf7bca16480fe91999c49f",
+      "bytes": 1843988,
+      "role": "T1993-01-01 year-start official code/name anchor"
+    }
+  ],
+  "data_raw_pins": [
+    {
+      "year": 1990,
+      "kind": "public_search_raw_package",
+      "sha256": "4920c662fefc076a2b36b97031ac4aa5f6fde450be4651692b329c3c9a4c86a3",
+      "bytes": 711046,
+      "rows": 3310
+    },
+    {
+      "year": 1991,
+      "kind": "public_search_raw_package",
+      "sha256": "3ea8f9c191b1e51fa6d1e96fe63805252c8e66bf315b7bcbedc3c30aa0c4c005",
+      "bytes": 714030,
+      "rows": 3323
+    },
+    {
+      "year": 1992,
+      "kind": "public_search_raw_package",
+      "sha256": "28611d53ccda588ae345737050eb0b4ced00202b68e7a231dc2a90bcaf1f73d2",
+      "bytes": 715846,
+      "rows": 3331
+    },
+    {
+      "year": 1993,
+      "kind": "public_search_raw_package",
+      "sha256": "363aee93b52efa455963879c2b00e597cde9745f01d02bdc1631cd778347c7b0",
+      "bytes": 722073,
+      "rows": 3358
+    },
+    {
+      "year": 1990,
+      "kind": "research_input_parent_raw",
+      "sha256": "17466ddeb6d46d209a8948010708dc8c89b4c5c95124d530af14bfb8acc3c93b",
+      "bytes": 110587904
+    },
+    {
+      "year": 1991,
+      "kind": "research_input_parent_raw",
+      "sha256": "f6adfe563d5d6ffb52002994cdfa8d052d568cab25e930af2e87bd90e43ff2da",
+      "bytes": 110649344
+    },
+    {
+      "year": 1992,
+      "kind": "research_input_parent_raw",
+      "sha256": "a357b152868384acc1f964a2483efd2cf74c2b3ba325018a361c1f760a52f556",
+      "bytes": 110817280
+    },
+    {
+      "year": 1993,
+      "kind": "research_input_parent_raw",
+      "sha256": "badd8f50c43c31f62b265b6e9790bbaa668d8fdf4759e486f15408495620f53b",
+      "bytes": 111804416
+    },
+    {
+      "year": 1990,
+      "kind": "research_corrected_single_copy_raw",
+      "sha256": "0075907f96b15ba0c29f699ea538ac43a01ba3eaebaf98d93061f2aa485730f2",
+      "bytes": 110587904
+    },
+    {
+      "year": 1991,
+      "kind": "research_corrected_single_copy_raw",
+      "sha256": "6afb6c5e53bb866618ea299640a573dc7c927bbaae572fcf1a5b675467e2dc65",
+      "bytes": 110649344
+    },
+    {
+      "year": 1992,
+      "kind": "research_corrected_single_copy_raw",
+      "sha256": "b0aebc2dd6a5f86fc91fe3813a61d848a654a4e93b1984768d60cef889bf9b66",
+      "bytes": 110817280
+    },
+    {
+      "year": 1993,
+      "kind": "research_corrected_single_copy_raw",
+      "sha256": "913fe53d71d0f8f2f23be6b478d1d06e6b038c1c4a3da5d333773285d0ec8aa5",
+      "bytes": 111804416
+    },
+    {
+      "year": 1990,
+      "kind": "bundle_raw",
+      "sha256": "e63076b0dde6cc1a4c983eec171cb30f257af01c13255f3d13488b94460b2e14",
+      "bytes": 13481
+    },
+    {
+      "year": 1991,
+      "kind": "bundle_raw",
+      "sha256": "5724d09ac54012cfc32f9f2e51a2b96d1416c193b28c56412aeeace16bfa5000",
+      "bytes": 12208
+    },
+    {
+      "year": 1990,
+      "kind": "apply_receipt_raw",
+      "sha256": "36a761145026d3f8b3b75ea1824ae2dd75ddc9f1a41f18a4136331c1dac2251d",
+      "bytes": 13515
+    },
+    {
+      "year": 1991,
+      "kind": "apply_receipt_raw",
+      "sha256": "06ce349cacf1c1bfc1a79f5312511fa27da9faa2fac4b39b2d711528327f618a",
+      "bytes": 13548
+    },
+    {
+      "year": 1992,
+      "kind": "bundle_raw",
+      "sha256": "5366eb6b7c57c6a16bb13c6daf24514f5f5e1c6d6493269d752ebfaa7d604688",
+      "bytes": 12382
+    },
+    {
+      "year": 1992,
+      "kind": "apply_receipt_raw",
+      "sha256": "cd99bd348c995818378e9b51a77f091fc0a2da827d1bac6cee7b01f4d1225bcf",
+      "bytes": 13916
+    },
+    {
+      "year": 1993,
+      "kind": "final_bundle_raw",
+      "sha256": "0eb450c5719642f729192610921ee22f7f44fa814c645c58f34b46e211bd0118",
+      "bytes": 14482
+    },
+    {
+      "year": 1993,
+      "kind": "final_bundle_core_excluding_iv",
+      "sha256": "570c790f793d0fd7eec6d74dbd7eb6da655a9aa02bc28af6d3b08f13179a071f"
+    },
+    {
+      "year": 1993,
+      "kind": "fresh_external_iv_wrapper_raw",
+      "sha256": "36b668300396c987f1e8d60ffd1877d3fd66f4faf757bc652b70d96e35c03acf",
+      "bytes": 4440
+    },
+    {
+      "year": 1993,
+      "kind": "apply_receipt_raw",
+      "sha256": "1b7ef16c949bf844948e08f5de5423a786bda2ca288e098d1ca206b04b29e4fb",
+      "bytes": 14405
+    }
+  ],
+  "local_historical_public_fields": {
+    "contract_fields": [
+      "featureId",
+      "code",
+      "name",
+      "level",
+      "provinceCode",
+      "provinceName",
+      "year",
+      "kind"
+    ],
+    "years": {
+      "1990": {
+        "public_search_raw_row": {
+          "featureId": "d29833b085bd58d4a3732747995eafa50c27384112e55d2fe4b8224605d18b8a",
+          "code": "379025",
+          "name": "乐陵市",
+          "level": "county",
+          "provinceCode": "370000",
+          "provinceName": "山东省",
+          "year": 1990,
+          "kind": "县级市"
+        },
+        "research_postimage_code": "372402",
+        "changed_public_field": "code",
+        "yucheng_unchanged": {
+          "code": "372426",
+          "name": "禹城县"
+        }
+      },
+      "1991": {
+        "public_search_raw_row": {
+          "featureId": "193577171827f68ab21099a1586c2baeeef3b92097f237e4a3e06f1b04226251",
+          "code": "379025",
+          "name": "乐陵市",
+          "level": "county",
+          "provinceCode": "370000",
+          "provinceName": "山东省",
+          "year": 1991,
+          "kind": "县级市"
+        },
+        "research_postimage_code": "372402",
+        "changed_public_field": "code",
+        "yucheng_unchanged": {
+          "code": "372426",
+          "name": "禹城县"
+        }
+      },
+      "1992": {
+        "public_search_raw_row": {
+          "featureId": "bee984f677330f754dd3ca0b1b566c476212e7d05b0e72e064941e6ba9026b4c",
+          "code": "379025",
+          "name": "乐陵市",
+          "level": "county",
+          "provinceCode": "370000",
+          "provinceName": "山东省",
+          "year": 1992,
+          "kind": "县级市"
+        },
+        "research_postimage_code": "372402",
+        "changed_public_field": "code",
+        "yucheng_unchanged": {
+          "code": "372426",
+          "name": "禹城县"
+        }
+      },
+      "1993": {
+        "public_search_raw_row": {
+          "featureId": "b30a452d6c5ef502241a73e7a985dde3e938e485db3fafcfbf8ac4898cf78d0a",
+          "code": "379025",
+          "name": "乐陵市",
+          "level": "county",
+          "provinceCode": "370000",
+          "provinceName": "山东省",
+          "year": 1993,
+          "kind": "县级市"
+        },
+        "research_postimage_code": "372402",
+        "changed_public_field": "code",
+        "yucheng_unchanged": {
+          "code": "372426",
+          "name": "禹城县"
+        }
+      }
+    },
+    "note": "Published public search raw rows still show Leling 379025 for all four years; corrected local research rows show 372402. FeatureId is a public search projection value; research patch does not edit featureId; no public activation is made."
+  },
+  "official_date_classification": {
+    "years": {
+      "1990": {
+        "year_start": "1990-01-01",
+        "cutoff": "1989-12-31",
+        "official_table_sha256": "5126305a365b8dc566825f92402c3ae0a5b1c4023e709bf953e997d1e5564cda",
+        "rows": [
+          "372400 德州地区",
+          "372402 乐陵市",
+          "372426 禹城县"
+        ],
+        "event_classification": "1988-09-01 民[1988]行批22号 approval is pre-snapshot; T1990 already has 乐陵市/372402; no in-year change."
+      },
+      "1991": {
+        "year_start": "1991-01-01",
+        "cutoff": "1990-12-31",
+        "official_table_sha256": "d7ac5205861669d67ce942b24e181189133c4b80bf750bb433264642fbf6532e",
+        "rows": [
+          "372400 德州地区",
+          "372402 乐陵市",
+          "372426 禹城县"
+        ],
+        "event_classification": "No 1990 in-year city event changes Leling; direct 1991 year-start anchor."
+      },
+      "1992": {
+        "year_start": "1992-01-01",
+        "cutoff": "1991-12-31",
+        "official_table_sha256": "b29885451ba6116e35a1b2aa8d7a4986c3e0251f292a0a1c7f66b4969bd744d9",
+        "rows": [
+          "372400 德州地区",
+          "372402 乐陵市",
+          "372426 禹城县"
+        ],
+        "event_classification": "Direct 1992 year-start anchor; 379025/379000/372403 absent."
+      },
+      "1993": {
+        "year_start": "1993-01-01",
+        "cutoff": "1992-12-31",
+        "official_table_sha256": "d743158d34fe7810bf41447aa9237653b2eab8c35fdf7bca16480fe91999c49f",
+        "rows": [
+          "372400 德州地区",
+          "372402 乐陵市",
+          "372426 禹城县"
+        ],
+        "event_classification": "Direct 1993 year-start anchor; 379025/379000/372403 absent; 1994-12-17 transfer is later and not back-projected."
+      }
+    },
+    "later_event_guard": "1994-12-17 国函〔1994〕132号 applies only to the later T1995 boundary; not used for T1990-T1993."
+  },
+  "four_year_successor_summary": {
+    "1990": {
+      "target_fid": 2647,
+      "changed_rows": 1,
+      "changed_cells": 12,
+      "post_code": "372402",
+      "post_parent_code": "372400",
+      "post_parent_name": "德州地区",
+      "protected_fids": [
+        1371
+      ],
+      "protected_row_digest": "cab84a355be2e205458abaeb3334c9319c21d1c85d9845186110bf6e7e756c3c",
+      "physical_pass_raw_sha256": "8d8088f82aeef289f7040a90c5d1a9c84cf80aba07f0c65d3264a29f148bae27",
+      "rows": 3322,
+      "geometry_blobs": 3310
+    },
+    "1991": {
+      "target_fid": 2649,
+      "changed_rows": 1,
+      "changed_cells": 12,
+      "post_code": "372402",
+      "post_parent_code": "372400",
+      "post_parent_name": "德州地区",
+      "protected_fids": [
+        1158
+      ],
+      "protected_row_digest": "7931c10d0d3637f35facf80ea45bf6275c5ecb492d4bab0b1d9e96e49d680944",
+      "physical_pass_raw_sha256": "637e532353532299d3f025d106f6d8ce45217afb4b1352a32bb8f86e82c16df9",
+      "rows": 3335,
+      "geometry_blobs": 3323
+    },
+    "1992": {
+      "target_fid": 2652,
+      "changed_rows": 1,
+      "changed_cells": 12,
+      "post_code": "372402",
+      "post_parent_code": "372400",
+      "post_parent_name": "德州地区",
+      "protected_fids": [
+        12,
+        13
+      ],
+      "protected_digests": [
+        "953fc3d7eda8bba2188418a15973b186967a61d2290ca590eb0a6f1ac6d2c88c",
+        "f15d1197cf31fae21db070f8ccedd76efade15d8ccfaee1ef4e1c71a5f7fae77"
+      ],
+      "physical_pass_raw_sha256": "c2c31748a0c3ccb3920534829009860b57a91b5560715b4b23069182a185dffd",
+      "rows": 3343,
+      "geometry_blobs": 3331
+    },
+    "1993": {
+      "target_fid": 2644,
+      "changed_rows": 1,
+      "changed_cells": 13,
+      "post_code": "372402",
+      "post_parent_code": "372400",
+      "post_parent_name": "德州地区",
+      "post_remark_value": null,
+      "protected_fids": [
+        12,
+        13
+      ],
+      "protected_digests": [
+        "54b2c9603ee20b3355dcd0bb61be446ca0c1cb27c98be9d043873a5901d825b7",
+        "f1846d4a124e9b4b96d9cacc852402e6f678aef898b0a17113b59d25d0fe722a"
+      ],
+      "physical_pass_raw_sha256": "6bfee5737e287d0e8cb9a776daeba2f2be3bb6d547236f5ebb111d4ce2c6bdfd",
+      "rows": 3370,
+      "geometry_blobs": 3358
+    },
+    "T1994_control": "Already derived physically accepted T1994 remains Leling 372402 / Yucheng 372403 under 372400; not re-copied.",
+    "T1995_guard": "T1995 snapshot unchanged; Leling 379025 and Yucheng 379026 under 379000 guard remain; no T1995 edit."
+  },
+  "protection_and_gate_summary": {
+    "T1990": {
+      "protection": "Prior 81 remark cells and fid1371 protected; all 3322 rows/3310 geometry blobs compared; only fid2647 12 cells changed.",
+      "gate1_pre_cut": "Apply preflight/dual precheck values are pre-copy only: 26,445,721,600 apply preflight; 26,445,750,272 preflight stdout; 26,445,787,136 dual precheck. Do not call them gate2.",
+      "gate2": "No direct post-copy/pre-BEGIN free measurement recorded in T1990 apply receipt or handoff; after-apply 26,335,035,392 is post-apply only; required 429,355,008; physical PASS but gate2 direct observation gap remains."
+    },
+    "T1991": {
+      "protection": "Fengzhen fid1158 2-cell prior change and digest preserved; all 3335 rows/3323 geometry blobs compared; only fid2649 12 cells changed.",
+      "gate2": {
+        "evidence_sha256": "125bde25f6c611c283949a1f9bedf8c37e6ee877cc8908ce7437584f32711f63",
+        "stage": "after_copy_before_BEGIN_IMMEDIATE",
+        "free_bytes": 25212461056,
+        "required_bytes": 429416448,
+        "passed": true,
+        "post_apply_binding_sha256": "183834c169932f128626842da53e4b343c1368942b855a30055081402d6e6d68"
+      }
+    },
+    "T1992": {
+      "protection": "Protected fids 12/13 preserved; all 3343 rows/3331 geometry blobs compared; only fid2652 12 cells changed.",
+      "gate2": {
+        "evidence_sha256": "372440c01ec4de0feae8946bfeac3b20fef4c56c000aeca08167c7c14deb82aa",
+        "stage": "after_copy_before_BEGIN_IMMEDIATE",
+        "free_bytes": 25092513792,
+        "required_bytes": 429584384,
+        "passed": true,
+        "post_apply_binding_sha256": "8ae79d11e226073e2cbbcc4d0bf79e0a2246cdeece6f4be1a8fc7d957c473c69"
+      }
+    },
+    "T1993": {
+      "protection": "Protected fids 12/13 preserved; all 3370 rows/3358 geometry blobs compared; only fid2644 13 cells changed, 备注 null.",
+      "gate2": {
+        "evidence_sha256": "8f75b520f78f20a89e0128b3c430be6be7567ad4f20ddf2d695edbb41660a320",
+        "stage": "after_copy_before_BEGIN_IMMEDIATE",
+        "free_bytes": 24939827200,
+        "required_bytes": 430571520,
+        "passed": true,
+        "post_apply_binding_sha256": "35b383fe9d95d8700682791a57a3df0087b7d15d50747d6bdc9bfb5c76fbcb60"
+      }
+    }
+  },
+  "actual_process_limitations_and_history": {
+    "T1990_gate2_gap": "T1990 physical verification PASS but actual pre-transaction free value is missing; preflight values are gate1 only, after_apply is post-apply; do not regress/omit history.",
+    "T1991_T1992_T1993_gate2": "T1991, T1992, T1993 each have real after-copy/before-BEGIN 05 observations and 06 post-apply bindings; both gates recorded and passed.",
+    "T1993_failure_and_correction": {
+      "original_fail_receipt_sha256": "ee60d0db3b9621441cc4273a32113e6cb323baa67147630e4c342842325d4565",
+      "original_62char_profile_sha256": "eb0ab7984743f8d61e7374d07aa15ca7ab62bafb20787e6bbb914b1589a5477f",
+      "original_stop_note_sha256": "ed2e08e01d0031bebf5c1f1b46e17cb85c867320b878d213fc80e2ff83e90e72",
+      "correction": "Missing db in 62-char profile preimage digest was corrected in profile 1dbcc249... using final bundle/eff IV 64-char gates; old FAIL and old files preserved unchanged; same output was re-read once by d8bf and actual PASS 6bfee573.../release 6db947f6....",
+      "do_not_erase_failure_history": true
+    },
+    "public_license_boundary": "No public/redistribution license hard evidence found; only private-local research is supported. Do not publish, activate, or download data without verified authorization/permission; no private row-level original paths are included in this desensitized entry."
+  },
+  "external_actual_version_impact": {
+    "current_actual_online_version_changed": false,
+    "online_activation": false,
+    "local_research_only": true,
+    "actual_online_code": "Production/actual site still uses old code 379025 for the affected Leling rows; research corrected rows show 372402.",
+    "activation_rule": "Real map code changes must go through a true incremental version plus consistent search/version checks and explicit activation; do not claim already activated.",
+    "if_future_F_version_registered": "Public 8-field impact would be code-only 379025 -> 372402 for Leling in T1990-T1993; name/level/province/year/kind and Yucheng 372426 unchanged; T1993 remark cleared only in internal metadata; geometry unchanged.",
+    "restrictions": "Desensitized entry lists only public literature and public-safe hash/byte pins; no private row-level original paths; no Git/cloud/F writes."
+  },
+  "T1994_T1995_note": "T1994 existing derived Leling 372402 / Yucheng 372403 is a protection/control and is not re-read or re-copied here; T1995 remains unchanged 379025/379026 under 379000."
+}
