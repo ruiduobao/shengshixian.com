@@ -852,7 +852,7 @@ function createHome({ countsHook = null, featuresHook = null, downloadHook = nul
   host.__lifecycle = lifecycle;
   const context = vm.createContext(host);
   const expose = `\n;globalThis.__home = {
-    loadYear, loadNativeStats, loadDownloadContract,
+    loadYear, loadNativeStats, loadDownloadContract, selectDownloadYear,
     unmount: () => { for (const fn of __lifecycle.unmounted) fn() },
     state: { year, format, stats, statsLoading, statsError, loading, error, features, count,
       downloadState, downloadInfo, downloadError, downloadYears, downloadYearAvailable,
@@ -1583,10 +1583,18 @@ test('Home actual 1999 single-year and future two-year top-level GPKG listings a
   assert.equal(single.state.year.value, 2026);
   assert.equal(single.state.downloadUrl.value, '');
   assert.match(single.state.downloadStatusText.value, /2026 年数据暂未开放下载/);
-  single.state.year.value = 1999;
+  // The 1999-only fixture exposes a clickable available-year entry; selecting it
+  // leaves the 2026 disabled state and enables the real 1999 download without
+  // trusting an arbitrary/out-of-scope year.
+  single.api.selectDownloadYear(1999);
+  assert.equal(single.state.year.value, 1999);
   assert.equal(single.state.downloadUrl.value, '/api/download?year=1999&format=gpkg');
   assert.equal(single.state.downloadStatusText.value, '');
   assert.equal(single.state.currentFormatMeta.value?.size, 112000000);
+  single.api.selectDownloadYear(2026);
+  assert.equal(single.state.year.value, 1999, 'unavailable year button must not change selection');
+  single.api.selectDownloadYear('1999');
+  assert.equal(single.state.year.value, 1999, 'string year click maps to numeric year');
 
   // Future two-year 1960/1999 listing keeps real top-level GPKG for both years
   // and real ZIP formats; no synthetic formats.gpkg is required.
@@ -1609,6 +1617,61 @@ test('Home actual 1999 single-year and future two-year top-level GPKG listings a
   future.state.format.value = 'geojson';
   assert.equal(future.state.downloadUrl.value, '/api/download?year=1999&format=geojson');
   assert.equal(future.fetchCalls.some((entry) => entry.startsWith('/api/catalog')), false);
+});
+
+test('Home available-year entries render from /api/files scope for 1999-only and 78-year fixtures', async () => {
+  const source = fs.readFileSync(new URL('../src/views/Home.vue', import.meta.url), 'utf8');
+  const template = source.match(/<template>([\s\S]*?)<\/template>/)?.[1] || '';
+  assert.match(template, /v-for="availableYear in downloadYears"/);
+  assert.match(template, /@click="selectDownloadYear\(availableYear\)"/);
+  assert.match(template, /aria-label="当前可下载年份"/);
+  assert.match(template, /:aria-pressed="Number\(year\) === availableYear \? 'true' : 'false'"/);
+  assert.doesNotMatch(source, /1999/);
+
+  const single = createHome({
+    downloadHook: async () => downloadListingResponse({
+      precision: 'native',
+      files: [{ year: 1999, bytes: 112000000, url: '/api/download?year=1999', formats: { shp: { size: 1 } } }],
+      scope: { kind: 'verified-years', complete: false, availableYears: [1999], yearCount: 1 },
+    }),
+  });
+  await single.api.loadDownloadContract();
+  assert.equal(single.state.downloadYears.value.join(','), '1999');
+  assert.equal(single.state.year.value, 2026, 'default map year stays unchanged until user clicks');
+  assert.equal(single.state.downloadYearAvailable.value, false);
+  single.api.selectDownloadYear(1999);
+  assert.equal(single.state.year.value, 1999);
+  assert.equal(single.state.downloadYearAvailable.value, true);
+  assert.equal(single.state.downloadUrl.value, '/api/download?year=1999&format=gpkg');
+
+  // Full 78-year fixture: the same generic entry offers every real year from
+  // scope.availableYears and can jump from the default map year to any of them.
+  const allYears = Array.from({ length: 78 }, (_, index) => 1949 + index);
+  const full = createHome({
+    downloadHook: async () => downloadListingResponse({
+      precision: 'native',
+      files: allYears.map((year) => ({
+        year,
+        bytes: 1000 + (year - 1949),
+        url: `/api/download?year=${year}`,
+        formats: { shp: { size: 500 }, kml: { size: 500 }, geojson: { size: 500 } },
+      })),
+      scope: { kind: 'full', complete: true, availableYears: allYears, yearCount: allYears.length },
+    }),
+  });
+  await full.api.loadDownloadContract();
+  assert.equal(full.state.downloadYears.value.length, 78);
+  assert.equal(full.state.downloadYears.value[0], 1949);
+  assert.equal(full.state.downloadYears.value.at(-1), 2026);
+  assert.equal(full.state.downloadYearAvailable.value, true);
+  assert.equal(full.state.downloadUrl.value, '/api/download?year=2026&format=gpkg');
+  full.api.selectDownloadYear(1999);
+  assert.equal(full.state.year.value, 1999);
+  assert.equal(full.state.downloadYearAvailable.value, true);
+  assert.equal(full.state.downloadUrl.value, '/api/download?year=1999&format=gpkg');
+  full.api.selectDownloadYear(1949);
+  assert.equal(full.state.year.value, 1949);
+  assert.equal(full.state.downloadUrl.value, '/api/download?year=1949&format=gpkg');
 });
 
 

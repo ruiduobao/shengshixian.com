@@ -257,6 +257,11 @@ async function loadDownloadContract(timeoutMs = DOWNLOAD_TIMEOUT_MS) {
   }
 }
 const downloadYears = computed(() => downloadInfo.value?.availableYears || [])
+function selectDownloadYear(value) {
+  const next = Number(value)
+  if (!downloadYears.value.includes(next)) return
+  year.value = next
+}
 const downloadYearAvailable = computed(() => downloadState.value === 'ready' && downloadYears.value.includes(Number(year.value)))
 const currentDownloadFile = computed(() => {
   if (!downloadYearAvailable.value) return null
@@ -428,6 +433,20 @@ onBeforeUnmount(() => {
             <a v-if="downloadUrl" class="primary" :href="downloadUrl">下载 {{ year }} 年数据 <span aria-hidden="true">↓</span></a>
             <button v-else type="button" class="primary" disabled>下载 {{ year }} 年数据</button>
             <p v-if="downloadStatusText" class="download-note" role="status">{{ downloadStatusText }}<button v-if="downloadState === 'error'" type="button" class="download-retry" @click="loadDownloadContract()">重试</button></p>
+            <div v-if="downloadYears.length" class="download-years" role="group" aria-label="当前可下载年份">
+              <span class="download-years-label">当前可下载年份</span>
+              <div class="download-years-list">
+                <button
+                  v-for="availableYear in downloadYears"
+                  :key="availableYear"
+                  type="button"
+                  class="download-year"
+                  :class="{ selected: Number(year) === availableYear }"
+                  :aria-pressed="Number(year) === availableYear ? 'true' : 'false'"
+                  @click="selectDownloadYear(availableYear)"
+                >{{ availableYear }}</button>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -526,6 +545,12 @@ onBeforeUnmount(() => {
 .download-controls button.primary:disabled{opacity:.6;cursor:not-allowed;box-shadow:none}
 .download-controls .download-note{margin:0;color:#7a8f94;font-size:11.5px;line-height:1.55}
 .download-controls .download-retry{margin-left:6px;border:0;background:none;color:var(--teal);font:inherit;font-weight:600;text-decoration:underline;cursor:pointer;padding:0}
+.download-years{display:grid;gap:6px;min-width:0}
+.download-years-label{color:#7a8f94;font-size:11.5px;line-height:1.4}
+.download-years-list{display:flex;flex-wrap:wrap;gap:6px;max-height:124px;overflow-y:auto;padding-right:2px}
+.download-year{min-width:46px;padding:7px 10px;border:1px solid #b9ded4;border-radius:var(--home-radius-pill);background:var(--home-accent-soft);color:var(--teal-deep);font-family:var(--home-font-sans);font-size:12px;font-weight:600;line-height:1;font-variant-numeric:tabular-nums;cursor:pointer;transition:background .16s ease,color .16s ease,border-color .16s ease}
+.download-year:hover{background:var(--home-accent-soft-hover)}
+.download-year.selected{background:var(--teal);border-color:var(--teal);color:#fff}
 .actions .primary{background:var(--teal);color:#fff;box-shadow:0 6px 16px rgba(8,127,120,.18)}
 .actions .primary:hover{background:var(--teal-deep);color:#fff}
 
