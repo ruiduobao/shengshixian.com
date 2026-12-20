@@ -2739,7 +2739,7 @@ onBeforeUnmount(() => {
   }
 }
 
-/* ---------- 公开线索（纯文本展示） ---------- */
+/* ---------- 公开线索（纯文本展示；线程卡片样式位于 PublicClueThread.vue） ---------- */
 
 .public-clues-panel {
   margin-bottom: 20px;
@@ -2751,78 +2751,6 @@ onBeforeUnmount(() => {
   margin: 14px 0 0;
   padding: 0;
   list-style: none;
-}
-
-.public-clue-card {
-  padding: 14px 16px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-card);
-  background: var(--paper-raised);
-}
-
-.public-clue-card--reply {
-  background: transparent;
-}
-
-.public-clue-replies {
-  margin: 12px 0 0;
-  padding: 0 0 0 16px;
-  border-left: 2px solid var(--line);
-}
-
-.public-clue-replies__summary {
-  padding: 2px 0;
-  color: var(--ink-muted);
-  font-size: 12.5px;
-  line-height: 1.7;
-  cursor: pointer;
-  user-select: none;
-}
-
-.public-clue-reply-list {
-  display: grid;
-  gap: 10px;
-  margin: 10px 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.public-clue-card__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px 12px;
-}
-
-.public-clue-card__author {
-  color: var(--ink);
-  font-size: 14px;
-  overflow-wrap: anywhere;
-}
-
-.public-clue-card__time,
-.public-clue-card__meta,
-.public-clue-card__parent {
-  color: var(--ink-muted);
-  font-size: 12.5px;
-  line-height: 1.7;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-
-.public-clue-card__body {
-  margin-top: 8px;
-  color: var(--ink);
-  font-size: 14px;
-  line-height: 1.8;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-
-.public-clue-card__parent,
-.public-clue-card__meta {
-  margin-top: 6px;
 }
 
 .public-fieldset {
@@ -2941,16 +2869,5 @@ onBeforeUnmount(() => {
 
 .login-gate--compact .guestbook-hint {
   margin-bottom: 10px;
-}
-
-/* 触控区规则置于基础 summary 样式之后，移动端覆盖 padding/line-height；
-   保留原生 list-item 折叠标记、键盘与焦点，大字号随行高自然扩展。 */
-@media (max-width: 720px) {
-  .public-clue-replies__summary {
-    min-height: 44px;
-    padding: 11px 0;
-    line-height: 1.7;
-    box-sizing: border-box;
-  }
 }
 </style>
