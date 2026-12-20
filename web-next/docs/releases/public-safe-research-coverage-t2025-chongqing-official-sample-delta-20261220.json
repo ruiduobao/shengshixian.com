@@ -1,0 +1,120 @@
+{
+  "schema": "ctamap.research-coverage.public-registration.delta.v1",
+  "created_local": "2026-12-20",
+  "status": "PUBLIC_SAFE_RESEARCH_COVERAGE_T2025_PROVINCIAL_OFFICIAL_SAMPLE_DELTA",
+  "purpose": "Minimal public-safe research coverage delta recording an official Chongqing provincial 2024 annual administrative division code table as a representative sample, its actual match with the T2025 previous-year-end research sample, and unchanged national full-official-table statistics; the official page does not state an explicit cutoff date.",
+  "acquired_local_date": "2026-12-20",
+  "base_public_registration": {
+    "revision": "v3-successor-from-coverage-v2",
+    "bytes": 8294,
+    "sha256": "b07ad9c29925eedba0ba40c73fe92ff40baf95ca7d8c58d0cf4686b070aa5750",
+    "status": "PUBLIC_SAFE_RESEARCH_COVERAGE_REGISTRATION",
+    "note": "References the current stable batch 51 public v3 registration."
+  },
+  "public_safe_scope": {
+    "public_urls_and_public_administrative_codes_names_only": true,
+    "contains_local_paths": false,
+    "contains_internal_work_paths": false,
+    "contains_api_request_secrets_or_headers": false,
+    "contains_identity_or_account_data": false,
+    "contains_geometry_or_boundary_data": false
+  },
+  "official_provincial_sample": {
+    "source": {
+      "title": "2024年重庆市行政区划及行政区划代码",
+      "publisher": "重庆市民政局",
+      "index_number": "115000000092759914/2025-00161",
+      "publication_date": "2025-03-21",
+      "written_date": "2025-03-21",
+      "document_number": "无",
+      "url": "https://mzj.cq.gov.cn/zwgk_218/zfxxgkml/tzgg/202503/t20250321_14429852.html",
+      "raw_bytes": 274163,
+      "raw_sha256": "c69355c12ef8faffb08f662bac3563bc2a310a9f90dfeeb48ab86ebfd5d1e709",
+      "http_status_observed": 200,
+      "acquired_local_date": "2026-12-20",
+      "explicit_cutoff_text_found_on_page": false,
+      "publication_date_note": "Page declares 成文日期/发布日期 2025-03-21; page title is 2024年重庆市行政区划及行政区划代码; no explicit 截至2024-12-31/年底 cutoff sentence found in page text."
+    },
+    "applicability": "Official Chongqing provincial table titled 2024年重庆市行政区划及行政区划代码, published 2025-03-21; the page body does not explicitly state 截至2024-12-31/年底. It is an official 2024 annual provincial table that actually matches the T2025 previous-year-end research sample; it is not a national full table and not a T2026 source.",
+    "sample_result": {
+      "parsed_six_digit_division_rows": 38,
+      "all_38_exact_code_name_match_T2025_research_reference_snapshot": true,
+      "all_38_exact_code_name_match_T2025_trusted_reference": true,
+      "mismatch_count": 0,
+      "representative_rows": [
+        {
+          "code": "500101",
+          "name": "万州区"
+        },
+        {
+          "code": "500102",
+          "name": "涪陵区"
+        },
+        {
+          "code": "500105",
+          "name": "江北区"
+        },
+        {
+          "code": "500112",
+          "name": "渝北区"
+        },
+        {
+          "code": "500155",
+          "name": "梁平区"
+        },
+        {
+          "code": "500156",
+          "name": "武隆区"
+        },
+        {
+          "code": "500229",
+          "name": "城口县"
+        },
+        {
+          "code": "500243",
+          "name": "彭水苗族土家族自治县"
+        }
+      ],
+      "500157_liangjiang_absent_in_2024_provincial_table": true,
+      "500105_jiangbei_present": true,
+      "500112_yubei_present": true,
+      "research_reference_cutoff_note": "T2025 research reference uses cutoff 2024-12-31; this is a research reference snapshot, not an explicit official page cutoff statement."
+    }
+  },
+  "complete_official_table_statistics_unchanged": {
+    "years_registered": 37,
+    "year_range": "1990-2026",
+    "same_period_thin_code_name_comparison_years": 37,
+    "official_full_code_name_years": 35,
+    "official_full_code_name_range": "1990-2024",
+    "trusted_transcription_full_years": 2,
+    "trusted_transcription_years": [
+      2025,
+      2026
+    ],
+    "official_aggregate_bounded_only_years": 0,
+    "T2025_category_unchanged": "trusted_transcription_full_match_non_official",
+    "T2025_full_official_table_upgrade": false,
+    "T2025_trusted_transcription_counts": {
+      "province": 34,
+      "prefecture": 333,
+      "county": 2846
+    },
+    "note": "One official 2024 annual provincial table provides representative sample evidence that matches the T2025 previous-year-end research sample; national T2025 full table remains trusted transcription (non-official). National official-full year count stays 35 and trusted-transcription year count stays 2."
+  },
+  "not_claimed": [
+    "NOT a national T2025 full official table",
+    "NOT upgrading T2025 from trusted transcription to official full",
+    "NOT proof that no national 2024/2025 official table exists from bounded searches",
+    "NOT proof of national absence from a provincial table",
+    "NOT HTTP Last-Modified or response Date as page publication date; page date 2025-03-21 is declared metadata",
+    "NOT derived copy, source switch, national activation, online availability, or geometry/boundary/implementation-day verification"
+  ],
+  "promotion_note": "Coverage registration delta only; no derived copy, source switch, or online release is implied or recorded here.",
+  "supersedes_wording_of": {
+    "file": "public-safe-research-coverage-t2025-chongqing-official-sample-delta-20261220.json",
+    "bytes": 4659,
+    "sha256": "7ae428711635ebd52cf7f6640e33c7b935c23542bc331daf660649dd746f25b7",
+    "wording_scope": "Clarifies that the official page has no explicit 截至2024-12-31/年底 cutoff statement; 2024 annual official provincial table only; research reference cutoff 2024-12-31 is not attributed to official page origin."
+  }
+}
