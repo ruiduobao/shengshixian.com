@@ -292,7 +292,7 @@ function makeCountsPayload(year = 1999, opts = {}) {
     scope000000: c.scope000000,
   };
 }
-function createAtlas(initialUrl, { allowYear2000 = false, countsHook: initialCountsHook = null } = {}) {
+function createAtlas(initialUrl, { allowYear2000 = false, countsHook: initialCountsHook = null, yearsHook = null, catalogHook = null, metaHook = null } = {}) {
   const source = fs.readFileSync(new URL('../src/views/Atlas.vue', import.meta.url), 'utf8');
   const scriptMatch = source.match(/<script setup>([\s\S]*?)<\/script>/);
   if (!scriptMatch) throw new Error('Atlas.vue missing script setup');
@@ -304,29 +304,37 @@ function createAtlas(initialUrl, { allowYear2000 = false, countsHook: initialCou
     get origin() { return 'http://localhost'; }, get href() { return `http://localhost${loc.pathname}${loc.search}`; },
   };
   let historyState = null;
+  const historyCalls = [];
+  const events = [];
   const windowMock = {
     location,
-    history: { get state() { return historyState; }, replaceState(s, _t, url) { historyState = s; const n = new URL(url, 'http://localhost'); loc.pathname = n.pathname; loc.search = n.search; } },
-    addEventListener() {}, removeEventListener() {}, dispatchEvent() { return true; }, setTimeout, clearTimeout,
+    history: { get state() { return historyState; }, replaceState(s, _t, url) { historyState = s; historyCalls.push({ url: String(url) }); const n = new URL(url, 'http://localhost'); loc.pathname = n.pathname; loc.search = n.search; } },
+    addEventListener() {}, removeEventListener() {}, dispatchEvent(event) { events.push(event?.type || String(event)); return true; }, setTimeout, clearTimeout,
   };
   const calls = [];
   let fetchHook = null;
   const countsCalls = [];
   let countsHook = initialCountsHook;
+  const lifecycle = { mounted: [], unmounted: [] };
   const ref = (value) => ({ value });
   const computed = (fn) => ({ get value() { return fn(); } });
   const host = {
-    ref, computed, watch: () => {}, nextTick: () => Promise.resolve(), onMounted: () => {}, onBeforeUnmount: () => {},
+    ref, computed, watch: () => {}, nextTick: () => Promise.resolve(),
+    onMounted: (fn) => lifecycle.mounted.push(fn),
+    onBeforeUnmount: (fn) => lifecycle.unmounted.push(fn),
     window: windowMock, URL, URLSearchParams, AbortController,
     CustomEvent: class CustomEvent { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
     setTimeout, clearTimeout, console,
     FALLBACK_YEARS: [1999, 2000],
-    fetchCatalog: async (requestedYear) => ({
-      year: Number(requestedYear) || 1999, sourceYear: Number(requestedYear) || 1999, inherited: false,
-      levels: { province: PROVINCES.map(([code, name]) => ({ code, name, count: 1, bbox: [73, 18, 135, 54] })) },
-    }),
+    fetchCatalog: async (requestedYear) => {
+      if (typeof catalogHook === 'function') return await catalogHook(requestedYear);
+      return {
+        year: Number(requestedYear) || 1999, sourceYear: Number(requestedYear) || 1999, inherited: false,
+        levels: { province: PROVINCES.map(([code, name]) => ({ code, name, count: 1, bbox: [73, 18, 135, 54] })) },
+      };
+    },
     fetchReviews: async () => [],
-    fetchYears: async () => [1999, 2000],
+    fetchYears: async () => (typeof yearsHook === 'function' ? await yearsHook() : [1999, 2000]),
     fetchNativeLevelCounts: async (requestedYear, signal) => {
       const numericYear = Number(requestedYear);
       countsCalls.push({ year: numericYear });
@@ -338,7 +346,7 @@ function createAtlas(initialUrl, { allowYear2000 = false, countsHook: initialCou
       if (typeof countsHook === 'function') return await countsHook(numericYear, signal);
       return makeCounts(numericYear);
     },
-    prepareNativeFeatures: async () => JSON.parse(JSON.stringify(META)),
+    prepareNativeFeatures: async () => (typeof metaHook === 'function' ? await metaHook() : JSON.parse(JSON.stringify(META))),
     isAbortError: (error) => Boolean(error && (error.aborted || error.name === 'AbortError')),
     nativeAvailableYears: (meta) => (meta && meta.coverage && Array.isArray(meta.coverage.years) ? meta.coverage.years : [1999, 2000]),
     nativeAllowsCompleteScopeAll: (meta, year, level, province = 'all') => {
@@ -375,12 +383,14 @@ function createAtlas(initialUrl, { allowYear2000 = false, countsHook: initialCou
       return result;
     },
   };
+  host.__lifecycle = lifecycle;
   const context = vm.createContext(host);
   const expose = `\n;globalThis.__atlas = {
     boot, loadFeatures, selectSearchResult, selectFeature, setLevel, setProvince, setYear, resetNativeState, retry,
+    unmount: () => { for (const fn of __lifecycle.unmounted) fn() },
     state: { year, level, province, lastProvince, featureId, features, featuresKey, featuresLoading, precision,
       precisionMessage, nativeContract, nativeContractStateName, featuresError, catalogueOnlyIds, showCatalogueReference,
-      nativeLevelCounts, nativeCountsLoading, nativeCountsError },
+      nativeLevelCounts, nativeCountsLoading, nativeCountsError, yearsWarning, catalogError },
     helpers: {
       sceneFeatures: () => sceneFeatures.value,
       catalogueOnlyIds: () => [...catalogueOnlyIds.value],
@@ -393,7 +403,12 @@ function createAtlas(initialUrl, { allowYear2000 = false, countsHook: initialCou
   vm.runInContext(script + expose, context, { filename: 'Atlas.vue#script-setup' });
   return {
     api: context.__atlas, state: context.__atlas.state,
-    calls, countsCalls,
+    calls, countsCalls, historyCalls, events,
+    navigateTo(url) {
+      const next = new URL(url, 'http://localhost');
+      loc.pathname = next.pathname;
+      loc.search = next.search;
+    },
     setFetchHook(fn) { fetchHook = fn; },
     setCountsHook(fn) { countsHook = fn; },
     currentUrl() { return `http://localhost${loc.pathname}${loc.search}`; },
@@ -787,11 +802,12 @@ function createHome({ countsHook = null, featuresHook = null, downloadHook = nul
   const ref = (value) => ({ value });
   const computed = (fn) => ({ get value() { return fn(); } });
   const fetchCalls = [];
+  const lifecycle = { mounted: [], unmounted: [] };
   const host = {
     ref, computed,
     watch: () => {},
-    onMounted: () => {},
-    onBeforeUnmount: () => {},
+    onMounted: (fn) => lifecycle.mounted.push(fn),
+    onBeforeUnmount: (fn) => lifecycle.unmounted.push(fn),
     AbortController,
     setTimeout, clearTimeout, console, URL, URLSearchParams,
     fetchNativeLevelCounts: async (value, signal) => {
@@ -820,7 +836,7 @@ function createHome({ countsHook = null, featuresHook = null, downloadHook = nul
       if (u.pathname === '/api/features') {
         const year = Number(u.searchParams.get('year'));
         const features = typeof featuresHook === 'function'
-          ? featuresHook(year)
+          ? await featuresHook(year)
           : [
             makeFeature(0, year),
             { ...makeFeature(1, year), properties: { ...makeFeature(1, year).properties, name: '不统计', identity: { isCarrier: true } } },
@@ -833,9 +849,11 @@ function createHome({ countsHook = null, featuresHook = null, downloadHook = nul
       throw new Error(`unexpected fetch ${u.pathname}`);
     },
   };
+  host.__lifecycle = lifecycle;
   const context = vm.createContext(host);
   const expose = `\n;globalThis.__home = {
     loadYear, loadNativeStats, loadDownloadContract,
+    unmount: () => { for (const fn of __lifecycle.unmounted) fn() },
     state: { year, format, stats, statsLoading, statsError, loading, error, features, count,
       downloadState, downloadInfo, downloadError, downloadYears, downloadYearAvailable,
       currentDownloadFile, currentFormatMeta, downloadUrl, downloadStatusText },
@@ -1163,4 +1181,512 @@ test('Home real native-annual listing: top-level bytes/url GPKG is live for 1960
   external.state.year.value = 1960;
   assert.equal(external.state.downloadUrl.value, '');
   assert.match(external.state.downloadStatusText.value, /GeoPackage/);
+});
+
+
+// ---- r4 local small regressions: rapid year switches, close late responses, half-stream, Home real GPKG ----
+function makeDeferred() {
+  let resolve;
+  const promise = new Promise((r) => { resolve = r; });
+  return { promise, resolve };
+}
+
+function compareFixtureFeature(year, code = '110000') {
+  return {
+    type: 'Feature',
+    properties: {
+      featureId: `prov-${year}-${code}`, code, name: `合成省-${year}`,
+      level: 'province', provinceCode: code, provinceName: `合成省-${year}`,
+      year, kind: '省',
+    },
+    geometry: { type: 'Polygon', coordinates: [[[115, 39], [117, 39], [117, 41], [115, 41], [115, 39]]] },
+  };
+}
+
+function makeCompareApi(state) {
+  return {
+    async prepareNativeFeatures() {
+      return { rootVersion: state.rootVersion || ROOT };
+    },
+    async fetchCatalog(year) {
+      const gate = state.catalogGate ? state.catalogGate(Number(year)) : null;
+      if (gate) await gate.promise;
+      const entry = { code: '110000', name: '甲省', count: 1, bbox: [114, 38, 118, 42] };
+      return {
+        year: Number(year), sourceYear: Number(year), inherited: false,
+        levels: { province: [entry], prefecture: [], county: [] },
+      };
+    },
+    async fetchReviews() { return []; },
+    async fetchNativeFeatures(request, signal) {
+      const rec = {
+        year: Number(request.year), level: String(request.level), province: String(request.province),
+        featureId: request.featureId == null ? '' : String(request.featureId), signal,
+      };
+      state.calls.push(rec);
+      const gate = state.gateFor ? state.gateFor(rec) : null;
+      if (gate && gate.promise) await gate.promise;
+      if (gate?.ignoreAbort !== true && signal?.aborted) {
+        const error = new Error('aborted');
+        error.name = 'AbortError';
+        error.aborted = true;
+        throw error;
+      }
+      const features = state.featuresFor ? state.featuresFor(rec) : [compareFixtureFeature(rec.year)];
+      return {
+        year: rec.year, level: rec.level, province: rec.province, features,
+        precision: 'native', warnings: [], catalogueOnlyIds: [], reviewedOverlay: null,
+        historicalReference: false, precisionNote: '', rejected: false,
+        rootVersion: state.rootVersion || ROOT, scope: 'native-test',
+        fullCoverage: true, partial: false, coverage: null, overlay: null,
+      };
+    },
+  };
+}
+
+function createCompare(mockApi, search = '?year=1999&to=2000&province=110000&level=province', options = [1999, 2000, 2001]) {
+  const source = fs.readFileSync(new URL('../src/views/Compare.vue', import.meta.url), 'utf8');
+  const match = source.match(/<script setup>([\s\S]*?)<\/script>/);
+  if (!match) throw new Error('Compare.vue missing script setup');
+  const script = match[1].replace(/^import[\s\S]*?from\s+['"][^'"]+['"];?[ 	]*$/gm, '');
+  const loc = { search, href: `http://localhost/compare/${search}` };
+  const events = [];
+  const windowMock = {
+    location: loc,
+    history: {
+      state: null,
+      replaceState(state, _title, url) {
+        this.state = state;
+        const next = new URL(String(url), 'http://localhost');
+        loc.href = next.href;
+        loc.search = next.search;
+      },
+    },
+    addEventListener() {}, removeEventListener() {},
+    dispatchEvent(event) { events.push(event); return true; },
+  };
+  const watchers = [];
+  const lifecycle = { mounted: [], unmounted: [] };
+  const mocks = {
+    computed: (fn) => ({ get value() { return fn(); } }),
+    ref: (value) => ({ value }),
+    watch: (sources, cb, opts) => { watchers.push({ sources, cb, opts }); return () => {}; },
+    onMounted: (fn) => lifecycle.mounted.push(fn),
+    onBeforeUnmount: (fn) => lifecycle.unmounted.push(fn),
+    atlasApi: mockApi,
+    project: (lon, lat) => {
+      if (Array.isArray(lon)) return [Number(lon[0]), Number(lon[1])];
+      return [Number(lon), Number(lat)];
+    },
+    maritimePaths: () => [],
+    maritimeSegments: [],
+    toRaw: (value) => value,
+    window: windowMock,
+    URLSearchParams, URL, AbortController,
+    ResizeObserver: class { observe() {} disconnect() {} },
+    setTimeout, clearTimeout,
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
+    getRememberedYear: () => null,
+    latestYear: (list) => list[list.length - 1],
+    loadYearOptions: async () => ({ ok: true, options: [...options] }),
+    mergeYearOptions: (list, preserved) => [...new Set([...(list || []), ...(preserved || [])].filter(Number.isInteger))].sort((a, b) => a - b),
+    preservedYearOptions: (a, b) => [a, b].filter(Number.isInteger),
+    rememberSuccessfulYear: () => {},
+    validYearValue: (value) => {
+      if (value === null || value === undefined || value === '') return null;
+      const n = Number(value);
+      return Number.isInteger(n) && n >= 1949 && n <= 2026 ? n : null;
+    },
+    yearAvailabilityErrorText: (_error, fallback) => fallback || '年份列表暂不可用',
+  };
+  const factory = new Function(...Object.keys(mocks), `${script}\nreturn {
+    year, to, province, level, yearLookup, data, sides, errors, catalog, loading,
+    precisionInfo, shapes, initYearAvailability, handleScopeChange
+  };`);
+  const component = factory(...Object.values(mocks));
+  return {
+    ...component,
+    mount() { for (const fn of lifecycle.mounted) fn(); },
+    unmount() { for (const fn of lifecycle.unmounted) fn(); },
+    triggerParams(changes) {
+      const old = [component.year.value, component.to.value, component.province.value, component.level.value];
+      for (const [key, value] of Object.entries(changes)) {
+        if (key in component && component[key] && typeof component[key] === 'object' && 'value' in component[key]) {
+          component[key].value = value;
+        }
+      }
+      component.handleScopeChange(
+        [component.year.value, component.to.value, component.province.value, component.level.value],
+        old,
+      );
+    },
+  };
+}
+
+test('Atlas rapid year switch keeps latest year and ignores late old-year response', async () => {
+  const app = createAtlas('/atlas/?year=1999&level=province', { allowYear2000: true });
+  await app.api.boot();
+  await settle(app.state);
+  const gate = makeDeferred();
+  let captured2000 = false;
+  app.setFetchHook(async ({ record, result }) => {
+    if (record.level === 'province' && record.province === 'all' && record.year === 2000) {
+      captured2000 = true;
+      await gate.promise;
+      return result;
+    }
+    return result;
+  });
+  const pending2000 = app.api.setYear(2000);
+  await waitFor(() => captured2000, 'Atlas 2000 pending');
+  const pending1999 = app.api.setYear(1999);
+  await pending1999;
+  await settle(app.state);
+  assert.equal(app.state.year.value, 1999);
+  assert.equal(app.state.featuresKey.value, '1999|province|all');
+  assert.equal(app.state.features.value.every((f) => f.properties.year === 1999), true);
+  gate.resolve();
+  await pending2000;
+  await settle(app.state);
+  assert.equal(app.state.year.value, 1999);
+  assert.equal(app.state.featuresKey.value, '1999|province|all');
+  assert.equal(app.state.features.value.length, 3);
+  assert.equal(app.state.features.value.every((f) => f.properties.year === 1999), true);
+  assert.equal(app.state.features.value.some((f) => f.properties.year === 2000), false);
+});
+
+test('Atlas unmount drops a late feature response after close', async () => {
+  const app = createAtlas('/atlas/?year=1999&level=province');
+  const gate = makeDeferred();
+  let started = false;
+  app.setFetchHook(async ({ record, result }) => {
+    if (record.level === 'province' && record.province === 'all' && record.year === 1999) {
+      started = true;
+      await gate.promise;
+      return result;
+    }
+    return result;
+  });
+  const bootPromise = app.api.boot();
+  await waitFor(() => started, 'Atlas feature pending');
+  app.api.unmount();
+  gate.resolve();
+  await bootPromise;
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(app.state.features.value.length, 0, 'late response must not commit after unmount');
+  assert.equal(app.state.featuresKey.value, '');
+});
+
+test('Compare rapid year switch keeps latest pair and ignores aborted old responses', async () => {
+  const state = { rootVersion: ROOT, calls: [], gateFor: null };
+  const api = makeCompareApi(state);
+  const cmp = createCompare(api);
+  cmp.mount();
+  await waitFor(() => cmp.yearLookup.value === 'ok' && !cmp.loading.value
+    && cmp.data.value[0]?.some((f) => f.properties.year === 1999)
+    && cmp.data.value[1]?.some((f) => f.properties.year === 2000), 'Compare initial pair');
+  const oldGates = [];
+  state.gateFor = (rec) => {
+    if (rec.level === 'province' && (rec.year === 2000 || rec.year === 2001) && oldGates.length < 4) {
+      const deferred = makeDeferred();
+      oldGates.push({ rec, deferred });
+      return { promise: deferred.promise, ignoreAbort: true };
+    }
+    return null;
+  };
+  cmp.triggerParams({ year: 2000, to: 2001 });
+  await waitFor(() => oldGates.length >= 2, 'Compare old pair pending');
+  state.gateFor = null;
+  cmp.triggerParams({ year: 2001, to: 1999 });
+  await waitFor(() => !cmp.loading.value
+    && cmp.data.value[0]?.some((f) => f.properties.year === 2001)
+    && cmp.data.value[1]?.some((f) => f.properties.year === 1999), 'Compare latest pair');
+  assert.equal(cmp.precisionInfo.value.map((info) => info.year).join(','), '2001,1999');
+  assert.equal(oldGates.every(({ rec }) => rec.signal?.aborted === true), true);
+  for (const { deferred } of oldGates) deferred.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(cmp.errors.value.length, 0);
+  assert.equal(cmp.data.value[0].every((f) => f.properties.year === 2001), true);
+  assert.equal(cmp.data.value[1].every((f) => f.properties.year === 1999), true);
+  assert.equal(cmp.precisionInfo.value.map((info) => info.year).join(','), '2001,1999');
+  assert.equal(cmp.shapes.value[0].length > 0 && cmp.shapes.value[1].length > 0, true);
+});
+
+test('Compare unmount drops a late response after close', async () => {
+  const state = { rootVersion: ROOT, calls: [], gateFor: null };
+  const api = makeCompareApi(state);
+  const cmp = createCompare(api);
+  cmp.mount();
+  await waitFor(() => cmp.yearLookup.value === 'ok' && !cmp.loading.value
+    && cmp.data.value[0]?.length > 0 && cmp.data.value[1]?.length > 0, 'Compare ready before close');
+  const gate = makeDeferred();
+  const catalogGate = makeDeferred();
+  let pending = 0;
+  let catalogPending = 0;
+  state.catalogGate = () => {
+    catalogPending += 1;
+    return { promise: catalogGate.promise };
+  };
+  state.gateFor = (rec) => {
+    if (rec.level === 'province') {
+      pending += 1;
+      return { promise: gate.promise, ignoreAbort: true };
+    }
+    return null;
+  };
+  cmp.triggerParams({ year: 2000, to: 2001 });
+  await waitFor(() => pending >= 2 && catalogPending >= 2, 'Compare requests pending before close');
+  cmp.unmount();
+  gate.resolve();
+  catalogGate.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(cmp.data.value[0].length, 0, 'late left response must not commit after close');
+  assert.equal(cmp.data.value[1].length, 0, 'late right response must not commit after close');
+  assert.equal(cmp.errors.value.length, 0);
+  assert.equal(cmp.catalog.value[0], null);
+  assert.equal(cmp.catalog.value[1], null);
+});
+
+test('Home unmount drops late feature and stats responses after close', async () => {
+  const featureGate = makeDeferred();
+  const statsGate = makeDeferred();
+  let featureCalls = 0;
+  let statsCalls = 0;
+  const home = createHome({
+    featuresHook: async (year) => {
+      featureCalls += 1;
+      await featureGate.promise;
+      return [makeFeature(0, year)];
+    },
+    countsHook: async (year) => {
+      statsCalls += 1;
+      await statsGate.promise;
+      return makeCounts(year);
+    },
+  });
+  const loadPromise = home.api.loadYear(1999);
+  await waitFor(() => featureCalls === 1 && statsCalls === 1, 'Home pending requests');
+  home.api.unmount();
+  featureGate.resolve();
+  statsGate.resolve();
+  await loadPromise;
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(home.state.features.value.length, 0, 'late Home features must not commit after close');
+  assert.equal(home.state.stats.value, null, 'late Home stats must not commit after close');
+  assert.equal(home.state.statsError.value, false);
+  assert.equal(home.state.error.value, '');
+});
+
+test('first-paint stream interruption after partial rejects, keeps zero cache, retry fetches full body', async () => {
+  resetCaches();
+  const previousFetch = globalThis.fetch;
+  const features = [makeFeature(0, 2003), makeFeature(1, 2003), makeFeature(2, 2003)];
+  const meta = makeMeta({ year: 2003 });
+  const body = streamedBody({ features, meta });
+  const lines = body.split('\n');
+  const firstPart = encoder.encode(`${lines[0]}\n${lines[1]}\n`);
+  let controllerRef = null;
+  const headers = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'X-CTAmap-Root-Version': ROOT,
+    'X-CTAmap-Immutable-Revision': revOf(ROOT),
+  };
+  const interruptedFetch = async (_url, init = {}) => {
+    const stream = new ReadableStream({
+      start(controller) {
+        controllerRef = controller;
+        controller.enqueue(firstPart);
+      },
+    });
+    const abortError = Object.assign(new Error('aborted'), { name: 'AbortError', aborted: true });
+    const onAbort = () => {
+      try { controllerRef.error(abortError); } catch { /* already closed */ }
+    };
+    if (init.signal?.aborted) onAbort();
+    else init.signal?.addEventListener('abort', onAbort, { once: true });
+    return new Response(stream, { status: 200, headers });
+  };
+  globalThis.fetch = interruptedFetch;
+  try {
+    const aborter = new AbortController();
+    const partials = [];
+    const pending = requestNativeImmutable({
+      url: URL_ALL,
+      params: { year: 2003, level: 'province', province: 'all', rootVersion: ROOT, anonymous: true },
+      fetchImpl: interruptedFetch,
+      onPartial: (partial) => {
+        partials.push(partial.features.length);
+        if (partials.length === 1) aborter.abort();
+      },
+    }, aborter.signal);
+    await assert.rejects(
+      () => pending,
+      (error) => error && (error.aborted === true || error.name === 'AbortError'),
+    );
+    assert.deepEqual(partials, [1]);
+    assert.equal(cacheStore.map.size, 0, 'interrupted first paint leaves no half-package in cache');
+
+    const retryHeaders = [];
+    const progress = [];
+    const retried = await requestNativeImmutable({
+      url: URL_ALL,
+      params: { year: 2003, level: 'province', province: 'all', rootVersion: ROOT, anonymous: true },
+      fetchImpl: async (_url, init) => {
+        retryHeaders.push(init.headers?.['If-None-Match'] || '');
+        return streamResponse(body, { headers });
+      },
+      onPartial: (partial) => progress.push(partial.features.length),
+    });
+    assert.equal(retryHeaders.every((value) => value === ''), true, 'retry must not reuse partial/cache');
+    assert.deepEqual(progress, [1, 2, 3]);
+    assert.equal(retried.features.length, 3);
+    assert.equal(cacheStore.map.size, 1);
+    const storedText = new TextDecoder().decode([...cacheStore.map.values()][0].body);
+    assert.equal(sha(storedText), sha(body));
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test('Home actual 1999 single-year and future two-year top-level GPKG listings are live', async () => {
+  const row1999 = {
+    year: 1999,
+    bytes: 112000000,
+    version: 'native-annual',
+    url: '/api/download?year=1999',
+    formats: {
+      shp: { size: 81000000 },
+      kml: { size: 90000000 },
+      geojson: { size: 91000000 },
+    },
+  };
+  const row1960 = {
+    year: 1960,
+    bytes: 100880384,
+    version: 'native-annual',
+    url: '/api/download?year=1960',
+    formats: {
+      shp: { size: 74192808 },
+      kml: { size: 94234626 },
+      geojson: { size: 95204019 },
+    },
+  };
+  // Actual single-year 1999 listing: body has files only (header carries native precision).
+  const single = createHome({
+    downloadHook: async () => downloadListingResponse({
+      files: [row1999],
+      scope: { kind: 'verified-years', complete: false, availableYears: [1999], yearCount: 1 },
+    }),
+  });
+  await single.api.loadDownloadContract();
+  assert.equal(single.state.downloadState.value, 'ready');
+  assert.equal(single.state.year.value, 2026);
+  assert.equal(single.state.downloadUrl.value, '');
+  assert.match(single.state.downloadStatusText.value, /2026 年数据暂未开放下载/);
+  single.state.year.value = 1999;
+  assert.equal(single.state.downloadUrl.value, '/api/download?year=1999&format=gpkg');
+  assert.equal(single.state.downloadStatusText.value, '');
+  assert.equal(single.state.currentFormatMeta.value?.size, 112000000);
+
+  // Future two-year 1960/1999 listing keeps real top-level GPKG for both years
+  // and real ZIP formats; no synthetic formats.gpkg is required.
+  const future = createHome({
+    downloadHook: async () => downloadListingResponse({
+      files: [row1960, row1999],
+      scope: { kind: 'verified-years', complete: false, availableYears: [1960, 1999], yearCount: 2 },
+    }),
+  });
+  await future.api.loadDownloadContract();
+  assert.equal(future.state.downloadYears.value.join(','), '1960,1999');
+  future.state.year.value = 1960;
+  assert.equal(future.state.downloadUrl.value, '/api/download?year=1960&format=gpkg');
+  assert.equal(future.state.currentFormatMeta.value?.size, 100880384);
+  future.state.format.value = 'shp';
+  assert.equal(future.state.downloadUrl.value, '/api/download?year=1960&format=shp');
+  future.state.year.value = 1999;
+  future.state.format.value = 'gpkg';
+  assert.equal(future.state.downloadUrl.value, '/api/download?year=1999&format=gpkg');
+  future.state.format.value = 'geojson';
+  assert.equal(future.state.downloadUrl.value, '/api/download?year=1999&format=geojson');
+  assert.equal(future.fetchCalls.some((entry) => entry.startsWith('/api/catalog')), false);
+});
+
+
+test('Atlas close late old load never rewrites a new route or emits old url-change', async () => {
+  const app = createAtlas('/atlas/?year=1999&level=province');
+  const gate = makeDeferred();
+  let started = false;
+  app.setFetchHook(async ({ record, result }) => {
+    if (record.level === 'province' && record.province === 'all' && record.year === 1999) {
+      started = true;
+      await gate.promise;
+      return result;
+    }
+    return result;
+  });
+  const bootPromise = app.api.boot();
+  await waitFor(() => started, 'Atlas old load pending before close');
+  app.api.unmount();
+  const newRoute = '/atlas/?year=2000&level=province&province=110000&featureId=prov-late-new';
+  app.navigateTo(newRoute);
+  const historyBefore = app.historyCalls.length;
+  const eventsBefore = app.events.length;
+  gate.resolve();
+  await bootPromise;
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(app.historyCalls.length, historyBefore, 'late old response must not call replaceState');
+  assert.equal(app.events.slice(eventsBefore).includes('ctamap:url-change'), false, 'late old response must not emit url-change');
+  assert.equal(app.currentUrl(), `http://localhost${newRoute}`);
+  assert.equal(app.state.features.value.length, 0);
+});
+
+test('Atlas close filters late boot rejection and catch without touching new route or state', async () => {
+  const bootGate = makeDeferred();
+  let yearsStarted = false;
+  const bootApp = createAtlas('/atlas/?year=1999&level=province', {
+    yearsHook: async () => {
+      yearsStarted = true;
+      await bootGate.promise;
+      throw new Error('late years failure');
+    },
+  });
+  const bootPromise = bootApp.api.boot();
+  await waitFor(() => yearsStarted, 'Atlas boot pending');
+  bootApp.api.unmount();
+  const route = '/atlas/?year=2000&level=province&province=110000&featureId=boot-late-new';
+  bootApp.navigateTo(route);
+  const historyBefore = bootApp.historyCalls.length;
+  const eventsBefore = bootApp.events.length;
+  bootGate.resolve();
+  await bootPromise;
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(bootApp.state.yearsWarning.value, '', 'late boot rejection must not set yearsWarning');
+  assert.equal(bootApp.historyCalls.length, historyBefore);
+  assert.equal(bootApp.events.slice(eventsBefore).includes('ctamap:url-change'), false);
+  assert.equal(bootApp.currentUrl(), `http://localhost${route}`);
+
+  const catalogGate = makeDeferred();
+  let catalogStarted = false;
+  const catchApp = createAtlas('/atlas/?year=1999&level=province', {
+    catalogHook: async () => {
+      catalogStarted = true;
+      await catalogGate.promise;
+      throw new Error('late catalog failure');
+    },
+  });
+  const catchBoot = catchApp.api.boot();
+  await waitFor(() => catalogStarted, 'Atlas catalog pending');
+  catchApp.api.unmount();
+  catchApp.navigateTo(route);
+  const catchHistoryBefore = catchApp.historyCalls.length;
+  const catchEventsBefore = catchApp.events.length;
+  catalogGate.resolve();
+  await catchBoot;
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(catchApp.state.catalogError.value, '', 'late catalog catch must not commit catalogError');
+  assert.equal(catchApp.state.featuresError.value, '');
+  assert.equal(catchApp.state.features.value.length, 0);
+  assert.equal(catchApp.historyCalls.length, catchHistoryBefore);
+  assert.equal(catchApp.events.slice(catchEventsBefore).includes('ctamap:url-change'), false);
+  assert.equal(catchApp.currentUrl(), `http://localhost${route}`);
 });
