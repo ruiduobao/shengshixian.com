@@ -1066,3 +1066,101 @@ test('Home download entry does not guess a link while loading or on error; compl
   assert.equal(complete.state.year.value, 2026);
   assert.equal(complete.state.downloadUrl.value, '/api/download?year=2026&format=gpkg');
 });
+
+
+test('Home real native-annual listing: top-level bytes/url GPKG is live for 1960/1999, missing/invalid direct metadata stays disabled', async () => {
+  const source = fs.readFileSync(new URL('../src/views/Home.vue', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /\/api\/download\?year=\$\{year\}&format=\$\{format\}/);
+
+  const realListing = {
+    precision: 'native',
+    files: [
+      {
+        year: 1960,
+        bytes: 100880384,
+        version: 'native-annual',
+        url: '/api/download?year=1960',
+        formats: {
+          shp: { size: 74192808 },
+          kml: { size: 94234626 },
+          geojson: { size: 95204019 },
+        },
+      },
+      {
+        year: 1999,
+        bytes: 112000000,
+        version: 'native-annual',
+        url: '/api/download?year=1999',
+        formats: {
+          shp: { size: 81000000 },
+          kml: { size: 90000000 },
+          geojson: { size: 91000000 },
+        },
+      },
+    ],
+    scope: { kind: 'verified-years', complete: false, availableYears: [1960, 1999], yearCount: 2 },
+  };
+  const home = createHome({
+    downloadHook: async () => downloadListingResponse(realListing),
+  });
+  await home.api.loadDownloadContract();
+  assert.equal(home.state.downloadState.value, 'ready');
+  assert.equal(home.state.downloadYears.value.join(','), '1960,1999');
+  assert.equal(home.state.year.value, 2026);
+  assert.equal(home.state.downloadUrl.value, '');
+  assert.match(home.state.downloadStatusText.value, /2026 年数据暂未开放下载/);
+
+  home.state.year.value = 1999;
+  assert.equal(home.state.downloadUrl.value, '/api/download?year=1999&format=gpkg');
+  assert.equal(home.state.downloadStatusText.value, '');
+  assert.equal(home.state.currentFormatMeta.value?.size, 112000000);
+
+  home.state.year.value = 1960;
+  assert.equal(home.state.downloadUrl.value, '/api/download?year=1960&format=gpkg');
+  assert.equal(home.state.downloadStatusText.value, '');
+  assert.equal(home.state.currentFormatMeta.value?.size, 100880384);
+  home.state.format.value = 'shp';
+  assert.equal(home.state.downloadUrl.value, '/api/download?year=1960&format=shp');
+  home.state.format.value = 'geojson';
+  assert.equal(home.state.downloadUrl.value, '/api/download?year=1960&format=geojson');
+
+  // Malformed direct GPKG rows must stay unavailable: no bytes, zero bytes,
+  // wrong site URL, or external URL must not be treated as a live link.
+  const bad = createHome({
+    downloadHook: async () => downloadListingResponse({
+      precision: 'native',
+      files: [
+        { year: 1999, url: '/api/download?year=1999', formats: { shp: { size: 1 } } },
+        { year: 1960, bytes: 0, url: '/api/download?year=1960', formats: { shp: { size: 1 } } },
+      ],
+      scope: { availableYears: [1960, 1999] },
+    }),
+  });
+  await bad.api.loadDownloadContract();
+  assert.equal(bad.state.downloadState.value, 'ready');
+  bad.state.year.value = 1999;
+  assert.equal(bad.state.downloadUrl.value, '');
+  assert.match(bad.state.downloadStatusText.value, /GeoPackage/);
+  bad.state.year.value = 1960;
+  assert.equal(bad.state.downloadUrl.value, '');
+  assert.match(bad.state.downloadStatusText.value, /GeoPackage/);
+
+  const external = createHome({
+    downloadHook: async () => downloadListingResponse({
+      precision: 'native',
+      files: [
+        { year: 1999, bytes: 10, url: 'https://evil.example/api/download?year=1999', formats: { shp: { size: 1 } } },
+        { year: 1960, bytes: 10, url: '/api/download?year=1998', formats: { kml: { size: 1 } } },
+      ],
+      scope: { availableYears: [1960, 1999] },
+    }),
+  });
+  await external.api.loadDownloadContract();
+  assert.equal(external.state.downloadState.value, 'ready');
+  external.state.year.value = 1999;
+  assert.equal(external.state.downloadUrl.value, '');
+  assert.match(external.state.downloadStatusText.value, /GeoPackage/);
+  external.state.year.value = 1960;
+  assert.equal(external.state.downloadUrl.value, '');
+  assert.match(external.state.downloadStatusText.value, /GeoPackage/);
+});
