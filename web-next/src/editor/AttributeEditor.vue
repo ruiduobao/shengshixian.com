@@ -15,12 +15,14 @@ import {
   yearAvailabilityErrorText
 } from '../atlas/yearAvailability.js'
 import {
+  MAX_EDITABLE_POSITIONS,
   cloneGeometry,
   extractPolygons,
   formatBbox,
   geometryBbox,
   geometryStructureStats,
   geometryVertexCount,
+  probeGeometryStructure,
   ringArea,
   validateGeometryForSubmit
 } from '../editor/useGeometry'
@@ -62,8 +64,15 @@ const MAX_NOTE = 2000
 const MAX_REASON = 1000
 const MAX_SOURCE = 200
 const MAX_UNDO = 50
-const MAX_EDITABLE_POSITIONS = 20000
 const MAX_RING_HANDLES = 1500
+const EMPTY_GEOMETRY_STATS = Object.freeze({
+  polygonCount: 0,
+  ringCount: 0,
+  holeCount: 0,
+  positionCount: 0,
+  vertexCount: 0,
+  maxRingPositions: 0
+})
 const DRAFT_PREFIX = 'ctamap:editor:draft:v1:'
 const CODE_RE = /^[0-9A-Za-z_-]{1,64}$/
 const NATIVE_FIELDS = ['featureId', 'code', 'name', 'level', 'provinceCode', 'provinceName', 'year', 'kind']
@@ -131,7 +140,9 @@ let disposed = false
 let savedFormSignature = ''
 
 function formSignature() {
-  return JSON.stringify({ field: activeField.value, values: { ...values }, source: source.value, reason: reason.value, geometry: editableGeometry.value })
+  // 巨型只读几何不做整段 JSON 序列化；属性草稿/未保存判断不依赖几何内容。
+  const geometry = geometryOversized.value ? null : editableGeometry.value
+  return JSON.stringify({ field: activeField.value, values: { ...values }, source: source.value, reason: reason.value, geometry })
 }
 function hasUnsavedChanges() {
   return Boolean(selectedFeature.value && savedFormSignature && formSignature() !== savedFormSignature)
@@ -265,7 +276,26 @@ const mapFeature = computed(() => {
 // 属性页只读预览同一 native scope 返回的精确几何，不再绘概览简化几何。
 const mapEditable = computed(() => false)
 
-const originalStats = computed(() => geometryStructureStats(originalGeometry.value))
+// 先做零拷贝结构探测；超过上限的巨型几何不再触发完整 geometryStructureStats 统计分配。
+const geometryProbe = computed(() => probeGeometryStructure(originalGeometry.value, MAX_EDITABLE_POSITIONS))
+const geometryOversized = computed(() => geometryProbe.value.exceeded)
+
+const originalStats = computed(() => {
+  if (!originalGeometry.value) return EMPTY_GEOMETRY_STATS
+  if (geometryOversized.value) {
+    const probe = geometryProbe.value
+    return {
+      polygonCount: probe.polygonCount,
+      ringCount: probe.ringCount,
+      holeCount: probe.holeCount,
+      positionCount: probe.positionCount,
+      vertexCount: null,
+      maxRingPositions: probe.maxRingPositions,
+      degraded: true
+    }
+  }
+  return geometryStructureStats(originalGeometry.value)
+})
 
 const geometryLimitIssue = computed(() => {
   if (!originalGeometry.value) return ''
@@ -273,8 +303,8 @@ const geometryLimitIssue = computed(() => {
   if (!stats.polygonCount) {
     return '该要素没有可编辑的边界数据。'
   }
-  if (stats.positionCount > MAX_EDITABLE_POSITIONS) {
-    return `几何包含 ${stats.positionCount} 个顶点，超过在线编辑上限 ${MAX_EDITABLE_POSITIONS}；请改用「备注」提交边界建议。`
+  if (geometryOversized.value || stats.positionCount > MAX_EDITABLE_POSITIONS) {
+    return `几何包含 ${stats.positionCount} 个顶点，超过在线编辑上限 ${MAX_EDITABLE_POSITIONS}；已降级为只读属性查看（跳过完整 SVG 路径与逐点统计），请改用「备注」提交边界建议或前往原精度拓扑编辑器修改边界。`
   }
   if (stats.maxRingPositions > MAX_RING_HANDLES) {
     return `存在 ${stats.maxRingPositions} 个顶点的环，超过单环上限 ${MAX_RING_HANDLES}；请改用「备注」提交边界建议。`
@@ -316,6 +346,7 @@ const submissionProtection = computed(() => {
 })
 
 const polygonComponents = computed(() => {
+  if (geometryOversized.value) return []
   const geometry = editableGeometry.value || originalGeometry.value
   const polygons = extractPolygons(geometry)
   const areas = polygons.map((polygon) => ringArea(polygon[0] || []))
@@ -342,6 +373,7 @@ const selectedComponentInfo = computed(() => {
 })
 
 const selectedRingOptions = computed(() => {
+  if (geometryOversized.value) return []
   const geometry = editableGeometry.value || originalGeometry.value
   const polygons = extractPolygons(geometry)
   const polygon = polygons[componentIndex.value] || polygons[0] || []
@@ -352,6 +384,7 @@ const selectedRingOptions = computed(() => {
 })
 
 const selectedComponentGeometry = computed(() => {
+  if (geometryOversized.value) return null
   const geometry = editableGeometry.value || originalGeometry.value
   const polygons = extractPolygons(geometry)
   const polygon = polygons[componentIndex.value] || polygons[0]
@@ -366,7 +399,10 @@ const mapFitGeometry = computed(() => {
   return originalGeometry.value || editableGeometry.value
 })
 
-const selectedBbox = computed(() => geometryBbox(originalGeometry.value || editableGeometry.value))
+const selectedBbox = computed(() => {
+  if (geometryOversized.value) return null
+  return geometryBbox(originalGeometry.value || editableGeometry.value)
+})
 
 const oldValueDisplay = computed(() => {
   if (!selectedFeature.value) return ''
@@ -387,13 +423,20 @@ const oldValueDisplay = computed(() => {
 
 const originalGeometrySummary = computed(() => {
   if (!originalGeometry.value) return '（无几何数据）'
+  if (geometryOversized.value) {
+    return `${geometryProbe.value.positionCount} 个顶点（只读降级，未逐点统计）`
+  }
   return `${geometryVertexCount(originalGeometry.value)} 个顶点`
 })
 
-const editableVertexCount = computed(() => geometryVertexCount(editableGeometry.value))
+const editableVertexCount = computed(() => {
+  if (!editableGeometry.value) return 0
+  if (geometryOversized.value) return null
+  return geometryVertexCount(editableGeometry.value)
+})
 
 const geometryJson = computed(() => {
-  if (!editableGeometry.value) return ''
+  if (!editableGeometry.value || geometryOversized.value) return ''
   try {
     return JSON.stringify(editableGeometry.value)
   } catch (error) {
@@ -411,7 +454,7 @@ const geometryByteLength = computed(() => {
 })
 
 const geometryPrettyJson = computed(() => {
-  if (!editableGeometry.value) return ''
+  if (!editableGeometry.value || geometryOversized.value) return ''
   try {
     return JSON.stringify(editableGeometry.value, null, 2)
   } catch (error) {
@@ -434,6 +477,9 @@ const atlasHref = computed(() => {
 
 const geometryEditorHint = computed(() => {
   if (!originalGeometry.value) return '这个地区没有边界数据，无法预览边界。'
+  if (geometryOversized.value) {
+    return `该要素几何超过在线编辑上限 ${MAX_EDITABLE_POSITIONS} 个坐标点，地图预览已降级为只读占位，边界修改请前往原精度拓扑编辑器。`
+  }
   return '边界画布为原精度只读预览，边界修改请前往原精度拓扑编辑器。'
 })
 
@@ -879,6 +925,15 @@ function setupGeometry(feature) {
   if (!geometry) {
     originalGeometry.value = null
     editableGeometry.value = null
+    baseGeometryJson.value = ''
+    return
+  }
+  const probe = probeGeometryStructure(geometry, MAX_EDITABLE_POSITIONS)
+  if (probe.exceeded) {
+    // 巨型只读几何不复制、不序列化基线：避免选择要素时同步深拷贝与生成超大 JSON；
+    // 地图与统计走降级路径，属性查看/提交仍使用原要素，不改动几何内容。
+    originalGeometry.value = geometry
+    editableGeometry.value = geometry
     baseGeometryJson.value = ''
     return
   }
@@ -1998,6 +2053,15 @@ onMounted(async () => {
             <p v-if="selectedFeature && submissionProtection" class="form-alert form-alert--error" role="alert" data-testid="submission-protection">
               {{ submissionProtection }}
             </p>
+            <p
+              v-if="selectedFeature && geometryOversized"
+              class="form-alert form-alert--error"
+              role="status"
+              data-testid="geometry-oversized-banner"
+            >
+              当前要素边界包含 {{ originalStats.positionCount }} 个坐标点，超过在线编辑上限 {{ MAX_EDITABLE_POSITIONS }}；
+              已降级为只读属性查看（跳过完整 SVG 路径与逐点统计），不影响名称、代码、备注查看与提交；边界修改请前往原精度拓扑编辑器。
+            </p>
 
             <div v-if="availableDraft" class="draft-banner" role="status">
               <div>
@@ -2121,22 +2185,30 @@ onMounted(async () => {
                 </div>
                 <div>
                   <dt>顶点</dt>
-                  <dd>{{ originalStats.positionCount }} 个</dd>
+                  <dd>{{ originalStats.positionCount }} 个<template v-if="geometryOversized">（超过上限，未逐点统计）</template></dd>
                 </div>
                 <div>
                   <dt>当前编辑</dt>
                   <dd>
-                    <template v-if="selectedComponentInfo">部件 {{ selectedComponentInfo.index + 1 }} / {{ selectedRingOptions[ringIndex]?.label || '外环' }}</template>
-                    <template v-else>—</template>
-                    · {{ editableVertexCount }} 点
+                    <template v-if="geometryOversized">已降级（仅只读属性查看）</template>
+                    <template v-else>
+                      <template v-if="selectedComponentInfo">部件 {{ selectedComponentInfo.index + 1 }} / {{ selectedRingOptions[ringIndex]?.label || '外环' }}</template>
+                      <template v-else>—</template>
+                      · {{ editableVertexCount }} 点
+                    </template>
                   </dd>
                 </div>
               </dl>
               <p v-if="!originalGeometry || !editableGeometry" class="geometry-field__warn">
                 缺少几何数据，无法预览边界。
               </p>
-              <p v-else-if="geometryLimitIssue" class="geometry-field__warn">
-                {{ geometryLimitIssue }} 请切换到「备注」。
+              <p
+                v-else-if="geometryLimitIssue"
+                class="geometry-field__warn"
+                role="status"
+                :data-testid="geometryOversized ? 'geometry-degraded-notice' : 'geometry-limit-notice'"
+              >
+                {{ geometryLimitIssue }}<template v-if="!geometryOversized"> 请切换到「备注」。</template>
               </p>
               <details v-else class="geometry-json">
                 <summary>查看几何数据（{{ geometryByteLength }} 字节）</summary>

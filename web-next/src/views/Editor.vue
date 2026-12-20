@@ -1,10 +1,117 @@
 <script setup>
-import { defineAsyncComponent, onBeforeUnmount, ref } from 'vue'
+import { defineAsyncComponent, defineComponent, h, onBeforeUnmount, ref } from 'vue'
+
+// 编辑器 chunk 懒加载：任一 chunk 延迟或失败时都立即展示明确的加载/错误界面，
+// 错误界面提供页面内重试入口，避免出现整块空白。
+const EDITOR_LOAD_DELAY_MS = 0
+const EDITOR_LOAD_TIMEOUT_MS = 20000
+
+function createEditorLoadingComponent(label) {
+  return defineComponent({
+    name: `EditorLoading-${label}`,
+    setup() {
+      return () =>
+        h(
+          'div',
+          {
+            class: 'wrap view-loading editor-async-state',
+            role: 'status',
+            'aria-live': 'polite',
+            'aria-busy': 'true',
+            'data-editor-async': label,
+            'data-editor-async-state': 'loading'
+          },
+          `正在加载${label}…`
+        )
+    }
+  })
+}
+
+function createEditorLoadErrorComponent(label, retry) {
+  return defineComponent({
+    name: `EditorLoadError-${label}`,
+    props: {
+      error: { type: [Error, Object, String], default: null }
+    },
+    setup(props) {
+      return () => {
+        const raw =
+          (props.error && typeof props.error === 'object' && props.error.message) ||
+          String(props.error || '未知错误')
+        const message = /timed out/i.test(raw)
+          ? `${label}加载超时（超过 ${EDITOR_LOAD_TIMEOUT_MS}ms），请检查网络后重试。`
+          : raw
+        return h(
+          'section',
+          {
+            class: 'wrap view-error editor-async-state',
+            role: 'alert',
+            'data-editor-async': label,
+            'data-editor-async-state': 'error'
+          },
+          [
+            h('p', { class: 'view-error__eyebrow' }, '编辑器加载失败'),
+            h('h1', { class: 'view-error__title' }, `${label}暂时未能加载`),
+            h('p', { class: 'view-error__hint' }, '可能是网络中断或资源更新，请重试加载，或返回首页继续浏览。'),
+            h('pre', { class: 'view-error__detail' }, message),
+            h('p', { class: 'view-error__actions' }, [
+              h(
+                'button',
+                {
+                  class: 'view-error__action',
+                  type: 'button',
+                  'data-editor-retry': label,
+                  onClick: retry
+                },
+                '重试加载'
+              ),
+              h(
+                'button',
+                {
+                  class: 'view-error__action',
+                  type: 'button',
+                  onClick: () => window.location.reload()
+                },
+                '重新加载页面'
+              ),
+              h('a', { class: 'view-error__action', href: '/' }, '返回首页')
+            ])
+          ]
+        )
+      }
+    }
+  })
+}
+
+// 浏览器会缓存失败的动态 import 结果；重新加载页面是可靠的 chunk 重试入口，
+// 且失败发生在编辑器挂载前，不丢失编辑内容。
+function retryEditorChunkLoad() {
+  window.location.reload()
+}
+
+const AttributeLoading = createEditorLoadingComponent('属性编辑器')
+const TopologyLoading = createEditorLoadingComponent('边界编辑器')
+const AttributeLoadError = createEditorLoadErrorComponent('属性编辑器', retryEditorChunkLoad)
+const TopologyLoadError = createEditorLoadErrorComponent('边界编辑器', retryEditorChunkLoad)
 
 // /edit 与 /edit?mode=attributes 互斥渲染：两个编辑器各自懒加载，
 // 属性模式不再下发拓扑编辑器及其 jsts 依赖，地图模式也不预载属性编辑器。
-const AttributeEditor = defineAsyncComponent(() => import('../editor/AttributeEditor.vue'))
-const TopologyEditor = defineAsyncComponent(() => import('../editor/TopologyEditor.vue'))
+const AttributeEditor = defineAsyncComponent({
+  loader: () => import('../editor/AttributeEditor.vue'),
+  loadingComponent: AttributeLoading,
+  errorComponent: AttributeLoadError,
+  delay: EDITOR_LOAD_DELAY_MS,
+  timeout: EDITOR_LOAD_TIMEOUT_MS,
+  suspensible: false
+})
+const TopologyEditor = defineAsyncComponent({
+  loader: () => import('../editor/TopologyEditor.vue'),
+  loadingComponent: TopologyLoading,
+  errorComponent: TopologyLoadError,
+  delay: EDITOR_LOAD_DELAY_MS,
+  timeout: EDITOR_LOAD_TIMEOUT_MS,
+  suspensible: false
+})
 
 const attributes = new URLSearchParams(window.location.search).get('mode') === 'attributes'
 const attributeDirty = ref(false)

@@ -213,6 +213,8 @@ function normalizeFeature(raw, fallback) {
  * - featureId、year、level 为必须成员，缺失或与请求不一致即拒绝；
  * - 地级/县级具体省码必须与请求一致；省级要素省码/代码须为有效六位；
  * - 重复 featureId 视为冲突，整体拒绝；
+ * - 范围请求（无 featureId）且 native FeatureCollection 合法但 features=[] 是
+ *   成功的空范围结果，不视为网络/合同校验失败；单要素查询无命中仍按未找到错误拒绝；
  * - 显式 null 的合法成员（如原始 GPKG 空几何、空属性）按原样保留并给出提示，
  *   但绝不伪造几何或把缺失成员补成“原图”。
  */
@@ -356,8 +358,10 @@ function validateNativeCollection(data, params) {
   }
 
   if (featureId && features.length > 1) push('单要素请求返回了多个要素')
-  if (!features.length && !issues.length) {
-    push(featureId ? `未找到请求的原始精度要素 ${featureId}` : '原始精度数据为空')
+  // 无 featureId 的合法空范围属于成功结果（features=[]），不能伪装成校验失败；
+  // 单要素查询无命中仍保持未找到错误语义。
+  if (!features.length && !issues.length && featureId) {
+    push(`未找到请求的原始精度要素 ${featureId}`)
   }
   if (nullGeometry) {
     notices.push(`${nullGeometry} 个要素无几何（原始 GPKG 空几何，按原样保留为 null，未补面）`)
@@ -1124,6 +1128,7 @@ export async function fetchNativeFeatures({ year, level, province, featureId, ro
       province: safeProvince,
       features,
       precision: rawPrecision,
+      empty: rawPrecision === 'native' && features.length === 0 && !safeFeatureId,
       reviewedOverlay,
       catalogueOnlyIds,
       warnings,

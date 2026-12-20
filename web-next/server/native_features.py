@@ -970,43 +970,43 @@ def _handle_gpkg(handler, query=None, *args):
 
     address = getattr(handler, "client_address", None)
     if address is not None and not catalog._is_local(handler):
-        return _error(handler, 403, "仅允许本机回环访问")
+        return _local_gpkg_error_response(handler, 403, "forbidden", "仅允许本机回环访问")
     method = getattr(handler, "command", "GET")
     if method != "GET":
-        return _error(handler, 405, "仅支持 GET 请求")
+        return _local_gpkg_error_response(handler, 405, "method_not_allowed", "仅支持 GET 请求")
 
     year = catalog._parse_year(query)
     if year is None:
-        return _error(handler, 400, "year 必须是 1949 至 2026 的四位年份")
+        return _local_gpkg_error_response(handler, 400, "invalid_request", "year 必须是 1949 至 2026 的四位年份")
     level = catalog._q(query, "level")
     if level not in LEVELS:
-        return _error(handler, 400, "level 必须是 province、prefecture 或 county")
+        return _local_gpkg_error_response(handler, 400, "invalid_request", "level 必须是 province、prefecture 或 county")
     province = catalog._q(query, "province")
     if province is None or province == "":
-        return _error(handler, 400, "缺少 province 参数")
+        return _local_gpkg_error_response(handler, 400, "invalid_request", "缺少 province 参数")
     if province != "all" and not _PROVINCE_RE.fullmatch(province):
-        return _error(handler, 400, "province 必须是六位省级代码，或 all")
+        return _local_gpkg_error_response(handler, 400, "invalid_request", "province 必须是六位省级代码，或 all")
     if level != "province" and province == "all":
-        return _error(
-            handler, 400, "全国地级/县级原始精度范围过大，请指定六位省级代码"
+        return _local_gpkg_error_response(
+            handler, 400, "invalid_request", "全国地级/县级原始精度范围过大，请指定六位省级代码"
         )
     feature_id = catalog._q(query, "featureId")
     if feature_id is not None and not _FEATURE_ID_RE.fullmatch(feature_id):
-        return _error(handler, 400, "featureId 参数无效")
+        return _local_gpkg_error_response(handler, 400, "invalid_request", "featureId 参数无效")
 
     try:
         features, info = _load_native(year, level, province, feature_id)
     except FileNotFoundError:
-        return _error(handler, 404, f"未找到 {year} 年的 GPKG 文件")
+        return _local_gpkg_error_response(handler, 404, "not_found", f"未找到 {year} 年的 GPKG 文件")
     except (OSError, ValueError, sqlite3.Error, RuntimeError):
-        return _error(handler, 503, "原始年度数据暂不可用")
+        return _local_gpkg_error_response(handler, 503, "unavailable", "原始年度数据暂不可用")
 
     try:
         features, overlay_report = _overlay_reviewed(
             year, level, province, feature_id, features
         )
     except (OSError, ValueError, sqlite3.Error, RuntimeError, ImportError):
-        return _error(handler, 503, "已审核修订暂不可用")
+        return _local_gpkg_error_response(handler, 503, "unavailable", "已审核修订暂不可用")
 
     historical = GRADED_FIRST_YEAR <= year <= GRADED_LAST_YEAR
     warnings = []
@@ -1034,7 +1034,7 @@ def _handle_gpkg(handler, query=None, *args):
     try:
         catalogue_ids = catalogue_only_feature_ids(year, level, province, feature_id)
     except (OSError, ValueError, sqlite3.Error, RuntimeError):
-        return _error(handler, 503, "原始年度数据暂不可用")
+        return _local_gpkg_error_response(handler, 503, "unavailable", "原始年度数据暂不可用")
     returned_ids = {feature["properties"]["featureId"] for feature in features}
     catalogue_ids = [fid for fid in catalogue_ids if fid in returned_ids]
     if catalogue_ids:
@@ -1052,6 +1052,7 @@ def _handle_gpkg(handler, query=None, *args):
         precision_note = (
             "几何直接取自年度原始精度 GPKG，保留全部顶点、未简化，不代表法定测绘精度。"
         )
+    contract = _local_gpkg_contract()
     payload = {
         "type": "FeatureCollection",
         "year": year,
@@ -1064,10 +1065,11 @@ def _handle_gpkg(handler, query=None, *args):
         "historicalReference": historical,
         "precisionNote": precision_note,
         "warnings": warnings,
+        **_local_gpkg_contract_payload(contract),
     }
     if feature_id is not None:
         payload["featureId"] = feature_id
-    catalog._send_json(handler, 200, payload)
+    _root_send_json(handler, 200, payload, contract)
     return True
 
 
@@ -1237,6 +1239,14 @@ def _root_public_coverage(coverage):
                     and item not in valid):
                 valid.append(item)
         out["scopeIds"] = valid
+    if isinstance(coverage.get("completeScopeIds"), list):
+        valid = []
+        for item in coverage["completeScopeIds"]:
+            if (isinstance(item, str)
+                    and re.fullmatch(r"[0-9]{4}/province/all", item)
+                    and item not in valid):
+                valid.append(item)
+        out["completeScopeIds"] = valid
     if isinstance(coverage.get("unsupported"), list):
         out["unsupported"] = [
             item for item in coverage["unsupported"][:32]
@@ -1350,6 +1360,69 @@ def _root_send_json(handler, status, payload, contract=None, extra_headers=None)
 
 def _root_error_response(handler, status, code, message, contract=None):
     error_contract = _root_error_contract_view(contract)
+    payload = {
+        "error": message,
+        "code": code,
+        "precision": "native",
+        **_root_contract_payload(error_contract),
+    }
+    return _root_send_json(handler, status, payload, error_contract)
+
+
+# ---------------------------------------------------------------------------
+# Local GPKG source response contract
+# ---------------------------------------------------------------------------
+# When no immutable native root is configured the server reads annual GPKGs
+# directly. That source is intentionally NOT a cloud full-root contract: it
+# never claims fullCoverage=true / partial=false. It still publishes the same
+# versioned contract fields Atlas/Compare/Editor validate on both meta and
+# FeatureCollection responses, including the scopes for which a nationwide
+# province=all response is complete. Without those fields Atlas fails closed
+# and renders the rejected native frame as 0 units.
+LOCAL_GPKG_ROOT_VERSION = "local-gpkg"
+LOCAL_GPKG_SCOPE = "local-gpkg"
+LOCAL_GPKG_COVERAGE_MODE = "local-gpkg-source"
+
+
+def _local_gpkg_coverage():
+    return {
+        "mode": LOCAL_GPKG_COVERAGE_MODE,
+        "complete": False,
+        "fullCoverage": False,
+        "notNationwide": True,
+        # Local annual GPKG sources serve complete province-level nationwide
+        # scopes for every supported year; nation-level prefecture/county
+        # requests remain refused by the handler and are never declared here.
+        "completeScopeIds": [
+            f"{year}/province/all" for year in range(FIRST_YEAR, LAST_YEAR + 1)
+        ],
+    }
+
+
+def _local_gpkg_contract():
+    return {
+        "mode": LOCAL_GPKG_SCOPE,
+        "scope": LOCAL_GPKG_SCOPE,
+        "fullCoverage": False,
+        "partial": True,
+        "previewOnly": False,
+        "nationwideForYear": False,
+        "coverage": _local_gpkg_coverage(),
+        "overlay": None,
+        "versionId": LOCAL_GPKG_ROOT_VERSION,
+        "rootIndexSha256": None,
+        "manifestSha256": None,
+        "fullScopeRegistrySha256": None,
+        "baselineDependency": None,
+    }
+
+
+def _local_gpkg_contract_payload(contract=None):
+    return _root_contract_payload(contract or _local_gpkg_contract())
+
+
+def _local_gpkg_error_response(handler, status, code, message, contract=None):
+    error_contract = _root_error_contract_view(contract or _local_gpkg_contract())
     payload = {
         "error": message,
         "code": code,
@@ -3192,27 +3265,16 @@ def _handle_root_meta(handler, query=None):
             year, level = _root_meta_validate_query(query)
         root = _root_dir_from_env()
         if root is None:
+            contract = _local_gpkg_contract()
             payload = {
                 "ok": True,
                 "precision": "native",
-                "scope": "local-gpkg",
-                "fullCoverage": False,
-                "partial": True,
-                "previewOnly": False,
-                "nationwideForYear": False,
-                "coverage": {"mode": "local-gpkg-source", "complete": False,
-                             "fullCoverage": False, "notNationwide": True},
-                "overlay": None,
-                "baselineDependency": None,
-                "rootVersion": "local-gpkg",
-                "rootIndexSha256": None,
-                "manifestSha256": None,
-                "fullScopeRegistrySha256": None,
+                **_local_gpkg_contract_payload(contract),
             }
             if scope_requested:
                 payload["bboxScopes"] = {"year": year, "level": level,
                                          "state": "no-bbox", "provinces": []}
-            return _root_send_json(handler, 200, payload, None)
+            return _root_send_json(handler, 200, payload, contract)
         contract = _root_load_contract(root)
         if not scope_requested:
             contract["nationwideForYear"] = False

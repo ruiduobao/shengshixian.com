@@ -3,6 +3,9 @@
  * 仅处理 Polygon / MultiPolygon；所有坐标按 [经度, 纬度] 处理。
  */
 
+/** 单个要素允许进入在线完整预览/编辑路径的坐标点上限（含环闭合点）。 */
+export const MAX_EDITABLE_POSITIONS = 20000
+
 function isFiniteNumber(value) {
   return typeof value === 'number' && Number.isFinite(value)
 }
@@ -122,6 +125,53 @@ export function geometryVertexCount(geometry) {
     }
   }
   return total
+}
+
+/**
+ * 零拷贝结构探测：只读取 Polygon/MultiPolygon 外层与环数组长度，
+ * 不复制坐标、不做 normalize/投影、不生成路径或 JSON。
+ * 用于在超限巨型几何上先做降级判断，避免同步生成超大 SVG path 与完整统计分配。
+ * 对通过 native 校验的原始几何，positionCount / maxRingPositions 与
+ * geometryStructureStats 的对应字段一致；未对环内每个坐标做单独校验。
+ */
+export function probeGeometryStructure(geometry, maxPositions = MAX_EDITABLE_POSITIONS) {
+  const result = {
+    polygonCount: 0,
+    ringCount: 0,
+    holeCount: 0,
+    positionCount: 0,
+    maxRingPositions: 0,
+    exceeded: false
+  }
+  if (!geometry || typeof geometry !== 'object') return result
+  let polygons = null
+  if (geometry.type === 'Polygon') {
+    if (!Array.isArray(geometry.coordinates)) return result
+    polygons = [geometry.coordinates]
+  } else if (geometry.type === 'MultiPolygon') {
+    if (!Array.isArray(geometry.coordinates)) return result
+    polygons = geometry.coordinates
+  } else {
+    return result
+  }
+  for (const polygon of polygons) {
+    if (!Array.isArray(polygon)) continue
+    let validRings = 0
+    for (const ring of polygon) {
+      if (!Array.isArray(ring) || ring.length < 3) continue
+      validRings += 1
+      result.ringCount += 1
+      result.positionCount += ring.length
+      if (ring.length > result.maxRingPositions) result.maxRingPositions = ring.length
+    }
+    if (validRings > 0) {
+      result.polygonCount += 1
+      result.holeCount += validRings - 1
+    }
+  }
+  const limit = Number.isFinite(maxPositions) ? maxPositions : MAX_EDITABLE_POSITIONS
+  result.exceeded = result.positionCount > limit
+  return result
 }
 
 /** 统计多边形、环、孔洞、坐标点与最大单环顶点数，用于编辑上限判断与界面展示。 */

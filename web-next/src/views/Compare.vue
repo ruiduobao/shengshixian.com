@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, toRaw, watch } from 'vue'
-import RegionExport from '../components/RegionExport.vue'
+import RegionExport from '../components/RegionExportLazy.vue'
 import * as atlasApi from '../atlas/api.js'
 import {
   getRememberedYear,

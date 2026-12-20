@@ -1,9 +1,7 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { project } from './geo.js'
 import { maritimeSegments, maritimePaths } from './maritime.js'
-import AtlasBasemap from './AtlasBasemap.vue'
-import { atlasSatelliteSources } from '../editor/satelliteSources.js'
 
 /* PURE_FIT_START */
 const FIT_PADDING = 1.12
@@ -249,13 +247,48 @@ const BASEMAP_ERROR_FAILED = '底图瓦片加载失败，请检查网络或切�
 
 const basemapOpen = ref(false)
 const basemapEnabled = ref(false)
-const basemapSourceId = ref(atlasSatelliteSources[0]?.id || '')
+const basemapSourceId = ref('')
 const basemapOpacity = ref(0.75)
 const basemapError = ref('')
-const basemapSource = computed(() =>
-  atlasSatelliteSources.find((source) => source.id === basemapSourceId.value) || atlasSatelliteSources[0] || null
+// 底图组件与图源列表只在用户勾选“启用底图”时加载，避免 Atlas 首屏下发卫星底图代码。
+const basemapSources = ref([])
+const basemapComponent = shallowRef(null)
+const basemapLoading = ref(false)
+const basemapLoadError = ref('')
+let basemapModulesPromise = null
+const basemapSource = computed(() => {
+  const sources = basemapSources.value
+  return sources.find((source) => source.id === basemapSourceId.value) || sources[0] || null
+})
+const basemapActive = computed(() =>
+  basemapEnabled.value && Boolean(basemapSource.value) && Boolean(basemapComponent.value)
 )
-const basemapActive = computed(() => basemapEnabled.value && Boolean(basemapSource.value))
+
+function loadBasemapModules() {
+  if (basemapModulesPromise) return basemapModulesPromise
+  basemapLoading.value = true
+  basemapLoadError.value = ''
+  basemapModulesPromise = Promise.all([
+    import('./AtlasBasemap.vue'),
+    import('../editor/satelliteSources.js')
+  ]).then(([componentModule, sourcesModule]) => {
+    const sources = Array.isArray(sourcesModule.atlasSatelliteSources) ? sourcesModule.atlasSatelliteSources : []
+    basemapComponent.value = componentModule.default || null
+    basemapSources.value = sources
+    if (!basemapSourceId.value && sources.length) basemapSourceId.value = sources[0].id
+    basemapLoading.value = false
+    return true
+  }).catch(() => {
+    basemapModulesPromise = null
+    basemapComponent.value = null
+    basemapSources.value = []
+    basemapLoading.value = false
+    basemapLoadError.value = '底图模块加载失败，请稍后重试；区划仍可正常查看。'
+    basemapEnabled.value = false
+    return false
+  })
+  return basemapModulesPromise
+}
 
 function isOffline() {
   return typeof navigator !== 'undefined' && navigator.onLine === false
@@ -263,6 +296,9 @@ function isOffline() {
 
 watch([basemapSourceId, basemapEnabled], () => {
   basemapError.value = ''
+})
+watch(basemapEnabled, (enabled) => {
+  if (enabled) loadBasemapModules()
 })
 
 function onBasemapError(error) {
@@ -758,8 +794,9 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
   >
     <svg class="map__svg" :viewBox="viewBox" preserveAspectRatio="xMidYMid meet" @click="onBackgroundClick">
       <g v-if="bounds" class="map__layer">
-        <AtlasBasemap
-          v-if="basemapActive && basemapSource"
+        <component
+          :is="basemapComponent"
+          v-if="basemapActive && basemapSource && basemapComponent"
           :source="basemapSource"
           :opacity="basemapOpacity"
           :cx="view.cx"
@@ -900,13 +937,14 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
       <div v-if="basemapOpen" id="atlas-basemap-panel" class="basemap__panel" role="group" aria-label="底图设置">
         <div class="basemap__body" role="group" aria-label="底图">
           <label class="basemap__row basemap__check" title="开启或关闭地图底图">
-            <input v-model="basemapEnabled" type="checkbox" :disabled="!atlasSatelliteSources.length" aria-label="启用底图" />
+            <input v-model="basemapEnabled" type="checkbox" :disabled="basemapLoading" aria-label="启用底图" />
             <span>启用底图</span>
           </label>
           <label class="basemap__row">
             <span>图源</span>
             <select v-model="basemapSourceId" aria-label="底图图源" :title="basemapSource?.label || ''">
-              <option v-for="source in atlasSatelliteSources" :key="source.id" :value="source.id">{{ source.label }}</option>
+              <option v-if="!basemapSources.length" value="" disabled>{{ basemapLoading ? '正在加载底图…' : '勾选后加载图源' }}</option>
+              <option v-for="source in basemapSources" :key="source.id" :value="source.id">{{ source.label }}</option>
             </select>
           </label>
           <label class="basemap__row basemap__range">
@@ -921,7 +959,7 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
             />
           </label>
           <small class="basemap__note">底图仅作地理参考，不代表历史界线。</small>
-          <small v-if="basemapError" class="basemap__error" role="status">{{ basemapError }}</small>
+          <small v-if="basemapError || basemapLoadError" class="basemap__error" role="status">{{ basemapLoadError || basemapError }}</small>
         </div>
       </div>
 
@@ -941,10 +979,10 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
       </p>
 
       <p
-        v-if="basemapError && !basemapOpen"
+        v-if="(basemapError || basemapLoadError) && !basemapOpen"
         class="basemap__credit basemap__error basemap__error--inline"
         role="status"
-      >{{ basemapError }}</p>
+      >{{ basemapLoadError || basemapError }}</p>
     </div>
 
     <div v-if="scaleInfo" class="map__scale" aria-hidden="true">

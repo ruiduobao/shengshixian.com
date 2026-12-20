@@ -1,8 +1,7 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import RegionExport from '../components/RegionExport.vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import RegionExport from '../components/RegionExportLazy.vue'
 import MapCanvas from '../atlas/MapCanvas.vue'
-import Changes from './Changes.vue'
 import {
   FALLBACK_YEARS,
   fetchCatalog,
@@ -134,6 +133,11 @@ const featureId = ref(initialQuery.featureId)
 const hoverId = ref('')
 
 // 区划变更面板：默认收起；/changes 路径或 ?view=…|?id= 旧入口默认打开
+// Changes.vue 仅在面板首次打开时动态加载；保留既有 changesMounted/changesOpen 行为，
+// 且不把变更面板代码放入 Atlas 首屏包（无 defineAsyncComponent 的测试 vm 环境回退占位名）。
+const Changes = typeof defineAsyncComponent === 'function'
+  ? defineAsyncComponent(() => import('./Changes.vue'))
+  : 'Changes'
 const changesOpen = ref(Boolean(initialQuery.changesView || initialQuery.changesId || isChangesPath()))
 const changesMounted = ref(changesOpen.value)
 const changesView = ref(initialQuery.changesView || 'history')
@@ -327,13 +331,20 @@ const precisionInfo = computed(() => {
   }
   if (precision.value === 'unavailable') {
     const partialAll = nativeContractStateName.value === 'partial_unavailable'
+    const rangeTooLarge = !partialAll && isNationwideDenseRangeLimit(precisionMessage.value)
     return {
-      key: partialAll ? 'partial_unavailable' : 'unavailable',
-      label: partialAll ? '局部原始精度' : '原始精度暂时未能加载',
-      note: loading ? '原始精度加载中…' : (precisionMessage.value || (partialAll ? '当前版本仅声明有限局部覆盖，不宣称覆盖全国' : LOAD_FAILED_HINT)),
+      key: partialAll ? 'partial_unavailable' : (rangeTooLarge ? 'too_large' : 'unavailable'),
+      label: partialAll ? '局部原始精度' : (rangeTooLarge ? '范围过大' : '原始精度暂时未能加载'),
+      note: loading
+        ? '原始精度加载中…'
+        : (precisionMessage.value || (partialAll
+          ? '当前版本仅声明有限局部覆盖，不宣称覆盖全国'
+          : (rangeTooLarge ? '全国地级/县级原始精度范围过大，请选择省份或放大到可见省后查看' : LOAD_FAILED_HINT))),
       title: partialAll
         ? '局部覆盖（全国范围未覆盖）：当前版本仅声明有限局部覆盖，不宣称覆盖全国'
-        : (precisionMessage.value || `原始精度暂时未能加载，${LOAD_FAILED_HINT}`)
+        : (rangeTooLarge
+          ? (precisionMessage.value || '全国地级/县级原始精度范围过大，请选择省份或放大到可见省后查看')
+          : (precisionMessage.value || `原始精度暂时未能加载，${LOAD_FAILED_HINT}`))
     }
   }
   if (precision.value === 'mixed') {
@@ -587,11 +598,21 @@ const emptyState = computed(() => {
     const text = catalogError.value && !precisionMessage.value.includes(catalogError.value)
       ? `${precisionMessage.value}；目录：${catalogError.value}`
       : precisionMessage.value
-    return { kind: 'empty', title: '当前范围原始精度未加载', text, canRetry: true }
+    if (isNationwideDenseRangeLimit(precisionMessage.value)) {
+      return { kind: 'too_large', title: '原始精度范围过大', text, canRetry: false }
+    }
+    if (nativeContractStateName.value === 'partial_unavailable') {
+      return { kind: 'restricted', title: '当前范围原始精度未加载', text, canRetry: false }
+    }
+    return { kind: 'unavailable', title: '当前范围原始精度未加载', text, canRetry: true }
   }
   // 仅在没有可绘制要素时用 emptyState 呈现目录失败；native 成功时目录错误只留 rail 提示，不遮挡地图。
   if (catalogError.value && !features.value.length) {
     return { kind: 'error', title: LOAD_FAILED_TITLE, text: LOAD_FAILED_TEXT, canRetry: true }
+  }
+  if (!features.value.length && precision.value === 'mixed') {
+    const text = [precisionMessage.value || '仅部分范围已加载原始精度', catalogError.value].filter(Boolean).join('；')
+    return { kind: 'partial', title: '当前范围原始精度未完整加载', text, canRetry: true }
   }
   if (!features.value.length) {
     const scopeText = province.value === 'all' ? '全国' : `${provinceName.value}（${province.value}）`
@@ -746,7 +767,13 @@ function isPartialNationwideError(error) {
   return status === 409 || code === 'partial_coverage_nationwide_unavailable' || /partial_coverage_nationwide_unavailable|当前根仅声明有限局部覆盖|当前版本仅声明有限局部覆盖|局部覆盖（全国(?:不可用|范围未覆盖)）/.test(message)
 }
 
-// 精确核对原图结果：precision 必须明确为 native，且年度/层级/省码/featureId/重复冲突均与请求一致
+// 全国地级/县级“范围过大”是范围限制状态，不是成功空范围或网络/合同失败。
+function isNationwideDenseRangeLimit(value) {
+  return /全国地级\/县级原始精度范围过大|请选择省份或放大到可见省后查看/.test(String(value || ''))
+}
+
+// 精确核对原图结果：precision 必须明确为 native，且年度/层级/省码/featureId/重复冲突均与请求一致。
+// 合法空范围（无 targetId 且 features=[]）通过合同/范围核对后属于成功结果；单要素仍需恰好 1 个命中。
 function scopeMatchesNativeResult(result, scope, targetId = '') {
   if (!result || typeof result !== 'object') return false
   if (normalizePrecision(result.precision) !== 'native') return false
@@ -755,7 +782,6 @@ function scopeMatchesNativeResult(result, scope, targetId = '') {
   if (String(result.level) !== String(scope.level)) return false
   if (String(result.province) !== String(scope.province)) return false
   const list = Array.isArray(result.features) ? result.features : []
-  if (!list.length) return false
   const ids = new Set()
   for (const feature of list) {
     const id = feature && feature.featureId != null ? String(feature.featureId) : ''
@@ -1062,6 +1088,7 @@ async function loadNationalDenseNative(yearValue, levelValue, codes, signal) {
   if (!codes.length) {
     return {
       kind: 'national-dense',
+      scopeLimited: true,
       features: [],
       precision: 'unavailable',
       precisionMessage: `全国地级/县级原始精度范围过大，请选择省份或放大到可见省后查看；已加载范围：无；未加载：${formatProvinceRange(catalogProvinceCodes)}`,
@@ -1118,7 +1145,19 @@ async function loadNationalDenseNative(yearValue, levelValue, codes, signal) {
 
 function mergeNativeFeatures(result, { kind = 'feature', targetFeatureId = '' } = {}) {
   let list = Array.isArray(result?.features) ? result.features : []
-  if (!list.length) throw new Error('原始精度数据为空')
+  if (!list.length) {
+    // 无目标 featureId 的合法空范围是成功结果：不改动几何；若当前范围本无要素，
+    // 保留 native 精度状态让 emptyState 呈现“暂无数据”，而不是误报为空/失败。
+    if (targetFeatureId) throw new Error('原始精度数据为空')
+    const scope = currentScope()
+    const nationalDense = scope.province === 'all' && scope.level !== 'province'
+    if (!features.value.length && !nationalDense) {
+      precision.value = 'native'
+      precisionMessage.value = ''
+      precisionPartialKind.value = ''
+    }
+    return
+  }
   if (kind === 'feature' && targetFeatureId) {
     // 单区补载必须能关联到所选区划，避免把不匹配的要素错误归并
     const requested = list.find((feature) => feature.featureId === targetFeatureId)
@@ -1595,7 +1634,14 @@ async function loadFeatures({ force = false } = {}) {
       && catalogueOnlyIds.value.size > 0
       && (!catalogueReferenceRoot || catalogueReferenceRoot === contractMeta.rootVersion)
     if (nationalDenseResult) {
-      if (resultContract.ok && (result.precision === 'partial' || result.precision === 'native')) {
+      if (result.scopeLimited) {
+        precision.value = 'unavailable'
+        precisionPartialKind.value = ''
+        nativeContractStateName.value = ''
+        nativeContractNote.value = ''
+        precisionMessage.value = result.precisionMessage || '全国地级/县级原始精度范围过大，请选择省份或放大到可见省后查看'
+        nativeNote.value = ''
+      } else if (resultContract.ok && (result.precision === 'partial' || result.precision === 'native')) {
         nativeFeatureIds.value = new Set(features.value.map((item) => item.featureId))
         nativeContract.value = contractMeta
         nativeContractRequested.value = ''
@@ -1686,7 +1732,7 @@ async function loadFeatures({ force = false } = {}) {
     const partialAll = isPartialNationwideError(error)
     const unavailable = !partialAll && isUnavailableNativeError(error)
     // 仅明确 unavailable/404 视为当前数据不可用；corrupt 与其它真实错误原样保留为加载失败
-    featuresError.value = unavailable ? '' : (error?.message || '要素加载失败')
+    featuresError.value = (unavailable || partialAll) ? '' : (error?.message || '要素加载失败')
     precision.value = 'unavailable'
     if (partialAll) {
       nativeContractStateName.value = 'partial_unavailable'
