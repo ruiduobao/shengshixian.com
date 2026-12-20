@@ -1,0 +1,163 @@
+{
+  "schema": "ctamap.research-coverage.public-registration.errata.v1",
+  "created_local": "2026-12-20",
+  "status": "PUBLIC_SAFE_RESEARCH_COVERAGE_T2026_SAMPLING_COUNT_ERRATA",
+  "purpose": "Minimal public-safe successor errata correcting only the T2026 official sampling level 1-3 row-occurrence count in the #60 public delta: 49 -> 50, including the ninth original response code_110101; unique 31/31 and 35+2 coverage counts unchanged.",
+  "supersedes_count_field_only": {
+    "file": "public-safe-research-coverage-official-sampling-delta-20261220-r2.json",
+    "bytes": 9877,
+    "sha256": "b1f7ed8db29e5f59ec91f8cbcca85b4b27046aa57e532fd01679835a9cc64351"
+  },
+  "ninth_response_previously_omitted_from_public_response_hash_list": {
+    "query_name": "code_110101",
+    "response_file": "code_110101.response.json",
+    "bytes": 944,
+    "sha256": "879194c32e301586b11ea60bb5dfd1200b2102db736c69c5da9392c55dc0729b",
+    "level_1_3_rows_contributed": 1,
+    "level_4_rows_contributed": 4,
+    "note": "This response contains 110101 东城区 (already one of the 31 unique level-1..3 codes) and four level-4 township rows; total level-1..3 occurrences rises 49 -> 50."
+  },
+  "corrected_counts": {
+    "sample_row_occurrences_levels_1_3_old": 49,
+    "sample_row_occurrences_levels_1_3_new": 50,
+    "sum_returned_rows_total": 62,
+    "returned_level_4_rows": 12,
+    "unique_level_1_3_codes": 31,
+    "unique_exact_code_name_matches_T2026_reference": 31,
+    "mismatch_count": 0,
+    "level4_rows_ignored": 12,
+    "correction_delta": "+1 level-1..3 occurrence from code_110101.response.json; no change to unique 31 or matches 31"
+  },
+  "all_9_original_responses": [
+    {
+      "query_name": "tree_beijing",
+      "response_bytes": 1418,
+      "response_sha256": "f6dc42d4b166879a17a259ecfcaa6be17c01e8fe8b535db83c6286aa8b2a4cc8",
+      "headers_bytes": 729,
+      "headers_sha256": "b2eaa872a27096fb6154eba315a882ca050fd2c0310efcf2ef7cd542a020d666",
+      "returned_rows_total": 17,
+      "returned_levels_1_3": 17,
+      "returned_level_4": 0
+    },
+    {
+      "query_name": "code_beijing",
+      "response_bytes": 2852,
+      "response_sha256": "559142d5e4ed1fcca435a771c4dac0ae849f45b37baa02662276cb4303888a7a",
+      "headers_bytes": 729,
+      "headers_sha256": "24dddd5b88b410b7308411086fb9420bf523ceb2ce13291bdd14dba5f99d75b0",
+      "returned_rows_total": 17,
+      "returned_levels_1_3": 17,
+      "returned_level_4": 0
+    },
+    {
+      "query_name": "code_110101",
+      "response_bytes": 944,
+      "response_sha256": "879194c32e301586b11ea60bb5dfd1200b2102db736c69c5da9392c55dc0729b",
+      "headers_bytes": 729,
+      "headers_sha256": "8cfe2d1915ae8e6f343018186e8247f9e678f13fd7aeb9f8269c8259facadaa9",
+      "returned_rows_total": 5,
+      "returned_levels_1_3": 1,
+      "returned_level_4": 4
+    },
+    {
+      "query_name": "code_500157",
+      "response_bytes": 968,
+      "response_sha256": "e784ddf2aa48f509b17dc8f9155dc5ecdc4b24d3ae4c4a19abacfba0940e3ace",
+      "headers_bytes": 729,
+      "headers_sha256": "ac5251f3af45dc2ed7b8913aa2252b6e460bce78445bb453ab9905e400f22ebb",
+      "returned_rows_total": 5,
+      "returned_levels_1_3": 1,
+      "returned_level_4": 4
+    },
+    {
+      "query_name": "code_653132",
+      "response_bytes": 72,
+      "response_sha256": "9e8d53e5f30a67afdf09442e20e77f0ad8da9d2d67b6b1148fda73d62a16c3cd",
+      "headers_bytes": 729,
+      "headers_sha256": "0626e25eba7389a37cf51b2b42d2177fc66a5dfd91d3f50f19da334c94f183ba",
+      "returned_rows_total": 0,
+      "returned_levels_1_3": 0,
+      "returned_level_4": 0
+    },
+    {
+      "query_name": "code_659013",
+      "response_bytes": 72,
+      "response_sha256": "9e8d53e5f30a67afdf09442e20e77f0ad8da9d2d67b6b1148fda73d62a16c3cd",
+      "headers_bytes": 729,
+      "headers_sha256": "50ddcaa7685d9376cc1333c1b8f2764b65f608f9514520870fa643e97b548fa4",
+      "returned_rows_total": 0,
+      "returned_levels_1_3": 0,
+      "returned_level_4": 0
+    },
+    {
+      "query_name": "code_hebei_parent",
+      "response_bytes": 2038,
+      "response_sha256": "07ea98337f3da6d3e994045f27a106940fe3e14c70ef2a25994df10f6815cda5",
+      "headers_bytes": 729,
+      "headers_sha256": "5a4813c6142f0325f476f79d3897b8f7b13ed0a731f3e7a5f855987f47d4bf60",
+      "returned_rows_total": 12,
+      "returned_levels_1_3": 12,
+      "returned_level_4": 0
+    },
+    {
+      "query_name": "code_130100",
+      "response_bytes": 239,
+      "response_sha256": "48625378d1793fbcdab80c30fce41d24f224916dad27b460be9897907ddbaec7",
+      "headers_bytes": 729,
+      "headers_sha256": "0035deaf71ce357ad9f3029762cecdab2351bd99032320e4c493cfc43669ac49",
+      "returned_rows_total": 1,
+      "returned_levels_1_3": 1,
+      "returned_level_4": 0
+    },
+    {
+      "query_name": "code_130102",
+      "response_bytes": 994,
+      "response_sha256": "0770c1a805efad83b65d6632caf947991e799c864c979f44cf80b2c09648f835",
+      "headers_bytes": 729,
+      "headers_sha256": "069e2a18ff82fda4e4370cf086430bc6b9b179239950e461ef6c502f91a569f1",
+      "returned_rows_total": 5,
+      "returned_levels_1_3": 1,
+      "returned_level_4": 4
+    }
+  ],
+  "preserved_history": {
+    "original_local_addendum": {
+      "file": "local-evidence-chain-addendum-9responses-20261220.json",
+      "bytes": 5341,
+      "sha256": "55357fac33bfd1bff9997f39bac5bd3fd072e891aef70791f395cc7fc66e1d66"
+    },
+    "original_public_delta_r2_raw": {
+      "file": "public-safe-research-coverage-official-sampling-delta-20261220-r2.json",
+      "bytes": 9877,
+      "sha256": "b1f7ed8db29e5f59ec91f8cbcca85b4b27046aa57e532fd01679835a9cc64351"
+    },
+    "note": "Original #60 raw and original local addendum are preserved unchanged; no historical overwrite."
+  },
+  "complete_official_table_statistics_unchanged": {
+    "years_registered": 37,
+    "year_range": "1990-2026",
+    "official_full_code_name_years": 35,
+    "official_full_code_name_range": "1990-2024",
+    "trusted_transcription_full_years": 2,
+    "trusted_transcription_years": [
+      2025,
+      2026
+    ],
+    "official_aggregate_bounded_only_years": 0,
+    "T2026_category_unchanged": "trusted_transcription_full_match_non_official",
+    "T2026_full_official_table_upgrade": false,
+    "T2025_filled_by_this_delta": false
+  },
+  "observation_time_unchanged": {
+    "acquired_local_date": "2026-12-20",
+    "page_cutoff_date": "2025-12-31"
+  },
+  "not_claimed": [
+    "NOT a change to unique 31/31 sampled matches",
+    "NOT a change to 35 official full + 2 trusted transcription coverage counts",
+    "NOT a change to acquired date/cutoff or observation time",
+    "NOT a full official T2026 table or full-table upgrade",
+    "NOT a re-submission or modification of #60 published raw"
+  ],
+  "promotion_note": "Errata registration only; corrects the level 1-3 occurrence count field 49 -> 50; all original raw bytes preserved."
+}
