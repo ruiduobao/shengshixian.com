@@ -2519,3 +2519,118 @@ test('Tencent SES 配置下 GitHub 回归：provider identity、owner 登录路�
   assert.equal(sql.prepare("SELECT count(*) AS n FROM account_identities WHERE provider='email'").get().n, 1);
   sql.close();
 });
+test('Worker 正常入口合成邮箱：注册→登出撤销→新码复登', async () => {
+  const sql = freshDb();
+  const html = '<!doctype html><html><head></head><body><div id="app"></div></body></html>';
+  const assets = {
+    async fetch(request) {
+      return new Response(request.method === 'HEAD' ? null : html, {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      });
+    },
+  };
+  const apex = 'https://shengshixian.com';
+  const env = tencentSesEnv(sql, { AUTH_ORIGIN: apex, PUBLIC_ORIGIN: apex, ASSETS: assets });
+  const mock = mockTencentSes();
+  const email = 'synthetic-relogin@example.test';
+  const authCookie = (token) => 'ctamap_auth=' + token;
+  const post = (path, body, cookie) => worker.fetch(new Request(`${apex}${path}`, {
+    method: 'POST',
+    headers: {
+      Origin: apex,
+      'Sec-Fetch-Site': 'same-origin',
+      'Content-Type': 'application/json',
+      ...(cookie ? { Cookie: cookie } : {}),
+    },
+    body: JSON.stringify(body),
+  }), env, {});
+  const session = (path, cookie) => worker.fetch(new Request(`${apex}${path}`, {
+    method: 'GET',
+    headers: cookie ? { Cookie: cookie } : {},
+  }), env, {});
+  const counts = () => ({
+    users: sql.prepare('SELECT count(*) AS n FROM account_users').get().n,
+    identities: sql.prepare('SELECT count(*) AS n FROM account_identities').get().n,
+    sessions: sql.prepare('SELECT count(*) AS n FROM account_sessions').get().n,
+    codes: sql.prepare('SELECT count(*) AS n FROM account_email_codes').get().n,
+  });
+
+  // 1. Registration through the normal Worker entry with a synthetic OTP email.
+  let res = await post('/api/auth/email/start', { email });
+  assert.equal(res.status, 200);
+  assert.equal(mock.calls.length, 1);
+  const firstCode = mock.code;
+  assert.match(firstCode, /^\d{6}$/);
+  assert.equal(res.headers.get('Set-Cookie'), null);
+  assert.equal((await res.text()).includes(firstCode), false);
+
+  res = await post('/api/auth/email/verify', { email, code: firstCode });
+  assert.equal(res.status, 200);
+  const firstUser = (await res.json()).user;
+  const firstToken = tokenFromSetCookie({ headers: res.headers });
+  assert.match(firstToken, /^[A-Za-z0-9_-]{43}$/);
+  const firstCookie = authCookie(firstToken);
+  assert.deepEqual(counts(), { users: 1, identities: 1, sessions: 1, codes: 1 });
+
+  res = await session('/api/auth/session', firstCookie);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).user.id, firstUser.id);
+
+  // 2. Logout through the normal Worker entry: revoke presented session and clear only ctamap_auth.
+  res = await post('/api/auth/logout', {}, firstCookie);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { ok: true });
+  const clear = res.headers.get('Set-Cookie') || '';
+  assert.match(clear, /^ctamap_auth=;/);
+  assert.match(clear, /Max-Age=0/);
+  assert.equal(/\bDomain=/i.test(clear), false);
+  assert.notEqual(sql.prepare('SELECT revoked_at FROM account_sessions WHERE hash=?').get(sha256(firstToken)).revoked_at, null);
+  assert.deepEqual(counts(), { users: 1, identities: 1, sessions: 1, codes: 1 });
+
+  res = await session('/api/auth/session', firstCookie);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).user, null);
+  res = await session('/api/session', firstCookie);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { authenticated: false, role: null });
+
+  // 3. Fresh-code re-login through the normal Worker entry; old code remains consumed.
+  res = await post('/api/auth/email/start', { email });
+  assert.equal(res.status, 200);
+  assert.equal(mock.calls.length, 2);
+  const secondCode = mock.code;
+  assert.match(secondCode, /^\d{6}$/);
+  assert.notEqual(secondCode, firstCode);
+
+  res = await post('/api/auth/email/verify', { email, code: firstCode });
+  assert.equal(res.status, 400);
+  assert.equal(res.headers.get('Set-Cookie'), null);
+
+  res = await post('/api/auth/email/verify', { email, code: secondCode });
+  assert.equal(res.status, 200);
+  const secondUser = (await res.json()).user;
+  assert.equal(secondUser.id, firstUser.id);
+  const secondToken = tokenFromSetCookie({ headers: res.headers });
+  assert.match(secondToken, /^[A-Za-z0-9_-]{43}$/);
+  assert.notEqual(secondToken, firstToken);
+  const secondCookie = authCookie(secondToken);
+  assert.deepEqual(counts(), { users: 1, identities: 1, sessions: 2, codes: 2 });
+
+  res = await session('/api/auth/session', secondCookie);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).user.id, firstUser.id);
+  res = await session('/api/session', secondCookie);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { authenticated: true, role: 'user' });
+  res = await session('/api/session', firstCookie);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { authenticated: false, role: null });
+
+  // New code is single-use and cannot be replayed for another session.
+  res = await post('/api/auth/email/verify', { email, code: secondCode });
+  assert.equal(res.status, 400);
+  assert.equal(res.headers.get('Set-Cookie'), null);
+  assert.deepEqual(counts(), { users: 1, identities: 1, sessions: 2, codes: 2 });
+  sql.close();
+});
