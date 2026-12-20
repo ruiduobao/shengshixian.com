@@ -19,7 +19,7 @@ import TopologySubmit from './TopologySubmit.vue'
 
 const query = new URLSearchParams(window.location.search)
 const yearMemoryKey = 'topology-editor'
-const initialExplicitYear = validYearValue(query.get('year'))
+let initialExplicitYear = validYearValue(query.get('year'))
 const year = ref(initialExplicitYear ?? getRememberedYear(yearMemoryKey))
 const availableYears = ref([])
 const yearLookup = ref('loading')
@@ -159,13 +159,13 @@ async function load() {
   loading.value = true; error.value = ''; notice.value = ''
   try {
     const data = await fetchCatalog(year.value, signal)
-    if (id !== requestId) return
+    if (disposed || id !== requestId) return
     catalog.value = data
     const list = data.levels?.[level.value] || []
     if (level.value !== 'province' && !list.some(item => item.code === province.value)) province.value = list[0]?.code || ''
     if (level.value !== 'province' && !province.value) throw new Error('该年份和层级没有可用省份。')
     const result = await loadLayer(year.value, level.value, province.value || 'all', signal)
-    if (id !== requestId) return
+    if (disposed || id !== requestId) return
     if (!Array.isArray(result) || result.some(f => f?.type !== 'Feature')) throw new Error('地图数据格式不正确。')
     original.value = clone(result)
     features.value = clone(result)
@@ -176,11 +176,11 @@ async function load() {
     }
     syncUrl()
     await nextTick()
-    if (id === requestId) canvas.value?.fitAll?.()
+    if (!disposed && id === requestId) canvas.value?.fitAll?.()
   } catch (e) {
-    if (id !== requestId || e?.name === 'AbortError') return
+    if (disposed || id !== requestId || e?.name === 'AbortError') return
     features.value = []; original.value = []; error.value = e?.message || '加载地图失败，请重试。'
-  } finally { if (id === requestId) loading.value = false }
+  } finally { if (!disposed && id === requestId) loading.value = false }
 }
 function changeScope(key, value, event) {
   const target = { year, level, province }[key]
@@ -288,12 +288,66 @@ function retryYears() {
   year.value = initialExplicitYear ?? getRememberedYear(yearMemoryKey)
   initialize()
 }
+const URL_LEVELS = ['province', 'prefecture', 'county']
+function parseUrlScope() {
+  const params = new URLSearchParams(window.location.search)
+  const scope = {}
+  if (params.has('year')) {
+    const nextYear = validYearValue(params.get('year'))
+    if (nextYear === null) return null
+    scope.year = nextYear
+  }
+  if (params.has('level')) {
+    const nextLevel = params.get('level')
+    if (!URL_LEVELS.includes(nextLevel)) return null
+    scope.level = nextLevel
+  }
+  if (params.has('province')) {
+    const rawProvince = params.get('province')
+    if (rawProvince === '' || rawProvince === 'all') scope.province = ''
+    else if (/^\d{6}$/.test(rawProvince)) scope.province = rawProvince
+    else return null
+  } else if (params.has('year') || params.has('level')) {
+    // URL 明确给出年份/层级但未带省份时按默认范围处理，清掉旧层级/旧省码。
+    scope.province = ''
+  }
+  return scope
+}
+function clearScopeState() {
+  controller?.abort()
+  requestId += 1
+  selectedId.value = ''
+  search.value = ''
+  mode.value = 'select'
+  toolHint.value = ''
+  error.value = ''
+  notice.value = ''
+  submitDraftDirty.value = false
+  catalog.value = null
+  features.value = []
+  original.value = []
+  resetEdits()
+}
 function onUrlChange() {
-  const next = validYearValue(new URLSearchParams(window.location.search).get('year'))
-  if (next === null || next === year.value) return
-  year.value = next
-  initialExplicitYear = next
-  if (yearLookup.value === 'ok') load()
+  const next = parseUrlScope()
+  if (next === null) return
+  let changed = false
+  if (next.year !== undefined) {
+    if (next.year !== year.value) { year.value = next.year; changed = true }
+    initialExplicitYear = next.year
+  }
+  if (next.level !== undefined && next.level !== level.value) {
+    level.value = next.level
+    changed = true
+  }
+  if (next.province !== undefined && next.province !== province.value) {
+    province.value = next.province
+    changed = true
+  }
+  if (!changed) return
+  clearScopeState()
+  if (yearLookup.value === 'ok' && year.value !== null) load()
+  else if (yearLookup.value === 'error') loading.value = false
 }
 onMounted(() => {
   window.addEventListener('beforeunload', beforeUnload)
