@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Offline tests for check_environment.py; no network or real credentials."""
+import contextlib
 import io
 import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_environment as ce
@@ -182,6 +184,84 @@ class CheckEnvironmentTests(unittest.TestCase):
         self.assertEqual(
             conn.requested[0], "/client/v4/accounts/x/pages/projects/shengshixian"
         )
+
+
+class MailOwnerAcceptanceTests(unittest.TestCase):
+    def test_self_test_cli_is_offline_and_synthetic(self):
+        out = io.StringIO()
+        with mock.patch.object(ce, "default_get", side_effect=AssertionError("network used")):
+            with contextlib.redirect_stdout(out):
+                code = ce.main(["--mail-owner-self-test"])
+        self.assertEqual(code, 0)
+        data = json.loads(out.getvalue())
+        self.assertEqual(data["self_test"], "PASS")
+        self.assertTrue(data["synthetic_only"])
+        self.assertFalse(data["values_emitted"])
+
+    def test_cli_accepts_explicit_synthetic_inputs(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            config = td / "config.env"
+            config.write_text(
+                "\n".join(
+                    f"{key}=synthetic-{index}"
+                    for index, key in enumerate(ce.MAIL_OWNER_CONFIG_KEYS)
+                ) + "\n",
+                encoding="utf-8",
+            )
+            probe = td / "probe.json"
+            probe.write_text(json.dumps({
+                "status": 200,
+                "user": None,
+                "providers": {"email": True, "github": True},
+                "set_cookie_present": False,
+            }), encoding="utf-8")
+            events = ce.MAIL_OWNER_EVENT_TYPES
+            channels = ce.MAIL_OWNER_EVENT_CHANNELS
+            evidence = td / "evidence.json"
+            evidence.write_text(json.dumps({
+                "channels": {"otp_observable": True, "owner_notify_observable": True},
+                "synthetic": {},
+                "real": {
+                    "sends": [
+                        {
+                            "send_id": f"synthetic-send-{event}",
+                            "event_type": event,
+                            "accepted": True,
+                            "message_id_present": True,
+                        }
+                        for event in events
+                    ],
+                    "inbox_confirmations": [
+                        {
+                            "send_id": f"synthetic-send-{event}",
+                            "event_type": event,
+                            "received": True,
+                            "source": "controlled_mailbox_probe",
+                            "source_id": f"synthetic-receipt-{event}",
+                            "channel": channels[event],
+                        }
+                        for event in events
+                    ],
+                },
+            }), encoding="utf-8")
+            out = io.StringIO()
+            with mock.patch.object(ce, "default_get", side_effect=AssertionError("network used")):
+                with contextlib.redirect_stdout(out):
+                    code = ce.main([
+                        "--mail-owner-config", str(config),
+                        "--mail-owner-public-probe", str(probe),
+                        "--mail-owner-evidence", str(evidence),
+                    ])
+            self.assertEqual(code, 0)
+            result = json.loads(out.getvalue())
+            self.assertTrue(result["owner_fields_ready"])
+            self.assertTrue(result["notification_available"])
+            self.assertTrue(result["otp_registration_verified"])
+            self.assertTrue(result["otp_relogin_verified"])
+            self.assertTrue(result["public_message_notification_verified"])
+            self.assertTrue(result["private_clue_notification_verified"])
+            self.assertFalse(result["values_emitted"])
 
 
 if __name__ == "__main__":
