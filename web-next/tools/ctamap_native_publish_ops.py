@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -47,6 +48,11 @@ PUBLICATION_BINDING_SCHEMA = "ctamap-native-feature-plan-publication-binding-v1"
 CURRENT_KEY = "native-features/updates/current.json"
 UPDATE_PREFIX = "native-features/updates/"
 PATCH_PREFIX = "native-features/patches/"
+HISTORY_KEY_PREFIX = "search-history/v1/"
+OVERLAY_SCHEMA = "ctamap.search-history-overlay.v1"
+OVERLAY_META_SCHEMA = "ctamap.search-history-overlay-meta.v1"
+OVERLAY_MAX_BYTES = 16 * 1024 * 1024
+OVERLAY_META_MAX_BYTES = 4 * 1024 * 1024
 BASE_ROOT_INDEX_KEY = "native-features/index.json"
 BASE_MANIFEST_KEY = ".native-features-manifest.json"
 BASE_ROOT_INDEX_LIMIT = 512 * 1024
@@ -636,7 +642,7 @@ def load_local_package(package_dir_raw, summary_path_raw, expected_version_sha):
     }
 
 
-def build_plan(package, bucket, endpoint):
+def build_plan(package, bucket, endpoint, history_overlay=None):
     plan_objects = []
     for key in sorted(package["objects"]):
         obj = package["objects"][key]
@@ -679,6 +685,21 @@ def build_plan(package, bucket, endpoint):
             "write_metadata": "write-id=<generated-at-apply>",
         },
     }
+    if history_overlay is not None:
+        plan["history_overlay"] = {
+            "version": history_overlay.get("version"),
+            "source_manifest_sha256": history_overlay.get("sourceManifestSha256"),
+            "root_index_sha256": history_overlay.get("rootIndexSha256"),
+            "base_version": history_overlay.get("baseVersion"),
+            "parent_version": history_overlay.get("parentVersion"),
+            "active_version": history_overlay.get("activeVersion"),
+            "overlay": history_overlay.get("overlay"),
+            "meta": history_overlay.get("meta"),
+            "overlay_content_sha256": history_overlay.get("overlayContentSha256"),
+            "changes_sha256": history_overlay.get("changesSha256"),
+            "counts": history_overlay.get("counts"),
+            "parent_meta_mode": history_overlay.get("parentMetaMode"),
+        }
     digest = sha256_hex(canonical_bytes(plan))
     plan["plan_sha256"] = digest
     return plan, digest
@@ -958,12 +979,50 @@ def read_trusted_bucket_base(transport):
             {"root_index_sha256": root_sha, "manifest_sha256": manifest_sha},
         )
     derived = derive_base_version(root_sha, manifest_sha)
+    root_cov = root_doc.get("coverage") if isinstance(root_doc.get("coverage"), dict) else {}
+    manifest_cov = manifest_doc.get("coverage") if isinstance(manifest_doc.get("coverage"), dict) else {}
+    root_full = (root_doc.get("fullCoverage") is True
+                 or root_doc.get("scope") == "full-national"
+                 or root_cov.get("fullCoverage") is True
+                 or root_cov.get("complete") is True)
+    manifest_full = (manifest_doc.get("fullCoverage") is True
+                     or manifest_doc.get("scope") == "full-national"
+                     or manifest_cov.get("fullCoverage") is True
+                     or manifest_cov.get("complete") is True)
+    explicit_legacy_overlay = (
+        root_doc.get("fullCoverage") is False
+        and (isinstance(root_doc.get("overlay"), dict)
+             or root_doc.get("scope") == "five-prefecture-layer-overlay"
+             or manifest_doc.get("scope") == "five-prefecture-layer-overlay")
+    )
+    phase_runtime_config = any(
+        isinstance(os.environ.get(name), str) and os.environ.get(name).strip()
+        for name in ("NATIVE_FEATURES_PHASE_ROOT_SHA256", "NATIVE_FEATURES_PHASE_ROOT_KEY")
+    )
+    if phase_runtime_config:
+        history_required = False
+        history_mode = "phase_compat"
+        history_reason = "runtime_phase_config"
+    elif explicit_legacy_overlay and not (root_full or manifest_full):
+        history_required = False
+        history_mode = "legacy_overlay_compat"
+        history_reason = "trusted_root_explicit_legacy_overlay"
+    else:
+        history_required = True
+        history_mode = "full_required"
+        history_reason = "trusted_root_full_or_unclassified"
     return {
         "root_index_sha256": root_sha,
         "base_manifest_sha256": manifest_sha,
         "base_version": derived,
         "root_index_bytes": len(root_bytes),
         "manifest_bytes": len(manifest_bytes),
+        "root_scope": root_doc.get("scope"),
+        "root_full_coverage": root_full,
+        "manifest_full_coverage": manifest_full,
+        "history_required": history_required,
+        "history_mode": history_mode,
+        "history_reason": history_reason,
     }
 
 
@@ -1253,6 +1312,403 @@ def _write_receipt(path_raw, payload):
     path.write_bytes(canonical_bytes(payload) + b"\n")
 
 
+def load_overlay_projector():
+    path = Path(__file__).resolve().with_name("reproject_overlay.py")
+    if not path.is_file():
+        raise CliError("history_overlay_tool_missing", "reproject_overlay.py is missing beside ops CLI", 2)
+    spec = importlib.util.spec_from_file_location("ctamap_reproject_overlay_ops", str(path))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def parse_history_overlay_args(args):
+    names = (
+        "history_source_root",
+        "history_source_manifest",
+        "history_source_manifest_sha256",
+        "history_version",
+        "history_parent_meta",
+        "history_overlay_out",
+    )
+    values = {name: getattr(args, name, None) for name in names}
+    if not any(values.values()):
+        return None
+    for required in ("history_source_root", "history_source_manifest",
+                     "history_source_manifest_sha256", "history_version"):
+        if not values[required] or not str(values[required]).strip():
+            raise CliError(
+                "history_overlay_args_incomplete",
+                f"--{required.replace('_', '-')} is required when history overlay options are used",
+                2,
+            )
+    source_root = Path(values["history_source_root"]).expanduser().resolve()
+    source_manifest = Path(values["history_source_manifest"]).expanduser().resolve()
+    if not source_root.is_dir():
+        raise CliError("history_source_root_missing", "--history-source-root is not a directory", 2)
+    if not source_manifest.is_file():
+        raise CliError("history_source_manifest_missing", "--history-source-manifest file is missing", 2)
+    require_sha(values["history_source_manifest_sha256"], "--history-source-manifest-sha256", 2)
+    version = values["history_version"]
+    if not isinstance(version, str) or not version.strip() or len(version) > 128:
+        raise CliError("history_version_invalid", "--history-version is invalid", 2)
+    parent_meta = None
+    if values["history_parent_meta"]:
+        parent_meta = Path(values["history_parent_meta"]).expanduser().resolve()
+        if not parent_meta.is_file():
+            raise CliError("history_parent_meta_missing", "--history-parent-meta file is missing", 2)
+    out_dir = Path(values["history_overlay_out"]).expanduser().resolve() if values["history_overlay_out"] else None
+    return {
+        "source_root": source_root,
+        "source_manifest": source_manifest,
+        "source_manifest_sha256": values["history_source_manifest_sha256"],
+        "version": version,
+        "parent_meta": parent_meta,
+        "out_dir": out_dir,
+    }
+
+
+def build_package_history_overlay(package, opts):
+    parent_meta_doc = None
+    parent_meta_raw = None
+    if opts.get("parent_meta") is not None:
+        parent_meta_raw = opts["parent_meta"].read_bytes()
+        try:
+            parent_meta_doc = parse_json_bytes(parent_meta_raw, "parent overlay meta")
+        except CliError as exc:
+            raise CliError("history_parent_meta_invalid", exc.message, 2) from exc
+    projector = load_overlay_projector()
+    base_pins = package.get("base_pins") or {}
+    root_pin = require_sha(base_pins.get("rootIndexSha256"), "package.base.rootIndexSha256", 2)
+    manifest_pin = require_sha(base_pins.get("manifestSha256"), "package.base.manifestSha256", 2)
+    try:
+        built = projector.build_overlay_for_package(
+            Path(package["package_dir"]), package["version_sha"],
+            opts["source_root"], opts["source_manifest"], opts["source_manifest_sha256"],
+            root_pin, opts["version"], package["base_version"], manifest_pin,
+            parent_meta_doc,
+        )
+    except Exception as exc:
+        code = getattr(exc, "code", type(exc).__name__)
+        message = getattr(exc, "message", str(exc))
+        raise CliError("history_overlay_build_failed", f"overlay build failed: {message}", 2,
+                       {"cause": code}) from exc
+    doc = built["doc"]
+    meta = built["metaDoc"]
+    pins = built["pins"]
+    if doc.get("schema") != OVERLAY_SCHEMA:
+        raise CliError("history_overlay_invalid", "overlay schema invalid", 2)
+    if doc.get("baseRootIndexSha256") != root_pin or doc.get("baseVersion") != package["base_version"]:
+        raise CliError("history_overlay_binding_mismatch", "overlay base pins mismatch package", 2)
+    if doc.get("sourceManifestSha256") != opts["source_manifest_sha256"]:
+        raise CliError("history_overlay_binding_mismatch", "overlay sourceManifestSha256 mismatch", 2)
+    if doc.get("version") != opts["version"]:
+        raise CliError("history_overlay_binding_mismatch", "overlay version mismatch", 2)
+    if doc.get("activeVersion") != package["version_sha"] or pins.get("parentVersion") != package["parent_version"]:
+        raise CliError("history_overlay_binding_mismatch", "overlay active/parent version mismatch", 2)
+    if meta.get("schema") != OVERLAY_META_SCHEMA:
+        raise CliError("history_overlay_meta_invalid", "overlay meta schema invalid", 2)
+    if meta.get("overlayRawSha256") != built["overlaySha256"] or meta.get("overlayBytes") != len(built["overlayBytes"]):
+        raise CliError("history_overlay_meta_invalid", "overlay meta raw digest/size mismatch", 2)
+    if meta.get("overlayContentSha256") != projector.overlay_content_sha256(doc):
+        raise CliError("history_overlay_meta_invalid", "overlay meta content digest mismatch", 2)
+    parent_mode = "absent_parent_null"
+    if package["parent_version"] is not None:
+        parent_mode = "explicit" if parent_meta_doc is not None else "absent_parent_nonnull_assumed_empty"
+    if parent_meta_doc is None and package["parent_version"] is None and built.get("parentMetaUsed"):
+        raise CliError("history_parent_meta_unexpected", "parent meta supplied for first version", 2)
+    overlay_key = f"{HISTORY_KEY_PREFIX}{root_pin}/overlays/{package['version_sha']}.json"
+    meta_key = f"{HISTORY_KEY_PREFIX}{root_pin}/overlays/{package['version_sha']}.meta.json"
+    if meta.get("overlayKey") != overlay_key or meta.get("metaKey") != meta_key:
+        raise CliError("history_overlay_meta_invalid", "overlay meta key mismatch", 2)
+    descriptor = {
+        "schema": "ctamap.search-history-overlay-package.v1",
+        "enabled": True,
+        "version": opts["version"],
+        "sourceManifestSha256": opts["source_manifest_sha256"],
+        "rootIndexSha256": root_pin,
+        "baseVersion": package["base_version"],
+        "parentVersion": package["parent_version"],
+        "activeVersion": package["version_sha"],
+        "parentMetaMode": parent_mode,
+        "parentMetaProvided": parent_meta_doc is not None,
+        "parentMetaRawSha256": sha256_hex(parent_meta_raw) if parent_meta_raw is not None else None,
+        "overlay": {"key": overlay_key, "bytes": len(built["overlayBytes"]), "sha256": built["overlaySha256"]},
+        "meta": {"key": meta_key, "bytes": len(built["metaBytes"]), "sha256": built["metaSha256"]},
+        "overlayContentSha256": built["overlayContentSha256"],
+        "changesSha256": meta.get("changesSha256"),
+        "counts": built["counts"],
+        "cumulativeChanges": len(built.get("cumulativeChanges") or []),
+        "parentMetaUsed": bool(built.get("parentMetaUsed")),
+    }
+    artifacts = {
+        "overlay_bytes": built["overlayBytes"],
+        "overlay_sha256": built["overlaySha256"],
+        "meta_bytes": built["metaBytes"],
+        "meta_sha256": built["metaSha256"],
+        "overlay_manifest_bytes": built["overlayManifestBytes"],
+        "build_receipt_bytes": built["buildReceiptBytes"],
+        "overlay_doc": doc,
+        "meta_doc": meta,
+        "parent_meta_raw": parent_meta_raw,
+    }
+    return descriptor, artifacts
+
+
+def write_history_overlay_out(out_dir, descriptor, artifacts):
+    files = {
+        "overlay.json": artifacts["overlay_bytes"],
+        "overlay-manifest.json": artifacts["overlay_manifest_bytes"],
+        "overlay-meta.json": artifacts["meta_bytes"],
+        "build-receipt.json": artifacts["build_receipt_bytes"],
+        f"objects/{artifacts['overlay_sha256']}.json": artifacts["overlay_bytes"],
+    }
+    out_dir = Path(out_dir)
+    for rel, data in files.items():
+        target = out_dir / rel
+        if target.exists():
+            if target.read_bytes() != data:
+                raise CliError("history_overlay_out_conflict", f"existing history overlay output differs: {rel}", 2)
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    (out_dir / "overlay-meta.json").write_bytes(artifacts["meta_bytes"])
+
+
+def validate_history_overlay_document(doc, *, root, base, active, source=None, version=None):
+    if not isinstance(doc, dict) or doc.get("schema") != OVERLAY_SCHEMA:
+        raise CliError("history_overlay_invalid", "overlay schema invalid", 3)
+    if doc.get("baseRootIndexSha256") != root or doc.get("baseVersion") != base:
+        raise CliError("history_overlay_binding_mismatch", "overlay base/root pins mismatch", 3)
+    if doc.get("activeVersion") != active:
+        raise CliError("history_overlay_active_mismatch", "overlay activeVersion mismatch", 3)
+    if source is not None and doc.get("sourceManifestSha256") != source:
+        raise CliError("history_overlay_binding_mismatch", "overlay sourceManifestSha256 mismatch", 3)
+    if version is not None and doc.get("version") != version:
+        raise CliError("history_overlay_binding_mismatch", "overlay history version mismatch", 3)
+    if not isinstance(doc.get("version"), str) or not doc.get("version"):
+        raise CliError("history_overlay_invalid", "overlay version missing", 3)
+    if not isinstance(doc.get("sourceManifestSha256"), str) or not SHA_RE.fullmatch(doc.get("sourceManifestSha256")):
+        raise CliError("history_overlay_invalid", "overlay sourceManifestSha256 invalid", 3)
+    if not isinstance(doc.get("suppressIdentities"), list) or not isinstance(doc.get("rows"), list):
+        raise CliError("history_overlay_invalid", "overlay suppress/rows invalid", 3)
+    for ident in doc["suppressIdentities"]:
+        if not isinstance(ident, list) or len(ident) != 6 or not all(isinstance(x, str) for x in ident):
+            raise CliError("history_overlay_invalid", "overlay suppressIdentities item invalid", 3)
+    expected_keys = {"featureId", "code", "name", "level", "provinceCode", "provinceName", "year", "kind"}
+    for row in doc["rows"]:
+        if not isinstance(row, dict) or set(row.keys()) != expected_keys:
+            raise CliError("history_overlay_invalid", "overlay row fields invalid", 3)
+        if type(row.get("year")) is not int or row["year"] < 1949 or row["year"] > 2026:
+            raise CliError("history_overlay_invalid", "overlay row year invalid", 3)
+        if not all(isinstance(row.get(k), str) for k in expected_keys - {"year"}):
+            raise CliError("history_overlay_invalid", "overlay row field type invalid", 3)
+    return True
+
+
+def validate_overlay_meta_document(meta, overlay_doc, overlay_bytes, *, key, meta_key,
+                                   root, base, active, source, version, parent=None):
+    if not isinstance(meta, dict) or meta.get("schema") != OVERLAY_META_SCHEMA:
+        raise CliError("history_overlay_meta_invalid", "overlay meta schema invalid", 3)
+    if meta.get("baseRootIndexSha256") != root or meta.get("baseVersion") != base:
+        raise CliError("history_overlay_meta_invalid", "overlay meta base pins mismatch", 3)
+    if meta.get("activeVersion") != active:
+        raise CliError("history_overlay_meta_invalid", "overlay meta activeVersion mismatch", 3)
+    if meta.get("sourceManifestSha256") != source or meta.get("version") != version:
+        raise CliError("history_overlay_meta_invalid", "overlay meta source/version mismatch", 3)
+    if parent is not None and meta.get("parentVersion") != parent:
+        raise CliError("history_overlay_meta_invalid", "overlay meta parentVersion mismatch", 3)
+    if meta.get("overlayKey") != key or meta.get("metaKey") != meta_key:
+        raise CliError("history_overlay_meta_invalid", "overlay meta keys mismatch", 3)
+    if meta.get("overlayBytes") != len(overlay_bytes) or meta.get("overlayRawSha256") != sha256_hex(overlay_bytes):
+        raise CliError("history_overlay_meta_invalid", "overlay meta raw digest/bytes mismatch", 3)
+    projector = load_overlay_projector()
+    if meta.get("overlayContentSha256") != projector.overlay_content_sha256(overlay_doc):
+        raise CliError("history_overlay_meta_invalid", "overlay meta content digest mismatch", 3)
+    if not isinstance(meta.get("cumulativeChanges"), list):
+        raise CliError("history_overlay_meta_invalid", "overlay meta cumulativeChanges invalid", 3)
+    return True
+
+
+def validate_publish_history_parent(transport, descriptor, artifacts, old_info, parent_version):
+    mode = descriptor.get("parentMetaMode")
+    if parent_version is None:
+        if mode != "absent_parent_null":
+            raise CliError("history_parent_meta_invalid", "first publish must use absent-parent mode", 3)
+        return {"required": False, "reason": "first_publish_parent_null"}
+    parent_scopes = None
+    if old_info is not None:
+        parent_scopes = old_info["version"].get("scopes")
+    if not isinstance(parent_scopes, dict):
+        raise CliError("parent_version_invalid", "parent version scopes unavailable", 3)
+    if mode == "explicit":
+        local_raw = artifacts.get("parent_meta_raw")
+        if local_raw is None:
+            raise CliError("history_parent_meta_missing", "local parent overlay meta missing", 3)
+        parent_meta_key = f"{HISTORY_KEY_PREFIX}{descriptor['rootIndexSha256']}/overlays/{parent_version}.meta.json"
+        parent_meta_obj = transport.get_object(parent_meta_key, max_bytes=OVERLAY_META_MAX_BYTES)
+        if parent_meta_obj is None:
+            raise CliError("parent_overlay_meta_missing", "parent overlay meta object missing in bucket", 3)
+        if parent_meta_obj["bytes"] != local_raw:
+            raise CliError("parent_overlay_meta_mismatch", "bucket parent overlay meta differs from local retained meta", 3)
+        parent_meta = parse_json_bytes(parent_meta_obj["bytes"], "parent overlay meta")
+        if parent_meta.get("schema") != OVERLAY_META_SCHEMA:
+            raise CliError("parent_overlay_meta_invalid", "parent overlay meta schema invalid", 3)
+        for field, expected in (
+            ("baseRootIndexSha256", descriptor["rootIndexSha256"]),
+            ("sourceManifestSha256", descriptor["sourceManifestSha256"]),
+            ("version", descriptor["version"]),
+            ("baseVersion", descriptor["baseVersion"]),
+            ("activeVersion", parent_version),
+        ):
+            if parent_meta.get(field) != expected:
+                raise CliError("parent_overlay_meta_invalid", f"parent overlay meta {field} mismatch", 3)
+        overlay_key = f"{HISTORY_KEY_PREFIX}{descriptor['rootIndexSha256']}/overlays/{parent_version}.json"
+        if parent_meta.get("overlayKey") != overlay_key:
+            raise CliError("parent_overlay_meta_invalid", "parent overlay meta key mismatch", 3)
+        overlay_obj = transport.get_object(overlay_key, max_bytes=OVERLAY_MAX_BYTES)
+        if overlay_obj is None:
+            raise CliError("parent_overlay_missing", "parent overlay object missing in bucket", 3)
+        if (len(overlay_obj["bytes"]) != parent_meta.get("overlayBytes")
+                or sha256_hex(overlay_obj["bytes"]) != parent_meta.get("overlayRawSha256")):
+            raise CliError("parent_overlay_mismatch", "parent overlay object digest differs from parent meta", 3)
+        parent_doc = parse_json_bytes(overlay_obj["bytes"], "parent overlay")
+        validate_history_overlay_document(
+            parent_doc, root=descriptor["rootIndexSha256"], base=descriptor["baseVersion"],
+            active=parent_version, source=descriptor["sourceManifestSha256"], version=descriptor["version"])
+        return {
+            "required": True, "parentVersion": parent_version, "overlayKey": overlay_key,
+            "overlayRawSha256": parent_meta.get("overlayRawSha256"),
+            "metaKey": parent_meta_key, "metaSha256": sha256_hex(parent_meta_obj["bytes"]),
+            "strong_binding": True,
+        }
+    if mode == "absent_parent_nonnull_assumed_empty":
+        if parent_scopes:
+            raise CliError(
+                "parent_overlay_meta_required",
+                "parent version has non-empty scopes; retained parent overlay meta input is required to build cumulative overlay",
+                3, {"parent_version": parent_version, "scope_count": len(parent_scopes)},
+            )
+        return {"required": False, "reason": "parent_empty_scopes_no_overlay", "parentVersion": parent_version}
+    raise CliError("history_parent_meta_invalid", "unsupported parent meta mode", 3)
+
+
+def upload_and_verify_history_overlay(transport, descriptor, artifacts, write_id):
+    uploaded = 0
+    already_present = 0
+    recovered = 0
+    items = [
+        ("overlay", descriptor["overlay"], artifacts["overlay_bytes"], artifacts["overlay_sha256"]),
+        ("meta", descriptor["meta"], artifacts["meta_bytes"], artifacts["meta_sha256"]),
+    ]
+    for label, ref, data, digest in items:
+        key = ref["key"]
+        try:
+            transport.put_object(key, data, if_none_match="*", write_id=write_id)
+            uploaded += 1
+        except AwsPutError as exc:
+            if exc.kind == "precondition_failed":
+                existing = transport.get_object(key, max_bytes=OVERLAY_MAX_BYTES if label == "overlay" else OVERLAY_META_MAX_BYTES)
+                if existing is not None and existing["bytes"] == data and sha256_hex(existing["bytes"]) == digest:
+                    already_present += 1
+                else:
+                    raise CliError("history_overlay_immutable_conflict",
+                                   f"history overlay immutable key exists with different content: {key}", 3,
+                                   {"key": key, "aws_code": exc.aws_code}) from exc
+            else:
+                raise CliError("history_overlay_put_failed", f"history overlay put failed: {key}", 3,
+                               {"key": key, "kind": exc.kind, "aws_code": exc.aws_code}) from exc
+        except AwsPutAmbiguous as exc:
+            existing = transport.get_object(key, max_bytes=OVERLAY_MAX_BYTES if label == "overlay" else OVERLAY_META_MAX_BYTES)
+            if existing is not None and existing["bytes"] == data and sha256_hex(existing["bytes"]) == digest:
+                recovered += 1
+            else:
+                raise CliError("history_overlay_ambiguous_write",
+                               f"history overlay put ambiguous and readback did not confirm: {key}", 3,
+                               {"key": key, "ambiguous": exc.kind, "aws_code": exc.aws_code}) from exc
+    # Exact GET read-back of both companion objects and cross-bindings before current CAS.
+    overlay_obj = transport.get_object(descriptor["overlay"]["key"], max_bytes=OVERLAY_MAX_BYTES)
+    if overlay_obj is None:
+        raise CliError("history_overlay_readback_missing", "overlay object missing after upload", 3)
+    if overlay_obj["bytes"] != artifacts["overlay_bytes"] or sha256_hex(overlay_obj["bytes"]) != descriptor["overlay"]["sha256"]:
+        raise CliError("history_overlay_readback_mismatch", "overlay readback bytes/sha mismatch", 3)
+    meta_obj = transport.get_object(descriptor["meta"]["key"], max_bytes=OVERLAY_META_MAX_BYTES)
+    if meta_obj is None:
+        raise CliError("history_overlay_readback_missing", "overlay meta missing after upload", 3)
+    if meta_obj["bytes"] != artifacts["meta_bytes"] or sha256_hex(meta_obj["bytes"]) != descriptor["meta"]["sha256"]:
+        raise CliError("history_overlay_readback_mismatch", "overlay meta readback bytes/sha mismatch", 3)
+    overlay_doc = parse_json_bytes(overlay_obj["bytes"], "history overlay")
+    validate_history_overlay_document(
+        overlay_doc, root=descriptor["rootIndexSha256"], base=descriptor["baseVersion"],
+        active=descriptor["activeVersion"], source=descriptor["sourceManifestSha256"], version=descriptor["version"])
+    meta_doc = parse_json_bytes(meta_obj["bytes"], "history overlay meta")
+    validate_overlay_meta_document(
+        meta_doc, overlay_doc, overlay_obj["bytes"], key=descriptor["overlay"]["key"],
+        meta_key=descriptor["meta"]["key"], root=descriptor["rootIndexSha256"],
+        base=descriptor["baseVersion"], active=descriptor["activeVersion"],
+        source=descriptor["sourceManifestSha256"], version=descriptor["version"],
+        parent=descriptor["parentVersion"])
+    return {
+        "uploaded": uploaded, "already_present": already_present, "recovered": recovered,
+        "readback_count": 2, "overlay_sha256": descriptor["overlay"]["sha256"],
+        "meta_sha256": descriptor["meta"]["sha256"],
+    }
+
+
+def verify_rollback_history_overlay(transport, target_sha, target_info, trusted_base, current_version=None):
+    version = target_info["version"]
+    scopes = version.get("scopes")
+    if not isinstance(scopes, dict):
+        raise CliError("rollback_target_invalid", "rollback target scopes invalid", 3)
+    if not scopes:
+        return {"required": False, "reason": "empty_scopes_base_snapshot", "targetVersion": target_sha}
+    root = trusted_base["root_index_sha256"]
+    base = trusted_base["base_version"]
+    key = f"{HISTORY_KEY_PREFIX}{root}/overlays/{target_sha}.json"
+    meta_key = f"{HISTORY_KEY_PREFIX}{root}/overlays/{target_sha}.meta.json"
+    overlay_obj = transport.get_object(key, max_bytes=OVERLAY_MAX_BYTES)
+    if overlay_obj is None:
+        target_meta_present = transport.get_object(meta_key, max_bytes=OVERLAY_META_MAX_BYTES) is not None
+        current_new_chain = False
+        if current_version is not None:
+            current_meta_key = f"{HISTORY_KEY_PREFIX}{root}/overlays/{current_version}.meta.json"
+            current_new_chain = transport.get_object(current_meta_key, max_bytes=OVERLAY_META_MAX_BYTES) is not None
+        if target_meta_present or current_new_chain or trusted_base.get("history_required") is True:
+            raise CliError("rollback_overlay_missing", "rollback target non-empty version overlay missing", 3,
+                           {"target": target_sha, "key": key,
+                            "history_mode": trusted_base.get("history_mode")})
+        # Legacy/phase-compatible pre-overlay active chain: missing companion meta and non-full root
+        # preserve old rollback behavior.
+        return {
+            "required": False, "reason": "legacy_chain_without_overlay", "targetVersion": target_sha,
+            "legacyWithoutOverlay": True, "overlayKey": key, "metaKey": meta_key,
+        }
+    overlay_doc = parse_json_bytes(overlay_obj["bytes"], "rollback overlay")
+    validate_history_overlay_document(overlay_doc, root=root, base=base, active=target_sha)
+    result = {
+        "required": True, "targetVersion": target_sha, "overlayKey": key,
+        "overlayBytes": len(overlay_obj["bytes"]), "overlayRawSha256": sha256_hex(overlay_obj["bytes"]),
+        "overlayContentSha256": load_overlay_projector().overlay_content_sha256(overlay_doc),
+        "metaKey": meta_key, "metaPresent": False, "legacyWithoutMeta": False, "strongBinding": False,
+    }
+    meta_obj = transport.get_object(meta_key, max_bytes=OVERLAY_META_MAX_BYTES)
+    if meta_obj is not None:
+        meta_doc = parse_json_bytes(meta_obj["bytes"], "rollback overlay meta")
+        validate_overlay_meta_document(
+            meta_doc, overlay_doc, overlay_obj["bytes"], key=key, meta_key=meta_key,
+            root=root, base=base, active=target_sha,
+            source=meta_doc.get("sourceManifestSha256"), version=meta_doc.get("version"),
+            parent=version.get("parentVersion"))
+        result.update({
+            "metaPresent": True, "strongBinding": True,
+            "metaSha256": sha256_hex(meta_obj["bytes"]),
+        })
+    else:
+        # Old legal overlays created before companion meta remain rollback-readable.
+        result["legacyWithoutMeta"] = True
+    return result
+
+
 def cmd_dry_run(args):
     cfg = _validate_common_args(args)
     package = load_local_package(args.package_dir, args.verified_list, args.version_sha)
@@ -1262,7 +1718,32 @@ def cmd_dry_run(args):
             "topology plan report with publicationBinding is required",
             2,
         )
-    plan, digest = build_plan(package, cfg["bucket"], cfg["endpoint"])
+    history_opts = parse_history_overlay_args(args)
+    summary_fixture = (isinstance(package.get("summary"), dict)
+                       and package["summary"].get("fixture") is True)
+    if history_opts is None and not summary_fixture:
+        # Classify the actual trusted base root/phase runtime config first; do
+        # not reject legitimate legacy phase packages based on fixture=false.
+        transport = AwsCliTransport(
+            cfg["aws_command"], cfg["bucket"], cfg["endpoint"], cfg["work_dir"], cfg["timeout"]
+        )
+        trusted_base = read_trusted_bucket_base(transport)
+        if trusted_base.get("history_required") is True:
+            raise CliError(
+                "history_overlay_args_required",
+                "trusted full/unclassified root requires --history-source-root/manifest/manifest-sha256/version; omitting flags is not allowed",
+                2,
+                {"history_mode": trusted_base.get("history_mode"),
+                 "history_reason": trusted_base.get("history_reason"),
+                 "root_scope": trusted_base.get("root_scope")},
+            )
+    history_descriptor = None
+    history_artifacts = None
+    if history_opts is not None:
+        history_descriptor, history_artifacts = build_package_history_overlay(package, history_opts)
+        if history_opts.get("out_dir") is not None:
+            write_history_overlay_out(history_opts["out_dir"], history_descriptor, history_artifacts)
+    plan, digest = build_plan(package, cfg["bucket"], cfg["endpoint"], history_descriptor)
     result = {
         "schema": "ctamap-native-feature-publish-dry-run-v1",
         "ok": True,
@@ -1274,6 +1755,15 @@ def cmd_dry_run(args):
         "plan": plan,
         "plan_sha256": digest,
     }
+    if history_descriptor is not None:
+        result["history_overlay"] = {
+            k: history_descriptor[k] for k in (
+                "schema", "version", "sourceManifestSha256", "rootIndexSha256", "baseVersion",
+                "parentVersion", "activeVersion", "parentMetaMode", "parentMetaProvided",
+                "parentMetaRawSha256", "overlay", "meta", "overlayContentSha256", "changesSha256",
+                "counts", "cumulativeChanges",
+            )
+        }
     _write_receipt(args.receipt_out, result)
     _print_json(result)
     return 0
@@ -1290,7 +1780,33 @@ def cmd_publish(args):
             "topology plan report with publicationBinding is required",
             2,
         )
-    plan, digest = build_plan(package, cfg["bucket"], cfg["endpoint"])
+    history_opts = parse_history_overlay_args(args)
+    summary_fixture = (isinstance(package.get("summary"), dict)
+                       and package["summary"].get("fixture") is True)
+    history_descriptor = None
+    history_artifacts = None
+    if history_opts is not None:
+        history_descriptor, history_artifacts = build_package_history_overlay(package, history_opts)
+        if history_opts.get("out_dir") is not None:
+            write_history_overlay_out(history_opts["out_dir"], history_descriptor, history_artifacts)
+    plan, digest = build_plan(package, cfg["bucket"], cfg["endpoint"], history_descriptor)
+    trusted_base_pre = None
+    transport = AwsCliTransport(
+        cfg["aws_command"], cfg["bucket"], cfg["endpoint"], cfg["work_dir"], cfg["timeout"]
+    )
+    if history_opts is None and not summary_fixture:
+        # Classify trusted root/phase config before plan digest rejection so
+        # genuine phase compatibility is never misclassified as missing history.
+        trusted_base_pre = read_trusted_bucket_base(transport)
+        if trusted_base_pre.get("history_required") is True:
+            raise CliError(
+                "history_overlay_args_required",
+                "trusted full/unclassified root requires --history-source-root/manifest/manifest-sha256/version; omitting flags is not allowed",
+                3,
+                {"history_mode": trusted_base_pre.get("history_mode"),
+                 "history_reason": trusted_base_pre.get("history_reason"),
+                 "root_scope": trusted_base_pre.get("root_scope")},
+            )
     if not args.plan_sha256:
         raise CliError("plan_digest_required", "--plan-sha256 from dry-run is required", 2)
     require_sha(args.plan_sha256, "--plan-sha256", 2)
@@ -1302,19 +1818,27 @@ def cmd_publish(args):
             {"expected": args.plan_sha256, "actual": digest},
         )
 
-    transport = AwsCliTransport(
-        cfg["aws_command"], cfg["bucket"], cfg["endpoint"], cfg["work_dir"], cfg["timeout"]
-    )
     # Before any immutable upload or current CAS: verify target-bucket trusted
     # root/base-manifest pins, the existing current snapshot chain, optional
     # metadata exactness, and parentVersion continuity.
-    trusted_base = read_trusted_bucket_base(transport)
+    trusted_base = trusted_base_pre if trusted_base_pre is not None else read_trusted_bucket_base(transport)
     verify_package_against_trusted_base(package, trusted_base)
+    if history_opts is None and trusted_base.get("history_required") is True:
+        code = "history_overlay_required" if summary_fixture else "history_overlay_args_required"
+        raise CliError(
+            code,
+            "trusted root requires history overlay; caller omitted history arguments (bypass rejected)",
+            3,
+            {"history_mode": trusted_base.get("history_mode"),
+             "history_reason": trusted_base.get("history_reason"),
+             "root_scope": trusted_base.get("root_scope")},
+        )
     old = read_current(transport)
+    old_info = None
     if old is not None:
         if old["current"]["version"] == package["version_sha"]:
             raise CliError("version_already_active", "target version is already current", 3)
-        validate_current_snapshot(transport, old, trusted_base)
+        old_info = validate_current_snapshot(transport, old, trusted_base)
         if package["parent_version"] != old["current"]["version"]:
             raise CliError(
                 "parent_version_mismatch",
@@ -1330,6 +1854,16 @@ def cmd_publish(args):
                 3,
                 {"parent_version": package["parent_version"]},
             )
+    history_parent_info = None
+    if history_descriptor is not None:
+        if (history_descriptor["rootIndexSha256"] != trusted_base["root_index_sha256"]
+                or history_descriptor["baseVersion"] != trusted_base["base_version"]
+                or history_descriptor["parentVersion"] != package["parent_version"]
+                or history_descriptor["activeVersion"] != package["version_sha"]):
+            raise CliError("history_overlay_binding_mismatch",
+                           "history overlay descriptor does not match trusted base/package", 3)
+        history_parent_info = validate_publish_history_parent(
+            transport, history_descriptor, history_artifacts, old_info, package["parent_version"])
 
     write_id = uuid.uuid4().hex
     uploaded = 0
@@ -1388,6 +1922,10 @@ def cmd_publish(args):
     # True read-back of every immutable object + transitive graph before current.
     readback_package_objects(transport, package)
     readback_count = len(package["objects"])
+    history_readback = None
+    if history_descriptor is not None:
+        history_readback = upload_and_verify_history_overlay(
+            transport, history_descriptor, history_artifacts, write_id)
 
     # Re-check old current after immutable read-back; any change fails closed.
     old_after_readback = read_current(transport)
@@ -1504,6 +2042,22 @@ def cmd_publish(args):
         "activated_versions": next_current.get("activatedVersions", []),
         **ambiguous_info,
     }
+    if history_descriptor is not None:
+        result["history_overlay"] = {
+            "version": history_descriptor["version"],
+            "sourceManifestSha256": history_descriptor["sourceManifestSha256"],
+            "rootIndexSha256": history_descriptor["rootIndexSha256"],
+            "baseVersion": history_descriptor["baseVersion"],
+            "parentVersion": history_descriptor["parentVersion"],
+            "activeVersion": history_descriptor["activeVersion"],
+            "overlay": history_descriptor["overlay"],
+            "meta": history_descriptor["meta"],
+            "overlayContentSha256": history_descriptor["overlayContentSha256"],
+            "changesSha256": history_descriptor["changesSha256"],
+            "counts": history_descriptor["counts"],
+            "parent_binding": history_parent_info,
+            "readback": history_readback,
+        }
     result["result_sha256"] = sha256_hex(canonical_bytes({k: v for k, v in result.items() if k != "result_sha256"}))
     _write_receipt(args.receipt_out, result)
     _print_json(result)
@@ -1554,6 +2108,8 @@ def cmd_rollback(args):
         )
     if target_info.get("base_pins") is not None:
         verify_base_pins(target_info["base_pins"], trusted_base, "rollback_target")
+    rollback_history = verify_rollback_history_overlay(
+        transport, target_sha, target_info, trusted_base, current_version=old["current"]["version"])
 
     # Re-check current after target read-back; any change fails closed.
     old_after_readback = read_current(transport)
@@ -1643,6 +2199,7 @@ def cmd_rollback(args):
         "activated_versions": next_current.get("activatedVersions", []),
         **ambiguous_info,
     }
+    result["history_overlay"] = rollback_history
     result["result_sha256"] = sha256_hex(canonical_bytes({k: v for k, v in result.items() if k != "result_sha256"}))
     _write_receipt(args.receipt_out, result)
     _print_json(result)
@@ -1888,6 +2445,12 @@ def build_parser():
     dry.add_argument("--verified-list", required=True, help="producer build summary JSON (local verification list)")
     dry.add_argument("--version-sha", required=True, help="explicit target version sha256")
     dry.add_argument("--require-publication-binding", action="store_true", help="require topology plan publicationBinding")
+    dry.add_argument("--history-source-root", help="local pinned 78-year thin search packages root for overlay projection")
+    dry.add_argument("--history-source-manifest", help="local pinned 78-year thin search index manifest JSON")
+    dry.add_argument("--history-source-manifest-sha256", help="expected source search manifest raw sha256")
+    dry.add_argument("--history-version", help="history index data version string (e.g. full-1949-2026-macau-composed-v1)")
+    dry.add_argument("--history-parent-meta", help="retained parent overlay-meta.json for cumulative projection")
+    dry.add_argument("--history-overlay-out", help="optional local directory to write generated overlay artifacts/meta")
     dry.set_defaults(func=cmd_dry_run)
 
     pub = subparsers.add_parser("publish", help="apply reviewed plan: immutable upload/readback then CAS current")
@@ -1898,6 +2461,12 @@ def build_parser():
     pub.add_argument("--apply", action="store_true", help="explicitly authorize remote writes")
     pub.add_argument("--plan-sha256", help="plan digest printed by dry-run")
     pub.add_argument("--require-publication-binding", action="store_true", help="require topology plan publicationBinding")
+    pub.add_argument("--history-source-root", help="local pinned 78-year thin search packages root for overlay projection")
+    pub.add_argument("--history-source-manifest", help="local pinned 78-year thin search index manifest JSON")
+    pub.add_argument("--history-source-manifest-sha256", help="expected source search manifest raw sha256")
+    pub.add_argument("--history-version", help="history index data version string (e.g. full-1949-2026-macau-composed-v1)")
+    pub.add_argument("--history-parent-meta", help="retained parent overlay-meta.json for cumulative projection")
+    pub.add_argument("--history-overlay-out", help="optional local directory to write generated overlay artifacts/meta")
     pub.set_defaults(func=cmd_publish)
 
     rb = subparsers.add_parser("rollback", help="rollback only to an already activated version")
