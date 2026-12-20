@@ -1856,8 +1856,11 @@ function setLevel(value) {
     } else {
       province.value = 'all'
     }
+  } else if (/^\d{6}$/.test(String(province.value || ''))) {
+    // 切到省级时保留当前明确六位省码，避免普通切层把单省查看隐式重置为全国 all。
+    lastProvince.value = province.value
   } else {
-    // 返回省级即全国视图；单省只由显式省份切换或含单省深链接进入，不在层级切换时隐式保留
+    // 全国总览或无有效省码时才回到 all（非法/空省码仍按原语义恢复全国）。
     province.value = 'all'
     lastProvince.value = 'all'
   }
@@ -2933,7 +2936,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div v-if="level !== 'province'" class="rail__group rail__group--province">
+      <div v-if="level !== 'province' || activeProvince !== 'all'" class="rail__group rail__group--province">
         <label class="rail__label" for="atlas-province">省份</label>
         <div class="select-wrap">
           <select

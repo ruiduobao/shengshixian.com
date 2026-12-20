@@ -15,14 +15,19 @@ What is covered for each target province (广东 440000, 浙江 330000, 山东 3
      (featureId removed, level/province kept), switch to prefecture (selection
      cleared, province kept), change the province dropdown (URL/province/units
      updated, featureId cleared), switch level again (new province kept),
-     reload the URL (state restored), and return to province level (province
-     parameter dropped).
+     reload the URL (state restored), and return to province level (explicit
+     province is preserved; the existing province selector is visible and
+     operable at single-province province level, including explicit 全国).
   4. Sichuan cross-year flow (2026 -> 2025 -> 2024) while retaining the clicked
      province, clearing selection on year change, and matching each year's
      county/prefecture counts and URL.
   5. Sichuan rapid switching: click province then immediately switch level,
      same-tick level clicks, rapid year changes, and rapid province dropdown
      changes; final state must match the last requested target.
+  6. Beijing ordinary order prefecture(110000) -> province keeps 110000; at
+     that single-province province level the existing province selector is
+     visible and its explicit 全国 option reaches national all provinces directly;
+     malformed province query falls back to national all.
 
 Run against the existing local preview (rerun after rebuilding/restarting it):
     python -B qa/e2e/province_switch.py --base-url http://127.0.0.1:8912
@@ -113,10 +118,13 @@ def load_expected(site, year=YEAR):
             raise RuntimeError(f"province feature {code} not found in /api/features")
         counties = feature_collection(site, "county", code, year=year)
         prefectures = feature_collection(site, "prefecture", code, year=year)
+        single_province = feature_collection(site, "province", code, year=year)
         if not counties:
             raise RuntimeError(f"no county features for province {code}")
         if not prefectures:
             raise RuntimeError(f"no prefecture features for province {code}")
+        if not single_province:
+            raise RuntimeError(f"no single-province feature for {code}")
         out[code] = {
             "province_feature": province_feature,
             "province_name": province_feature["name"],
@@ -125,6 +133,7 @@ def load_expected(site, year=YEAR):
             "county_count": len(counties),
             "prefecture_feature": prefectures[0],
             "prefecture_count": len(prefectures),
+            "province_single_count": len(single_province),
         }
     return out, len(provinces)
 
@@ -136,8 +145,11 @@ def load_one(site, code, year=YEAR):
         raise RuntimeError(f"province feature {code} not found for year {year}")
     counties = feature_collection(site, "county", code, year=year)
     prefectures = feature_collection(site, "prefecture", code, year=year)
+    single_province = feature_collection(site, "province", code, year=year)
     if not counties or not prefectures:
         raise RuntimeError(f"missing county/prefecture features for {code} in {year}")
+    if not single_province:
+        raise RuntimeError(f"missing single-province feature for {code} in {year}")
     return {
         "province_feature": province_feature,
         "province_name": province_feature["name"],
@@ -146,6 +158,7 @@ def load_one(site, code, year=YEAR):
         "county_count": len(counties),
         "prefecture_feature": prefectures[0],
         "prefecture_count": len(prefectures),
+        "province_single_count": len(single_province),
     }
 
 
@@ -206,10 +219,16 @@ def wait_level_loaded(page, level_key, level_label=None, province=None, year=YEA
           const params = new URLSearchParams(location.search);
           if (params.get('level') !== levelKey) return false;
           if (params.get('year') !== String(year)) return false;
+          const pv = params.get('province') || '';
           if (levelKey === 'province') {
-            if (params.has('province')) return false;
+            if (province) {
+              if (pv !== province) return false;
+            } else if (pv !== '') {
+              return false;
+            }
+          } else if (province === 'all') {
+            if (pv !== 'all') return false;
           } else {
-            const pv = params.get('province') || '';
             if (!/^\\d{6}$/.test(pv)) return false;
             if (province && pv !== province) return false;
           }
@@ -224,7 +243,6 @@ def wait_level_loaded(page, level_key, level_label=None, province=None, year=YEA
         arg=[year, level_key, label, province],
         timeout=timeout,
     )
-
 
 def open_province_page(page, base_url, year=YEAR):
     page.goto(base_url + f"/atlas/?year={year}&level=province", wait_until="domcontentloaded", timeout=30000)
@@ -380,6 +398,36 @@ def verify_province_retained(case, page, *, level_key, target_code, target_name,
     case.check(
         actual_units == expected_count,
         f"{origin}: {label}地图应加载 {target_name} 的 {expected_count} 个单元（实际 {actual_units}）",
+    )
+
+
+def verify_province_level_retained(case, page, *, target_code, target_name, expected_count, origin, year=YEAR):
+    q = query_of(page.url)
+    case.check(q.get("level") == ["province"], f"{origin}: URL level=province（实际 {q.get('level')}）")
+    case.check(
+        q.get("province") == [target_code],
+        f"{origin}: 保持明确省={target_code}（实际 {q.get('province')}，URL={page.url}）",
+    )
+    case.check(q.get("year") == [str(year)], f"{origin}: URL 保留 year={year}（实际 {q.get('year')}）")
+    case.check("featureId" not in q, f"{origin}: URL 清除 featureId（实际 {page.url}）")
+    case.check(page.locator(".detail").count() == 0, f"{origin}: 详情抽屉关闭")
+    case.check(page.locator(".map__units path.unit.is-selected").count() == 0, f"{origin}: 清除地图高亮")
+    select = page.locator("#atlas-province")
+    case.check(
+        select.count() == 1 and select.is_visible(),
+        f"{origin}: 省级单省视图显示既有省份选择器",
+    )
+    if select.count() == 1:
+        case.check(
+            select.input_value() == target_code,
+            f"{origin}: 省份选择器显示 {target_name}（{target_code}），实际 {select.input_value()!r}",
+        )
+        all_option_text = page.locator("#atlas-province option[value='all']").first.text_content().strip()
+        case.check(all_option_text == "全国", f"{origin}: 省份选择器提供“全国”选项（实际 {all_option_text!r}）")
+    units = page.locator(".map__units path.unit").count()
+    case.check(
+        units == expected_count,
+        f"{origin}: 加载 {target_name} 单省 {expected_count} 个省级单元（实际 {units}）",
     )
 
 
@@ -595,17 +643,16 @@ def scenario_county_flow(browser, site, datasets, province_count, code, year=YEA
         )
 
         click_level(page, "province")
-        wait_level_loaded(page, "province", "省级")
+        wait_level_loaded(page, "province", "省级", province=other_code)
         wait_detail_closed(page)
-        q = query_of(page.url)
-        case.check(q.get("level") == ["province"], f"返回省级后 URL level=province（实际 {page.url}）")
-        case.check("province" not in q, f"返回省级后 URL 移除 province 参数（实际 {page.url}）")
-        case.check("featureId" not in q, f"返回省级后 URL 移除 featureId 参数（实际 {page.url}）")
-        case.check(page.locator("#atlas-province").count() == 0, "返回省级后隐藏省级下拉")
-        back_units = page.locator(".map__units path.unit").count()
-        case.check(
-            back_units == province_count,
-            f"返回省级后加载全部 {province_count} 个省级单元（实际 {back_units}）",
+        verify_province_level_retained(
+            case,
+            page,
+            target_code=other_code,
+            target_name=other_name,
+            expected_count=other["province_single_count"],
+            origin=f"从{other_name}县级返回省级",
+            year=YEAR,
         )
     except Exception as exc:  # noqa: BLE001
         case.fail(f"执行异常 {type(exc).__name__}: {exc}")
@@ -845,6 +892,92 @@ def scenario_rapid_switch(browser, site, datasets, code="510000", other_code="33
     return case
 
 
+def scenario_beijing_level_switch_and_national(browser, site, datasets, province_count, year=YEAR):
+    ds = load_one(site, BEIJING, year=year)
+    case = Case("北京(110000) 地级→省级保持北京与省级内明确全国入口")
+    log = PageLog()
+    context = page = None
+    try:
+        context, page = make_page(browser, site.base_url, log)
+        page.goto(
+            site.base_url + f"/atlas/?year={year}&level=prefecture&province={BEIJING}",
+            wait_until="domcontentloaded",
+            timeout=30000,
+        )
+        page.wait_for_selector(".atlas", timeout=15000)
+        wait_level_loaded(page, "prefecture", "地级", province=BEIJING, year=year)
+        click_level(page, "province")
+        wait_level_loaded(page, "province", "省级", province=BEIJING, year=year)
+        wait_detail_closed(page)
+        verify_province_level_retained(
+            case,
+            page,
+            target_code=BEIJING,
+            target_name=ds["province_name"],
+            expected_count=ds["province_single_count"],
+            origin="北京地级→省级普通切换",
+            year=year,
+        )
+
+        # 当前已处于北京单省省级视图：直接通过该级可见的既有省份选择器明确选“全国”。
+        select = page.locator("#atlas-province")
+        select.wait_for(state="visible", timeout=5000)
+        all_option_text = page.locator("#atlas-province option[value='all']").first.text_content().strip()
+        case.check(all_option_text == "全国", f"省级单省视图省份选择器明确提供“全国”选项（实际 {all_option_text!r}）")
+        page.select_option("#atlas-province", "all")
+        wait_level_loaded(page, "province", "省级", year=year)
+        wait_detail_closed(page)
+        q = query_of(page.url)
+        case.check(q.get("level") == ["province"], f"省级单省明确选全国后 URL level=province（实际 {page.url}）")
+        case.check("province" not in q, f"省级单省明确选全国后 URL 不带 province 参数（实际 {page.url}）")
+        case.check("featureId" not in q, f"省级单省明确选全国后 URL 清除 featureId（实际 {page.url}）")
+        case.check(page.locator("#atlas-province").count() == 0, "全国省级视图恢复隐藏省份选择器")
+        national_units = page.locator(".map__units path.unit").count()
+        case.check(
+            national_units == province_count,
+            f"省级单省明确选全国后加载全部 {province_count} 个省级单元（实际 {national_units}）",
+        )
+    except Exception as exc:  # noqa: BLE001
+        case.fail(f"执行异常 {type(exc).__name__}: {exc}")
+    finally:
+        if context:
+            context.close()
+    check_page_clean(case, log)
+    return case
+
+
+def scenario_invalid_province_fallback(browser, site, province_count, year=YEAR):
+    case = Case("非法省份参数回退全国总览")
+    log = PageLog()
+    context = page = None
+    try:
+        context, page = make_page(browser, site.base_url, log)
+        page.goto(
+            site.base_url + f"/atlas/?year={year}&level=province&province=not-a-code",
+            wait_until="domcontentloaded",
+            timeout=30000,
+        )
+        page.wait_for_selector(".atlas", timeout=15000)
+        wait_level_loaded(page, "province", "省级", year=year)
+        wait_detail_closed(page)
+        q = query_of(page.url)
+        case.check(q.get("level") == ["province"], f"非法省回退后 URL level=province（实际 {page.url}）")
+        case.check("province" not in q, f"非法省回退后 URL 移除 province 参数（实际 {page.url}）")
+        case.check("featureId" not in q, f"非法省回退后 URL 清除 featureId（实际 {page.url}）")
+        units = page.locator(".map__units path.unit").count()
+        case.check(
+            units == province_count,
+            f"非法省回退后加载全部 {province_count} 个省级单元（实际 {units}）",
+        )
+    except Exception as exc:  # noqa: BLE001
+        case.fail(f"执行异常 {type(exc).__name__}: {exc}")
+    finally:
+        if context:
+            context.close()
+    check_page_clean(case, log)
+    return case
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -909,6 +1042,10 @@ def main():
                     cases.append(scenario_cross_year(browser, site, datasets, "510000"))
                     print("\n=== 四川(510000) 快速切换省份/层级/年份 ===")
                     cases.append(scenario_rapid_switch(browser, site, datasets, "510000", "330000"))
+                    print("\n=== 北京(110000) 地级→省级保持北京与明确全国入口 ===")
+                    cases.append(scenario_beijing_level_switch_and_national(browser, site, datasets, province_count))
+                    print("\n=== 非法省份参数回退全国总览 ===")
+                    cases.append(scenario_invalid_province_fallback(browser, site, province_count))
                 finally:
                     browser.close()
 
@@ -927,7 +1064,7 @@ def main():
             if failed:
                 print("结果: FAIL（已复现/存在缺陷，或修复未达到预期）")
                 return 1
-            print("结果: PASS（点击省级地图后切换县/地级保持该省，选区与 URL 联动正常）")
+            print("结果: PASS（点击省级地图后切换县/地级保持该省，省级普通切层保留明确省，明确全国与非法省回退、选区与 URL 联动正常）")
             return 0
     except (harness.HarnessError, RuntimeError, PlaywrightError) as exc:
         print(f"BLOCKED {type(exc).__name__}: {exc}")

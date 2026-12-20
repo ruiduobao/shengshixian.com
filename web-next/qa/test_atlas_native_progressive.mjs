@@ -1690,3 +1690,86 @@ test('Atlas close filters late boot rejection and catch without touching new rou
   assert.equal(catchApp.events.slice(catchEventsBefore).includes('ctamap:url-change'), false);
   assert.equal(catchApp.currentUrl(), `http://localhost${route}`);
 });
+
+
+test('Atlas switching to province level preserves explicit province and avoids nation-wide all request', async () => {
+  const app = createAtlas('/atlas/?year=1999&level=prefecture&province=110000');
+  await app.api.boot();
+  await settle(app.state);
+  assert.equal(app.state.province.value, '110000');
+  const before = app.calls.length;
+  app.api.setLevel('province');
+  await settle(app.state);
+  const provinceCalls = app.calls.slice(before).filter((call) => call.level === 'province' && call.year === 1999);
+  assert.equal(provinceCalls.length, 1, 'level switch should issue one province-level request');
+  assert.equal(provinceCalls[0].province, '110000', 'explicit Beijing must not be reset to all');
+  assert.equal(app.state.level.value, 'province');
+  assert.equal(app.state.province.value, '110000');
+  assert.equal(app.state.featuresKey.value, '1999|province|110000');
+  assert.match(app.currentUrl(), /[?&]level=province(?:&|$)/);
+  assert.match(app.currentUrl(), /[?&]province=110000(?:&|$)/);
+  assert.equal(app.calls.slice(before).some((call) => call.level === 'province' && call.province === 'all'), false);
+});
+
+test('Atlas province-level switch still allows explicit national overview and repairs invalid/empty province to all', async () => {
+  const national = createAtlas('/atlas/?year=1999&level=prefecture&province=all');
+  await national.api.boot();
+  await settle(national.state);
+  const beforeNational = national.calls.length;
+  national.api.setLevel('province');
+  await settle(national.state);
+  const nationalCalls = national.calls.slice(beforeNational).filter((call) => call.level === 'province' && call.year === 1999);
+  assert.equal(nationalCalls.length, 1);
+  assert.equal(nationalCalls[0].province, 'all');
+  assert.equal(national.state.province.value, 'all');
+  assert.equal(national.state.featuresKey.value, '1999|province|all');
+  assert.doesNotMatch(national.currentUrl(), /[?&]province=/);
+
+  const invalid = createAtlas('/atlas/?year=1999&level=prefecture&province=not-a-code');
+  await invalid.api.boot();
+  await settle(invalid.state);
+  assert.equal(invalid.state.province.value, 'all');
+  const beforeInvalid = invalid.calls.length;
+  invalid.api.setLevel('province');
+  await settle(invalid.state);
+  const invalidCalls = invalid.calls.slice(beforeInvalid).filter((call) => call.level === 'province' && call.year === 1999);
+  assert.equal(invalidCalls.length, 1);
+  assert.equal(invalidCalls[0].province, 'all');
+  assert.equal(invalid.state.featuresKey.value, '1999|province|all');
+  assert.doesNotMatch(invalid.currentUrl(), /[?&]province=/);
+});
+
+
+test('Atlas single-province province level exposes existing selector and explicit all/code selections remain operable', async () => {
+  const source = fs.readFileSync(new URL('../src/views/Atlas.vue', import.meta.url), 'utf8');
+  const templateStart = source.indexOf('<template>');
+  const template = templateStart >= 0 ? source.slice(templateStart, source.lastIndexOf('</template>')) : '';
+  assert.match(template, /v-if="level !== 'province' \|\| activeProvince !== 'all'"/);
+  assert.match(template, /id="atlas-province"/);
+  const app = createAtlas('/atlas/?year=1999&level=prefecture&province=110000');
+  await app.api.boot();
+  await settle(app.state);
+  app.api.setLevel('province');
+  await settle(app.state);
+  assert.equal(app.state.level.value, 'province');
+  assert.equal(app.state.province.value, '110000');
+
+  const beforeAll = app.calls.length;
+  app.api.setProvince('all');
+  await settle(app.state);
+  const allCalls = app.calls.slice(beforeAll).filter((call) => call.level === 'province' && call.year === 1999);
+  assert.equal(allCalls.length, 1);
+  assert.equal(allCalls[0].province, 'all');
+  assert.equal(app.state.province.value, 'all');
+  assert.equal(app.state.featuresKey.value, '1999|province|all');
+  assert.doesNotMatch(app.currentUrl(), /[?&]province=/);
+
+  const beforeCode = app.calls.length;
+  app.api.setProvince('120000');
+  await settle(app.state);
+  const codeCalls = app.calls.slice(beforeCode).filter((call) => call.level === 'province' && call.year === 1999);
+  assert.equal(codeCalls.length, 1);
+  assert.equal(codeCalls[0].province, '120000');
+  assert.equal(app.state.province.value, '120000');
+  assert.match(app.currentUrl(), /[?&]province=120000(?:&|$)/);
+});
