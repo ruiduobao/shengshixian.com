@@ -790,6 +790,23 @@ def export_reviewed(
         raise ExportError(f"提案库不存在：{db_path}")
     if not catalog_path.is_file():
         raise ExportError(f"基线目录不存在：{catalog_path}")
+    config_present = "CTAMAP_METADATA_CONSUMER_CONFIG" in os.environ
+    sha_present = "CTAMAP_METADATA_CONSUMER_CONFIG_SHA256" in os.environ
+    if config_present or sha_present:
+        config_path = os.environ.get("CTAMAP_METADATA_CONSUMER_CONFIG", "")
+        config_sha = os.environ.get("CTAMAP_METADATA_CONSUMER_CONFIG_SHA256", "")
+        if not config_present or not sha_present or not config_path.strip() or not config_sha.strip():
+            raise ExportError("metadata_consumer_config_incomplete")
+        tools_dir = str(Path(__file__).resolve().parents[1] / "tools")
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        try:
+            import native_metadata_consumer_pin as consumer_pin
+            consumer_pin.verify_consumer_entry(
+                "catalog", catalog_path_override=str(Path(catalog_path).resolve())
+            )
+        except Exception as exc:
+            raise ExportError(f"metadata pin invalid: {getattr(exc, 'code', exc)}") from exc
 
     version = str(version).strip() if version is not None else _default_version()
     if not _VERSION_RE.match(version):
