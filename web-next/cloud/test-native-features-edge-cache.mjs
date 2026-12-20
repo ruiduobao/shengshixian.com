@@ -1446,3 +1446,305 @@ test('edge cache: progressive stream immutable 304 skips chunks and reader cance
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(fx.r2.reads.includes(fx.chunkKeys[1]), false);
 });
+
+
+// ---- Native year-index record counts (synthetic fixtures only) ----
+function countIds(prefix, count) {
+  return Array.from({ length: count }, (_, i) => `${prefix}-${i}`);
+}
+
+function buildCountsFixture({ year = 2020, province, prefecture, county, catalogueOnly = {}, scope000000 = {} } = {}) {
+  const fx = buildOverlayFixture({ year, level: 'county', province: '110000' });
+  const carrier = {
+    province: Number(scope000000.province || 0),
+    prefecture: Number(scope000000.prefecture || 0),
+    county: Number(scope000000.county || 0),
+  };
+  const cat = {
+    province: Number(catalogueOnly.province || 0),
+    prefecture: Number(catalogueOnly.prefecture || 0),
+    county: Number(catalogueOnly.county || 0),
+  };
+  const shaValue = 'd'.repeat(64);
+  const entry = (level, scope, features, ids = []) => ({
+    key: `native-features/shards/${year}/${level}/${scope}.json`,
+    bytes: 128,
+    sha256: shaValue,
+    features,
+    catalogueOnlyIds: ids,
+  });
+  const levels = {
+    province: {
+      all: entry('province', 'all', province, countIds('all-prov', 2)),
+      '110000': entry('province', '110000', 0, countIds('prov', cat.province)),
+      '000000': entry('province', '000000', carrier.province, []),
+    },
+    prefecture: {
+      all: entry('prefecture', 'all', 999, countIds('all-pref', 3)),
+      '110000': entry('prefecture', '110000', prefecture - carrier.prefecture, countIds('pref', cat.prefecture)),
+      '000000': entry('prefecture', '000000', carrier.prefecture, []),
+    },
+    county: {
+      all: entry('county', 'all', 999, countIds('all-cnty', 4)),
+      '110000': entry('county', '110000', Math.floor((county - carrier.county) / 2), countIds('cnty-a', cat.county)),
+      '120000': entry('county', '120000', county - carrier.county - Math.floor((county - carrier.county) / 2), []),
+      '000000': entry('county', '000000', carrier.county, []),
+    },
+  };
+  const yearIndex = {
+    schemaVersion: 1,
+    format: 'ctamap-native-features',
+    precision: 'native',
+    simplified: false,
+    year,
+    levels,
+  };
+  const yearIndexText = JSON.stringify(yearIndex);
+  fx.r2.put(fx.keys.year, yearIndexText);
+  fx.root.years[String(year)] = {
+    key: fx.keys.year,
+    bytes: bytesOf(yearIndexText),
+    sha256: sha(yearIndexText),
+  };
+  fx.root.coverage.provinces = ['110000', '120000', '000000'];
+  const rootText = JSON.stringify(fx.root);
+  fx.r2.put(fx.keys.root, rootText);
+  fx.manifest.entryIndex = {
+    key: fx.keys.root,
+    bytes: bytesOf(rootText),
+    sha256: sha(rootText),
+  };
+  const manifestText = JSON.stringify(fx.manifest);
+  fx.r2.put(fx.keys.manifest, manifestText);
+  fx.rootSha = sha(rootText);
+  fx.manifestSha = sha(manifestText);
+  fx.yearIndexText = yearIndexText;
+  return fx;
+}
+
+async function callMeta(env, query) {
+  const response = await handleNativeFeaturesMeta(
+    new Request(`${BASE}/api/native-features-meta?${query}`, { method: 'GET' }),
+    env,
+    makeCtx(),
+  );
+  return response;
+}
+
+test('native counts: scoped meta adds year-index counts with no geometry reads; legacy unscoped stays additive-free', async () => {
+  const fx = buildCountsFixture({
+    year: 1999,
+    province: 35,
+    prefecture: 347,
+    county: 2871,
+    catalogueOnly: {},
+    scope000000: { province: 1, prefecture: 1, county: 1 },
+  });
+  fx.r2.reset();
+  const scoped = await callMeta({ DATA: fx.r2 }, 'year=1999&level=province');
+  assert.equal(scoped.status, 200);
+  const data = await scoped.json();
+  assert.deepEqual(data.levelCounts, {
+    year: 1999, province: 35, prefecture: 347, county: 2871, total: 3253,
+  });
+  assert.deepEqual(data.catalogueOnly, { province: 0, prefecture: 0, county: 0, total: 0 });
+  assert.deepEqual(data.scope000000, { province: 1, prefecture: 1, county: 1, total: 3 });
+  assert.equal(fx.r2.reads.some((key) => key.includes('/shards/') || key.includes('/chunks/') || key.includes('/scopes/')), false);
+  assert.equal(fx.r2.reads.includes(fx.keys.year), true);
+  const metaIndexReads = fx.r2.reads.filter((key) => key === fx.keys.year).length;
+  assert.equal(metaIndexReads, 1);
+
+  // Two scope levels share the same year-index count, still no geometry read.
+  for (const level of ['prefecture', 'county']) {
+    fx.r2.reset();
+    const response = await callMeta({ DATA: fx.r2 }, `year=1999&level=${level}`);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.levelCounts.province, 35);
+    assert.equal(body.levelCounts.prefecture, 347);
+    assert.equal(body.levelCounts.county, 2871);
+    assert.equal(fx.r2.reads.some((key) => key.includes('/shards/') || key.includes('/chunks/') || key.includes('/scopes/')), false);
+  }
+
+  // Legacy unscoped meta keeps the exact old shape and exposes no additive fields.
+  const legacy = await callMeta({ DATA: fx.r2 }, '');
+  assert.equal(legacy.status, 200);
+  const legacyText = await legacy.text();
+  const legacyData = JSON.parse(legacyText);
+  assert.equal(Object.hasOwn(legacyData, 'bboxScopes'), false);
+  assert.equal(Object.hasOwn(legacyData, 'levelCounts'), false);
+  assert.equal(Object.hasOwn(legacyData, 'catalogueOnly'), false);
+  assert.equal(Object.hasOwn(legacyData, 'scope000000'), false);
+});
+
+test('native counts: official 1949/1960/1999/2026 totals separate catalogueOnly and 000000 carriers', async () => {
+  const official = [
+    { year: 1949, province: 51, prefecture: 523, county: 2632, catalogueOnly: { province: 0, prefecture: 0, county: 384 }, scope000000: { province: 0, prefecture: 1, county: 1 } },
+    { year: 1960, province: 31, prefecture: 283, county: 2238, catalogueOnly: { province: 0, prefecture: 0, county: 205 }, scope000000: { province: 0, prefecture: 1, county: 1 } },
+    { year: 1999, province: 35, prefecture: 347, county: 2871, catalogueOnly: { province: 0, prefecture: 0, county: 0 }, scope000000: { province: 1, prefecture: 1, county: 1 } },
+    { year: 2026, province: 34, prefecture: 345, county: 2854, catalogueOnly: { province: 0, prefecture: 0, county: 0 }, scope000000: { province: 0, prefecture: 0, county: 1 } },
+  ];
+  for (const expected of official) {
+    const fx = buildCountsFixture(expected);
+    const response = await callMeta({ DATA: fx.r2 }, `year=${expected.year}&level=province`);
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.deepEqual(data.levelCounts, {
+      year: expected.year,
+      province: expected.province,
+      prefecture: expected.prefecture,
+      county: expected.county,
+      total: expected.province + expected.prefecture + expected.county,
+    });
+    assert.deepEqual(data.catalogueOnly, {
+      ...expected.catalogueOnly,
+      total: expected.catalogueOnly.province + expected.catalogueOnly.prefecture + expected.catalogueOnly.county,
+    });
+    assert.deepEqual(data.scope000000, {
+      ...expected.scope000000,
+      total: expected.scope000000.province + expected.scope000000.prefecture + expected.scope000000.county,
+    });
+  }
+});
+
+test('native counts: malformed scoped year index fails closed with 503 corrupt', async () => {
+  const fx = buildCountsFixture({
+    year: 2020, province: 2, prefecture: 2, county: 2,
+    catalogueOnly: {}, scope000000: {},
+  });
+  const badKey = ['native-features', 'shards', '2020', 'province', '110000.json'].join('/');
+  const badText = JSON.stringify({
+    schemaVersion: 1,
+    format: 'ctamap-native-features',
+    precision: 'native',
+    simplified: false,
+    year: 2020,
+    levels: {
+      province: {
+        '110000': { key: badKey, bytes: 128, sha256: 'd'.repeat(64), features: -1, catalogueOnlyIds: [], bbox: [73, 18, 135, 54] },
+      },
+    },
+  });
+  fx.r2.put(fx.keys.year, badText);
+  fx.root.years['2020'] = { key: fx.keys.year, bytes: bytesOf(badText), sha256: sha(badText) };
+  const rootText = JSON.stringify(fx.root);
+  fx.r2.put(fx.keys.root, rootText);
+  fx.manifest.entryIndex = { key: fx.keys.root, bytes: bytesOf(rootText), sha256: sha(rootText) };
+  fx.r2.put(fx.keys.manifest, JSON.stringify(fx.manifest));
+  const response = await callMeta({ DATA: fx.r2 }, 'year=2020&level=province');
+  assert.equal(response.status, 503);
+  const body = await response.json();
+  assert.equal(body.ok, false);
+  assert.equal(body.code, 'corrupt');
+  assert.equal(fx.r2.reads.some((key) => key.includes('/shards/')), false);
+});
+
+
+test('native counts: synthetic phase 1999 scoped meta returns exact 35/347/2871 with no shard reads', async () => {
+  const fx = buildCountsFixture({
+    year: 1999,
+    province: 35,
+    prefecture: 347,
+    county: 2871,
+    catalogueOnly: {},
+    scope000000: { province: 1, prefecture: 1, county: 1 },
+  });
+  const phaseDoc = {
+    schemaVersion: 1,
+    format: 'ctamap-native-features',
+    precision: 'native',
+    simplified: false,
+    schema: 'ctamap-native-features-phase-v1',
+    phase: 'edge-counts-phase-1999',
+    scope: 'native-preview-test',
+    year: 1999,
+    yearIndex: {
+      key: fx.keys.year,
+      bytes: bytesOf(fx.yearIndexText),
+      sha256: sha(fx.yearIndexText),
+    },
+    coverage: {
+      years: [1999],
+      levels: ['province', 'prefecture', 'county'],
+      provinces: ['110000', '120000', '000000'],
+      scopeIds: ['1999/province/all'],
+    },
+    completeScopeIds: ['1999/province/all'],
+  };
+  const phaseText = JSON.stringify(phaseDoc);
+  const phaseKey = 'native-features/phase.json';
+  fx.r2.put(phaseKey, phaseText);
+  const env = {
+    DATA: fx.r2,
+    NATIVE_FEATURES_PHASE_ROOT_KEY: phaseKey,
+    NATIVE_FEATURES_PHASE_ROOT_SHA256: sha(phaseText),
+  };
+  fx.r2.reset();
+  const response = await callMeta(env, 'year=1999&level=province');
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.levelCounts.province, 35);
+  assert.equal(data.levelCounts.prefecture, 347);
+  assert.equal(data.levelCounts.county, 2871);
+  assert.deepEqual(data.catalogueOnly, { province: 0, prefecture: 0, county: 0, total: 0 });
+  assert.deepEqual(data.scope000000, { province: 1, prefecture: 1, county: 1, total: 3 });
+  assert.equal(data.fullCoverage, false);
+  assert.equal(data.partial, true);
+  assert.equal(fx.r2.reads.some((key) => key.includes('/shards/') || key.includes('/chunks/') || key.includes('/scopes/')), false);
+});
+
+
+test('native counts: legacy scoped bbox with missing levels and optional features stays 200 with unavailable counts', async () => {
+  const fx = buildCountsFixture({
+    year: 2020,
+    province: 1,
+    prefecture: 1,
+    county: 1,
+    catalogueOnly: {},
+    scope000000: {},
+  });
+  const legacyKey = 'native-features/shards/2020/prefecture/110000.json';
+  const legacyIndex = {
+    schemaVersion: 1,
+    format: 'ctamap-native-features',
+    precision: 'native',
+    simplified: false,
+    year: 2020,
+    levels: {
+      prefecture: {
+        '110000': {
+          key: legacyKey,
+          bytes: 128,
+          sha256: 'd'.repeat(64),
+          bbox: [73, 18, 135, 54],
+        },
+      },
+    },
+  };
+  const legacyText = JSON.stringify(legacyIndex);
+  fx.r2.put(fx.keys.year, legacyText);
+  fx.root.years['2020'] = {
+    key: fx.keys.year,
+    bytes: bytesOf(legacyText),
+    sha256: sha(legacyText),
+  };
+  const rootText = JSON.stringify(fx.root);
+  fx.r2.put(fx.keys.root, rootText);
+  fx.manifest.entryIndex = {
+    key: fx.keys.root,
+    bytes: bytesOf(rootText),
+    sha256: sha(rootText),
+  };
+  fx.r2.put(fx.keys.manifest, JSON.stringify(fx.manifest));
+
+  const response = await callMeta({ DATA: fx.r2 }, 'year=2020&level=prefecture');
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.bboxScopes.level, 'prefecture');
+  assert.equal(body.bboxScopes.provinces.some((entry) => entry.code === '110000'), true);
+  assert.equal(body.levelCounts.province, null);
+  assert.equal(body.levelCounts.prefecture, null);
+  assert.equal(body.levelCounts.county, null);
+  assert.equal(fx.r2.reads.some((key) => key.includes('/shards/') || key.includes('/chunks/') || key.includes('/scopes/')), false);
+});

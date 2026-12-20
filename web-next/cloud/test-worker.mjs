@@ -1137,3 +1137,32 @@ test('progressive native stream route keeps ETag/304/cancel contract', async () 
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(fx.data.calls.includes(fx.chunkKeys[1]), false);
 });
+
+
+test('worker native meta: scoped route exposes year-index counts without geometry; legacy and unavailable years stay exact', async () => {
+  const fx = progressiveWorkerFixture();
+  fx.data.reset();
+  const scoped = await call(fx.env, '/api/native-features-meta?year=2026&level=province');
+  assert.equal(scoped.status, 200);
+  const body = await scoped.json();
+  assert.equal(body.levelCounts.year, 2026);
+  assert.equal(body.levelCounts.province, 2);
+  assert.equal(body.scope000000.province, 0);
+  assert.deepEqual(body.catalogueOnly, { province: 0, prefecture: null, county: null, total: 0 });
+  assert.equal(body.bboxScopes.level, 'province');
+  assert.equal(fx.data.calls.some((key) => key.includes('/chunks/') || key.includes('/scopes/') || key.includes('/shards/')), false);
+
+  const legacy = await call(fx.env, '/api/native-features-meta');
+  assert.equal(legacy.status, 200);
+  const legacyBody = await legacy.json();
+  assert.equal(Object.hasOwn(legacyBody, 'bboxScopes'), false);
+  assert.equal(Object.hasOwn(legacyBody, 'levelCounts'), false);
+  assert.equal(Object.hasOwn(legacyBody, 'catalogueOnly'), false);
+  assert.equal(Object.hasOwn(legacyBody, 'scope000000'), false);
+
+  const unavailable = await call(fx.env, '/api/native-features-meta?year=1999&level=province');
+  assert.equal(unavailable.status, 404);
+  const unavailableBody = await unavailable.json();
+  assert.equal(unavailableBody.ok, false);
+  assert.equal(Object.hasOwn(unavailableBody, 'levelCounts'), false);
+});

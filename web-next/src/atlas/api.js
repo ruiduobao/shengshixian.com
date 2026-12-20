@@ -411,6 +411,10 @@ function normalizeCatalogueOnlyIds(raw) {
 const catalogCache = new Map()
 const featureCache = new Map()
 const nativeFeatureCache = new Map()
+// Short-lived verified native level-count cache keyed by rootVersion|year so
+// root changes can never reuse another root's counts (cleared on root change).
+const nativeLevelCountsCache = new Map()
+const NATIVE_LEVEL_COUNTS_CACHE_MAX = 8
 const REVIEW_CACHE_TTL = 15000
 const REVIEW_CACHE_MAX = 4
 const reviewCache = new Map()
@@ -428,12 +432,18 @@ let nativeMetaCache = null
 // drift invalidation, and meta commits advance it, so a late meta response from an
 // older epoch can never rebind the current root or overwrite the valid cache.
 let nativeMetaEpoch = 0
+// Set when a response/drift rejects the bound root while the server may have
+// moved to another root. The next normal counts read re-prepares through the
+// shared meta cache/epoch and adopts the server's validated root.
+let nativeLevelCountsNeedsRootRefresh = false
 export function setNativeRootVersion(versionId) {
   const next = versionId == null ? '' : String(versionId).trim()
   if (next !== nativeRootVersion) {
     nativeRootVersion = next
     // An external binding change makes any short-lived meta snapshot suspect.
     nativeMetaCache = null
+    nativeLevelCountsCache.clear()
+    nativeLevelCountsNeedsRootRefresh = false
     nativeMetaEpoch += 1
   }
 }
@@ -624,10 +634,14 @@ function nativeMetaCacheGet() {
 }
 
 function invalidateStaleNativeMeta(observedRootVersion = '') {
+  // A stale response proves the bound epoch may no longer describe the server.
+  // Mark counts for one controlled meta refresh on the next normal read.
+  nativeLevelCountsNeedsRootRefresh = true
   if (nativeMetaCache && observedRootVersion && nativeMetaCache.meta.rootVersion === observedRootVersion) {
     return
   }
   nativeMetaCache = null
+  nativeLevelCountsCache.clear()
   nativeMetaEpoch += 1
 }
 
@@ -740,6 +754,136 @@ export async function fetchCatalog(year, signal) {
     lruSet(catalogCache, key, catalog, CATALOG_CACHE_MAX)
     return catalog
   }, signal)
+}
+
+function nativeLevelCountsCacheGet(key) {
+  const entry = lruGet(nativeLevelCountsCache, key)
+  if (!entry) return null
+  if (Date.now() >= entry.expiresAt) {
+    nativeLevelCountsCache.delete(key)
+    return null
+  }
+  return entry.value
+}
+
+function nativeLevelCountsCacheSet(key, value) {
+  lruSet(nativeLevelCountsCache, key, {
+    value,
+    expiresAt: Date.now() + NATIVE_META_CACHE_TTL
+  }, NATIVE_LEVEL_COUNTS_CACHE_MAX)
+}
+
+function sanitizeNativeCountGroup(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const out = {}
+  for (const level of LEVELS) {
+    if (!Number.isSafeInteger(raw[level]) || raw[level] < 0) return null
+    out[level] = raw[level]
+  }
+  const total = out.province + out.prefecture + out.county
+  if (raw.total != null && raw.total !== total) return null
+  out.total = total
+  return out
+}
+
+function cloneNativeLevelCounts(counts) {
+  if (!counts) return counts
+  return {
+    ...counts,
+    catalogueOnly: counts.catalogueOnly ? { ...counts.catalogueOnly } : null,
+    scope000000: counts.scope000000 ? { ...counts.scope000000 } : null
+  }
+}
+
+function validateNativeLevelCounts(payload, year, expectedRootVersion) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload) || payload.ok !== true) {
+    throw new ApiError('原精度要素计数元数据无效：缺少 ok=true')
+  }
+  const rootVersion = typeof payload.rootVersion === 'string' ? payload.rootVersion.trim() : ''
+  if (!rootVersion) throw new ApiError('原精度要素计数元数据无效：缺少 rootVersion')
+  if (expectedRootVersion && rootVersion !== expectedRootVersion) {
+    invalidateStaleNativeMeta(rootVersion)
+    throw apiErrorWithCode('原精度要素计数版本与当前根不一致', 'stale_root_version')
+  }
+  const lc = payload.levelCounts
+  if (!lc || typeof lc !== 'object' || Array.isArray(lc) || Number(lc.year) !== Number(year)) {
+    throw new ApiError('原精度要素计数元数据无效：年份或计数结构不正确')
+  }
+  const counts = {}
+  for (const level of LEVELS) {
+    if (!Number.isSafeInteger(lc[level]) || lc[level] < 0) {
+      throw new ApiError('原精度要素计数元数据无效：缺少有效层级计数')
+    }
+    counts[level] = lc[level]
+  }
+  const total = counts.province + counts.prefecture + counts.county
+  if (lc.total != null && lc.total !== total) {
+    throw new ApiError('原精度要素计数元数据无效：层级计数合计不一致')
+  }
+  return {
+    ok: true,
+    year: Number(year),
+    rootVersion,
+    province: counts.province,
+    prefecture: counts.prefecture,
+    county: counts.county,
+    total,
+    catalogueOnly: sanitizeNativeCountGroup(payload.catalogueOnly),
+    scope000000: sanitizeNativeCountGroup(payload.scope000000)
+  }
+}
+
+/**
+ * GET /api/native-features-meta?year=YYYY&level=province -> additive native
+ * record counts from the root/year-locked native year index.
+ *
+ * Binds through the existing native root lock (prepareNativeFeatures when no
+ * root is bound yet), coalesces concurrent reads with sharedRequest, honors
+ * subscriber AbortSignals, and caches briefly keyed by rootVersion|year so a
+ * root or year switch cannot leak stale counts. No geometry is fetched.
+ */
+export async function fetchNativeLevelCounts(year, signal) {
+  const requestedYear = Number(year)
+  if (!Number.isInteger(requestedYear) || requestedYear < YEAR_MIN || requestedYear > YEAR_MAX) {
+    throw new ApiError('年份参数无效：必须是 1949–2026 的四位年份')
+  }
+  if (signal && signal.aborted) throw abortError()
+  let rootVersion = String(nativeRootVersion || '').trim()
+  if (!rootVersion || nativeLevelCountsNeedsRootRefresh) {
+    if (signal && signal.aborted) throw abortError()
+    const meta = await prepareNativeFeatures(signal)
+    const metaRoot = String(meta?.rootVersion || '').trim()
+    if (!metaRoot) throw new ApiError('原精度要素根元数据无效：缺少 rootVersion')
+    // prepare normally binds on network commit; also cover a cached prepare
+    // that already holds the server's validated root from the shared TTL cache.
+    if (String(nativeRootVersion || '').trim() !== metaRoot) setNativeRootVersion(metaRoot)
+    rootVersion = metaRoot
+    nativeLevelCountsNeedsRootRefresh = false
+  }
+  const key = `${rootVersion}|${requestedYear}`
+  const cached = nativeLevelCountsCacheGet(key)
+  if (cached) return cloneNativeLevelCounts(cached)
+  const observedEpoch = nativeMetaEpoch
+  const observedBinding = nativeRootVersion
+  const assertCurrent = (sharedSignal) => {
+    if (sharedSignal && sharedSignal.aborted) throw abortError()
+    if (nativeMetaEpoch !== observedEpoch || nativeRootVersion !== observedBinding) {
+      throw staleNativeMetaError()
+    }
+  }
+  const loaded = await sharedRequest(`native-level-counts|${key}`, async (sharedSignal) => {
+    assertCurrent(sharedSignal)
+    const again = nativeLevelCountsCacheGet(key)
+    if (again) return again
+    const query = new URLSearchParams({ year: String(requestedYear), level: 'province' })
+    const data = await requestJson(`${NATIVE_META_URL}?${query}`, { signal: sharedSignal, timeout: 15000 })
+    assertCurrent(sharedSignal)
+    const validated = validateNativeLevelCounts(data, requestedYear, rootVersion)
+    assertCurrent(sharedSignal)
+    nativeLevelCountsCacheSet(key, validated)
+    return validated
+  }, signal)
+  return cloneNativeLevelCounts(loaded)
 }
 
 /** GET /api/features?year=&level=&province= -> 规范化后的要素数组 */

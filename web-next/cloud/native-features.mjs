@@ -2911,8 +2911,9 @@ export async function handleNativeFeatures(request, env, ctx) {
 
 // --- Meta bboxScopes: per-province WGS84 envelopes from the locked year index ---
 // Contract (97a): GET /api/native-features-meta?year=YYYY&level=county|prefecture|province
-// adds a top-level bboxScopes:{year,level,state,provinces} next to the existing
-// contractPayload fields.
+// adds top-level bboxScopes:{year,level,state,provinces} plus additive
+// levelCounts/catalogueOnly/scope000000 counts from the same locked year index,
+// next to the existing contractPayload fields.
 // * provinces lists only six-digit province codes actually present in the
 //   root/year-locked year index and allowed by ensureScopeAllowed (fail-closed:
 //   never 'all', never a scope the contract does not declare). Sorted by code.
@@ -2986,6 +2987,106 @@ function scopeBboxesPayload(contract, levels, year, level) {
   return { year, level, state, provinces };
 }
 
+// --- Scoped meta native record counts (additive) ---
+// Counts are derived only from the already root/year-locked native year index:
+// - province: levels.province.all.features (aggregate all once; never also add
+//   per-province scopes)
+// - prefecture/county: sum scope.features over every six-digit scope including
+//   000000; aggregate 'all' is excluded and never double-counted
+// - catalogueOnly: sum catalogueOnlyIds lengths over non-all scopes, reported
+//   separately (never folded into an opaque geometry count)
+// - scope000000: features of the 000000 carrier scope per level, separately
+// No geometry body/object is read and no extra R2 request is issued beyond the
+// year index already loaded by loadYearIndex.
+function scopedLevelCountsPayload(contract, levels, year) {
+  const records = { province: null, prefecture: null, county: null };
+  const catalogueOnly = { province: null, prefecture: null, county: null };
+  const scope000000 = { province: null, prefecture: null, county: null };
+  // Full roots keep the strict fail-closed lock: every level/aggregate and
+  // numeric feature count must be present and valid. Legacy/phase scoped bbox
+  // roots may legitimately omit whole levels, the province aggregate, or the
+  // optional per-entry features field; counts then degrade to null instead of
+  // breaking the existing bbox response.
+  const strict = Boolean(contract && (contract.fullCoverage === true || contract.mode === 'full'));
+  const failCount = () => fail(503, 'corrupt', '原生要素索引计数无效', contract);
+  const safeFeatures = (value) => Number.isSafeInteger(value) && value >= 0;
+  for (const level of LEVELS) {
+    if (!isObject(levels[level])) {
+      if (strict) failCount();
+      continue;
+    }
+    const entries = levels[level];
+    let count = 0;
+    let catalogue = 0;
+    let carrier = 0;
+    let countKnown = true;
+    let catalogueKnown = true;
+    let carrierKnown = true;
+    if (level === 'province') {
+      if (!isObject(entries.all)) {
+        if (strict) failCount();
+        countKnown = false;
+      } else {
+        const allEntry = parseEntry(entries.all, year, level, 'all');
+        if (!safeFeatures(allEntry.features)) {
+          if (strict) failCount();
+          countKnown = false;
+        } else {
+          count = allEntry.features;
+        }
+      }
+      if (hasOwn(entries, '000000')) {
+        const carrierEntry = parseEntry(entries['000000'], year, level, '000000');
+        if (!safeFeatures(carrierEntry.features)) {
+          if (strict) failCount();
+          carrierKnown = false;
+        } else {
+          carrier = carrierEntry.features;
+        }
+      }
+    }
+    for (const scope of Object.keys(entries)) {
+      if (scope === 'all') continue;
+      if (!CODE_RE.test(scope)) failCount();
+      const parsed = parseEntry(entries[scope], year, level, scope);
+      if (!safeFeatures(parsed.features)) {
+        if (strict) failCount();
+        if (level !== 'province') countKnown = false;
+        if (scope === '000000') carrierKnown = false;
+      } else if (level !== 'province') {
+        count += parsed.features;
+        if (scope === '000000') carrier = parsed.features;
+      }
+      catalogue += parsed.catalogueOnlyIds.length;
+    }
+    records[level] = countKnown ? count : null;
+    catalogueOnly[level] = catalogueKnown ? catalogue : null;
+    scope000000[level] = carrierKnown ? carrier : null;
+  }
+  const sumKnown = (group) => {
+    let total = 0;
+    let known = false;
+    for (const level of LEVELS) {
+      if (Number.isSafeInteger(group[level])) {
+        total += group[level];
+        known = true;
+      }
+    }
+    return known ? total : null;
+  };
+  return {
+    levelCounts: {
+      year,
+      province: records.province,
+      prefecture: records.prefecture,
+      county: records.county,
+      total: sumKnown(records),
+    },
+    catalogueOnly: { ...catalogueOnly, total: sumKnown(catalogueOnly) },
+    scope000000: { ...scope000000, total: sumKnown(scope000000) },
+  };
+}
+
 export async function handleNativeFeaturesMeta(request, env) {
   let activeContract = null;
   try {
@@ -3029,8 +3130,15 @@ export async function handleNativeFeaturesMeta(request, env) {
     }
     const { levels } = await loadYearIndex(scopedEnv, year, activeContract);
     const bboxScopes = scopeBboxesPayload(activeContract, levels, year, level);
-    return jsonResponse({ ok: true, ...contractPayload(activeContract), bboxScopes }, 200,
-      contractHeaders(activeContract));
+    const counts = scopedLevelCountsPayload(activeContract, levels, year);
+    return jsonResponse({
+      ok: true,
+      ...contractPayload(activeContract),
+      bboxScopes,
+      levelCounts: counts.levelCounts,
+      catalogueOnly: counts.catalogueOnly,
+      scope000000: counts.scope000000,
+    }, 200, contractHeaders(activeContract));
   } catch (error) {
     if (error instanceof NativeFeaturesError) {
       const errorContract = errorContractView(error.context || activeContract);

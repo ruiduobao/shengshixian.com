@@ -259,7 +259,40 @@ function provinceFeature(index, year = 1999) {
 }
 const ALL_FEATURES = PROVINCES.map((_, i) => provinceFeature(i));
 
-function createAtlas(initialUrl, { allowYear2000 = false } = {}) {
+// Official native year-index record totals (synthetic harness copy; no D samples).
+const OFFICIAL_COUNTS = {
+  1949: { province: 51, prefecture: 523, county: 2632, catalogueOnly: { province: 0, prefecture: 0, county: 384 }, scope000000: { province: 0, prefecture: 1, county: 1 } },
+  1960: { province: 31, prefecture: 283, county: 2238, catalogueOnly: { province: 0, prefecture: 0, county: 205 }, scope000000: { province: 0, prefecture: 1, county: 1 } },
+  1999: { province: 35, prefecture: 347, county: 2871, catalogueOnly: { province: 0, prefecture: 0, county: 0 }, scope000000: { province: 1, prefecture: 1, county: 1 } },
+  2026: { province: 34, prefecture: 345, county: 2854, catalogueOnly: { province: 0, prefecture: 0, county: 0 }, scope000000: { province: 0, prefecture: 0, county: 1 } },
+};
+function makeCounts(year = 1999, { rootVersion = ROOT, province, prefecture, county, catalogueOnly, scope000000 } = {}) {
+  const base = OFFICIAL_COUNTS[Number(year)] || OFFICIAL_COUNTS[1999];
+  const p = province ?? base.province;
+  const pr = prefecture ?? base.prefecture;
+  const c = county ?? base.county;
+  const cat = { ...(catalogueOnly || base.catalogueOnly) };
+  const car = { ...(scope000000 || base.scope000000) };
+  return {
+    ok: true, year: Number(year), rootVersion,
+    province: p, prefecture: pr, county: c, total: p + pr + c,
+    catalogueOnly: { ...cat, total: (cat.province || 0) + (cat.prefecture || 0) + (cat.county || 0) },
+    scope000000: { ...car, total: (car.province || 0) + (car.prefecture || 0) + (car.county || 0) },
+  };
+}
+
+function makeCountsPayload(year = 1999, opts = {}) {
+  const c = makeCounts(year, opts);
+  return {
+    ok: true,
+    year: c.year,
+    rootVersion: c.rootVersion,
+    levelCounts: { year: c.year, province: c.province, prefecture: c.prefecture, county: c.county, total: c.total },
+    catalogueOnly: c.catalogueOnly,
+    scope000000: c.scope000000,
+  };
+}
+function createAtlas(initialUrl, { allowYear2000 = false, countsHook: initialCountsHook = null } = {}) {
   const source = fs.readFileSync(new URL('../src/views/Atlas.vue', import.meta.url), 'utf8');
   const scriptMatch = source.match(/<script setup>([\s\S]*?)<\/script>/);
   if (!scriptMatch) throw new Error('Atlas.vue missing script setup');
@@ -278,6 +311,8 @@ function createAtlas(initialUrl, { allowYear2000 = false } = {}) {
   };
   const calls = [];
   let fetchHook = null;
+  const countsCalls = [];
+  let countsHook = initialCountsHook;
   const ref = (value) => ({ value });
   const computed = (fn) => ({ get value() { return fn(); } });
   const host = {
@@ -292,6 +327,17 @@ function createAtlas(initialUrl, { allowYear2000 = false } = {}) {
     }),
     fetchReviews: async () => [],
     fetchYears: async () => [1999, 2000],
+    fetchNativeLevelCounts: async (requestedYear, signal) => {
+      const numericYear = Number(requestedYear);
+      countsCalls.push({ year: numericYear });
+      if (signal?.aborted) {
+        const error = new Error('aborted');
+        error.name = 'AbortError';
+        throw error;
+      }
+      if (typeof countsHook === 'function') return await countsHook(numericYear, signal);
+      return makeCounts(numericYear);
+    },
     prepareNativeFeatures: async () => JSON.parse(JSON.stringify(META)),
     isAbortError: (error) => Boolean(error && (error.aborted || error.name === 'AbortError')),
     nativeAvailableYears: (meta) => (meta && meta.coverage && Array.isArray(meta.coverage.years) ? meta.coverage.years : [1999, 2000]),
@@ -333,16 +379,23 @@ function createAtlas(initialUrl, { allowYear2000 = false } = {}) {
   const expose = `\n;globalThis.__atlas = {
     boot, loadFeatures, selectSearchResult, selectFeature, setLevel, setProvince, setYear, resetNativeState, retry,
     state: { year, level, province, lastProvince, featureId, features, featuresKey, featuresLoading, precision,
-      precisionMessage, nativeContract, nativeContractStateName, featuresError, catalogueOnlyIds, showCatalogueReference },
+      precisionMessage, nativeContract, nativeContractStateName, featuresError, catalogueOnlyIds, showCatalogueReference,
+      nativeLevelCounts, nativeCountsLoading, nativeCountsError },
     helpers: {
       sceneFeatures: () => sceneFeatures.value,
       catalogueOnlyIds: () => [...catalogueOnlyIds.value],
+      levelCount: (key) => levelCount(key),
+      levelButtonTitle: (key) => levelButtonTitle(key),
+      countSummary: (group) => countSummary(group),
+      nativeCountsInfo: () => nativeCountsInfo.value,
     }
   };`;
   vm.runInContext(script + expose, context, { filename: 'Atlas.vue#script-setup' });
   return {
     api: context.__atlas, state: context.__atlas.state,
+    calls, countsCalls,
     setFetchHook(fn) { fetchHook = fn; },
+    setCountsHook(fn) { countsHook = fn; },
     currentUrl() { return `http://localhost${loc.pathname}${loc.search}`; },
   };
 }
@@ -476,4 +529,540 @@ test('Atlas catalogue toggle: same-scope/root true survives partial/final; defau
   await settle(yearApp.state);
   assert.equal(yearApp.state.showCatalogueReference.value, false);
   assert.equal(yearApp.api.helpers.sceneFeatures().some((f) => f.featureId === catId), false);
+});
+
+
+// ---- Native count-source regressions: API, Atlas buttons/policy, Home stats ----
+async function waitFor(predicate, label = 'condition', timeoutMs = 1200) {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+}
+async function settleCounts(state) {
+  await waitFor(() => !state.nativeCountsLoading.value, 'native counts');
+}
+
+test('native level counts API: scoped meta cache, root/year isolation, stale root, abort, no geometry', async () => {
+  const rootA = '1'.repeat(64);
+  const rootB = '2'.repeat(64);
+  const rootC = '3'.repeat(64);
+  const rootD = '4'.repeat(64);
+  const rootE = '5'.repeat(64);
+  const previousFetch = globalThis.fetch;
+  let mockRoot = rootA;
+  const calls = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const u = new URL(typeof url === 'string' ? url : url.url, 'http://localhost');
+    calls.push({ path: u.pathname, query: u.search, method: init.method || 'GET' });
+    if (u.pathname === '/api/native-features-meta' && !u.searchParams.get('level')) {
+      const meta = {
+        ...META,
+        rootVersion: mockRoot,
+        coverage: { ...META.coverage, complete: false, fullCoverage: false, notNationwide: true },
+      };
+      return new Response(JSON.stringify(meta), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (u.pathname === '/api/native-features-meta' && u.searchParams.get('level')) {
+      const year = Number(u.searchParams.get('year'));
+      return new Response(JSON.stringify(makeCountsPayload(year, { rootVersion: mockRoot })), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    throw new Error(`unexpected fetch ${u.pathname}${u.search}`);
+  };
+  try {
+    atlasApi.setNativeRootVersion(rootA);
+    mockRoot = rootA;
+    calls.length = 0;
+    const first = await atlasApi.fetchNativeLevelCounts(1999, undefined);
+    assert.equal(first.year, 1999);
+    assert.equal(first.rootVersion, rootA);
+    assert.equal(first.province, 35);
+    assert.equal(first.prefecture, 347);
+    assert.equal(first.county, 2871);
+    assert.equal(first.scope000000.province, 1);
+    assert.deepEqual(first.catalogueOnly, { province: 0, prefecture: 0, county: 0, total: 0 });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].path, '/api/native-features-meta');
+    assert.equal(calls[0].query, '?year=1999&level=province');
+    assert.equal(calls.some((call) => call.path === '/api/native-features'), false);
+
+    // Returned value is cloned; the TTL cache is not mutated by caller edits.
+    first.scope000000.province = 99;
+    const cached = await atlasApi.fetchNativeLevelCounts(1999, undefined);
+    assert.equal(cached.scope000000.province, 1);
+    assert.equal(calls.length, 1);
+
+    // Root switch clears the counts cache; same year under new root refetches.
+    atlasApi.setNativeRootVersion(rootB);
+    mockRoot = rootB;
+    const switched = await atlasApi.fetchNativeLevelCounts(1999, undefined);
+    assert.equal(switched.rootVersion, rootB);
+    assert.equal(switched.province, 35);
+    assert.equal(calls.length, 2);
+
+    // Per-root/per-year isolation: 1960 fetches once; repeating 1999 stays cache-only.
+    const y1960 = await atlasApi.fetchNativeLevelCounts(1960, undefined);
+    assert.equal(y1960.province, 31);
+    assert.equal(y1960.prefecture, 283);
+    assert.equal(y1960.county, 2238);
+    assert.equal(y1960.catalogueOnly.county, 205);
+    assert.equal(calls.length, 3);
+    await atlasApi.fetchNativeLevelCounts(1999, undefined);
+    assert.equal(calls.length, 3);
+
+    // Payload root mismatch is rejected as stale_root_version and recovers after refresh.
+    atlasApi.setNativeRootVersion(rootC);
+    mockRoot = rootA;
+    await assert.rejects(
+      () => atlasApi.fetchNativeLevelCounts(1960, undefined),
+      (error) => error && error.code === 'stale_root_version',
+    );
+    mockRoot = rootC;
+    const recovered = await atlasApi.fetchNativeLevelCounts(1960, undefined);
+    assert.equal(recovered.rootVersion, rootC);
+    assert.equal(recovered.county, 2238);
+
+    // Late response from an older root binding is rejected after root switch.
+    atlasApi.setNativeRootVersion(rootD);
+    mockRoot = rootD;
+    let releaseLate = null;
+    globalThis.fetch = async (url, init = {}) => {
+      const u = new URL(typeof url === 'string' ? url : url.url, 'http://localhost');
+      if (u.pathname === '/api/native-features-meta' && u.searchParams.get('level')) {
+        return new Promise((resolve) => {
+          releaseLate = () => resolve(new Response(JSON.stringify(makeCountsPayload(1999, { rootVersion: rootD })), {
+            status: 200, headers: { 'Content-Type': 'application/json' },
+          }));
+        });
+      }
+      throw new Error(`unexpected fetch ${u.pathname}`);
+    };
+    const latePromise = atlasApi.fetchNativeLevelCounts(1999, undefined);
+    await waitFor(() => Boolean(releaseLate), 'late root fetch');
+    atlasApi.setNativeRootVersion(rootE);
+    releaseLate();
+    await assert.rejects(
+      () => latePromise,
+      (error) => error && (error.code === 'stale_root_version' || error.name === 'AbortError'),
+    );
+
+    // Abort cancellation rejects; the next call on a fresh root succeeds.
+    const rootF = '6'.repeat(64);
+    atlasApi.setNativeRootVersion(rootF);
+    let fetchStarted = false;
+    globalThis.fetch = async (url, init = {}) => {
+      const u = new URL(typeof url === 'string' ? url : url.url, 'http://localhost');
+      if (u.pathname === '/api/native-features-meta' && u.searchParams.get('level')) {
+        fetchStarted = true;
+        return new Promise((resolve, reject) => {
+          const fail = () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+          if (init.signal?.aborted) { fail(); return; }
+          init.signal?.addEventListener('abort', fail, { once: true });
+        });
+      }
+      throw new Error(`unexpected fetch ${u.pathname}`);
+    };
+    const controller = new AbortController();
+    const aborted = atlasApi.fetchNativeLevelCounts(1999, controller.signal);
+    await waitFor(() => fetchStarted, 'abortable fetch');
+    controller.abort();
+    await assert.rejects(
+      () => aborted,
+      (error) => error && (error.aborted === true || error.name === 'AbortError'),
+    );
+
+    const rootG = '7'.repeat(64);
+    atlasApi.setNativeRootVersion(rootG);
+    globalThis.fetch = async (url) => {
+      const u = new URL(typeof url === 'string' ? url : url.url, 'http://localhost');
+      if (u.pathname === '/api/native-features-meta' && u.searchParams.get('level')) {
+        return new Response(JSON.stringify(makeCountsPayload(2026, { rootVersion: rootG })), {
+          status: 200, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      throw new Error(`unexpected fetch ${u.pathname}`);
+    };
+    const resumed = await atlasApi.fetchNativeLevelCounts(2026, undefined);
+    assert.equal(resumed.province, 34);
+    assert.equal(resumed.prefecture, 345);
+    assert.equal(resumed.county, 2854);
+    assert.equal(resumed.scope000000.county, 1);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test('Atlas native counts: 1999 buttons read year-index records and expose carrier/catalogue/drawing policy', async () => {
+  const source = fs.readFileSync(new URL('../src/views/Atlas.vue', import.meta.url), 'utf8');
+  assert.match(source, /fetchNativeLevelCounts/);
+  assert.doesNotMatch(source, /catalog\.value\?\.levels\?\.\[key\]/);
+  assert.match(source, /00 载体/);
+  assert.match(source, /实际绘图/);
+  assert.match(source, /仅名录/);
+  assert.match(source, /为记录总数中的子集/);
+  const template = source.match(/<template>([\s\S]*?)<\/template>/)?.[1] || '';
+  assert.doesNotMatch(template, /native year index|R2|scope/i);
+  assert.match(template, /基底统计/);
+
+  const app = createAtlas('/atlas/?year=1999&level=province');
+  await app.api.boot();
+  await settleCounts(app.state);
+  assert.deepEqual(
+    ['province', 'prefecture', 'county'].map((key) => app.api.helpers.levelCount(key)),
+    [35, 347, 2871],
+  );
+  assert.equal(app.api.helpers.levelCount('province') === 34, false);
+  assert.match(app.api.helpers.levelButtonTitle('province'), /原始精度记录 35 条/);
+  assert.match(app.api.helpers.levelButtonTitle('province'), /含 00 载体/);
+  assert.equal(app.api.helpers.countSummary({ province: 0, prefecture: 0, county: 384 }), '省级 0 / 地级 0 / 县级 384');
+  assert.equal(app.api.helpers.countSummary(null), '未提供');
+  assert.equal(app.api.helpers.countSummary(makeCounts(1949).catalogueOnly), '省级 0 / 地级 0 / 县级 384');
+  assert.equal(app.api.helpers.countSummary(makeCounts(1960).catalogueOnly), '省级 0 / 地级 0 / 县级 205');
+  assert.equal(app.api.helpers.countSummary(makeCounts(1999).scope000000), '省级 1 / 地级 1 / 县级 1');
+  assert.equal(app.api.helpers.countSummary(makeCounts(2026).scope000000), '省级 0 / 地级 0 / 县级 1');
+});
+
+test('Atlas native counts: failure hides old catalog counts; late year response cannot overwrite current year', async () => {
+  const failed = createAtlas('/atlas/?year=1999&level=province', {
+    countsHook: async () => { throw new Error('counts unavailable'); },
+  });
+  await failed.api.boot();
+  await settleCounts(failed.state);
+  assert.equal(failed.api.helpers.levelCount('province'), null);
+  assert.equal(failed.api.helpers.nativeCountsInfo(), null);
+  assert.ok(failed.state.nativeCountsError.value);
+  assert.equal(failed.state.features.value.length, 3, 'map still loads without count metadata');
+
+  const pending = new Map();
+  const late = createAtlas('/atlas/?year=1999&level=province', {
+    allowYear2000: true,
+    countsHook: (year) => new Promise((resolve) => pending.set(year, resolve)),
+  });
+  const bootPromise = late.api.boot();
+  await waitFor(() => pending.has(1999), '1999 counts request');
+  await bootPromise;
+  late.api.setYear(2000);
+  await waitFor(() => pending.has(2000), '2000 counts request');
+  pending.get(2000)(makeCounts(2000));
+  await waitFor(() => !late.state.nativeCountsLoading.value, '2000 counts resolve');
+  assert.equal(late.api.helpers.levelCount('province'), 35);
+  assert.equal(late.state.nativeLevelCounts.value.year, 2000);
+
+  pending.get(1999)(makeCounts(1999, { province: 999, prefecture: 999, county: 999 }));
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(late.state.nativeLevelCounts.value.year, 2000);
+  assert.equal(late.api.helpers.levelCount('province'), 35);
+  assert.equal(late.api.helpers.levelCount('county'), 2871);
+});
+
+test('Atlas native counts: root switch drops old-root counts instead of displaying them under new root', async () => {
+  const app = createAtlas('/atlas/?year=1999&level=province');
+  await app.api.boot();
+  await settleCounts(app.state);
+  assert.equal(app.state.nativeContract.value.rootVersion, ROOT);
+  assert.equal(app.api.helpers.levelCount('province'), 35);
+
+  app.setFetchHook(async ({ result }) => ({
+    ...result,
+    rootVersion: ROOT2,
+    features: result.features.slice(0, 2),
+  }));
+  await app.api.loadFeatures({ force: true });
+  await settle(app.state);
+  assert.equal(app.state.nativeContract.value.rootVersion, ROOT2);
+  assert.equal(app.api.helpers.nativeCountsInfo(), null, 'old-root counts must not show under new root');
+  assert.equal(app.api.helpers.levelCount('province'), null);
+});
+
+function createHome({ countsHook = null, featuresHook = null, downloadHook = null } = {}) {
+  const source = fs.readFileSync(new URL('../src/views/Home.vue', import.meta.url), 'utf8');
+  const scriptMatch = source.match(/<script setup>([\s\S]*?)<\/script>/);
+  if (!scriptMatch) throw new Error('Home.vue missing script setup');
+  const script = scriptMatch[1].replace(/^import[\s\S]*?from\s+['"][^'"]+['"];?[ \t]*$/gm, '');
+  const ref = (value) => ({ value });
+  const computed = (fn) => ({ get value() { return fn(); } });
+  const fetchCalls = [];
+  const host = {
+    ref, computed,
+    watch: () => {},
+    onMounted: () => {},
+    onBeforeUnmount: () => {},
+    AbortController,
+    setTimeout, clearTimeout, console, URL, URLSearchParams,
+    fetchNativeLevelCounts: async (value, signal) => {
+      fetchCalls.push(`counts:${Number(value)}`);
+      if (typeof countsHook === 'function') return await countsHook(Number(value), signal);
+      return makeCounts(Number(value));
+    },
+    fetch: async (url) => {
+      const u = new URL(url, 'http://localhost');
+      fetchCalls.push(`${u.pathname}${u.search}`);
+      if (u.pathname === '/api/catalog') throw new Error('legacy catalog must not be fetched');
+      if (u.pathname === '/api/files') {
+        if (typeof downloadHook === 'function') return await downloadHook(u);
+        return {
+          ok: true,
+          headers: { get: (name) => (String(name).toLowerCase() === 'x-ctamap-precision' ? 'native' : '') },
+          async json() {
+            return {
+              precision: 'native',
+              files: [{ year: 1999, formats: { gpkg: { size: 1 }, shp: { size: 1 }, kml: { size: 1 }, geojson: { size: 1 } } }],
+              scope: { availableYears: [1999] },
+            };
+          },
+        };
+      }
+      if (u.pathname === '/api/features') {
+        const year = Number(u.searchParams.get('year'));
+        const features = typeof featuresHook === 'function'
+          ? featuresHook(year)
+          : [
+            makeFeature(0, year),
+            { ...makeFeature(1, year), properties: { ...makeFeature(1, year).properties, name: '不统计', identity: { isCarrier: true } } },
+            { ...makeFeature(1, year), geometry: { type: 'Point', coordinates: [116, 39] } },
+            { ...makeFeature(2, year), geometry: { type: 'Polygon', coordinates: [] } },
+            { ...makeFeature(2, year), geometry: null },
+          ];
+        return { ok: true, async json() { return { type: 'FeatureCollection', features }; } };
+      }
+      throw new Error(`unexpected fetch ${u.pathname}`);
+    },
+  };
+  const context = vm.createContext(host);
+  const expose = `\n;globalThis.__home = {
+    loadYear, loadNativeStats, loadDownloadContract,
+    state: { year, format, stats, statsLoading, statsError, loading, error, features, count,
+      downloadState, downloadInfo, downloadError, downloadYears, downloadYearAvailable,
+      currentDownloadFile, currentFormatMeta, downloadUrl, downloadStatusText },
+    helpers: {
+      carrierSummary: () => carrierSummary.value,
+      catalogueOnlySummary: () => catalogueOnlySummary.value,
+      countGroupText: (group) => countGroupText(group),
+    }
+  };`;
+  vm.runInContext(script + expose, context, { filename: 'Home.vue#script-setup' });
+  return { api: context.__home, state: context.__home.state, fetchCalls };
+}
+
+test('Home stats: native 1999 totals, 00 carrier/catalogue separation, real drawn count, no legacy catalog call', async () => {
+  const source = fs.readFileSync(new URL('../src/views/Home.vue', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /fetch\(\s*[`'"]\/api\/catalog/);
+  assert.match(source, /fetchNativeLevelCounts/);
+  assert.match(source, /00 载体/);
+  assert.match(source, /仅名录/);
+  assert.match(source, /地图实绘/);
+  assert.match(source, /stats-values/);
+
+  const home = createHome();
+  await home.api.loadYear(1999);
+  await waitFor(() => !home.state.statsLoading.value && !home.state.loading.value, 'Home 1999 load');
+  assert.equal(home.state.stats.value.year, 1999);
+  assert.equal(home.state.stats.value.province, 35);
+  assert.equal(home.state.stats.value.prefecture, 347);
+  assert.equal(home.state.stats.value.county, 2871);
+  assert.equal(home.state.statsError.value, false);
+  assert.equal(home.state.count.value, 1, 'only drawable polygon is counted: carrier 不统计 and empty/Point geometries are excluded');
+  assert.equal(home.fetchCalls.some((entry) => entry.includes('/api/catalog')), false);
+  assert.match(home.api.helpers.carrierSummary(), /省级 1 \/ 地级 1 \/ 县级 1/);
+  assert.match(home.api.helpers.catalogueOnlySummary(), /省级 0 \/ 地级 0 \/ 县级 0/);
+  assert.equal(home.api.helpers.countGroupText(null), '未提供');
+  assert.equal(home.api.helpers.countGroupText(makeCounts(1949).catalogueOnly), '省级 0 / 地级 0 / 县级 384');
+  assert.equal(home.api.helpers.countGroupText(makeCounts(1960).catalogueOnly), '省级 0 / 地级 0 / 县级 205');
+});
+
+test('Home stats: failure marks unavailable without old numbers; late earlier-year response is ignored', async () => {
+  const failed = createHome({ countsHook: async () => { throw new Error('stats unavailable'); } });
+  await failed.api.loadYear(1999);
+  await waitFor(() => !failed.state.statsLoading.value, 'Home failed stats');
+  assert.equal(failed.state.stats.value, null);
+  assert.equal(failed.state.statsError.value, true);
+  assert.equal(failed.state.loading.value, false);
+  assert.equal(failed.fetchCalls.some((entry) => entry.includes('/api/catalog')), false);
+
+  const pending = new Map();
+  const late = createHome({
+    countsHook: (year) => new Promise((resolve) => pending.set(year, resolve)),
+  });
+  const first = late.api.loadYear(1999);
+  await waitFor(() => pending.has(1999), 'Home 1999 stats request');
+  const second = late.api.loadYear(1960);
+  await waitFor(() => pending.has(1960), 'Home 1960 stats request');
+  pending.get(1960)(makeCounts(1960));
+  await second;
+  await waitFor(() => !late.state.statsLoading.value && late.state.stats.value?.year === 1960, 'Home 1960 stats');
+  pending.get(1999)(makeCounts(1999, { province: 999, prefecture: 999, county: 999 }));
+  await first;
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(late.state.stats.value.year, 1960);
+  assert.equal(late.state.stats.value.province, 31);
+  assert.equal(late.state.stats.value.prefecture, 283);
+  assert.equal(late.state.stats.value.county, 2238);
+  assert.equal(late.state.statsError.value, false);
+});
+
+
+test('native level counts API: bound root A recovers to server root B on the next normal call without manual rebind', async () => {
+  const rootA = '8'.repeat(64);
+  const rootB = '9'.repeat(64);
+  const previousFetch = globalThis.fetch;
+  let serverRoot = rootA;
+  let malformed1960 = false;
+  const metaCalls = [];
+  globalThis.fetch = async (url) => {
+    const u = new URL(typeof url === 'string' ? url : url.url, 'http://localhost');
+    if (u.pathname !== '/api/native-features-meta') throw new Error(`unexpected fetch ${u.pathname}`);
+    const level = u.searchParams.get('level');
+    const year = Number(u.searchParams.get('year') || 1999);
+    metaCalls.push({ level, year, root: serverRoot });
+    if (!level) {
+      const response = {
+        ...META,
+        rootVersion: serverRoot,
+        fullCoverage: false,
+        partial: true,
+        previewOnly: false,
+        coverage: { ...META.coverage, complete: false, fullCoverage: false, notNationwide: true },
+      };
+      return new Response(JSON.stringify(response), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (malformed1960 && year === 1960) {
+      return new Response(JSON.stringify({ ok: true, rootVersion: serverRoot }), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify(makeCountsPayload(year, { rootVersion: serverRoot })), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    });
+  };
+  try {
+    atlasApi.setNativeRootVersion('');
+    const first = await atlasApi.fetchNativeLevelCounts(1999, undefined);
+    assert.equal(first.rootVersion, rootA);
+    assert.equal(first.province, 35);
+    assert.equal(first.county, 2871);
+
+    // Server switches roots while the client still has A bound (normal Home path).
+    serverRoot = rootB;
+    await assert.rejects(
+      () => atlasApi.fetchNativeLevelCounts(1960, undefined),
+      (error) => error && error.code === 'stale_root_version',
+    );
+
+    // No manual setNativeRootVersion / external Atlas prepare: next normal call
+    // observes B through the shared meta cache/epoch and adopts it.
+    const next = await atlasApi.fetchNativeLevelCounts(1999, undefined);
+    assert.equal(next.rootVersion, rootB);
+    assert.equal(next.province, 35);
+    assert.equal(next.prefecture, 347);
+    assert.equal(next.county, 2871);
+    assert.equal(metaCalls.some((call) => call.level === null && call.root === rootB), true);
+
+    // A malformed response is discarded and cannot poison the valid cache.
+    malformed1960 = true;
+    await assert.rejects(() => atlasApi.fetchNativeLevelCounts(1960, undefined));
+    malformed1960 = false;
+    const recovered = await atlasApi.fetchNativeLevelCounts(1960, undefined);
+    assert.equal(recovered.rootVersion, rootB);
+    assert.equal(recovered.province, 31);
+    assert.equal(recovered.catalogueOnly.county, 205);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+
+function downloadListingResponse(payload, precisionHeader = 'native') {
+  return {
+    ok: true,
+    headers: { get: (name) => (String(name).toLowerCase() === 'x-ctamap-precision' ? precisionHeader : '') },
+    async json() { return payload; },
+  };
+}
+
+test('Home download entry uses real /api/files annual contract: 2026 disabled prompt, 1999 formats live', async () => {
+  const source = fs.readFileSync(new URL('../src/views/Home.vue', import.meta.url), 'utf8');
+  const template = source.match(/<template>([\s\S]*?)<\/template>/)?.[1] || '';
+  assert.doesNotMatch(template, /native year index|R2|scope/i);
+  assert.match(template, /基底/);
+  assert.doesNotMatch(source, /\/api\/download\?year=\$\{year\}&format=\$\{format\}/);
+  assert.match(source, /fetch\('\/api\/files'/);
+  assert.match(source, /downloadUrl/);
+  assert.match(source, /disabled/);
+
+  const home = createHome({
+    downloadHook: async () => downloadListingResponse({
+      precision: 'native',
+      files: [{ year: 1999, formats: { gpkg: { size: 1 } } }],
+      scope: { availableYears: [1999] },
+    }),
+  });
+  await home.api.loadDownloadContract();
+  assert.equal(home.state.downloadState.value, 'ready');
+  assert.equal(home.state.year.value, 2026);
+  assert.equal(home.state.downloadYearAvailable.value, false);
+  assert.equal(home.state.downloadUrl.value, '');
+  assert.match(home.state.downloadStatusText.value, /2026 年数据暂未开放下载/);
+  assert.match(home.state.downloadStatusText.value, /1999/);
+  assert.equal(home.fetchCalls.some((entry) => entry.includes('/api/download')), false);
+
+  home.state.year.value = 1999;
+  assert.equal(home.state.downloadYearAvailable.value, true);
+  assert.equal(home.state.downloadUrl.value, '/api/download?year=1999&format=gpkg');
+  assert.equal(home.state.downloadStatusText.value, '');
+  assert.equal(home.state.currentFormatMeta.value?.size, 1);
+
+  home.state.format.value = 'shp';
+  assert.equal(home.state.downloadUrl.value, '');
+  assert.match(home.state.downloadStatusText.value, /Shapefile/);
+  home.state.format.value = 'gpkg';
+  assert.equal(home.state.downloadUrl.value, '/api/download?year=1999&format=gpkg');
+  assert.equal(home.fetchCalls.some((entry) => entry.startsWith('/api/catalog')), false);
+});
+
+test('Home download entry does not guess a link while loading or on error; complete listing falls back to real file years', async () => {
+  let release;
+  const pending = createHome({
+    downloadHook: () => new Promise((resolve) => { release = resolve; }),
+  });
+  const loadPromise = pending.api.loadDownloadContract();
+  assert.equal(pending.state.downloadState.value, 'loading');
+  pending.state.year.value = 1999;
+  assert.equal(pending.state.downloadUrl.value, '');
+  assert.match(pending.state.downloadStatusText.value, /读取/);
+  await waitFor(() => typeof release === 'function', 'download listing pending');
+  release(downloadListingResponse({
+    precision: 'native',
+    files: [{ year: 1999, formats: { gpkg: { size: 1 } } }],
+    scope: { availableYears: [1999] },
+  }));
+  await loadPromise;
+  assert.equal(pending.state.downloadState.value, 'ready');
+  assert.equal(pending.state.downloadUrl.value, '/api/download?year=1999&format=gpkg');
+
+  const failed = createHome({
+    downloadHook: async () => { throw new Error('files unavailable'); },
+  });
+  await failed.api.loadDownloadContract();
+  assert.equal(failed.state.downloadState.value, 'error');
+  failed.state.year.value = 1999;
+  assert.equal(failed.state.downloadUrl.value, '');
+  assert.match(failed.state.downloadStatusText.value, /暂不可用/);
+
+  // Complete /api/files listings may omit scope: available years come from real rows.
+  const complete = createHome({
+    downloadHook: async () => downloadListingResponse({
+      precision: 'native',
+      files: [{ year: 2026, formats: { gpkg: { size: 2 } } }],
+    }),
+  });
+  await complete.api.loadDownloadContract();
+  assert.equal(complete.state.downloadState.value, 'ready');
+  assert.equal(complete.state.downloadYears.value.join(','), '2026');
+  assert.equal(complete.state.year.value, 2026);
+  assert.equal(complete.state.downloadUrl.value, '/api/download?year=2026&format=gpkg');
 });
