@@ -6,9 +6,16 @@
 * 绑定 127.0.0.1；默认端口 8912（正式本地预览），同一脚本也可用 --port 8911
   启动开发数据服务。绝不监听公网地址。
 * 从本文件所在目录（server/）导入并按顺序调用同级的
-  catalog.py / proposals.py / search.py / review.py，其中每个模块暴露
-  ``handle(handler, path, query) -> bool``；query 为单值 dict[str, str]。
+  accounts.py / catalog.py / proposals.py / search.py / review.py /
+  topology.py / native_features.py / clues.py，其中每个模块暴露
+  ``handle(handler, path, query) -> bool``；query 为单值 dict[str, str]
+  （公开线索分页参数重复时保留列表，交给 clues.py 统一报 400）。
   模块文件后出现也能被延迟加载（无需重启）；--reload 可在模块变动后热重载。
+* clues.py 提供本地只读 GET /api/clues/public（与 Cloud Worker 公开投影
+  行为一致：accepted 行、白名单字段、sourceUrl 恒 null、扁平分页与
+  threads=1 顶层线程分页）、登录后 POST /api/clues/public 本地直出，以及
+  仅带 X-Review-Token 的本机测试写入/撤下接口；只写本地
+  runtime/proposals.sqlite（CTAMAP_PROPOSALS_DB），不触发任何云写入。
 * 新站只从 dist/ 提供以下页面与资源：
     /、/index.html
     /atlas/、/download/、/edit/、/guide/、/review/、/compare/、/changes/、/login/（含无尾斜线与 /index.html）
@@ -71,8 +78,8 @@ SERVER_DIR_DEFAULT = Path(__file__).resolve().parent
 SITE_ROOT_DEFAULT = SERVER_DIR_DEFAULT.parent
 
 # 模块导入顺序（依赖在前）与请求分发顺序（更具体的 API 在前）。
-MODULE_IMPORT_ORDER = ("accounts", "catalog", "proposals", "search", "review", "topology", "native_features")
-MODULE_CALL_ORDER = ("accounts", "native_features", "topology", "review", "search", "catalog", "proposals")
+MODULE_IMPORT_ORDER = ("accounts", "catalog", "proposals", "search", "review", "topology", "native_features", "clues")
+MODULE_CALL_ORDER = ("accounts", "clues", "native_features", "topology", "review", "search", "catalog", "proposals")
 QUERY_HANDLE_MODULES = frozenset({"accounts"})
 MODULE_RETRY_SECONDS = 2.0
 
@@ -1009,6 +1016,9 @@ class PreviewHandler(BaseHTTPRequestHandler):
             elif (path.rstrip("/") == "/api/native-features-meta"
                     and key in ("year", "level") and len(values) > 1):
                 # 元数据范围查询的 year/level 必须唯一；重复值交给 native_features 统一报 400。
+                result[key] = values
+            elif path.rstrip("/") == "/api/clues/public" and len(values) > 1:
+                # 公开留言分页参数必须唯一；重复值交给 clues 统一报 400（与 Worker 一致）。
                 result[key] = values
             else:
                 # 其余路由保留重复参数取第一个值的约定。
