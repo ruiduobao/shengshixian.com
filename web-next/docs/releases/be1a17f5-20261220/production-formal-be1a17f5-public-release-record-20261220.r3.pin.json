@@ -1,0 +1,11 @@
+{
+  "schema": "ctamap.public-release-record.pin.v1",
+  "record_file": "production-formal-be1a17f5-public-release-record-20261220.r3.json",
+  "record_version": "2026-12-20-be1a17f5-r3",
+  "record_sha256": "d7a6c980c9126ad1f7860e248690579395cd1801fda28f2335f51e169059cd50",
+  "generated_at": "2026-12-20T12:52:14+08:00",
+  "draft_status": "FINAL_REGISTERED_PUBLIC_RELEASE_RECORD",
+  "note": "Public-safe production release record r3 exact for be1a17f5/6aa8308 with corrected two-level rollback (direct 06b9e4ad; predecessor da69aaf5), real promotion finished_utc vs deployment created/deploy-stage finished, national data baseVersion f716... maps 1949-2026/78 and files 1999, actual e9 supplement/entry observation times, and ordinary level-switch unintended nationwide fetch disclosure; no local paths/internal URLs/credentials.",
+  "contains_local_absolute_paths": false,
+  "contains_personal_data_or_credentials": false
+}
