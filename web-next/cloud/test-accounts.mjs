@@ -38,6 +38,18 @@ function freshDb() {
   return sql;
 }
 
+const OLD_ACCOUNTS_SQL = ACCOUNTS_SQL.replace(",\n  provider_message_id TEXT,\n  sent_at TEXT", "");
+
+function freshOldDb() {
+  const sql = new DatabaseSync(':memory:');
+  sql.exec(OLD_ACCOUNTS_SQL);
+  sql.exec(`CREATE TABLE IF NOT EXISTS review_identity_keys(
+    account_id TEXT NOT NULL, identity_key TEXT NOT NULL,
+    PRIMARY KEY(account_id, identity_key)
+  );`);
+  return sql;
+}
+
 function d1(sql) {
   return {
     prepare(query) {
@@ -188,7 +200,7 @@ function trustedNativeRootEntries({ year, level, province, feature }) {
   ]);
 }
 
-function mockResend({ fail = false } = {}) {
+function mockResend({ fail = false, missingId = false, badId = false } = {}) {
   const calls = [];
   let code = null;
   globalThis.fetch = async (url, options = {}) => {
@@ -198,6 +210,8 @@ function mockResend({ fail = false } = {}) {
     const match = /\b(\d{6})\b/.exec(payload.text || '');
     code = match ? match[1] : null;
     if (fail) return new Response('provider down', { status: 500 });
+    if (missingId) return Response.json({});
+    if (badId) return Response.json({ id: 'bad id with spaces' });
     return Response.json({ id: 'email-test-1' });
   };
   return {
@@ -214,6 +228,8 @@ function mockCloudflareRest({
   nonJsonBody = false,
   missingSuccess = false,
   stringSuccess = false,
+  missingMessageId = false,
+  badMessageId = false,
   networkError = false,
 } = {}) {
   const calls = [];
@@ -249,6 +265,22 @@ function mockCloudflareRest({
         errors: [],
         messages: [],
         result: { message_id: `cf-email-${calls.length}` },
+      });
+    }
+    if (missingMessageId) {
+      return Response.json({
+        success: true,
+        errors: [],
+        messages: [],
+        result: { delivered: [payload.to] },
+      });
+    }
+    if (badMessageId) {
+      return Response.json({
+        success: true,
+        errors: [],
+        messages: [],
+        result: { message_id: 'bad id with spaces' },
       });
     }
     return Response.json({
@@ -501,6 +533,7 @@ test('邮箱验证码登录：Resend 模拟、哈希存储、单次短效、稳�
   assert.match(code, /^\d{6}$/);
   assert.equal(r.text.includes(code), false);
   assert.equal(r.text.includes('re_test_secret_key'), false);
+  assert.equal(r.text.includes('email-test-1'), false);
 
   const codeRow = sql.prepare('SELECT * FROM account_email_codes').get();
   assert.equal(codeRow.email, 'alice@example.com');
@@ -509,6 +542,8 @@ test('邮箱验证码登录：Resend 模拟、哈希存储、单次短效、稳�
   assert.equal(codeRow.code_hash, sha256(`code\x00alice@example.com\x00${code}`));
   assert.equal(JSON.stringify(codeRow).includes(code), false);
   assert.equal(codeRow.consumed_at, null);
+  assert.equal(codeRow.provider_message_id, 'email-test-1');
+  assert.equal(Number.isNaN(Date.parse(codeRow.sent_at)), false);
 
   const wrong = code === '000000' ? '111111' : '000000';
   r = await auth(env, '/api/auth/email/verify', { method: 'POST', body: { email: 'alice@example.com', code: wrong } });
@@ -1963,6 +1998,8 @@ test('Cloudflare Email Sending REST 显式切换：假邮件收件箱验证登�
   assert.equal(JSON.stringify(row).includes(code), false);
   assert.equal(row.attempts, 0);
   assert.equal(row.consumed_at, null);
+  assert.equal(row.provider_message_id, 'cf-email-1');
+  assert.equal(Number.isNaN(Date.parse(row.sent_at)), false);
   assert.equal(new Date(row.expires_at).getTime() - new Date(row.created_at).getTime(), 10 * 60 * 1000);
 
   // Anonymous probe remains null; no identity is derived from the email row.
@@ -2123,6 +2160,10 @@ test('Cloudflare REST 2xx 必须为 JSON 且 success === true：空体/非 JSON/
     assert.equal(r.text.includes(CLOUDFLARE_EMAIL_API_TOKEN), false, item.name);
     assert.equal(r.text.includes(mock.code), false, item.name);
     assert.equal(sql.prepare('SELECT count(*) AS n FROM account_email_codes WHERE consumed_at IS NULL').get().n, 0, item.name);
+    const failedRow = sql.prepare('SELECT consumed_at,provider_message_id,sent_at FROM account_email_codes').get();
+    assert.notEqual(failedRow.consumed_at, null, item.name);
+    assert.equal(failedRow.provider_message_id, null, item.name);
+    assert.equal(failedRow.sent_at, null, item.name);
     assert.equal(mock.calls.length, 1, item.name);
     sql.close();
   }
@@ -2140,7 +2181,10 @@ test('Cloudflare REST 2xx 必须为 JSON 且 success === true：空体/非 JSON/
   const row = sql.prepare('SELECT * FROM account_email_codes').get();
   assert.equal(row.consumed_at, null);
   assert.equal(row.attempts, 0);
+  assert.equal(row.provider_message_id, 'cf-email-1');
+  assert.equal(Number.isNaN(Date.parse(row.sent_at)), false);
   assert.equal(r.text.includes(code), false);
+  assert.equal(r.text.includes('cf-email-1'), false);
   const verified = await auth(env, '/api/auth/email/verify', { method: 'POST', body: { email: 'strict-true@example.com', code } });
   assert.equal(verified.status, 200, JSON.stringify(verified.data));
   assert.equal(verified.data.user.name, 'strict-true');
@@ -2367,6 +2411,8 @@ test('Tencent SES 显式切换：同发信人、首次建号/既有邮箱回登�
   assert.equal(JSON.stringify(row).includes(first.code), false);
   assert.equal(row.attempts, 0);
   assert.equal(row.consumed_at, null);
+  assert.equal(row.provider_message_id, 'fixture-ses-message-1');
+  assert.equal(Number.isNaN(Date.parse(row.sent_at)), false);
   assert.equal(new Date(row.expires_at).getTime() - new Date(row.created_at).getTime(), 10 * 60 * 1000);
 
   const wrong = first.code === '000000' ? '111111' : '000000';
@@ -2431,13 +2477,13 @@ test('Tencent SES 显式切换：同发信人、首次建号/既有邮箱回登�
   sql.close();
 });
 
-test('Tencent SES 发送失败与收件人沙箱：非 accepted 均通用 502、清理验证码且不泄露细节', async () => {
+test('Tencent SES 发送失败与收件人沙箱：明确拒绝清理验证码、未知结果保留验证码，均通用 502 且不泄露细节', async () => {
   const failureCases = [
-    { name: 'provider-error', opts: { providerError: 'RequestLimitExceeded' } },
-    { name: 'missing-message-id', opts: { missingMessageId: true } },
-    { name: 'non-json-body', opts: { rejectBody: true } },
-    { name: 'network-error', opts: { networkError: true } },
-    { name: 'http-500', opts: { status: 500 } },
+    { name: 'provider-error', opts: { providerError: 'RequestLimitExceeded' }, preserveCode: false },
+    { name: 'missing-message-id', opts: { missingMessageId: true }, preserveCode: true },
+    { name: 'non-json-body', opts: { rejectBody: true }, preserveCode: true },
+    { name: 'network-error', opts: { networkError: true }, preserveCode: true },
+    { name: 'http-500', opts: { status: 500 }, preserveCode: true },
   ];
   for (const item of failureCases) {
     const sql = freshDb();
@@ -2450,9 +2496,18 @@ test('Tencent SES 发送失败与收件人沙箱：非 accepted 均通用 502、
     assert.equal(r.text.includes(TENCENT_SES_SECRET_KEY), false, item.name);
     assert.equal(r.text.includes(TENCENT_SES_SECRET_ID), false, item.name);
     assert.equal(r.text.includes(item.name), false, item.name);
-    assert.equal(sql.prepare('SELECT count(*) AS n FROM account_email_codes WHERE consumed_at IS NULL').get().n, 0, item.name);
+    assert.equal(sql.prepare('SELECT count(*) AS n FROM account_email_codes WHERE consumed_at IS NULL').get().n, item.preserveCode ? 1 : 0, item.name);
     assert.equal(sql.prepare('SELECT count(*) AS n FROM account_email_codes').get().n, 1, item.name);
+    const failedRow = sql.prepare('SELECT consumed_at,provider_message_id,sent_at FROM account_email_codes').get();
+    if (item.preserveCode) assert.equal(failedRow.consumed_at, null, item.name);
+    else assert.notEqual(failedRow.consumed_at, null, item.name);
+    assert.equal(failedRow.provider_message_id, null, item.name);
+    assert.equal(failedRow.sent_at, null, item.name);
     assert.equal(mock.calls.length, 1, item.name);
+    const sentCode = tencentPayloadCode(mock.calls[0].payload);
+    assert.match(sentCode, /^\d{6}$/, item.name);
+    const verified = await auth(env, '/api/auth/email/verify', { method: 'POST', body: { email: `${item.name}@example.com`, code: sentCode } });
+    assert.equal(verified.status, item.preserveCode ? 200 : 400, item.name);
     sql.close();
   }
 
@@ -2564,6 +2619,9 @@ test('Worker 正常入口合成邮箱：注册→登出撤销→新码复登', a
   assert.match(firstCode, /^\d{6}$/);
   assert.equal(res.headers.get('Set-Cookie'), null);
   assert.equal((await res.text()).includes(firstCode), false);
+  const firstAccepted = sql.prepare('SELECT id,provider_message_id,sent_at FROM account_email_codes ORDER BY id DESC LIMIT 1').get();
+  assert.equal(firstAccepted.provider_message_id, 'fixture-ses-message-1');
+  assert.equal(Number.isNaN(Date.parse(firstAccepted.sent_at)), false);
 
   res = await post('/api/auth/email/verify', { email, code: firstCode });
   assert.equal(res.status, 200);
@@ -2602,6 +2660,12 @@ test('Worker 正常入口合成邮箱：注册→登出撤销→新码复登', a
   const secondCode = mock.code;
   assert.match(secondCode, /^\d{6}$/);
   assert.notEqual(secondCode, firstCode);
+  const secondAccepted = sql.prepare('SELECT id,provider_message_id,sent_at,consumed_at FROM account_email_codes ORDER BY id DESC LIMIT 1').get();
+  assert.ok(secondAccepted.id > firstAccepted.id);
+  assert.equal(secondAccepted.provider_message_id, 'fixture-ses-message-2');
+  assert.notEqual(secondAccepted.provider_message_id, firstAccepted.provider_message_id);
+  assert.equal(Number.isNaN(Date.parse(secondAccepted.sent_at)), false);
+  assert.equal(secondAccepted.consumed_at, null);
 
   res = await post('/api/auth/email/verify', { email, code: firstCode });
   assert.equal(res.status, 400);
@@ -2633,4 +2697,132 @@ test('Worker 正常入口合成邮箱：注册→登出撤销→新码复登', a
   assert.equal(res.headers.get('Set-Cookie'), null);
   assert.deepEqual(counts(), { users: 1, identities: 1, sessions: 2, codes: 2 });
   sql.close();
+});
+
+
+test('Cloudflare 合法 success:true 无/非法 message_id：200 成功、元数据可空、验证码可用', async () => {
+  for (const item of [
+    { name: 'cf-no-id', opts: { missingMessageId: true } },
+    { name: 'cf-bad-id', opts: { badMessageId: true } },
+  ]) {
+    const sql = freshDb();
+    const mock = mockCloudflareRest(item.opts);
+    const env = cloudflareEnv(sql);
+    const email = `${item.name}@example.com`;
+    const r = await startEmail(env, email);
+    assert.equal(r.status, 200, item.name);
+    assert.deepEqual(r.data, { ok: true }, item.name);
+    assert.equal(r.text.includes('cf-email-1'), false, item.name);
+    assert.equal(mock.calls.length, 1, item.name);
+    const row = sql.prepare('SELECT consumed_at,provider_message_id,sent_at FROM account_email_codes').get();
+    assert.equal(row.consumed_at, null, item.name);
+    assert.equal(row.provider_message_id, null, item.name);
+    assert.equal(Number.isNaN(Date.parse(row.sent_at)), false, item.name);
+    const verified = await auth(env, '/api/auth/email/verify', { method: 'POST', body: { email, code: mock.code } });
+    assert.equal(verified.status, 200, item.name);
+    sql.close();
+  }
+});
+
+test('Resend 2xx 无/非法 id：已受理成功、元数据可空、验证码可用', async () => {
+  for (const item of [
+    { name: 'resend-missing-id', opts: { missingId: true } },
+    { name: 'resend-bad-id', opts: { badId: true } },
+  ]) {
+    const sql = freshDb();
+    const mock = mockResend(item.opts);
+    const env = envFor(sql);
+    const email = `${item.name}@example.com`;
+    const r = await startEmail(env, email);
+    assert.equal(r.status, 200, item.name);
+    assert.deepEqual(r.data, { ok: true }, item.name);
+    assert.equal(r.text.includes('email-test-1'), false, item.name);
+    assert.equal(r.text.includes('bad id with spaces'), false, item.name);
+    assert.equal(mock.calls.length, 1, item.name);
+    const row = sql.prepare('SELECT consumed_at,provider_message_id,sent_at FROM account_email_codes').get();
+    assert.equal(row.consumed_at, null, item.name);
+    assert.equal(row.provider_message_id, null, item.name);
+    assert.equal(Number.isNaN(Date.parse(row.sent_at)), false, item.name);
+    const verified = await auth(env, '/api/auth/email/verify', { method: 'POST', body: { email, code: mock.code } });
+    assert.equal(verified.status, 200, item.name);
+    sql.close();
+  }
+});
+
+test('未迁移 pre-008 旧库兼容：三类 provider 发送成功后元数据缺失不报错、不消费验证码', async () => {
+  const cases = [
+    {
+      name: 'old-tencent',
+      build: (sql) => ({ env: tencentSesEnv(sql), mock: mockTencentSes() }),
+      providerId: 'fixture-ses-message-1',
+    },
+    {
+      name: 'old-cloudflare',
+      build: (sql) => ({ env: cloudflareEnv(sql), mock: mockCloudflareRest() }),
+      providerId: 'cf-email-1',
+    },
+    {
+      name: 'old-resend',
+      build: (sql) => ({ env: envFor(sql), mock: mockResend() }),
+      providerId: 'email-test-1',
+    },
+  ];
+  for (const item of cases) {
+    const sql = freshOldDb();
+    const cols = sql.prepare('PRAGMA table_info(account_email_codes)').all().map((r) => r.name);
+    assert.equal(cols.includes('provider_message_id'), false, item.name);
+    assert.equal(cols.includes('sent_at'), false, item.name);
+    const { env, mock } = item.build(sql);
+    const email = `${item.name}@example.com`;
+    const r = await startEmail(env, email);
+    assert.equal(r.status, 200, item.name);
+    assert.deepEqual(r.data, { ok: true }, item.name);
+    assert.equal(r.text.includes(item.providerId), false, item.name);
+    assert.equal(mock.calls.length, 1, item.name);
+    const row = sql.prepare('SELECT consumed_at FROM account_email_codes').get();
+    assert.equal(row.consumed_at, null, item.name);
+    const verified = await auth(env, '/api/auth/email/verify', { method: 'POST', body: { email, code: mock.code } });
+    assert.equal(verified.status, 200, item.name);
+    sql.close();
+  }
+});
+
+test('accepted 后元数据回写抛错或零行：不误报失败、不消费验证码、不泄露', async () => {
+  for (const mode of ['throw', 'zero']) {
+    const sql = freshDb();
+    const env = tencentSesEnv(sql);
+    const baseDB = env.DB;
+    env.DB = {
+      prepare(query) {
+        if (/UPDATE account_email_codes SET provider_message_id=/.test(query)) {
+          return {
+            bind() {
+              return {
+                async run() {
+                  if (mode === 'throw') throw new Error('synthetic evidence write failure');
+                  return { meta: { changes: 0 } };
+                },
+              };
+            },
+          };
+        }
+        return baseDB.prepare(query);
+      },
+    };
+    const mock = mockTencentSes();
+    const email = `metadata-${mode}@example.com`;
+    const r = await startEmail(env, email);
+    assert.equal(r.status, 200, mode);
+    assert.deepEqual(r.data, { ok: true }, mode);
+    assert.equal(r.text.includes('fixture-ses-message-1'), false, mode);
+    assert.equal(r.text.includes('synthetic evidence write failure'), false, mode);
+    assert.equal(mock.calls.length, 1, mode);
+    const row = sql.prepare('SELECT consumed_at,provider_message_id,sent_at FROM account_email_codes').get();
+    assert.equal(row.consumed_at, null, mode);
+    assert.equal(row.provider_message_id, null, mode);
+    assert.equal(row.sent_at, null, mode);
+    const verified = await auth(env, '/api/auth/email/verify', { method: 'POST', body: { email, code: mock.code } });
+    assert.equal(verified.status, 200, mode);
+    sql.close();
+  }
 });

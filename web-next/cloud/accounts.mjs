@@ -421,6 +421,13 @@ function emailMessage(code) {
   };
 }
 
+function safeProviderMessageId(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 128 || !/^[A-Za-z0-9_.:-]+$/.test(trimmed)) return null;
+  return trimmed;
+}
+
 async function sendResendEmail(env, email, message) {
   let response;
   try {
@@ -446,6 +453,13 @@ async function sendResendEmail(env, email, message) {
     throw new HttpError(502, '验证码发送失败，请稍后再试');
   }
   if (!response || !response.ok) throw new HttpError(502, '验证码发送失败，请稍后再试');
+  let data = null;
+  try {
+    data = await readProviderJson(response, '验证码发送失败，请稍后再试');
+  } catch {
+    data = null;
+  }
+  return safeProviderMessageId(data && data.id);
 }
 
 async function sendCloudflareEmail(env, email, message) {
@@ -494,6 +508,7 @@ async function sendCloudflareEmail(env, email, message) {
   if (!data || typeof data !== 'object' || Array.isArray(data) || data.success !== true) {
     throw new HttpError(502, '验证码发送失败，请稍后再试');
   }
+  return safeProviderMessageId(data.result && data.result.message_id);
 }
 
 async function sendTencentSesEmail(env, email, code) {
@@ -501,12 +516,16 @@ async function sendTencentSesEmail(env, email, code) {
   try {
     result = await sendTencentSesOtp(env, email, code);
   } catch {
-    throw new HttpError(502, '验证码发送失败，请稍后再试');
+    const error = new HttpError(502, '验证码发送失败，请稍后再试');
+    error.preserveCode = true;
+    throw error;
   }
   if (!result || result.ok !== true || result.outcome !== 'accepted') {
-    throw new HttpError(502, '验证码发送失败，请稍后再试');
+    const error = new HttpError(502, '验证码发送失败，请稍后再试');
+    if (!result || result.outcome === 'unknown') error.preserveCode = true;
+    throw error;
   }
-  return result;
+  return safeProviderMessageId(result.messageId);
 }
 
 async function sendEmailCode(env, email, code) {
@@ -715,10 +734,20 @@ async function handleEmailStart(request, env) {
     .bind(email, codeHash, expiresAt, now).run();
 
   try {
-    await sendEmailCode(env, email, code);
+    const messageId = await sendEmailCode(env, email, code);
+    try {
+      await db.prepare('UPDATE account_email_codes SET provider_message_id=?, sent_at=? WHERE email=? AND code_hash=? AND consumed_at IS NULL')
+        .bind(messageId, new Date().toISOString(), email, codeHash).run();
+    } catch {
+      // Unmigrated pre-008 schema (or transient metadata write failure) must
+      // not consume a code for an OTP the provider already accepted; skip
+      // auxiliary accepted-send metadata without changing the public success.
+    }
   } catch (e) {
-    await db.prepare('UPDATE account_email_codes SET consumed_at=? WHERE email=? AND code_hash=? AND consumed_at IS NULL')
-      .bind(now, email, codeHash).run().catch(() => {});
+    if (!(e && e.preserveCode)) {
+      await db.prepare('UPDATE account_email_codes SET consumed_at=? WHERE email=? AND code_hash=? AND consumed_at IS NULL')
+        .bind(now, email, codeHash).run().catch(() => {});
+    }
     throw e;
   }
   return json({ ok: true });
