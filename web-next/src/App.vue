@@ -1,11 +1,9 @@
 <script setup>
 import { computed, defineAsyncComponent, defineComponent, h, onMounted, onUnmounted, ref, watch } from 'vue'
 import QuickSearch from './components/QuickSearch.vue'
-import LoginView from './accounts/LoginView.vue'
 import AccountControl from './accounts/AccountControl.vue'
 import { loadAuthSession } from './accounts/store.js'
 import { sanitizeReturnTo } from './accounts/api.js'
-import { fetchSession, isReviewRole } from './review/api.js'
 
 /*
  * 原生 history 路由：不做任何 click 拦截，普通 <a href> 即整页刷新。
@@ -105,6 +103,15 @@ for (const name of new Set(Object.values(routes))) {
     : MissingView(name)
 }
 
+// /login 是唯一不在 ./views 下的路由视图：同样按需加载，避免登录页代码进入全站入口包。
+const loginView = defineAsyncComponent({
+  loader: () => import('./accounts/LoginView.vue'),
+  loadingComponent: LoadingView,
+  errorComponent: ViewLoadError,
+  delay: 150,
+  timeout: 20000
+})
+
 function normalize(pathname) {
   let p = pathname || '/'
   p = p.replace(/\/index\.html$/i, '/')
@@ -138,13 +145,36 @@ const loginHref = computed(() => `/login/?returnTo=${encodeURIComponent(loginRet
 // reviewer/admin 时开放 /review/；不读取公众账户 user 字段，不扩大权限。
 // 回环本机模式由 fetchSession 固定返回 mode:'local'，不探测 /api/session，也不挂角色。
 const reviewSession = ref({ mode: 'checking', authenticated: false, role: null, forbidden: false, message: '' })
-const reviewLinkHref = computed(() => (
-  reviewSession.value.mode === 'cloud' &&
-  reviewSession.value.authenticated === true &&
-  isReviewRole(reviewSession.value.role)
-    ? '/review/'
-    : null
-))
+const reviewLinkHref = ref(null)
+// 审核员导航不是首屏内容：等浏览器空闲后再加载 review/api.js 并探测 /api/session，
+// 避免与首页地图/统计/下载请求争抢首屏连接，也避免把整份审阅 API 打进入口包。
+let reviewProbeCancel = null
+let reviewProbeDisposed = false
+function scheduleReviewSessionProbe() {
+  const run = async () => {
+    try {
+      const api = await import('./review/api.js')
+      if (reviewProbeDisposed) return
+      const result = await api.fetchSession()
+      if (reviewProbeDisposed) return
+      reviewSession.value = result
+      reviewLinkHref.value =
+        result.mode === 'cloud' && result.authenticated === true && api.isReviewRole(result.role)
+          ? '/review/'
+          : null
+    } catch {
+      if (reviewProbeDisposed) return
+      reviewSession.value = { mode: 'error', authenticated: false, role: null, forbidden: false, message: '' }
+    }
+  }
+  if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+    const id = window.requestIdleCallback(run, { timeout: 2000 })
+    reviewProbeCancel = () => window.cancelIdleCallback(id)
+  } else {
+    const id = setTimeout(run, 300)
+    reviewProbeCancel = () => clearTimeout(id)
+  }
+}
 
 function toggleMenu() {
   menuOpen.value = !menuOpen.value
@@ -175,7 +205,7 @@ function onViewportResize() {
 
 const currentView = computed(() => {
   const key = currentPath.value.toLowerCase()
-  if (key === '/login') return LoginView
+  if (key === '/login') return loginView
   const name = routes[key]
   return name ? lazyViews[name] : null
 })
@@ -211,9 +241,7 @@ watch(currentPath, (p) => {
 
 onMounted(() => {
   loadAuthSession()
-  fetchSession().then((result) => { reviewSession.value = result }).catch(() => {
-    reviewSession.value = { mode: 'error', authenticated: false, role: null, forbidden: false, message: '' }
-  })
+  scheduleReviewSessionProbe()
   window.addEventListener('popstate', onPopState)
   window.addEventListener('hashchange', onLocationNotify)
   window.addEventListener('ctamap:url-change', onLocationNotify)
@@ -224,6 +252,11 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  reviewProbeDisposed = true
+  if (reviewProbeCancel) {
+    reviewProbeCancel()
+    reviewProbeCancel = null
+  }
   window.removeEventListener('popstate', onPopState)
   window.removeEventListener('hashchange', onLocationNotify)
   window.removeEventListener('ctamap:url-change', onLocationNotify)

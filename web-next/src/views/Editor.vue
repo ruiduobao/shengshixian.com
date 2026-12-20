@@ -1,7 +1,10 @@
 <script setup>
-import { onBeforeUnmount, ref } from 'vue'
-import AttributeEditor from '../editor/AttributeEditor.vue'
-import TopologyEditor from '../editor/TopologyEditor.vue'
+import { defineAsyncComponent, onBeforeUnmount, ref } from 'vue'
+
+// /edit 与 /edit?mode=attributes 互斥渲染：两个编辑器各自懒加载，
+// 属性模式不再下发拓扑编辑器及其 jsts 依赖，地图模式也不预载属性编辑器。
+const AttributeEditor = defineAsyncComponent(() => import('../editor/AttributeEditor.vue'))
+const TopologyEditor = defineAsyncComponent(() => import('../editor/TopologyEditor.vue'))
 
 const attributes = new URLSearchParams(window.location.search).get('mode') === 'attributes'
 const attributeDirty = ref(false)
