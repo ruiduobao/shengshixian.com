@@ -1,0 +1,517 @@
+{
+  "schema": "ctamap.source-derivation-registration.v1",
+  "releaseRecordId": "source-derivation-registration-t2022-fujian-suixian-wenshan-20261220-v4",
+  "createdLocal": "2026-12-20",
+  "observedLocalDate": "2026-12-20",
+  "revision": 4,
+  "status": "已记录真实单副本研究派生",
+  "classification": "source-derived/real-single-copy-verified",
+  "recordScope": "Public research registration metadata (observed 2026-12-20) for the verified T2022 real single-copy research derivative: 6 rows / 8 cells changed in T2022_county; 7 tables / 3243 rows / 3231 geometry blobs physically verified. Bound to external independent physical verification receipt sha256 4d846c9c7c793012df3907ebb644085ba46607d8b2278ddb6598a752485e0d9b (152/152 PASS) and author apply receipt sha256 ab6d13d09e619b09f57350d6686af68e0e68df0643af8df3906ae6cffa292198.",
+  "containsLocalAbsolutePaths": false,
+  "containsPrivateItems": false,
+  "containsPersonalDataOrCredentials": false,
+  "containsRealFeatureIds": false,
+  "containsZCredentials": false,
+  "containsResearcherPrivateGeometryOrSamples": false,
+  "privacyPolicy": "Public research registration metadata only: public administrative geography facts, changed public research field names/values, public official source URLs/page metadata, artifact-level GPKG sizes and SHA-256 values, receipt raw SHA pins, and stable research scope metadata. Omitted: local/temp/executor paths, real feature IDs, internal row identifiers or row digests, internal source keys, private lock files or lock digests, Z credentials/journal evidence, researcher-private geometry or samples, environment/credential data, command lines, attachments, and internal workflow identifiers.",
+  "artifactPins": {
+    "source_artifact": {
+      "object_name": "T2022.gpkg",
+      "bytes": 102731776,
+      "sha256": "57d8356097a9a8dff8b50960f0bc85a57696dd41620a2bc67955657f984ac4b5",
+      "snapshot_time": "2022-01-01T00:00:00",
+      "role": "CTAmap 2022 R1 source preimage artifact; retained unchanged",
+      "source_version_label": "CTAmap R1 2022 年度研究图层（T2022.gpkg）"
+    },
+    "derived_artifact": {
+      "object_name": "T2022.gpkg",
+      "bytes": 102776832,
+      "sha256": "1569a3b176e03e22178aff3c65083e26e9b1a3b0e1b5d543e16f865a64a06b44",
+      "role": "real single-copy research derivative output; matches external independent physical verification receipt 4d846c9c7c793012df3907ebb644085ba46607d8b2278ddb6598a752485e0d9b",
+      "snapshot_time": "2022-01-01T00:00:00"
+    },
+    "author_apply_receipt_sha256": "ab6d13d09e619b09f57350d6686af68e0e68df0643af8df3906ae6cffa292198",
+    "independent_physical_receipt_sha256": "4d846c9c7c793012df3907ebb644085ba46607d8b2278ddb6598a752485e0d9b",
+    "research_change_summary": {
+      "changed_rows": 6,
+      "changed_cells": 8,
+      "changed_columns": [
+        "DOC_REF",
+        "已核历史别名",
+        "曾用名"
+      ]
+    }
+  },
+  "verificationAnchor": {
+    "verdict": "PASS",
+    "receiptSha256": "4d846c9c7c793012df3907ebb644085ba46607d8b2278ddb6598a752485e0d9b",
+    "receiptSchema": "ctamap.independent-physical-verification.t2022-fujian-suixian-wenshan.real-single-copy.v1",
+    "checksPassed": 152,
+    "checksTotal": 152,
+    "boundAtLocalDate": "2026-12-20",
+    "tablesVerified": 7,
+    "rowsCompared": 3243,
+    "geometryBlobsCompared": 3231,
+    "geometryBlobsIdentical": true,
+    "changedRows": 6,
+    "changedCells": 8,
+    "unrelatedCellsChanged": 0,
+    "schemaIdentical": true,
+    "gpkgMetadataTablesIdentical": true,
+    "allOtherRowsColumnsByteIdentical": true,
+    "scope": "Independent read-only one-pass physical verification of real T2022 single-copy output: full SHA256 of source and derived, full schema/all-table/all-row/all-column/geometry BLOB compare, public field recompute, gate/recovery checks; no copy, rerun, rollback, or repeated streaming in this registration.",
+    "note": "Registration binds the existing external independent physical verification receipt raw SHA and does not repeat the streaming verification."
+  },
+  "entries": [
+    {
+      "acceptance_item": "2022-fujian-four-records-portal-publication-date-correction",
+      "year": 2022,
+      "layer": "county",
+      "table": "T2022_county",
+      "derivation_status": "verified_real_single_copy_derivative",
+      "changed_rows": 4,
+      "changed_cells": 4,
+      "entryBasis": {
+        "portal_publication_date": "2021-02-03",
+        "document_signed_date": "2021-02-02",
+        "date_explanation": "福建省人民政府门户网站发布元数据及正文显示门户公布日期为2021-02-03（文件署名/成文日期2021-02-02），适用于四条记录；2021-02-06仅为三明49号（350404/350405）的独立报道日期，不适用于漳州48号两行；漳州350604/350605仅依据48号官方门户2021-02-03，旧2月6日仅作为原DOC_REF旧值与docref_legacy_raw保留。",
+        "national_approval_implementation_handover": "国家具体批准/实施/交割日期仍待证；仅更正门户公布日期字段，不新增或推断国家批准日、实施日或交割日。",
+        "legacy_raw_preserved": "公告/公布｜福建省人民政府2021年2月6日公布",
+        "implementation_date_unverified": true,
+        "handover_date_unverified": true,
+        "summary_wording_retained": "实施日未核定",
+        "snapshot_and_timing_basis": {
+          "preYearSnapshot": "T2021（2021-01-01年初步快照）：T2021原实际源记录的事件JSON中 snapshot_relation=post_snapshot_pending 为真实 preserved raw marker（对应T2021五个前身公共条目的PENDING_EVENT_IN_SNAPSHOT状态）；该raw marker未被本登记编辑，也不套用到T2022结论。",
+          "targetYearSnapshot": "T2022公共条目已是实际后继（龙海/长泰/三元/沙县），沿革字段未匹配，而非撤并前状态：T2022@2022-01-01实际公共条目为350604龙海区、350605长泰区、350404三元区、350405沙县区，其公共名称/代码/建置均为实际快照值且本规则不改；仅事件元数据字段未匹配（沿革事件JSON为空、变动状态标记INHERITED_STABLE、沿革摘要“当前已审事件表未命中；未命中不等于无变动”）。本登记不把snapshot_relation=post_snapshot_pending作为T2022结论。",
+          "unknownImplementation": "实际实施/生效/交割日没有在既有证据中核定；只保留“实施日未核定”口径，不因门户日早于T2022快照而推断实施完成。"
+        },
+        "independent_news_report_scope": {
+          "date": "2021-02-06",
+          "appliesToDocument": "闽政文〔2021〕49号",
+          "appliesToCodes": [
+            "350404",
+            "350405"
+          ],
+          "note": "福建日报2021-02-06独立报道仅对应三明49号（350404三元区、350405沙县区）；漳州48号（350604龙海区、350605长泰区）无漳州专属2021-02-06原报道。"
+        }
+      },
+      "evidenceSources": [
+        {
+          "documentNumber": "闽政文〔2021〕48号",
+          "title": "福建省人民政府关于同意调整漳州市部分行政区划的批复",
+          "url": "https://www.fujian.gov.cn/zwgk/zxwj/szfwj/202102/t20210203_5530847.htm",
+          "metadataPublicationDate": "2021-02-03 10:10",
+          "generationDate": "2021-02-02",
+          "signedDate": "2021-02-02",
+          "observedLocalDate": "2026-12-20",
+          "rawSha256": "c5df79329309f3d026dbf16aba0c5396c8ed2a5639b73f47bdc7c92fe813e2f3",
+          "appliesToCodes": [
+            "350604",
+            "350605"
+          ],
+          "scopeNote": "漳州48号行350604/350605仅依据该官方门户2021-02-03发布元数据；旧2月6日仅为原token，无漳州专属2021-02-06原报道。"
+        },
+        {
+          "documentNumber": "闽政文〔2021〕49号",
+          "title": "福建省人民政府关于同意调整三明市部分行政区划的批复",
+          "url": "https://www.fujian.gov.cn/zwgk/zfxxgk/szfwj/jgzz/mzcjbzzc/202102/t20210203_5530849.htm",
+          "metadataPublicationDate": "2021-02-03 10:16",
+          "generationDate": "2021-02-02",
+          "signedDate": "2021-02-02",
+          "observedLocalDate": "2026-12-20",
+          "rawSha256": "324527d43ed92b34b686c5dfb79da65652563b29442ef8bec0087a73c93ea5c0",
+          "appliesToCodes": [
+            "350404",
+            "350405"
+          ],
+          "scopeNote": "三明49号行350404/350405；官方门户2021-02-03发布元数据，另有2021-02-06三明独立报道。"
+        },
+        {
+          "sourceType": "provincial gazette",
+          "title": "福建省人民政府公报 2021.3",
+          "url": "https://zfgb.fujian.gov.cn/pdf/upload/202109131832552759898.pdf",
+          "verifiedPages": "PDF p.71 / printed p.70: 闽政文〔2021〕48号；PDF p.72 / printed p.71: 闽政文〔2021〕49号；均署名2021年2月2日",
+          "observedLocalDate": "2026-12-20",
+          "rawSha256": "69bc43398e470ac737e144e79d6ed2d876d34e90f00e01a8022f293fb60c17d7"
+        },
+        {
+          "sourceType": "provincial civil-affairs announcement",
+          "title": "2021年度福建省行政区划及代码变更情况（一）",
+          "url": "https://mzt.fujian.gov.cn/gk/tzgg/202109/t20210906_5682052.htm",
+          "publishedLocal": "2021-09-06 10:47",
+          "observedLocalDate": "2026-12-20",
+          "rawSha256": "430254151b9f2dba87419a0c3da133fc58d72a1cd4bbfa65003698de37f8755f",
+          "note": "Maps 350402/350403/350427 to 国函〔2021〕9号 and 350625/350681 to 国函〔2021〕8号; documents new codes 350404/350405/350604/350605."
+        },
+        {
+          "sourceType": "independent news report",
+          "title": "三明为何要进行部分行政区划调整？有关部门解答了",
+          "url": "https://www.fjdaily.com/app/content/2021-02/06/content_935128.html",
+          "publishedLocal": "2021-02-06 22:23",
+          "observedLocalDate": "2026-12-20",
+          "rawSha256": "a4626ac92f3835333deb4e35c1d8d686bfd6910f057c32fc48999ede8b28de57",
+          "quote": "2月3日，省政府门户网站发布《福建省人民政府关于同意调整三明市部分行政区划的批复》",
+          "note": "Confirms 2021-02-06 is the independent report date, not the portal publication date.",
+          "appliesToDocument": "闽政文〔2021〕49号",
+          "appliesToCodes": [
+            "350404",
+            "350405"
+          ],
+          "scopeNote": "三明49号专属独立报道；不适用于漳州48号350604/350605。"
+        }
+      ],
+      "targets": [
+        {
+          "code": "350604",
+          "name": "龙海区",
+          "level": "市辖区",
+          "prefecture": "漳州市",
+          "prefecture_code": "350600",
+          "province": "福建省",
+          "province_code": "350000",
+          "sourceDocument": "闽政文〔2021〕48号",
+          "sourceUrl": "https://www.fujian.gov.cn/zwgk/zxwj/szfwj/202102/t20210203_5530847.htm",
+          "changed_fields": [
+            "DOC_REF"
+          ],
+          "changed_cells": 1,
+          "old_values": {
+            "DOC_REF": "福建省人民政府2021年2月6日公布"
+          },
+          "new_values": {
+            "DOC_REF": "福建省人民政府2021年2月3日公布"
+          },
+          "event": "撤销龙海市，设立漳州市龙海区",
+          "independentReportScope": "none_for_zhangzhou",
+          "dateBasisNote": "仅据闽政文〔2021〕48号官方门户2021-02-03；旧2月6日仅作为原DOC_REF旧值与docref_legacy_raw保留，无漳州专属2021-02-06原报道。"
+        },
+        {
+          "code": "350404",
+          "name": "三元区",
+          "level": "市辖区",
+          "prefecture": "三明市",
+          "prefecture_code": "350400",
+          "province": "福建省",
+          "province_code": "350000",
+          "sourceDocument": "闽政文〔2021〕49号",
+          "sourceUrl": "https://www.fujian.gov.cn/zwgk/zfxxgk/szfwj/jgzz/mzcjbzzc/202102/t20210203_5530849.htm",
+          "changed_fields": [
+            "DOC_REF"
+          ],
+          "changed_cells": 1,
+          "old_values": {
+            "DOC_REF": "福建省人民政府2021年2月6日公布"
+          },
+          "new_values": {
+            "DOC_REF": "福建省人民政府2021年2月3日公布"
+          },
+          "event": "撤销梅列区、三元区，设立新的三明市三元区",
+          "independentReportScope": "2021-02-06_sanming_49",
+          "independentReportUrl": "https://www.fjdaily.com/app/content/2021-02/06/content_935128.html"
+        },
+        {
+          "code": "350405",
+          "name": "沙县区",
+          "level": "市辖区",
+          "prefecture": "三明市",
+          "prefecture_code": "350400",
+          "province": "福建省",
+          "province_code": "350000",
+          "sourceDocument": "闽政文〔2021〕49号",
+          "sourceUrl": "https://www.fujian.gov.cn/zwgk/zfxxgk/szfwj/jgzz/mzcjbzzc/202102/t20210203_5530849.htm",
+          "changed_fields": [
+            "DOC_REF"
+          ],
+          "changed_cells": 1,
+          "old_values": {
+            "DOC_REF": "福建省人民政府2021年2月6日公布"
+          },
+          "new_values": {
+            "DOC_REF": "福建省人民政府2021年2月3日公布"
+          },
+          "event": "撤销沙县，设立三明市沙县区",
+          "independentReportScope": "2021-02-06_sanming_49",
+          "independentReportUrl": "https://www.fjdaily.com/app/content/2021-02/06/content_935128.html"
+        },
+        {
+          "code": "350605",
+          "name": "长泰区",
+          "level": "市辖区",
+          "prefecture": "漳州市",
+          "prefecture_code": "350600",
+          "province": "福建省",
+          "province_code": "350000",
+          "sourceDocument": "闽政文〔2021〕48号",
+          "sourceUrl": "https://www.fujian.gov.cn/zwgk/zxwj/szfwj/202102/t20210203_5530847.htm",
+          "changed_fields": [
+            "DOC_REF"
+          ],
+          "changed_cells": 1,
+          "old_values": {
+            "DOC_REF": "福建省人民政府2021年2月6日公布"
+          },
+          "new_values": {
+            "DOC_REF": "福建省人民政府2021年2月3日公布"
+          },
+          "event": "撤销长泰县，设立漳州市长泰区",
+          "independentReportScope": "none_for_zhangzhou",
+          "dateBasisNote": "仅据闽政文〔2021〕48号官方门户2021-02-03；旧2月6日仅作为原DOC_REF旧值与docref_legacy_raw保留，无漳州专属2021-02-06原报道。"
+        }
+      ],
+      "zhangzhou48Corroboration": {
+        "scope": "闽政文〔2021〕48号（漳州350604龙海区、350605长泰区）明确旁证、挂牌与旧2月6日token汇编来源等级；不改变既有物理pins或机器实施字段。",
+        "samePeriodZhangzhouReportsNo2_6": [
+          {
+            "title": "沙县撤县设区 福建批复同意调整三明、漳州部分行政区划",
+            "outlet": "中国新闻网（郑江洛）",
+            "publishedLocal": "2021-02-03 13:50",
+            "url": "https://www.chinanews.com/gn/2021/02-03/9403404.shtml",
+            "observedLocalDate": "2026-12-20",
+            "quote": "3日，福建省人民政府网站发布《福建省人民政府关于同意调整三明市部分行政区划的批复》和《关于龙海市、长泰县撤县(市)设区行政区划调整的请示》。",
+            "supports": "同期报道明确省政府网站2月3日发布，含漳州龙海/长泰；未提2月6日。"
+          },
+          {
+            "title": "中科院专家评点福建漳州市行政区划调整：做大了对台交流平台",
+            "outlet": "澎湃新闻（王俊）",
+            "publishedLocal": "2021-02-03 22:21",
+            "url": "https://www.thepaper.cn/newsDetail_forward_11104560",
+            "observedLocalDate": "2026-12-20",
+            "quote": "2月3日，福建省政府网站官宣了国务院和福建省政府批复同意对漳州市和三明市部分行政区划进行调整的消息。",
+            "supports": "2月3日省级网站官宣漳州调整；未提2月6日公布。"
+          },
+          {
+            "title": "撤县（市）设区 漳州和三明部分行政区划调整",
+            "outlet": "东南网（来源东南网；福建日报记者 严顺龙）",
+            "publishedLocal": "2021-02-04 07:38",
+            "url": "https://fjnews.fjsen.com/wap/2021-02/04/content_30633891.htm",
+            "observedLocalDate": "2026-12-20",
+            "quote": "经报国务院同意，2月2日，省政府批复同意漳州市、三明市部分行政区划调整。",
+            "supports": "同日覆盖漳州与三明；记2月2日省政府批复，未称2月6日公布。"
+          },
+          {
+            "title": "漳州市部分行政区划调整获批 龙海长泰撤县（市）设区",
+            "outlet": "漳州市人民政府网（来源：闽南日报）",
+            "publishedLocal": "2021-02-04 08:58",
+            "url": "https://www.zhangzhou.gov.cn/cms/html/zzsrmzf/2021-02-04/319849866.html",
+            "observedLocalDate": "2026-12-20",
+            "quote": "记者从市区划办获悉，日前，国务院和省政府正式批复同意对漳州市部分行政区划进行调整",
+            "supports": "同期漳州地方官方转闽南日报报道只写“日前”批复，未写2月6日公布。"
+          },
+          {
+            "title": "统筹规划空间布局 壮大中心城市本体——漳州市部分行政区划调整政策解读",
+            "outlet": "闽南日报数字报 2021-02-04 第03版",
+            "publishedLocal": "2021-02-04",
+            "url": "http://zzxww.com/pc/content/202102/04/content_39399.html",
+            "observedLocalDate": "2026-12-20",
+            "quote": "日前，国务院和省政府正式批复同意对漳州市部分行政区划进行调整",
+            "supports": "漳州地方报纸同日政策解读，只写“日前”，未给2月6日。"
+          }
+        ],
+        "old2_6TokenSourceGrade": {
+          "verdict": "EXACT_PHRASE_MATCHES_MCA_LATE_COMPILED_2021_LIST_NOT_SAME_PERIOD_ZHANGZHOU_REPORT",
+          "sourceGrade": "LATE_SECONDARY_REPRODUCTION_OF_MCA_COMPILE",
+          "sourceTitle": "民政部门户网站全国行政区划信息查询平台《中华人民共和国二〇二一年县级以上行政区划变更情况》后置汇编（澎湃新闻/深圳特区报转载）",
+          "reproductions": [
+            {
+              "outlet": "澎湃新闻（蒋子文）",
+              "publishedLocal": "2021-10-29 09:02",
+              "url": "https://www.thepaper.cn/newsDetail_forward_15127975",
+              "observedLocalDate": "2026-12-20",
+              "quoteSanming": "八、福建省三明市部分行政区划调整……（福建省人民政府2021年2月6日公布）",
+              "quoteZhangzhou": "七、福建省漳州市部分行政区划调整……（福建省人民政府2021年2月6日公布）"
+            },
+            {
+              "outlet": "深圳特区报（新浪财经转载）",
+              "publishedLocal": "2021-10-29 09:50",
+              "url": "https://finance.sina.cn/2021-10-29/detail-iktzscyy2426387.d.html",
+              "observedLocalDate": "2026-12-20",
+              "quoteZhangzhou": "七、福建省漳州市部分行政区划调整……（福建省人民政府2021年2月6日公布）"
+            }
+          ],
+          "explanation": "旧DOC_REF精确措辞“（福建省人民政府2021年2月6日公布）”仅匹配约2021-10-29民政部后置汇编转载文本，漳州条(七)与三明条(八)均标同一2月6日；同期漳州地方/省级报道均未称2月6日。该2月6日不能作为漳州同日“公布”事件的同期地方/省级证据；原民政部门户页本轮超时未取得原字节，也不能认定原DOC_REF实际取自该汇编，仅能说明其来源等级与匹配类型。",
+          "originalOfficialPageTimedOut": true,
+          "originalOfficialPageObtained": false,
+          "labelsBothZhangzhouAndSanming": true
+        },
+        "plaqueCeremony": {
+          "date": "2021-04-21",
+          "sourceGrade": "LOCAL_AND_PROVINCIAL_PLAQUE_CEREMONY_CORROBORATION_MULTI_SOURCE",
+          "sources": [
+            {
+              "title": "正式授牌！你好，龙海区！长泰区！",
+              "outlet": "东南网（来源：闽南日报）",
+              "publishedLocal": "2021-04-21",
+              "url": "https://fjnews.fjsen.com/wap/2021-04/21/content_30706547.htm",
+              "observedLocalDate": "2026-12-20",
+              "quote": "长泰区 同样是今天 建县1066年的长泰 也步入了“区”时代……一并授牌"
+            },
+            {
+              "title": "授牌授印，龙海区来了！",
+              "outlet": "福建日报客户端·新福建",
+              "publishedLocal": "2021-04-21 11:12",
+              "url": "https://www.fjdaily.com/app/content/2021-04/21/content_998634.html",
+              "observedLocalDate": "2026-12-20",
+              "quote": "2021年4月21日，漳州市龙海区、长泰区举行授牌授印仪式。"
+            },
+            {
+              "title": "漳州市龙海区、长泰区授牌",
+              "outlet": "东南网（福建日报记者 苏依婕）",
+              "publishedLocal": "2021-04-22 07:30",
+              "url": "https://fjnews.fjsen.com/wap/2021-04/22/content_30706784.htm",
+              "observedLocalDate": "2026-12-20",
+              "quote": "21日，漳州市龙海、长泰撤县（市）设区授牌授印仪式分别在龙海、长泰举行。2021年2月2日，国务院和省政府正式批复同意撤销县级龙海市、长泰县，设立漳州市龙海区、长泰区。"
+            }
+          ],
+          "verdict": "2021-04-21龙海区、长泰区均举行授牌授印仪式，有地方与省级多源互证；这是仪式/公开挂牌证据，不等同法定生效日、人员财产交割完成日或机器实施日。"
+        },
+        "nationalSpecificApprovalAndDelivery": {
+          "docNumberListed": "国函〔2021〕8号",
+          "docNumberBasis": "福建省民政厅2021-09-06《2021年度福建省行政区划及代码变更情况（一）》列出；闽政文〔2021〕48号正文仅载“经报国务院同意”，未印国函文号/日期。",
+          "nationalSpecificApprovalDateStatus": "unknown/unverified; official original/date not obtained; third-party 2021-01-12 claim unverified",
+          "actualDeliveryStatus": "unknown; no public official record of personnel/property/asset handover completion date found",
+          "machineImplementationFields": "unchanged/unfilled; do not infer implementation or delivery date from portal publication or plaque ceremony"
+        }
+      }
+    },
+    {
+      "acceptance_item": "2022-suixian-wenshan-self-alias-propagation",
+      "year": 2022,
+      "layer": "county",
+      "table": "T2022_county",
+      "derivation_status": "verified_real_single_copy_derivative",
+      "changed_rows": 2,
+      "changed_cells": 4,
+      "entryBasis": {
+        "scope": "Only Hubei Suixian and Yunnan Wenshan alias cells; historical information for the two places is cited separately from their own existing CTAmap annual-update sources, not overlaid with the Fujian publication-date pending template.",
+        "targetYearSnapshot": "T2022（2022-01-01年初步快照）；两项别名更正均作用于T2022同快照记录，未切换来源年份。",
+        "implementation_date_unverified": true,
+        "handover_date_unverified": true
+      },
+      "targets": [
+        {
+          "code": "421321",
+          "name": "随县",
+          "level": "县",
+          "prefecture": "随州市",
+          "prefecture_code": "421300",
+          "province": "湖北省",
+          "province_code": "420000",
+          "changed_fields": [
+            "曾用名",
+            "已核历史别名"
+          ],
+          "changed_cells": 2,
+          "old_values": {
+            "曾用名": "随县",
+            "已核历史别名": "随县"
+          },
+          "new_values": {
+            "曾用名": null,
+            "已核历史别名": null
+          },
+          "event": "随县为拆分曾都区新设县，不是同名旧县或曾都区更名",
+          "existingSourceCitation": {
+            "sourceTitle": "CTAmap 2009年初省市县行政区划数据（湖北省随州市）",
+            "observedLocalDate": "2026-12-20",
+            "documentNumberRecorded": "国函〔2009〕35号",
+            "approvalTimeRecorded": null,
+            "approvalTimeNote": "既有更新文档“国务院批复时间”列为“无”，未记载具体批复日期；不将“待证”虚构成具体日期。",
+            "approvalDateStatus": "NOT_RECORDED_IN_EXISTING_SOURCE",
+            "aliasRule": "同建置实体无旧名，故两别名由自指“随县”清空为NULL；DOC_REF/legacy原始空值保留。",
+            "sourceTableRow": "|无|湖北省随州市|无|设立随县，将原曾都区的19个镇划归随县管辖|随县|国函〔2009〕35号|",
+            "sourceCodeMappingRow": "|曾都区   421303  拆分|设立    随县       421321|",
+            "sourceQuoteCompositionNote": "sourceTableRow与sourceCodeMappingRow为2009年更新文档的两个独立原始行，不再拼成单一连续引文。"
+          }
+        },
+        {
+          "code": "532601",
+          "name": "文山市",
+          "level": "县级市",
+          "prefecture": "文山壮族苗族自治州",
+          "prefecture_code": "532600",
+          "province": "云南省",
+          "province_code": "530000",
+          "changed_fields": [
+            "曾用名",
+            "已核历史别名"
+          ],
+          "changed_cells": 2,
+          "old_values": {
+            "曾用名": "文山市",
+            "已核历史别名": "文山市"
+          },
+          "new_values": {
+            "曾用名": "文山县",
+            "已核历史别名": "文山县"
+          },
+          "event": "撤销文山县，设立文山市（县级市）",
+          "existingSourceCitation": {
+            "sourceTitle": "CTAmap 2010年初省市县行政区划数据（云南省文山）",
+            "observedLocalDate": "2026-12-20",
+            "documentNumberRecorded": "民函〔2010〕295号",
+            "approvalTimeRecorded": "2010-12-02",
+            "approvalTimeNote": "既有2010年更新文档记载“12月2日民政部同意”；按该既有来源口径记录，不另取原件或夸大等级。",
+            "approvalDateStatus": "RECORDED_IN_EXISTING_UPDATE_DOC",
+            "aliasRule": "文山县（532621）为文山市（532601）真实前身；别名由自指“文山市”更正为“文山县”；DOC_REF/legacy 民函〔2010〕295号 保持。",
+            "docrefPreserved": "民函〔2010〕295号",
+            "legacyRawPreserved": "民函〔2010〕295号",
+            "sourceTableRow": "|文山县|云南省文山壮族苗族自治州|12月2日民政部同意|撤销文山县，设立文山市（县级）|文山市|民函〔2010〕295号|",
+            "sourceCodeMappingRow": "|文山县    532621   撤销|设立   文山市   532601|",
+            "sourceQuoteCompositionNote": "sourceTableRow与sourceCodeMappingRow为2010年更新文档的两个独立原始行，不再拼成单一连续引文。"
+          }
+        }
+      ]
+    }
+  ],
+  "sameYearSourceLine": {
+    "snapshot_year": 2022,
+    "snapshot_time": "2022-01-01T00:00:00",
+    "derived_from_same_year_source": true,
+    "cross_year_source_substitution": false,
+    "source_selection_changed": false,
+    "nld_role": "GUARD_ONLY_NOT_SOURCE_NOT_MERGED",
+    "nld_guard_note": "NLD corrected material used only as preimage guard; physical full compare proves derived output equals D R1 T2022 source plus the declared 6-row/8-cell rule only; NLD is not source and is not merged."
+  },
+  "rollbackLine": {
+    "rollbackExecuted": false,
+    "rollbackBasis": "Existing trusted external apply receipt + original source artifact SHA/bytes pin + unchanged source artifact; no SQLite sidecars; derived output is a local research derivative only.",
+    "trustedApplyReceiptSha256": "ab6d13d09e619b09f57350d6686af68e0e68df0643af8df3906ae6cffa292198",
+    "sourceArtifactUnchanged": true,
+    "derivedOutputLocalOnly": true
+  },
+  "publicFieldsUnchanged": {
+    "counts": {
+      "T2022_county": 2852,
+      "T2022_prefecture": 345,
+      "T2022_province": 34
+    },
+    "source_sha256_by_table": {
+      "T2022_county": "047b73ae7b1933f643287828dfba580778b8c706ea688cc179cb0b7a1e062385",
+      "T2022_prefecture": "f9e41976a58f43ea1a5e624a50b36ab69e09b59e28cd82823deda37caff79940",
+      "T2022_province": "b549c4d8f3028507c016b898a823bcbb72195e22d3d5a76988ecc5e867be6ca2"
+    },
+    "derived_sha256_by_table": {
+      "T2022_county": "047b73ae7b1933f643287828dfba580778b8c706ea688cc179cb0b7a1e062385",
+      "T2022_prefecture": "f9e41976a58f43ea1a5e624a50b36ab69e09b59e28cd82823deda37caff79940",
+      "T2022_province": "b549c4d8f3028507c016b898a823bcbb72195e22d3d5a76988ecc5e867be6ca2"
+    },
+    "source_equals_derived": true,
+    "geometry_blobs_unchanged": true
+  },
+  "productScope": {
+    "scope": "Research registration metadata only; local real single-copy research derivative; not an online source switch, national activation, production promotion, or published release.",
+    "sourceSwitched": false,
+    "derivedNationallyActivated": false,
+    "productionPromoted": false,
+    "published": false,
+    "websitePublicFieldsChanged": false,
+    "rollbackExecuted": false,
+    "localRealDerivativeOnly": true
+  },
+  "licenseAndUseScope": {
+    "originalLicenseScopePreserved": true,
+    "licenseScopeChanged": false,
+    "note": "沿用原 CTAmap R1/团队修订年度数据的既有许可与署名范围；研究参考，不替代法定界线或行政区划文件。"
+  },
+  "registrationNote": "Observed 2026-12-20: verified T2022 real single-copy derivative (6 rows / 8 cells) bound to external physical verification receipt 4d846c9c… (152/152 PASS; 7 tables / 3243 rows / 3231 geometry blobs) and author apply receipt ab6d13d0…. Fujian four records correct portal publication date to 2021-02-03; the 2021-02-06 independent report applies only to Sanming 49号 records 350404/350405. For Zhangzhou 48号 records 350604/350605, same-period reports (2/3 China News/ThePaper; 2/4 Fjsen, Zhangzhou gov/Minnan Daily, Minnan Daily digital) support 2/3 portal/2/2 provincial approval and do not mention 2/6; old 2月6日 token matches only a late ~2021-10-29 MCA compiled-list reproduction (secondary late grade; original MCA page not obtained; cannot claim old data actually sourced from it). 2021-04-21 Longhai/Changtai plaque-unveiling and seal-handover ceremonies are multi-source corroborated but are ceremony evidence only, not legal effective or delivery date; national specific approval date and actual delivery remain unknown, and machine implementation fields remain unfilled. T2022 public entries are actual successors (龙海/长泰/三元/沙县), not pre-change entities; only event metadata fields are unmatched/empty. Suixian aliases clear to null; Wenshan aliases correct to predecessor 文山县; each cites its own existing source without the Fujian publication template. Unknown implementation/handover timing remains unverified; NLD is guard only, not source; geometry and public fields unchanged. Registration does not represent online source switching or national/production activation."
+}
