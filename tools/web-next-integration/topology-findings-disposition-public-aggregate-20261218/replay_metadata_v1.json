@@ -1,0 +1,164 @@
+{
+  "schema": "ctamap.topology.public-replay-metadata.v1",
+  "status": "candidate_for_independent_readback",
+  "version": "v1",
+  "target_repo_path_suggestion": "tools/web-next-integration/topology-findings-disposition-public-aggregate-20261218/replay_metadata_v1.json",
+  "side_by_side_with": {
+    "repo_path": "tools/web-next-integration/topology-findings-disposition-public-aggregate-20261218/aggregate_v2.json",
+    "schema": "ctamap.topology.public-aggregate.v2",
+    "content_sha256": "7acb6b1efd880c334d4034c1602ef7885d9eb8683ba7f5e351f89f196aa90398",
+    "bytes": 3638,
+    "unchanged": true
+  },
+  "scope": {
+    "main_years": 77,
+    "main_findings": 1177,
+    "separate_2026_findings": 5,
+    "total_findings": 1182,
+    "historical_report_replay": true,
+    "aggregation_only": true,
+    "new_scan": false,
+    "current_source_verified": false,
+    "repair_claim": false
+  },
+  "counts": {
+    "main": {
+      "findings": 1177,
+      "native_category": {
+        "MACHINE_NOISE": 805,
+        "SAME_CODE_MULTIROW": 28,
+        "LEGITIMATE_DISPUTED": 173,
+        "ENCLAVE_OR_PARENT": 12,
+        "REVIEW_AGGREGATION": 89,
+        "ERROR": 8,
+        "PLACEHOLDER": 62
+      },
+      "current_eligibility": {
+        "scanned": 1162,
+        "pending_adjudication": 13,
+        "independently_attributed_unrepaired": 2
+      },
+      "source_version": {
+        "R1": 1081,
+        "R2": 21,
+        "R1+NLD": 75
+      },
+      "supplement_effective": {
+        "false": 1081,
+        "true": 96
+      },
+      "item_correction_proof": {
+        "false": 1177
+      },
+      "scan_status": {
+        "已扫": 1177
+      }
+    },
+    "separate_2026": {
+      "findings": 5,
+      "native_category": {
+        "PLACEHOLDER": 1,
+        "LEGITIMATE_DISPUTED": 4
+      },
+      "current_eligibility": {
+        "closed_scan_compatibility": 5
+      },
+      "source_version": {
+        "R1+NLD": 5
+      },
+      "supplement_effective": {
+        "true": 5
+      },
+      "item_correction_proof": {
+        "false": 5
+      },
+      "scan_status": {
+        "已扫": 5
+      }
+    },
+    "total": {
+      "findings": 1182,
+      "native_category": {
+        "MACHINE_NOISE": 805,
+        "SAME_CODE_MULTIROW": 28,
+        "LEGITIMATE_DISPUTED": 177,
+        "ENCLAVE_OR_PARENT": 12,
+        "REVIEW_AGGREGATION": 89,
+        "ERROR": 8,
+        "PLACEHOLDER": 63
+      },
+      "current_eligibility": {
+        "scanned": 1162,
+        "pending_adjudication": 13,
+        "independently_attributed_unrepaired": 2,
+        "closed_scan_compatibility": 5
+      },
+      "source_version": {
+        "R1": 1081,
+        "R2": 21,
+        "R1+NLD": 80
+      },
+      "supplement_effective": {
+        "false": 1081,
+        "true": 101
+      },
+      "item_correction_proof": {
+        "false": 1182
+      },
+      "scan_status": {
+        "已扫": 1182
+      }
+    }
+  },
+  "replay": {
+    "version": "historical-report-replay-v1",
+    "publish_status": "historical_report_replay_77_plus_1",
+    "mode": "historical_report_replay_77_plus_1_no_current_source_verification",
+    "required_years": 78,
+    "published_years": 78,
+    "main_years": 77,
+    "separate_2026": 1,
+    "reports_replayed": 78,
+    "historical_report_replay": true,
+    "current_source_verified": false,
+    "source_files_read_this_run": false,
+    "source_files_read_count": 0,
+    "report_sha_map_summary": {
+      "report_count": 78,
+      "main_report_count": 77,
+      "separate_2026_report_count": 1,
+      "canonicalization": "JSON object with ascending string year keys 1949..2026; UTF-8; separators=(',',':'); ensure_ascii=true",
+      "canonical_bytes": 5773,
+      "sha256": "cbaf083f942341516a34336f3d43171330e7452ac7191225ab1ace37658c1a72",
+      "first_year": 1949,
+      "last_year": 2026
+    },
+    "summary_sha256": "d91204d0f2ee0fc83f89679ed2b1998b7cdb796b223693e6f4eb22d07d4e2c8e",
+    "scope_note": "Historical aggregation of 78 existing annual reports only; main 77 years 1949-2025 and separate 2026 are kept distinct. Not a new scan, not a current-source verification, not a repair."
+  },
+  "rollback": {
+    "points_to_public_aggregate": {
+      "repo_path": "tools/web-next-integration/topology-findings-disposition-public-aggregate-20261218/aggregate_v2.json",
+      "schema": "ctamap.topology.public-aggregate.v2",
+      "content_sha256": "7acb6b1efd880c334d4034c1602ef7885d9eb8683ba7f5e351f89f196aa90398",
+      "bytes": 3638
+    },
+    "baseline_commits": {
+      "local_master": "87b01e104ecb27194eea9a81bf5cd34eade1eb0f",
+      "remote_master": "296afa46af05f347e09f5208fc6e2f41ef1b9644"
+    },
+    "additive_only": true,
+    "overwrites_aggregate_v2": false,
+    "rollback_action": "Remove this replay metadata file; the existing public aggregate_v2.json remains the unchanged Git public anchor.",
+    "no_manifest_rewrite": true
+  },
+  "boundaries": {
+    "public_aggregate_displayed_stats_only": true,
+    "local_absolute_paths": false,
+    "single_item_detail": false,
+    "geometry_or_attachments": false,
+    "private_lookup_or_directory_names": false,
+    "scan_or_repair_claim": false,
+    "git_or_deploy_written": false
+  }
+}
