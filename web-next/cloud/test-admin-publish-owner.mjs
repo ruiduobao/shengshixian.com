@@ -180,36 +180,73 @@ function buildBaseRoot() {
 async function addVersion(data, baseMeta, {
   targets, parentVersion = null, generation = 1, publication = null,
 } = {}) {
-  const nextById = new Map();
-  const patchItems = [];
   const objects = {};
+  const parentPatches = new Map();
+  if (parentVersion) {
+    const parentText = data.entries.get(`native-features/updates/versions/${parentVersion}.json`)?.toString('utf8');
+    assert.ok(parentText, 'fixture parent version exists');
+    const parentSnap = JSON.parse(parentText);
+    const scopeRef = parentSnap.scopes?.['1950/county'];
+    assert.ok(scopeRef, 'fixture parent scope exists');
+    const parentManifestText = data.entries.get(scopeRef.key)?.toString('utf8');
+    assert.ok(parentManifestText, 'fixture parent manifest exists');
+    const parentManifest = JSON.parse(parentManifestText);
+    for (const item of parentManifest.patches) {
+      const text = data.entries.get(item.key)?.toString('utf8');
+      assert.ok(text, 'fixture parent patch exists');
+      parentPatches.set(item.featureId, { item, patch: JSON.parse(text) });
+    }
+  }
+  const mergedItems = new Map();
+  for (const [featureId, value] of parentPatches) mergedItems.set(featureId, value.item);
   for (const target of targets) {
     const next = structuredClone(target.after);
-    nextById.set(target.featureId, next);
     const bbox = target.bbox;
-    const baseSha = await updatesMod.featureSha256(target.before);
+    const prior = parentPatches.get(target.featureId)?.patch || null;
+    let baseSha;
+    let fromObj;
+    let sourceFidBase;
+    if (prior) {
+      baseSha = prior.baseFeatureSha256 ?? null;
+      fromObj = prior.from ?? null;
+      sourceFidBase = prior.sourceFid?.base ?? null;
+    } else {
+      baseSha = await updatesMod.featureSha256(target.before);
+      fromObj = {
+        provinceCode: '110000',
+        bbox: target.beforeBBox || bbox,
+        featureSha256: baseSha,
+      };
+      sourceFidBase = target.fid;
+    }
     const nextSha = await updatesMod.featureSha256(next);
     const patch = {
       schema: 'ctamap-native-feature-patch-v1', sourceTable: 'T1950_county', year: 1950, level: 'county',
-      featureId: target.featureId, sourceFid: { base: target.fid, next: target.fid }, baseFeatureSha256: baseSha,
-      from: { provinceCode: '110000', bbox, featureSha256: baseSha },
+      featureId: target.featureId, sourceFid: { base: sourceFidBase, next: target.fid },
+      baseFeatureSha256: baseSha,
+      from: fromObj,
       to: { provinceCode: '110000', bbox, featureSha256: nextSha, feature: next },
     };
     const patchText = JSON.stringify(patch);
     const patchSha = sha(patchText);
     const patchKey = `native-features/patches/1950/county/${patchSha}.json`;
     objects[patchKey] = patchText;
-    patchItems.push({
+    mergedItems.set(target.featureId, {
       patchId: patchSha, key: patchKey, bytes: bytesOf(patchText), sha256: patchSha,
-      featureId: target.featureId, sourceTable: 'T1950_county', sourceFid: { base: target.fid, next: target.fid },
-      fromProvince: '110000', toProvince: '110000', oldBBox: bbox, newBBox: bbox, op: 'update',
+      featureId: target.featureId, sourceTable: 'T1950_county',
+      sourceFid: { base: sourceFidBase, next: target.fid },
+      fromProvince: '110000', toProvince: '110000',
+      oldBBox: patch.from ? patch.from.bbox : null, newBBox: bbox,
+      op: patch.from === null ? 'add' : 'update',
       baseFeatureSha256: baseSha, review: { fixture: true },
     });
   }
+  const mergedPatches = [...mergedItems.values()]
+    .sort((a, b) => (a.featureId < b.featureId ? -1 : a.featureId > b.featureId ? 1 : 0));
   const manifest = {
     schema: 'ctamap-native-feature-update-manifest-v1', year: 1950, level: 'county',
     base: { baseVersion: baseMeta.versionId, rootIndexSha256: baseMeta.rootSha, manifestSha256: baseMeta.manifestSha },
-    patches: patchItems,
+    patches: mergedPatches,
   };
   const manifestText = JSON.stringify(manifest);
   const manifestSha = sha(manifestText);
@@ -220,7 +257,7 @@ async function addVersion(data, baseMeta, {
     scopes: { '1950/county': { key: manifestKey, bytes: bytesOf(manifestText), sha256: manifestSha } },
   };
   if (publication) {
-    const items = patchItems.map((item) => ({ featureId: item.featureId, patchId: item.patchId, sha256: item.sha256 }))
+    const items = mergedPatches.map((item) => ({ featureId: item.featureId, patchId: item.patchId, sha256: item.sha256 }))
       .sort((a, b) => (a.featureId < b.featureId ? -1 : a.featureId > b.featureId ? 1 : a.patchId < b.patchId ? -1 : a.patchId > b.patchId ? 1 : a.sha256 < b.sha256 ? -1 : a.sha256 > b.sha256 ? 1 : 0));
     version.publication = {
       schema: 'ctamap.native-publication-binding.v1',
@@ -239,16 +276,25 @@ async function addVersion(data, baseMeta, {
   const versionKey = `native-features/updates/versions/${versionSha}.json`;
   objects[versionKey] = versionText;
   data.putAll(objects);
+  let activatedVersions = [baseMeta.versionId];
+  const priorCurrentText = data.entries.get('native-features/updates/current.json')?.toString('utf8');
+  if (priorCurrentText) {
+    const priorCurrent = JSON.parse(priorCurrentText);
+    if (Array.isArray(priorCurrent.activatedVersions)) activatedVersions = [...priorCurrent.activatedVersions];
+    if (typeof priorCurrent.version === 'string' && !activatedVersions.includes(priorCurrent.version)) {
+      activatedVersions.push(priorCurrent.version);
+    }
+  }
+  if (!activatedVersions.includes(versionSha)) activatedVersions.push(versionSha);
   const currentText = JSON.stringify({
     schema: 'ctamap-native-feature-updates-v1', generation, version: versionSha,
     baseVersion: baseMeta.versionId, parentVersion,
-    scopes: version.scopes, activatedVersions: [baseMeta.versionId, versionSha],
+    scopes: version.scopes, activatedVersions,
   });
   data.put('native-features/updates/current.json', currentText);
-  const rows = fallbackRows(nextById.get('a1')?.properties.name ?? '原名称');
-  if (nextById.has('a2')) rows[1].name = nextById.get('a2').properties.name;
-  data.put(SEARCH_KEY, JSON.stringify({ results: rows }));
-  return { versionSha, versionKey, versionDoc: version, manifestSha };
+  // Real publish never rewrites packages/<year>/search.json; keep the raw base
+  // file untouched so public search/readback exercise the visibility projection.
+  return { versionSha, versionKey, versionDoc: version, manifestSha, manifest, patches: mergedPatches };
 }
 
 function makeEnv(db, data, extra = {}) {
@@ -256,6 +302,7 @@ function makeEnv(db, data, extra = {}) {
     AUTH_ORIGIN: ORIGIN, PUBLIC_ORIGIN: ORIGIN,
     OWNER_ADMIN_GITHUB_ID: OWNER_GH, OWNER_ADMIN_PASSWORD: OWNER_PASSWORD,
     DB: db, DATA: data, ADMIN_PUBLISH_QUEUE_ENABLED: 'true',
+    PROPOSALS_POSTING_MODE: 'authenticated',
     ASSETS: { async fetch() {
       return new Response('<!doctype html><html><body><div id="app"></div><script type="module" src="/assets/main.js"></script></body></html>',
         { status: 200, headers: { 'Content-Type': 'text/html' } });
@@ -345,22 +392,56 @@ test('worker owner/admin 401/403 gates, www login apex 302, and legacy notify re
   sql.close();
 });
 
-function insertWebProposal(sql, { newValue = '凭证批属性' } = {}) {
+function insertWebProposal(sql, {
+  newValue = '凭证批属性', field = 'name', oldValue = '原名称', base = null,
+  baseRootVersion = null, baseActiveVersion = null,
+} = {}) {
+  const baseMeta = base || buildBaseRoot();
   const info = sql.prepare(`INSERT INTO web_proposals(
     owner,year,level,province,feature_id,name,field,old_value,new_value,reason,source,status,version,dedupe_key,created_at
   ) VALUES(?,?,?,?,?,?,?,?,?,?,?,'pending',0,?,?)`).run(
-    'other-user', 1950, 'county', '110000', 'a1', '原名称', 'name', '原名称', newValue,
+    'other-user', 1950, 'county', '110000', 'a1', '原名称', field,
+    field === 'geometry' ? null : oldValue, newValue,
     '合成审核依据', '合成审核来源', `synthetic-${Math.random().toString(36).slice(2, 12)}`, '2026-12-20T00:00:00.000Z',
   );
   const id = Number(info.lastInsertRowid);
-  const base = buildBaseRoot();
   sql.prepare(`INSERT INTO web_proposal_baselines(
     proposal_id,base_ref,base_identity_ref,base_source,base_precision,base_root_version,base_active_version,
     base_geo_version,base_attr_version,created_at
   ) VALUES(?,?,?,'native','native',?,?,0,0,'2026-12-20T00:00:00.000Z')`).run(
-    id, sha(canonicalStable(base.a1)), 'b'.repeat(64), base.versionId, base.versionId,
+    id, sha(canonicalStable(baseMeta.a1)), 'b'.repeat(64),
+    baseRootVersion ?? baseMeta.versionId, baseActiveVersion ?? baseMeta.versionId,
   );
-  return { id, base };
+  return { id, base: baseMeta };
+}
+
+async function approveAndExport(env, cookie, id, { version = 0, exportVersion = 1 } = {}) {
+  let r = await call(env, '/api/admin/publish/decision', {
+    method: 'POST', token: OWNER_TOKEN, ownerCookie: cookie,
+    body: { id, version, decision: 'approve' },
+  });
+  assert.equal(r.status, 200, r.text);
+  r = await call(env, '/api/admin/publish/credential', {
+    method: 'POST', token: OWNER_TOKEN, ownerCookie: cookie,
+    body: { id, version: exportVersion },
+  });
+  assert.equal(r.status, 200, r.text);
+  const token = r.data.credential.token;
+  r = await call(env, `/api/admin/publish/export?id=${encodeURIComponent(id)}&version=${exportVersion}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  assert.equal(r.status, 200, r.text);
+  return { token, exported: r.data };
+}
+
+function publicationInput(exported) {
+  return {
+    job_id: exported.job.job_id,
+    job_version: exported.job.version,
+    export_digest_sha256: exported.export_digest_sha256,
+    base_root_version: exported.base.root_version,
+    base_active_version: exported.base.active_version,
+  };
 }
 
 test('single target publish: reissue revoke, fixed command export, real readback proof, duplicate/CAS guard', async () => {
@@ -402,6 +483,9 @@ test('single target publish: reissue revoke, fixed command export, real readback
   assert.ok(!exported.job.local_command_text.includes('--task'));
   assert.ok(!exported.job.local_command_text.includes(token));
   assert.equal(Object.hasOwn(exported, 'signed_task'), false);
+  assert.equal(exported.base.version, base.versionId);
+  assert.equal(exported.base.root_version, base.versionId);
+  assert.equal(exported.base.active_version, base.versionId);
 
   const next = structuredClone(base.a1);
   next.properties.name = '凭证批属性';
@@ -437,6 +521,11 @@ test('single target publish: reissue revoke, fixed command export, real readback
     qs.some((q) => /UPDATE admin_publish_jobs/i.test(q))
     && qs.some((q) => /INSERT INTO admin_publish_job_events/i.test(q))
     && qs.some((q) => /INSERT INTO admin_publish_publications/i.test(q))));
+  // Real publish left raw search untouched; public search is the active overlay.
+  assert.equal(JSON.parse(data.entries.get(SEARCH_KEY).toString('utf8')).results[0].name, '原名称');
+  r = await call(env, `/api/search?year=1950&q=${encodeURIComponent('凭证批属性')}`);
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual(r.data.results.map((x) => x.name), ['凭证批属性']);
 
   // Replay/duplicate guard.
   r = await call(env, '/api/admin/publish/readback', {
@@ -455,6 +544,247 @@ test('single target publish: reissue revoke, fixed command export, real readback
     '4'.repeat(64), '5'.repeat(64), '6'.repeat(64), '8'.repeat(64), null, '1950/county',
     '9'.repeat(64), '{}', '[]', '[]', '7'.repeat(64), '2026-12-20T00:00:00.000Z',
   ), /unique|constraint/i);
+  sql.close();
+});
+
+test('pure geometry publish verifies actual baseline search projection without field delta', async () => {
+  const { sql, db } = freshDb();
+  seedAccounts(sql);
+  const data = new FakeR2();
+  const geom = feature('a1', '110101', '原名称', [[0, 0], [1.15, 0], [1.15, 1], [0, 1], [0, 0]]).geometry;
+  const { id: proposalId, base } = insertWebProposal(sql, {
+    field: 'geometry', newValue: JSON.stringify(geom),
+  });
+  data.putAll(base.entries);
+  data.put(SEARCH_KEY, JSON.stringify({ results: fallbackRows('原名称') }));
+  const env = makeEnv(db, data);
+  const cookie = await elevate(env);
+  const { token, exported } = await approveAndExport(env, cookie, proposalId);
+  assert.equal(exported.base.version, base.versionId);
+  assert.equal(exported.base.root_version, base.versionId);
+  assert.equal(exported.base.active_version, base.versionId);
+
+  const next = structuredClone(base.a1);
+  next.geometry = geom;
+  const upd = await addVersion(data, base, {
+    targets: [{ featureId: 'a1', fid: 1, before: base.a1, after: next, bbox: [0, 0, 1.15, 1] }],
+    publication: publicationInput(exported),
+  });
+  let r = await call(env, '/api/admin/publish/readback', {
+    method: 'POST', headers: { Authorization: `Bearer ${token}` },
+    body: { id: proposalId, version: 1, status: 'published' },
+  });
+  assert.equal(r.status, 200, r.text);
+  const proof = r.data.item.verification;
+  assert.equal(proof.activeVersion, upd.versionSha);
+  assert.equal(proof.features[0].fields.name, '原名称');
+  assert.equal(proof.features[0].search_fields.name, '原名称');
+  assert.equal(JSON.parse(data.entries.get(SEARCH_KEY).toString('utf8')).results[0].name, '原名称');
+  r = await call(env, `/api/search?year=1950&q=${encodeURIComponent('原名称')}`);
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.data.results.length, 1);
+  assert.equal(r.data.results[0].name, '原名称');
+  sql.close();
+});
+
+async function submitProposal(env, body) {
+  const r = await call(env, '/api/proposals', { method: 'POST', token: OTHER_TOKEN, body });
+  assert.equal(r.status, 201, r.text);
+  return r.data.proposal.id;
+}
+
+test('two consecutive real publish generations (name then geometry): canonical base, projected search, rollback/wrong-version replay guards', async () => {
+  const { sql, db } = freshDb();
+  seedAccounts(sql);
+  const data = new FakeR2();
+  const base = buildBaseRoot();
+  data.putAll(base.entries);
+  data.put(SEARCH_KEY, JSON.stringify({ results: fallbackRows('原名称') }));
+  const env = makeEnv(db, data);
+  const cookie = await elevate(env);
+  const currentKey = 'native-features/updates/current.json';
+
+  // Generation 1: normal proposal submission captures canonical base root/active.
+  const p1 = await submitProposal(env, {
+    year: 1950, level: 'county', province: '110000', featureId: 'a1', field: 'name',
+    newValue: '一代新名', reason: '合成审核依据', source: '合成审核来源',
+  });
+  let baseline = sql.prepare('SELECT base_root_version,base_active_version FROM web_proposal_baselines WHERE proposal_id=?').get(p1);
+  assert.equal(baseline.base_root_version, base.versionId);
+  assert.equal(baseline.base_active_version, base.versionId);
+  let issued = await approveAndExport(env, cookie, p1);
+  assert.equal(issued.exported.base.version, base.versionId);
+  assert.equal(issued.exported.base.root_version, base.versionId);
+  assert.equal(issued.exported.base.active_version, base.versionId);
+
+  const next1 = structuredClone(base.a1);
+  next1.properties.name = '一代新名';
+  const upd1 = await addVersion(data, base, {
+    targets: [{ featureId: 'a1', fid: 1, before: base.a1, after: next1, bbox: [0, 0, 1, 1] }],
+    publication: publicationInput(issued.exported),
+  });
+  assert.equal(upd1.versionDoc.parentVersion, null);
+  const currentAfterV1 = data.entries.get(currentKey).toString('utf8');
+  let r = await call(env, '/api/admin/publish/readback', {
+    method: 'POST', headers: { Authorization: `Bearer ${issued.token}` },
+    body: { id: p1, version: 1, status: 'published' },
+  });
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.data.item.verification.activeVersion, upd1.versionSha);
+  assert.equal(JSON.parse(data.entries.get(SEARCH_KEY).toString('utf8')).results[0].name, '原名称');
+  r = await call(env, `/api/search?year=1950&q=${encodeURIComponent('一代新名')}`);
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual(r.data.results.map((x) => x.name), ['一代新名']);
+
+  // Generation 2: after active v1, normal submission/capture/export keep the
+  // canonical base root while binding the active parent v1.
+  const newGeom = feature('a1', '110101', '一代新名', [[0, 0], [1.2, 0], [1.2, 1], [0, 1], [0, 0]]).geometry;
+  const p2 = await submitProposal(env, {
+    year: 1950, level: 'county', province: '110000', featureId: 'a1', field: 'geometry',
+    newValue: JSON.stringify(newGeom), reason: '合成审核依据', source: '合成审核来源',
+  });
+  baseline = sql.prepare('SELECT base_root_version,base_active_version FROM web_proposal_baselines WHERE proposal_id=?').get(p2);
+  assert.equal(baseline.base_root_version, base.versionId);
+  assert.equal(baseline.base_active_version, upd1.versionSha);
+  issued = await approveAndExport(env, cookie, p2);
+  assert.equal(issued.exported.base.version, base.versionId);
+  assert.equal(issued.exported.base.root_version, base.versionId);
+  assert.equal(issued.exported.base.active_version, upd1.versionSha);
+
+  const next2 = feature('a1', '110101', '一代新名', [[0, 0], [1.2, 0], [1.2, 1], [0, 1], [0, 0]]);
+  const upd2 = await addVersion(data, base, {
+    parentVersion: upd1.versionSha,
+    generation: 2,
+    targets: [{ featureId: 'a1', fid: 1, before: base.a1, after: next2, bbox: [0, 0, 1.2, 1] }],
+    publication: publicationInput(issued.exported),
+  });
+  assert.equal(upd2.versionDoc.parentVersion, upd1.versionSha);
+  const currentAfterV2 = data.entries.get(currentKey).toString('utf8');
+
+  // Rolled-back current pointer (v1) must fail closed as wrong version and
+  // leave the pending job un-published; restoring the exact v2 pointer passes.
+  const rollbackDoc = JSON.parse(currentAfterV1);
+  rollbackDoc.generation = 3;
+  rollbackDoc.version = upd1.versionSha;
+  rollbackDoc.activatedVersions = [...new Set([...(rollbackDoc.activatedVersions || []), upd2.versionSha])];
+  data.put(currentKey, JSON.stringify(rollbackDoc));
+  r = await call(env, '/api/admin/publish/readback', {
+    method: 'POST', headers: { Authorization: `Bearer ${issued.token}` },
+    body: { id: p2, version: 1, status: 'published' },
+  });
+  assert.equal(r.status, 409, r.text);
+  assert.equal(r.data.code, 'readback_not_confirmed');
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM admin_publish_publications').get().n, 1);
+  assert.equal(sql.prepare('SELECT status FROM admin_publish_jobs WHERE proposal_id=?').get(p2).status, 'approved_pending_publish');
+  // Rolled-back public read reflects v1 geometry, while raw search stays base.
+  r = await call(env, '/api/native-features?year=1950&level=county&province=110000&featureId=a1');
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.data.features[0].properties.name, '一代新名');
+  assert.deepEqual(r.data.features[0].geometry, base.a1.geometry);
+
+  data.put(currentKey, currentAfterV2);
+  r = await call(env, '/api/admin/publish/readback', {
+    method: 'POST', headers: { Authorization: `Bearer ${issued.token}` },
+    body: { id: p2, version: 1, status: 'published' },
+  });
+  assert.equal(r.status, 200, r.text);
+  const proof = r.data.item.verification;
+  assert.equal(proof.activeVersion, upd2.versionSha);
+  assert.equal(proof.expectedBaseRootVersion, base.versionId);
+  assert.equal(proof.expectedBaseActiveVersion, upd1.versionSha);
+  assert.equal(proof.features[0].search_fields.name, '一代新名');
+  assert.equal(proof.publicationBinding.parent_version, upd1.versionSha);
+  assert.equal(JSON.parse(data.entries.get(SEARCH_KEY).toString('utf8')).results[0].name, '原名称');
+  r = await call(env, `/api/search?year=1950&q=${encodeURIComponent('一代新名')}`);
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual(r.data.results.map((x) => x.name), ['一代新名']);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM admin_publish_publications').get().n, 2);
+  const pub2 = sql.prepare('SELECT expected_base_root_version,expected_base_active_version,parent_version,active_version FROM admin_publish_publications WHERE proposal_id=?').get(p2);
+  assert.equal(pub2.expected_base_root_version, base.versionId);
+  assert.equal(pub2.expected_base_active_version, upd1.versionSha);
+  assert.equal(pub2.parent_version, upd1.versionSha);
+  assert.equal(pub2.active_version, upd2.versionSha);
+
+  // Replay after success remains rejected.
+  r = await call(env, '/api/admin/publish/readback', {
+    method: 'POST', headers: { Authorization: `Bearer ${issued.token}` },
+    body: { id: p2, version: 1, status: 'published' },
+  });
+  assert.equal(r.status, 409);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM admin_publish_publications').get().n, 2);
+  sql.close();
+});
+
+test('legacy no-publication version readable and old composite baseline normalized by exact root evidence only', async () => {
+  const { sql, db } = freshDb();
+  seedAccounts(sql);
+  const data = new FakeR2();
+  const base = buildBaseRoot();
+  data.putAll(base.entries);
+  data.put(SEARCH_KEY, JSON.stringify({ results: fallbackRows('原名称') }));
+  const env = makeEnv(db, data);
+  const cookie = await elevate(env);
+
+  const next1 = structuredClone(base.a1);
+  next1.properties.name = '旧版名';
+  const v1 = await addVersion(data, base, {
+    targets: [{ featureId: 'a1', fid: 1, before: base.a1, after: next1, bbox: [0, 0, 1, 1] }],
+  });
+  // Legacy active version has no publication field and remains publicly readable.
+  assert.equal(Object.hasOwn(v1.versionDoc, 'publication'), false);
+  let r = await call(env, '/api/native-features?year=1950&level=county&province=110000&featureId=a1');
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.data.features[0].properties.name, '旧版名');
+  r = await call(env, `/api/search?year=1950&q=${encodeURIComponent('旧版名')}`);
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual(r.data.results.map((x) => x.name), ['旧版名']);
+
+  const legacyComposite = sha(`updates:${v1.versionSha}:manifest:${base.manifestSha}:root:${base.rootSha}`);
+  assert.notEqual(legacyComposite, base.versionId);
+  const { id: proposalId } = insertWebProposal(sql, {
+    base, newValue: '第二名称', oldValue: '旧版名',
+    baseRootVersion: legacyComposite, baseActiveVersion: v1.versionSha,
+  });
+  const issued = await approveAndExport(env, cookie, proposalId);
+  assert.equal(issued.exported.base.version, base.versionId);
+  assert.equal(issued.exported.base.root_version, base.versionId);
+  assert.equal(issued.exported.base.active_version, v1.versionSha);
+
+  const next2 = structuredClone(base.a1);
+  next2.properties.name = '第二名称';
+  const v2 = await addVersion(data, base, {
+    parentVersion: v1.versionSha,
+    generation: 2,
+    targets: [{ featureId: 'a1', fid: 1, before: base.a1, after: next2, bbox: [0, 0, 1, 1] }],
+    publication: publicationInput(issued.exported),
+  });
+  r = await call(env, '/api/admin/publish/readback', {
+    method: 'POST', headers: { Authorization: `Bearer ${issued.token}` },
+    body: { id: proposalId, version: 1, status: 'published' },
+  });
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.data.item.verification.activeVersion, v2.versionSha);
+  assert.equal(r.data.item.verification.features[0].search_fields.name, '第二名称');
+  assert.equal(JSON.parse(data.entries.get(SEARCH_KEY).toString('utf8')).results[0].name, '原名称');
+
+  // A baseline that matches neither canonical root nor exact legacy composite
+  // fails closed before credential issuance.
+  const wrong = insertWebProposal(sql, {
+    base, newValue: '不应发布', oldValue: '第二名称',
+    baseRootVersion: 'f'.repeat(64), baseActiveVersion: v2.versionSha,
+  });
+  r = await call(env, '/api/admin/publish/decision', {
+    method: 'POST', token: OWNER_TOKEN, ownerCookie: cookie,
+    body: { id: wrong.id, version: 0, decision: 'approve' },
+  });
+  assert.equal(r.status, 200, r.text);
+  r = await call(env, '/api/admin/publish/credential', {
+    method: 'POST', token: OWNER_TOKEN, ownerCookie: cookie,
+    body: { id: wrong.id, version: 1 },
+  });
+  assert.equal(r.status, 409);
+  assert.equal(r.data.code, 'baseline_invalid');
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM admin_publish_credentials WHERE proposal_id=?').get(wrong.id).n, 0);
   sql.close();
 });
 
@@ -518,6 +848,8 @@ test('multi-target adjacent batch: whole-batch scope rejection, two-target proof
   const exported = r.data;
   assert.deepEqual(exported.feature_ids, ['a1', 'a2']);
   assert.equal(exported.targets.length, 2);
+  assert.equal(exported.base.version, base.versionId);
+  assert.equal(exported.base.root_version, base.versionId);
   assert.equal(exported.base.features.length, 2);
   assert.equal(exported.geometry_before.features.length, 2);
 
@@ -614,5 +946,115 @@ test('1999 phase baseline read stays on phase root after admin overlay additions
   const meta = await call(env, '/api/native-features-meta?year=1999&level=prefecture');
   assert.equal(meta.status, 200, meta.text.slice(0, 240));
   assert.ok(meta.text.includes('820000'));
+
+  // Phase root is read-only for admin publish: approve/credential/export fail
+  // closed explicitly before creating any job or credential.
+  const phaseVersion = sha(`phase:${sha(phaseText)}`);
+  const info = sql.prepare(`INSERT INTO web_proposals(
+    owner,year,level,province,feature_id,name,field,old_value,new_value,reason,source,status,version,dedupe_key,created_at
+  ) VALUES(?,?,?,?,?,?,?,?,?,?,?,'pending',0,?,?)`).run(
+    'other-user', 1999, 'prefecture', '820000', 'macau-phase-820000', '澳门地区', 'name', '澳门地区', '澳门新名',
+    '合成审核依据', '合成审核来源', 'synthetic-phase', '2026-12-20T00:00:00.000Z',
+  );
+  const phaseProposalId = Number(info.lastInsertRowid);
+  sql.prepare(`INSERT INTO web_proposal_baselines(
+    proposal_id,base_ref,base_identity_ref,base_source,base_precision,base_root_version,base_active_version,
+    base_geo_version,base_attr_version,created_at
+  ) VALUES(?,?,?,'native','native',?,?,0,0,'2026-12-20T00:00:00.000Z')`).run(
+    phaseProposalId, sha(canonicalStable(pFeature)), 'b'.repeat(64), phaseVersion, phaseVersion,
+  );
+  const phaseCookie = await elevate(env);
+  let adminRes = await call(env, '/api/admin/publish/decision', {
+    method: 'POST', token: OWNER_TOKEN, ownerCookie: phaseCookie,
+    body: { id: phaseProposalId, version: 0, decision: 'approve' },
+  });
+  assert.equal(adminRes.status, 409, adminRes.text);
+  assert.equal(adminRes.data.code, 'phase_readonly');
+  adminRes = await call(env, '/api/admin/publish/credential', {
+    method: 'POST', token: OWNER_TOKEN, ownerCookie: phaseCookie,
+    body: { id: phaseProposalId, version: 1 },
+  });
+  assert.equal(adminRes.status, 409, adminRes.text);
+  assert.equal(adminRes.data.code, 'phase_readonly');
+  adminRes = await call(env, `/api/admin/publish/export?id=${phaseProposalId}&version=1`, {
+    token: OWNER_TOKEN, ownerCookie: phaseCookie,
+  });
+  assert.equal(adminRes.status, 409, adminRes.text);
+  assert.equal(adminRes.data.code, 'phase_readonly');
+  assert.equal(sql.prepare('SELECT status FROM web_proposals WHERE id=?').get(phaseProposalId).status, 'pending');
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM admin_publish_jobs').get().n, 0);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM admin_publish_credentials').get().n, 0);
+  sql.close();
+});
+
+
+test('admin error page title/status matches 503/401/403 and preserves owner shell/API', async () => {
+  const { sql, db } = freshDb();
+  seedAccounts(sql);
+  const env = makeEnv(db, new FakeR2());
+  const expectPage = (r, status, title, h1) => {
+    assert.equal(r.status, status);
+    assert.match(r.headers.get('content-type') || '', /^text\/html/);
+    assert.match(r.text, new RegExp(`<title>${title} · CTAmap</title>`));
+    assert.match(r.text, new RegExp(`<h1>${h1}</h1>`));
+    assert.equal(r.headers.get('cache-control'), 'no-store');
+    assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(r.headers.get('x-robots-tag'), 'noindex, nofollow');
+    assert.equal(r.headers.get('referrer-policy'), 'no-referrer');
+  };
+
+  // Isolated preview with owner protection config absent must fail closed 503,
+  // and its HTML title must match 503 rather than the historical hard-coded 403.
+  const missingConfigEnv = makeEnv(db, new FakeR2(), {
+    OWNER_ADMIN_GITHUB_ID: undefined,
+    OWNER_ADMIN_PASSWORD: undefined,
+  });
+  let r = await call(missingConfigEnv, '/admin');
+  expectPage(r, 503, '503', '认证服务暂不可用');
+  assert.equal(r.text.includes('403 · CTAmap'), false);
+  assert.equal(r.text.includes('id="app"'), false);
+
+  // Anonymous owner session missing -> 401.
+  r = await call(env, '/admin');
+  expectPage(r, 401, '401', '需要管理员登录');
+  assert.equal(r.text.includes('id="app"'), false);
+
+  // Valid non-owner account -> 403.
+  r = await call(env, '/admin', { token: OTHER_TOKEN });
+  expectPage(r, 403, '403', '无权限');
+  assert.equal(r.text.includes('id="app"'), false);
+
+  // Owner account session still receives the real private shell.
+  r = await call(env, '/admin', { token: OWNER_TOKEN });
+  assert.equal(r.status, 200);
+  assert.ok(r.text.includes('id="app"'));
+  assert.equal(r.headers.get('cache-control'), 'no-store');
+  assert.equal(r.headers.get('x-robots-tag'), 'noindex, nofollow');
+  const cookie = await elevate(env);
+  r = await call(env, '/admin', { token: OWNER_TOKEN, ownerCookie: cookie });
+  assert.equal(r.status, 200);
+
+  // JSON API responses for deny gates remain unchanged.
+  r = await call(missingConfigEnv, '/api/admin/publish?status=all');
+  assert.equal(r.status, 503);
+  assert.equal(r.data?.error, '认证服务暂不可用');
+  assert.match(r.headers.get('content-type') || '', /^application\/json/);
+  r = await call(env, '/api/admin/publish?status=all');
+  assert.equal(r.status, 401);
+  assert.equal(r.data?.error, '需要管理员登录');
+  r = await call(env, '/api/admin/publish?status=all', { token: OTHER_TOKEN });
+  assert.equal(r.status, 403);
+  assert.equal(r.data?.error, '无权访问');
+  r = await call(env, '/api/admin/publish?status=all', { token: OWNER_TOKEN });
+  assert.equal(r.status, 403);
+  assert.equal(r.data?.code, 'owner_admin_elevation_required');
+  r = await call(env, '/api/admin/publish?status=all', { token: OWNER_TOKEN, ownerCookie: cookie });
+  assert.equal(r.status, 200);
+  assert.equal(r.data?.owner, true);
+
+  // Public root remains accessible anonymously.
+  r = await call(env, '/');
+  assert.equal(r.status, 200);
+  assert.ok(r.text.includes('id="app"'));
   sql.close();
 });

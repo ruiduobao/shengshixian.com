@@ -222,7 +222,12 @@ async function captureProposalBaseline(db, target, feature, rawOld) {
     if (typeof lookupMeta.rootVersion !== 'string' || !lookupMeta.rootVersion) fail(502, '目录缺少原生根版本');
     baseSource = 'native';
     basePrecision = 'native';
-    baseRootVersion = lookupMeta.rootVersion;
+    // Bind the canonical base root (manifest/root-derived pin), never the
+    // composite public rootVersion that changes with every active update.
+    baseRootVersion = typeof lookupMeta.baseRootVersion === 'string' && lookupMeta.baseRootVersion
+      ? lookupMeta.baseRootVersion
+      : (typeof lookupMeta.parentVersion === 'string' && lookupMeta.parentVersion
+        ? lookupMeta.parentVersion : lookupMeta.rootVersion);
     baseActiveVersion = typeof lookupMeta.activeVersion === 'string' && lookupMeta.activeVersion
       ? lookupMeta.activeVersion : baseRootVersion;
   }
@@ -294,11 +299,21 @@ async function verifyApprovalBaseline(db, row, lookupFeature) {
       fail(409, '公开基线原生精度来源已变化，请刷新后重新提交');
     }
     const rootVersion = typeof meta.rootVersion === 'string' ? meta.rootVersion : '';
-    if (!baseline.base_root_version || rootVersion !== baseline.base_root_version) {
+    const baseRootVersion = typeof meta.baseRootVersion === 'string' && meta.baseRootVersion
+      ? meta.baseRootVersion
+      : (typeof meta.parentVersion === 'string' && meta.parentVersion
+        ? meta.parentVersion : rootVersion);
+    // New rows bind the canonical base root. Already-existing legitimate rows
+    // captured under the same live composite root/active tuple are accepted
+    // without rewriting the immutable baseline row.
+    const legacyComposite = rootVersion && rootVersion !== baseRootVersion
+      && rootVersion === baseline.base_root_version;
+    if (!baseline.base_root_version
+      || (baseRootVersion !== baseline.base_root_version && !legacyComposite)) {
       fail(409, '公开基线根版本已变化，请刷新后重新提交');
     }
     const activeVersion = typeof meta.activeVersion === 'string' && meta.activeVersion
-      ? meta.activeVersion : rootVersion;
+      ? meta.activeVersion : baseRootVersion;
     if (!baseline.base_active_version || activeVersion !== baseline.base_active_version) {
       fail(409, '公开基线活跃版本已变化，请刷新后重新提交');
     }

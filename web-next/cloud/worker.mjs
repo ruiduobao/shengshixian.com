@@ -699,6 +699,10 @@ function makeLookupFeature(env) {
       source: 'native',
       precision: 'native',
       rootVersion,
+      baseRootVersion: typeof result.baseRootVersion === 'string' && result.baseRootVersion
+        ? result.baseRootVersion
+        : (typeof result.parentVersion === 'string' && result.parentVersion
+          ? result.parentVersion : rootVersion),
       activeVersion,
       parentVersion: typeof result.parentVersion === 'string' && result.parentVersion
         ? result.parentVersion : rootVersion,

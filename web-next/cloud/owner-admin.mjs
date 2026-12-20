@@ -101,8 +101,11 @@ function deniedJson(result) {
 
 function deniedPage(result) {
   const status = result?.status || 503;
-  const text = status === 503 ? '认证服务暂不可用' : '无权限';
-  return new Response(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>403 · CTAmap</title></head><body><h1>${text}</h1></body></html>`, {
+  let text = '无权限';
+  if (status === 503) text = '认证服务暂不可用';
+  else if (status === 401) text = '需要管理员登录';
+  else if (status === 429) text = '请求过于频繁，请稍后再试';
+  return new Response(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${status} · CTAmap</title></head><body><h1>${text}</h1></body></html>`, {
     status,
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
