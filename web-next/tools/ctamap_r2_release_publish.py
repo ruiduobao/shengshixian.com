@@ -2683,21 +2683,68 @@ def _verify_one_required_data(entry, client, limiter, max_attempts, retry_base_d
 
 
 def _verify_required_data_bounded(entries, client, limiter, state_ctx, journal_path,
-                                  workers, max_attempts, retry_base_delay, run_id):
+                                  workers, max_attempts, retry_base_delay, run_id,
+                                  progress=None, progress_path=None,
+                                  checkpoint_every=16, checkpoint_seconds=5.0):
     """Bounded 1..3-lane read-only GET-SHA verification of every required data object.
 
     Reuses the candidate's bounded ThreadPoolExecutor + AdaptiveRateLimiter shape.
     Each object is verified by a real remote GET in this process; durable clues
     from earlier attempts never replace that GET. Each verified object appends a
     durable clue event (etag_used_as_proof=false) as the audit/recovery boundary.
+    When progress/progress_path are supplied, cumulative counts for the current
+    run are checkpointed with bounded frequency (every N completions or T seconds)
+    under the state io_lock. Only real GET completions from this process/run are
+    counted; old journal events and ETags are never treated as progress.
     """
     workers = max(1, min(int(workers), 3))
+    checkpoint_every = max(1, int(checkpoint_every))
+    try:
+        checkpoint_seconds = max(0.0, float(checkpoint_seconds))
+    except (TypeError, ValueError):
+        checkpoint_seconds = 0.0
     total = len(entries)
     verified = {}
     verified_bytes = 0
     first_error = None
+    progress_checkpoints = 0
+    last_checkpoint_count = 0
+    last_checkpoint_mono = time.monotonic()
     if not entries:
-        return {"objects": 0, "bytes": 0, "workers": workers, "run_id": run_id}
+        return {"objects": 0, "bytes": 0, "workers": workers, "run_id": run_id,
+                "progress_checkpoints": 0}
+
+    def _progress_block():
+        if not isinstance(progress, dict):
+            return None
+        block = progress.get("data_verification_in_progress")
+        if not isinstance(block, dict) or block.get("run_id") != run_id:
+            return None
+        return block
+
+    def _write_checkpoint(force=False):
+        nonlocal progress_checkpoints, last_checkpoint_count, last_checkpoint_mono
+        block = _progress_block()
+        if block is None or progress_path is None:
+            return
+        completed_now = len(verified)
+        if completed_now == last_checkpoint_count:
+            return
+        elapsed = time.monotonic() - last_checkpoint_mono
+        if not force and completed_now - last_checkpoint_count < checkpoint_every and \
+                (checkpoint_seconds <= 0.0 or elapsed < checkpoint_seconds):
+            return
+        with state_ctx["io_lock"]:
+            block["verified_objects"] = completed_now
+            block["verified_bytes"] = verified_bytes
+            block["last_verified_utc"] = now_utc()
+            block["progress_run_id"] = run_id
+            block["basis"] = "remote_get_sha256"
+            block["etag_used_as_proof"] = False
+            _save_progress(progress, progress_path)
+        progress_checkpoints += 1
+        last_checkpoint_count = completed_now
+        last_checkpoint_mono = time.monotonic()
 
     def _record(ent, res):
         nonlocal verified_bytes
@@ -2706,53 +2753,62 @@ def _verify_required_data_bounded(entries, client, limiter, state_ctx, journal_p
             return
         verified[key] = res
         verified_bytes += ent["bytes"]
-        _event(state_ctx, journal_path, {
-            "event": "data_sha_verified",
-            "key": key, "bytes": ent["bytes"], "sha256": ent["sha256"],
-            "observed_bytes": res["bytes"], "observed_sha256": res["sha256"],
-            "attempts": res["attempts"], "basis": "remote_get_sha256",
-            "etag_used_as_proof": False, "verify_workers": workers,
-            "verify_run_id": run_id,
-        })
+        with state_ctx["io_lock"]:
+            append_jsonl(journal_path, {
+                "event": "data_sha_verified",
+                "key": key, "bytes": ent["bytes"], "sha256": ent["sha256"],
+                "observed_bytes": res["bytes"], "observed_sha256": res["sha256"],
+                "attempts": res["attempts"], "basis": "remote_get_sha256",
+                "etag_used_as_proof": False, "verify_workers": workers,
+                "verify_run_id": run_id,
+            })
+        _write_checkpoint()
 
     with ThreadPoolExecutor(max_workers=workers) as executor:
         pending = {}
         idx = 0
-        while True:
-            while first_error is None and idx < total and len(pending) < workers:
-                ent = entries[idx]
-                idx += 1
-                fut = executor.submit(
-                    _verify_one_required_data, ent, client, limiter,
-                    max_attempts, retry_base_delay,
-                )
-                pending[fut] = ent
-            if not pending:
-                if first_error is not None or idx >= total:
-                    break
-                continue
-            done, _ = wait(list(pending.keys()), return_when=FIRST_COMPLETED)
-            for fut in done:
-                ent = pending.pop(fut)
-                if first_error is not None:
+        try:
+            while True:
+                while first_error is None and idx < total and len(pending) < workers:
+                    ent = entries[idx]
+                    idx += 1
+                    fut = executor.submit(
+                        _verify_one_required_data, ent, client, limiter,
+                        max_attempts, retry_base_delay,
+                    )
+                    pending[fut] = ent
+                if not pending:
+                    if first_error is not None or idx >= total:
+                        break
                     continue
-                try:
-                    res = fut.result()
-                except KeyboardInterrupt:
+                done, _ = wait(list(pending.keys()), return_when=FIRST_COMPLETED)
+                for fut in done:
+                    ent = pending.pop(fut)
+                    if first_error is not None:
+                        continue
+                    try:
+                        res = fut.result()
+                    except KeyboardInterrupt:
+                        for pf in list(pending):
+                            pf.cancel()
+                        raise
+                    except Exception as exc:
+                        first_error = exc
+                        continue
+                    _record(ent, res)
+                if first_error is not None:
                     for pf in list(pending):
                         pf.cancel()
-                    raise
-                except Exception as exc:
-                    first_error = exc
-                    continue
-                _record(ent, res)
-            if first_error is not None:
-                for pf in list(pending):
-                    pf.cancel()
+        except BaseException:
+            _write_checkpoint(force=True)
+            raise
         if first_error is not None:
-            raise first_error
+            _write_checkpoint(force=True)
+    if first_error is not None:
+        raise first_error
     if len(verified) != total:
         missing = [e["key"] for e in entries if e["key"] not in verified]
+        _write_checkpoint(force=True)
         raise PublishError(
             "activate_data_verify_incomplete",
             "required data verification did not cover every object", 3,
@@ -2760,8 +2816,10 @@ def _verify_required_data_bounded(entries, client, limiter, state_ctx, journal_p
              "missing_count": len(missing), "sample_keys": missing[:10],
              "etag_used_as_proof": False},
         )
+    _write_checkpoint(force=True)
     return {"objects": len(verified), "bytes": verified_bytes,
-            "workers": workers, "run_id": run_id}
+            "workers": workers, "run_id": run_id,
+            "progress_checkpoints": progress_checkpoints}
 
 
 def _map_prefill_existing_verify_error(exc, key):
@@ -3279,6 +3337,9 @@ def execute_activate(plan, env_file, api_base, state_dir, min_put_interval=0.02,
             "run_id": verify_run_id,
             "objects": len(required_data),
             "bytes": sum(e["bytes"] for e in required_data),
+            "verified_objects": 0,
+            "verified_bytes": 0,
+            "last_verified_utc": None,
             "workers": get_workers,
             "min_get_interval_seconds": min_put_interval,
             "basis": "remote_get_sha256",
@@ -3302,6 +3363,7 @@ def execute_activate(plan, env_file, api_base, state_dir, min_put_interval=0.02,
         verify_result = _verify_required_data_bounded(
             required_data, client, limiter, state, journal,
             get_workers, max_attempts, retry_base_delay, verify_run_id,
+            progress=progress, progress_path=progress_path,
         )
         data_bytes_verified = verify_result["bytes"]
         progress["data_verification"] = {
