@@ -4,11 +4,12 @@ import QuickSearch from './components/QuickSearch.vue'
 import AccountControl from './accounts/AccountControl.vue'
 import { loadAuthSession } from './accounts/store.js'
 import { sanitizeReturnTo } from './accounts/api.js'
+import { applyRouteMeta } from './routeMetadata.js'
 
 /*
  * 原生 history 路由：不做任何 click 拦截，普通 <a href> 即整页刷新。
  * 视图以 import.meta.glob + defineAsyncComponent 按需懒加载：
- * 仅当前路由对应的 .vue 文件会被请求；尚未提供的页面渲染真实错误信息。
+ * 仅当前路由对应的 .vue 文件会被请求；尚未提供的页面渲染可重试的错误提示。
  * /years/YYYY/ 等旧站静态地址与未知 URL 一律不接管，交由服务端返回。
  * /atlas 与 /changes 双路由同指向 Atlas 工作台（导航上合并为一个入口）：
  * 变更内容的嵌入与地址栏参数均由 Atlas 内部负责，旧地址与参数原样保留。
@@ -24,20 +25,6 @@ const routes = {
   '/admin': 'AdminPublish',
   '/compare': 'Compare',
   '/clues': 'Clues'
-}
-
-const titles = {
-  '/': 'CTAmap · 中国时序行政区划地图集',
-  '/atlas': '地图与变更 · CTAmap',
-  '/download': '数据下载 · CTAmap',
-  '/edit': '协作修订 · CTAmap',
-  '/guide': '文档 · CTAmap',
-  '/review': '修订审核 · CTAmap',
-  '/admin': '管理后台 · CTAmap',
-  '/compare': '双年对照 · CTAmap',
-  '/changes': '地图与变更 · CTAmap',
-  '/clues': '提供线索 · CTAmap',
-  '/login': '登录与注册 · CTAmap'
 }
 
 const viewModules = import.meta.glob('./views/*.vue')
@@ -62,8 +49,13 @@ const ViewLoadError = defineComponent({
         String(props.error || '未知错误')
       return h('section', { class: 'wrap view-error', role: 'alert' }, [
         h('p', { class: 'view-error__eyebrow' }, '页面加载失败'),
-        h('h1', { class: 'view-error__title' }, '视图组件加载出错'),
-        h('pre', { class: 'view-error__detail' }, message)
+        h('h1', { class: 'view-error__title' }, '页面暂时未能加载'),
+        h('p', { class: 'view-error__hint' }, '请稍后重试，或返回首页继续浏览。'),
+        h('pre', { class: 'view-error__detail' }, message),
+        h('p', { class: 'view-error__actions' }, [
+          h('a', { class: 'view-error__action', href: '/' }, '返回首页'),
+          h('button', { class: 'view-error__action', type: 'button', onClick: () => window.location.reload() }, '重新加载')
+        ])
       ])
     }
   }
@@ -76,13 +68,13 @@ function MissingView(name) {
     setup() {
       return () =>
         h('section', { class: 'wrap view-error', role: 'alert' }, [
-          h('p', { class: 'view-error__eyebrow' }, '组件尚未就绪'),
-          h('h1', { class: 'view-error__title' }, `无法加载 ${file}`),
-          h(
-            'pre',
-            { class: 'view-error__detail' },
-            `Error: 视图组件缺失 ${file}（对应代理尚未提供该文件，构建后请补齐后重新打包）`
-          )
+          h('p', { class: 'view-error__eyebrow' }, '页面暂时未能加载'),
+          h('h1', { class: 'view-error__title' }, '页面组件加载失败'),
+          h('p', { class: 'view-error__hint' }, '请稍后重试，或返回首页继续浏览。'),
+          h('p', { class: 'view-error__actions' }, [
+            h('a', { class: 'view-error__action', href: '/' }, '返回首页')
+          ]),
+          h('pre', { class: 'view-error__detail' }, `Error: 无法加载 ${file}`)
         ])
     }
   })
@@ -235,8 +227,7 @@ function onLocationNotify() {
 }
 
 watch(currentPath, (p) => {
-  const key = p.toLowerCase()
-  document.title = titles[key] || 'CTAmap · 中国时序行政区划地图集'
+  applyRouteMeta(p)
 })
 
 onMounted(() => {
@@ -248,7 +239,7 @@ onMounted(() => {
   window.addEventListener('resize', onViewportResize)
   document.addEventListener('keydown', onDocumentKey)
   document.addEventListener('click', onDocumentClick)
-  document.title = titles[currentPath.value.toLowerCase()] || 'CTAmap · 中国时序行政区划地图集'
+  applyRouteMeta(currentPath.value)
 })
 
 onUnmounted(() => {

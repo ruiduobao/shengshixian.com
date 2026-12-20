@@ -327,6 +327,9 @@ class YearPagesTest(unittest.TestCase):
             descriptions.add(desc)
             self.assertIn(f'name="keywords"', page)
             self.assertIn(f'<meta property="og:url" content="{canonical}">', page)
+            self.assertIn('<meta property="og:locale" content="zh_CN">', page)
+            self.assertIn(f'<meta name="twitter:title" content="{html.escape(title, quote=True)}">', page)
+            self.assertIn(f'<meta name="twitter:description" content="{html.escape(desc, quote=True)}">', page)
             # JSON-LD 可解析且 URL 一致
             ld = re.search(
                 r'<script type="application/ld\+json">(.*?)</script>', page, re.S

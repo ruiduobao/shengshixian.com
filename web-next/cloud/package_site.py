@@ -362,36 +362,71 @@ def _add_seo_wrapper(target: Path):
     if not match:
         raise PackageError("cannot wrap worker default export for page metadata")
     original = match.group(1)
-    wrapper = '''
-const ctamapSeoTitles = {
-  "": "CTAmap · 中国时序行政区划地图集",
-  atlas: "地图与变更 · CTAmap", download: "数据下载 · CTAmap",
-  edit: "协作修订 · CTAmap", guide: "文档 · CTAmap",
-  compare: "双年对照 · CTAmap", changes: "地图与变更 · CTAmap",
-  review: "修订审核 · CTAmap", login: "登录 · CTAmap", clues: "提供线索 · CTAmap"
+    wrapper = r'''
+const ctamapSeoOrigin = 'https://www.shengshixian.com';
+const ctamapEscapeAttr = (value) => String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+const ctamapSeoPages = {
+  "": { title: "CTAmap · 中国时序行政区划地图集", description: "CTAmap · 中国时序行政区划地图集。1949 年以来逐年县级行政区划数据、地图与文档。", public: true },
+  atlas: { title: "地图与变更 · CTAmap", description: "查看全国逐年行政区划地图：按年份、省市县层级缩放检索，叠加查看历史边界、协作修订与数据说明。", public: true },
+  download: { title: "数据下载 · CTAmap", description: "按年份、图层和格式下载已核验开放的行政区划数据；下载范围以页面当前清单为准。", public: true },
+  edit: { title: "协作修订 · CTAmap", description: "协作修正行政区划边界与属性：选择地区、修改内容并填写依据，提交审核后进入修订队列。", public: true },
+  guide: { title: "文档 · CTAmap", description: "CTAmap 数据目录、使用说明、引用与许可信息；了解各年度数据范围与正确使用方式。", public: true },
+  compare: { title: "双年对照 · CTAmap", description: "同一视野并排比较两年行政区划边界：选择年份、省份和层级，拖动分割线查看差异。", public: true },
+  changes: { title: "地图与变更 · CTAmap", description: "查看全国逐年行政区划变更记录与年度差异：按年份、层级和筛选条件检索，核对变更前后信息与依据。", public: true },
+  review: { title: "修订审核 · CTAmap", description: "审核协作提交的行政区划修订建议。", public: false },
+  login: { title: "登录 · CTAmap", description: "使用邮箱验证码或 GitHub 登录 CTAmap 账户。", public: false },
+  clues: { title: "提供线索 · CTAmap", description: "提交行政区划线索、补充资料或公开留言，并查看本人提交记录。", public: false }
 };
 const ctamapPrivatePages = new Set(['review', 'login', 'clues']);
+const ctamapRemovableMeta = [
+  'link[rel="canonical"]', 'meta[name="description"]', 'meta[name="robots"]',
+  'meta[property="og:type"]', 'meta[property="og:site_name"]', 'meta[property="og:locale"]',
+  'meta[property="og:title"]', 'meta[property="og:description"]', 'meta[property="og:url"]',
+  'meta[name="twitter:card"]', 'meta[name="twitter:title"]', 'meta[name="twitter:description"]'
+];
 const ctamapSeoWorker = {
   async fetch(request, env, ctx) {
     const response = await ORIGINAL.fetch(request, env, ctx);
     const url = new URL(request.url);
     let path;
     try { path = decodeURIComponent(url.pathname); } catch { return response; }
-    const match = /^\\/(?:(atlas|download|edit|guide|compare|changes|review|login|clues)(?:\\/+index\\.htm)?\\/*|index\\.htm)?$/.exec(path);
+    const match = /^\/(?:(atlas|download|edit|guide|compare|changes|review|login|clues)(?:\/+index\.htm)?\/*|index\.htm)?$/i.exec(path);
     if (!match || !response.ok || !['GET', 'HEAD'].includes(request.method)) return response;
-    const page = match[1] || '';
+    const page = (match[1] || '').toLowerCase();
+    const config = ctamapSeoPages[page] || ctamapSeoPages[""];
+    const privatePage = ctamapPrivatePages.has(page) || !config.public;
     const headers = new Headers(response.headers);
-    if (ctamapPrivatePages.has(page)) headers.set('X-Robots-Tag', 'noindex, nofollow');
+    if (privatePage) headers.set('X-Robots-Tag', 'noindex, nofollow');
     const result = new Response(response.body, {status: response.status, statusText: response.statusText, headers});
-    if (request.method === 'HEAD' || !/\\btext\\/html\\b/i.test(headers.get('content-type') || '')) return result;
-    const canonical = page ? `https://www.shengshixian.com/${page}/` : 'https://www.shengshixian.com/';
-    const metadata = ctamapPrivatePages.has(page)
+    if (request.method === 'HEAD' || !/\btext\/html\b/i.test(headers.get('content-type') || '')) return result;
+    const canonical = page ? `${ctamapSeoOrigin}/${page}/` : `${ctamapSeoOrigin}/`;
+    const metadata = privatePage
       ? '<meta name="robots" content="noindex,nofollow">'
-      : `<link rel="canonical" href="${canonical}">`;
-    return new HTMLRewriter()
-      .on('title', {element(el) { el.setInnerContent(ctamapSeoTitles[page]); }})
-      .on('link[rel="canonical"]', {element(el) { el.remove(); }})
-      .on('meta[name="robots"]', {element(el) { if (ctamapPrivatePages.has(page)) el.remove(); }})
+      : [
+          `<link rel="canonical" href="${canonical}">`,
+          '<meta name="robots" content="index,follow">',
+          '<meta property="og:type" content="website">',
+          '<meta property="og:site_name" content="CTAmap · 中国时序行政区划地图集">',
+          '<meta property="og:locale" content="zh_CN">',
+          `<meta property="og:title" content="${ctamapEscapeAttr(config.title)}">`,
+          `<meta property="og:description" content="${ctamapEscapeAttr(config.description)}">`,
+          `<meta property="og:url" content="${canonical}">`,
+          '<meta name="twitter:card" content="summary">',
+          `<meta name="twitter:title" content="${ctamapEscapeAttr(config.title)}">`,
+          `<meta name="twitter:description" content="${ctamapEscapeAttr(config.description)}">`
+        ].join('');
+    const descriptionMeta = privatePage
+      ? ''
+      : `<meta name="description" content="${ctamapEscapeAttr(config.description)}">`;
+    const rewriter = new HTMLRewriter()
+      .on('title', {element(el) { el.setInnerContent(config.title); }});
+    for (const selector of ctamapRemovableMeta) {
+      rewriter.on(selector, {element(el) { el.remove(); }});
+    }
+    if (descriptionMeta) {
+      rewriter.on('head', {element(el) { el.append(descriptionMeta, {html: true}); }});
+    }
+    return rewriter
       .on('head', {element(el) { el.append(metadata, {html: true}); }})
       .transform(result);
   }

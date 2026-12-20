@@ -1101,6 +1101,8 @@ class PreviewHandler(BaseHTTPRequestHandler):
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <title>{status} {html.escape(title)} · CTAmap 本地预览</title>
 <style>
 :root {{ color-scheme: light; --paper:#f6f3e9; --panel:#fffdf6; --ink:#263831; --muted:#61736a; --green:#315f4c; --green-dark:#244735; --line:#d8ded2; }}
@@ -1122,7 +1124,7 @@ ul {{ padding-left:1.2rem; }}
 <p>{html.escape(detail)}</p>
 <p>请求路径：<code>{html.escape(request_path)}</code></p>
 <ul>
-<li>新站页面仅提供 <a href="/">/</a>、<a href="/atlas/">/atlas/</a>、<a href="/download/">/download/</a>、<a href="/edit/">/edit/</a>、<a href="/guide/">/guide/</a>、<a href="/review/">/review/</a>、<a href="/compare/">/compare/</a>、<a href="/changes/">/changes/</a>、<a href="/login/">/login/</a> 与 <code>/years/YYYY/</code>。</li>
+<li>新站页面仅提供 <a href="/">/</a>、<a href="/atlas/">/atlas/</a>、<a href="/download/">/download/</a>、<a href="/edit/">/edit/</a>、<a href="/guide/">/guide/</a>、<a href="/review/">/review/</a>、<a href="/compare/">/compare/</a>、<a href="/changes/">/changes/</a>、<a href="/login/">/login/</a>、<a href="/clues/">/clues/</a> 与 <code>/years/YYYY/</code>。</li>
 <li>旧网址按原路径到 <code>legacy/</code> 镜像查找；未知路径不会回退到首页。</li>
 <li>当前状态：dist={html.escape(dist_state)}，legacy={html.escape(legacy_state)}；modules: {html.escape(module_state)}</li>
 </ul>
@@ -1159,10 +1161,11 @@ ul {{ padding-left:1.2rem; }}
 
     def _redirect(self, status: int, location: str) -> None:
         body = (
-            "<!doctype html><meta charset=utf-8>"
-            f"<title>{status} 重定向</title>"
+            f'<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
+            f'<meta name="robots" content="noindex,nofollow">'
+            f"<title>{status} 重定向 · CTAmap</title></head><body>"
             f'<p>已重定向至 <a href="{html.escape(location, quote=True)}">'
-            f"{html.escape(location)}</a></p>"
+            f"{html.escape(location)}</a></p></body></html>"
         ).encode("utf-8")
         self._ctamap_route = self._ctamap_route or "redirect"
         self._send_payload(

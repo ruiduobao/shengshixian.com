@@ -1834,10 +1834,13 @@ def render_year_html(data: dict, all_data: list[dict] | None = None, availabilit
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="CTAmap · 中国时序行政区划地图集">
+<meta property="og:locale" content="zh_CN">
 <meta property="og:title" content="{esc(title)}">
 <meta property="og:description" content="{esc(description)}">
 <meta property="og:url" content="{esc(canonical)}">
 <meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="{esc(title)}">
+<meta name="twitter:description" content="{esc(description)}">
 <style>{BASE_CSS}</style>
 <script type="application/ld+json">{jsonld}</script>
 </head>
@@ -2422,10 +2425,13 @@ def render_public_year_html(data: dict, all_data: list[dict] | None = None, avai
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="CTAmap · 中国时序行政区划地图集">
+<meta property="og:locale" content="zh_CN">
 <meta property="og:title" content="{esc(title)}">
 <meta property="og:description" content="{esc(description)}">
 <meta property="og:url" content="{esc(canonical)}">
 <meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="{esc(title)}">
+<meta name="twitter:description" content="{esc(description)}">
 <style>{BASE_CSS}</style>
 <script type="application/ld+json">{jsonld}</script>
 </head>

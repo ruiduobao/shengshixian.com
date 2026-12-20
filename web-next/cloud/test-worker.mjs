@@ -452,11 +452,16 @@ test('new site routes use env.ASSETS, legacy aliases preserve query, unknown pat
   assert.ok(assets.calls.some((call) => call.path === '/years/'));
   assert.ok(assets.calls.some((call) => call.path === '/years/2026/'));
 
-  // Unknown paths must not SPA-fallback to the homepage.
+  // Unknown paths must not SPA-fallback to the homepage and return a styled, linked 404 page.
   for (const path of ['/__ctamap_compat_missing__/', '/archives/', '/nope', '/some/deep/path']) {
     res = await call(env, path);
     assert.equal(res.status, 404, path);
-    assert.equal((await res.text()).includes('id="app"'), false, path);
+    const html404 = await res.text();
+    assert.equal(html404.includes('id="app"'), false, path);
+    assert.match(html404, /<meta name="robots" content="noindex,nofollow">/);
+    assert.match(html404, /<meta name="viewport"/);
+    assert.match(html404, /<a href="\/">返回首页<\/a>/);
+    assert.equal(res.headers.get('x-robots-tag'), 'noindex, nofollow');
   }
   for (const path of ['/server/secret', '/legacy/index.html', '/dist/index.html', '/.env', '/src/main.js']) {
     assets.reset();

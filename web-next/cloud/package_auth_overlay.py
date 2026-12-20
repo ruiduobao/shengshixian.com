@@ -88,6 +88,9 @@ LOGIN_HTML = """<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="description" content="CTAmap GitHub 登录入口。">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <title>GitHub 登录 · CTAmap</title>
 </head>
 <body>
@@ -102,7 +105,7 @@ LOGIN_HTML = """<!doctype html>
       <p><button id="logout-button" type="button">退出登录</button></p>
       <p id="logout-status" role="status" aria-live="polite"></p>
     </section>
-    <p><a id="back-home" href="/">返回旧站首页</a></p>
+    <p><a id="back-home" href="/">返回首页</a></p>
   </main>
   <script>
     (function () {

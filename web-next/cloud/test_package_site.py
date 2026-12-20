@@ -211,7 +211,7 @@ class PackageSiteTest(unittest.TestCase):
         self.assertEqual(stats["bytes"], summary["bytes"])
         self.assertEqual(summary["publicYears"], len(ps.YEARS))
         self.assertEqual(summary["redirects"], len(ALIASES))
-        self.assertEqual(summary["routes"], ("/", "/atlas/", "/download/", "/edit/", "/guide/", "/review/", "/compare/", "/changes/"))
+        self.assertEqual(summary["routes"], ("/", "/atlas/", "/download/", "/edit/", "/guide/", "/review/", "/compare/", "/changes/", "/login/", "/clues/"))
 
     def test_robots_preserves_rules_and_avoids_duplicate_sitemap(self):
         fx = self.fixture()
@@ -242,11 +242,24 @@ globalThis.HTMLRewriter = class {
         if (selector === 'title') html = html.replace(/<title>.*?<\/title>/i, () => {
           let title = ''; handler.element({setInnerContent(value) { title = value; }}); return `<title>${title}</title>`;
         });
-        if (selector === 'link[rel="canonical"]') html = html.replace(/<link rel="canonical"[^>]*>/gi, '');
-        if (selector === 'meta[name="robots"]') {
+        const selectors = {
+          'link[rel="canonical"]': /<link rel="canonical"[^>]*>/gi,
+          'meta[name="description"]': /<meta name="description"[^>]*>/gi,
+          'meta[name="robots"]': /<meta name="robots"[^>]*>/gi,
+          'meta[property="og:type"]': /<meta property="og:type"[^>]*>/gi,
+          'meta[property="og:site_name"]': /<meta property="og:site_name"[^>]*>/gi,
+          'meta[property="og:locale"]': /<meta property="og:locale"[^>]*>/gi,
+          'meta[property="og:title"]': /<meta property="og:title"[^>]*>/gi,
+          'meta[property="og:description"]': /<meta property="og:description"[^>]*>/gi,
+          'meta[property="og:url"]': /<meta property="og:url"[^>]*>/gi,
+          'meta[name="twitter:card"]': /<meta name="twitter:card"[^>]*>/gi,
+          'meta[name="twitter:title"]': /<meta name="twitter:title"[^>]*>/gi,
+          'meta[name="twitter:description"]': /<meta name="twitter:description"[^>]*>/gi,
+        };
+        if (selectors[selector]) html = html.replace(selectors[selector], () => {
           let remove = false; handler.element({remove() { remove = true; }});
-          if (remove) html = html.replace(/<meta name="robots"[^>]*>/gi, '');
-        }
+          return remove ? '' : html;
+        });
         if (selector === 'head') {
           let extra = ''; handler.element({append(value) { extra += value; }});
           html = html.replace('</head>', extra + '</head>');
@@ -266,12 +279,21 @@ let res = await call('/atlas/?year=2026&level=county');
 let html = await res.text();
 assert.match(html, /<title>地图与变更 · CTAmap<\/title>/);
 assert.match(html, /href="https:\/\/www.shengshixian.com\/atlas\/"/);
+assert.match(html, /<meta name="description" content="查看全国逐年行政区划地图[：:]/);
+assert.match(html, /<meta property="og:title" content="地图与变更 · CTAmap">/);
+assert.match(html, /<meta property="og:description" content="查看全国逐年行政区划地图[：:]/);
+assert.match(html, /<meta property="og:url" content="https:\/\/www.shengshixian.com\/atlas\/">/);
+assert.match(html, /<meta name="twitter:card" content="summary">/);
+assert.match(html, /<meta name="twitter:title" content="地图与变更 · CTAmap">/);
+assert.match(html, /<meta name="twitter:description" content="查看全国逐年行政区划地图[：:]/);
 assert.doesNotMatch(html, /https:\/\/old\//);
 assert.ok(calls.includes('/?year=2026&level=county'));
 res = await call('/atlas/index.html?year=2026');
 assert.equal(res.status, 308); assert.equal(res.headers.get('location'), '/atlas/?year=2026');
 res = await call('/review/'); html = await res.text();
 assert.match(html, /noindex,nofollow/); assert.doesNotMatch(html, /rel="canonical"/);
+assert.doesNotMatch(html, /og:title/); assert.doesNotMatch(html, /twitter:title/);
+assert.doesNotMatch(html, /name="description"/);
 assert.match(res.headers.get('x-robots-tag'), /noindex/);
 res = await call('/review/', 'HEAD'); assert.match(res.headers.get('x-robots-tag'), /noindex/);
 res = await call('/review/index.htm?share=1'); html = await res.text();
@@ -280,6 +302,12 @@ res = await call('/%72eview/'); assert.match(res.headers.get('x-robots-tag'), /n
 for (const page of ['', 'download', 'edit', 'guide', 'compare', 'changes']) {
   res = await call('/' + (page ? page + '/' : '')); html = await res.text();
   assert.match(html, /rel="canonical"/); assert.doesNotMatch(html, /<title>old<\/title>/);
+  assert.match(html, /<meta name="robots" content="index,follow">/);
+  assert.match(html, /<meta name="description" content="[^"]+">/);
+  assert.match(html, /<meta property="og:title" content="[^"]+">/);
+  assert.match(html, /<meta property="og:url" content="https:\/\/www.shengshixian.com\//);
+  assert.match(html, /<meta name="twitter:card" content="summary">/);
+  assert.match(html, /<meta name="twitter:title" content="[^"]+">/);
 }
 res = await call('/pages/example/'); html = await res.text(); assert.match(html, /https:\/\/old\//);
 '''

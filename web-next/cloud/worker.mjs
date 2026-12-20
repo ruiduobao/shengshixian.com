@@ -61,10 +61,16 @@ function errorJson(status, message, extra = {}) {
 
 function notFound(path) {
   if (path === '/api' || path.startsWith('/api/')) return errorJson(404, '接口不存在');
-  return new Response(
-    '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>404 · CTAmap</title></head><body><h1>页面不存在</h1></body></html>',
-    { status: 404, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } },
-  );
+  const html = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>404 · CTAmap</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#faf9f5;color:#142f40;font:16px/1.7 "Noto Sans SC","Microsoft YaHei",sans-serif}main{width:min(560px,100%);padding:32px;border:1px solid #e3ded2;border-radius:12px;background:#fff}h1{margin:0 0 8px;font-size:1.6rem}p{margin:0 0 14px;color:#3c5766}a{color:#05635e}</style></head><body><main><p>页面不存在</p><h1>404 · 未找到该页面</h1><p>该地址可能已变更或输入有误。</p><p><a href="/">返回首页</a></p></main></body></html>';
+  return new Response(html, {
+    status: 404,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Robots-Tag': 'noindex, nofollow',
+    },
+  });
 }
 
 function redirectResponse(status, target, search = '') {

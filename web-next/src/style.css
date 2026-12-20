@@ -598,6 +598,40 @@ svg {
   word-break: break-word;
 }
 
+.view-error__hint {
+  margin: 12px 0 0;
+  color: var(--ink-soft);
+  font-size: 15px;
+}
+
+.view-error__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 18px 0 0;
+}
+
+.view-error__action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--paper-raised);
+  color: var(--teal-deep);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.view-error__action:hover {
+  border-color: var(--teal);
+  color: var(--teal);
+}
+
 .view-error__detail {
   margin: 18px 0 0;
   padding: 16px 18px;
