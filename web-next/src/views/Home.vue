@@ -126,9 +126,47 @@ function detectDownloadPrecision(payload, headerPrecision) {
   ) return 'native'
   return ''
 }
+function validPositiveBytes(value) {
+  return Number.isSafeInteger(value) && value > 0
+}
+function validSiteDownloadUrl(rawUrl, year) {
+  if (typeof rawUrl !== 'string') return false
+  const text = rawUrl.trim()
+  if (!text.startsWith('/api/download?') || text.startsWith('//')) return false
+  let parsed
+  try {
+    parsed = new URL(text, 'https://example.invalid')
+  } catch {
+    return false
+  }
+  if (parsed.origin !== 'https://example.invalid' || parsed.pathname !== '/api/download' || parsed.hash) return false
+  if (String(parsed.searchParams.get('year')) !== String(year)) return false
+  const format = parsed.searchParams.get('format')
+  if (format !== null && format !== '' && format !== 'gpkg') return false
+  for (const key of parsed.searchParams.keys()) {
+    if (key !== 'year' && key !== 'format') return false
+  }
+  return true
+}
+// 当前 /api/files 行把整年 GPKG 放在顶层 bytes/url，formats 只含 shp/kml/geojson。
+// 同步兼容旧行显式提供的合法 formats.gpkg；缺失或错误元数据绝不合成可用格式。
+function directGpkgMeta(raw, year) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  if (validPositiveBytes(raw.bytes) && validSiteDownloadUrl(raw.url, year)) {
+    return { size: raw.bytes, url: raw.url }
+  }
+  const legacy = raw.formats && typeof raw.formats === 'object' && !Array.isArray(raw.formats)
+    ? raw.formats.gpkg
+    : null
+  if (!legacy || typeof legacy !== 'object' || Array.isArray(legacy)) return null
+  if (!validPositiveBytes(legacy.size)) return null
+  if (typeof raw.url === 'string' && raw.url.trim() && !validSiteDownloadUrl(raw.url, year)) return null
+  if (legacy.url != null && legacy.url !== '' && !validSiteDownloadUrl(legacy.url, year)) return null
+  return { size: legacy.size, url: typeof legacy.url === 'string' ? legacy.url : '' }
+}
 // 与 Downloads 使用同一 /api/files 年度合同：仅接受明确标注原精度的清单，
 // 年份范围来自 scope.availableYears（缺省时取实际返回的文件年份），链接只对
-// 当前年真实存在的 formats[format] 开放；加载、错误或未开放年份不猜链接。
+// 当前年真实存在的格式开放；加载、错误或未开放年份不猜链接。
 async function loadDownloadContract() {
   const seq = ++downloadSeq
   downloadCtrl?.abort()
@@ -158,9 +196,16 @@ async function loadDownloadContract() {
     for (const raw of payload.files) {
       const fileYear = Number(raw && raw.year)
       if (!Number.isInteger(fileYear) || fileYear < 1949 || fileYear > 2026) continue
-      const formats = raw && raw.formats && typeof raw.formats === 'object' && !Array.isArray(raw.formats)
+      const rawFormats = raw && raw.formats && typeof raw.formats === 'object' && !Array.isArray(raw.formats)
         ? raw.formats
         : {}
+      const formats = {}
+      for (const key of ['shp', 'kml', 'geojson']) {
+        const meta = rawFormats[key]
+        if (meta && typeof meta === 'object' && !Array.isArray(meta)) formats[key] = meta
+      }
+      const gpkg = directGpkgMeta(raw, fileYear)
+      if (gpkg) formats.gpkg = gpkg
       byYear.set(fileYear, { year: fileYear, formats })
     }
     const availableYears = scopeYears !== null
