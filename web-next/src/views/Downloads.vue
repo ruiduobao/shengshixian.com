@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import AnnualFormat from '../components/AnnualFormat.vue'
 import BatchDownload from '../components/BatchDownload.vue'
+import UnitCountSummary from '../components/UnitCountSummary.vue'
 
 const PUBLIC_VERSION_LABEL = 'CTAmap 团队修订公开版（1949–2026）'
 
@@ -980,7 +981,14 @@ onUnmounted(() => {
           <AnnualFormat v-model="selectedFormat" />
           <p v-if="activeFile.whole === true" class="state" role="note">真实四层整包（省/地/县/十段线），沿用旧无 layer URL。</p>
           <p v-if="activeFile.previewOnly" class="state" role="note">本机研究预览（{{ activeFile.previewName }}），不代表公开发布或生产许可。</p>
-          <!-- 单位总数与类型计数摘要由摘要组件接入；此处不再展示公开版本/精度/溯源/SHA 技术块。 -->
+          <UnitCountSummary
+            :year="selectedYear"
+            :level="selectedLayer || 'all'"
+            scope="all"
+            :loading="selectionState === 'loading' || loading"
+            :error="selectionState === 'error' ? selectionError : ''"
+            compact
+          />
         </div>
         <div v-else class="selection__facts selection__facts--state">
           <div v-if="selectionState === 'error'" class="state state--error" role="alert">
@@ -1277,7 +1285,7 @@ onUnmounted(() => {
   cursor: pointer;
 }
 
-.layer-option:hover {
+.layer-option:not(.layer-option--active):hover {
   border-color: var(--teal, #087f78);
   color: var(--ink, #142f40);
 }
