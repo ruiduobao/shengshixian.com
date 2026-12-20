@@ -1,0 +1,319 @@
+{
+  "schema": "ctamap.public-release-record.v1",
+  "record_id": "ctamap-release-06b9e4ad-20261220",
+  "record_version": "2026-12-20-r2",
+  "revision": 2,
+  "generated_at": "2026-12-20T09:30:33+08:00",
+  "draft_status": "FINAL_REGISTERED_PUBLIC_RELEASE_RECORD",
+  "website_activation_status": "production_deployed_verified",
+  "deployment_status": "production_live",
+  "record_scope_note": "Public-safe public release registration for canonical production deployment 06b9e4ad / frozen release dd62631 (source commit dd62631, tree 7ac95af, preview ed724d31, production promotion 06b9e4ad, direct rollback da69aaf5). Current real map/files scope remains 1999 only (map years [1999], files available years [1999], downloadsEnabled true); year 2026 and nationwide 1949-2026 remain unopened. This release includes the dd62631 year-page wording/detail updates, real 2006/2010/2016/2018 pages and figures, and 1999 preservation, but does not claim new native national counts or original-precision availability. Includes formal Chrome browser and dual-domain HTTP/independent-preview evidence, corrected preview receipt overwrite provenance, and observation-time-only notes for the observed prefecture button label 346 and admin 503/403 title. Production-live designation is limited to the observed window 2026-12-20T00:05:56.241184Z to 2026-12-20T00:17:33.926685+00:00 and is not a promise of current or future state. Contains no local paths, internal deployment URLs, deployment project identifiers, config values, credentials, secrets, or user private material.",
+  "contains_local_absolute_paths": false,
+  "contains_personal_data_or_credentials": false,
+  "components": {
+    "website_release": {
+      "version": "dd62631",
+      "commit": "dd62631a2414373ac6e177f430085e365e4c1573",
+      "tree": "7ac95af15d289681da8e26ee4c27c85b92bbc6a0",
+      "changes_index_sha256": "7aee1de3d453e13e9315012bd34aec7fa821f2315a57c20999562515b5693afe",
+      "sha256": {
+        "manifest": "e9b3d1cfa50f557160e31f31955f3553214a84d73435925eb2256fa9ea768d5b",
+        "worker": "5eaaa2b3d2418e4f9a4b3653feda7f913fb73381c6ffdfa07017b285f25dabfb",
+        "build_receipt": "d9cee075b211265a1471959fe5d8c1c56a26f8117af71bb51a2a19958249be2f",
+        "source_build_manifest": "97df61aeca7b765b261eb76d19f7ac4912166a8032f70c7d4a381910bf34e558"
+      },
+      "package": {
+        "files": 1088,
+        "total_bytes": 321128219,
+        "build_receipt_sha256": "d9cee075b211265a1471959fe5d8c1c56a26f8117af71bb51a2a19958249be2f",
+        "frozen_unchanged": true
+      },
+      "window_utc": {
+        "preview_started": "2026-12-19T23:37:54.843130+00:00",
+        "preview_created": "2026-12-19T23:38:28.124696Z",
+        "preview_finished": "2026-12-19T23:44:59.207362+00:00",
+        "preview_receipt_reconciled": "2026-12-19T23:46:05.236567+00:00",
+        "production_started": "2026-12-20T00:05:33.960451+00:00",
+        "production_created": "2026-12-20T00:05:56.241184Z",
+        "production_finished": "2026-12-20T00:06:18.608442+00:00"
+      },
+      "preview": {
+        "deployment_id": "ed724d31-51ca-4fc5-8a4b-25daba0f645e",
+        "short_id": "ed724d31",
+        "environment": "preview",
+        "branch": "preview-dd62631-20261220",
+        "stage_status": "success",
+        "created_on": "2026-12-19T23:38:28.124696Z",
+        "url": null,
+        "aliases": [],
+        "independent_checks": "19/19 PASS",
+        "independent_receipt_sha256": "803ed49d03556cbe83275b6c5c2c46d55640d3f7c069199eb18c7f121bfca8f3",
+        "independent_admission_sha256": "55d915ffd6dfae9a21d91c78aac7fe44f071d7fa9bdd9d50627d27b917993ee5",
+        "author_receipt_sha256": "ef4b1ee28b77f55b49fba503ee0286745c144d77e1b70c1c89190542c010a779",
+        "e9_preview_browser_raw_sha256": "2e39c180d81e96899486678476e197c7b6000f81ce0ef6109e1f260afa66a9e3",
+        "receipt_provenance": {
+          "corrected_receipt_sha256": "ef4b1ee28b77f55b49fba503ee0286745c144d77e1b70c1c89190542c010a779",
+          "corrected_receipt_bytes": 95990,
+          "first_failed_receipt_sha256": "b418ecf3d2aacfcfc9ff4b6130f26d05fd61237c801bd609e24f03ed66ee2c1c",
+          "first_failed_receipt_bytes": 75105,
+          "first_original_bytes_retained": false,
+          "provenance_note_sha256": "791e7fbbe6f8c8aa01e3719ac7db0af164efe5e8c718f9228b0bbedbb9c8ee11",
+          "provenance_note_bytes": 3456,
+          "first_failures_count": 26,
+          "first_failures_cause": "initial local probe requested /years/YYYY/index.html and received same-site 308 redirect to /years/YYYY/; corrected canonical trailing-slash pages 13 years x 2 targets returned 200 with frozen page hashes",
+          "first_failed_raw_status": "overwritten_by_same_path_reconciliation_not_retained_original_not_readable",
+          "reconciliation_no_redeploy": true,
+          "reconciliation_no_cloud_write": true,
+          "same_deployment_and_target": true
+        }
+      },
+      "production": {
+        "deployment_id": "06b9e4ad-4701-477f-b98f-4858098ba2ae",
+        "short_id": "06b9e4ad",
+        "environment": "production",
+        "url": "https://shengshixian.com",
+        "aliases": [
+          "https://shengshixian.com",
+          "https://www.shengshixian.com"
+        ],
+        "branch": "master",
+        "stage_status": "success",
+        "created_on": "2026-12-20T00:05:56.241184Z",
+        "canonical": true,
+        "upload_attempt_count": 1,
+        "no_retry_no_redeploy": true,
+        "promotion_receipt_sha256": "5604e0964b63ddd524acb05ff1bc66f3295fba9f715581d13d6dd674cb842aed",
+        "promotion_receipt_ok": true,
+        "promotion_receipt_failures": [],
+        "e9_production_browser_raw_sha256": "0b69b7874be7b3ab32947058d8af7d131e5980b7cb41c5392494a38372681d49",
+        "dual_domain_derived_receipt_sha256": "08ec9b81f167342eebdbacf1f242807b7193cd339ae3812f89f594c5b98a25bf"
+      },
+      "direct_rollback": {
+        "deployment_id": "da69aaf5-257c-4876-bd51-f2ef04afafcc",
+        "short_id": "da69aaf5",
+        "environment": "production",
+        "version": "3b9f915",
+        "commit": "3b9f9154a2101296654d5feadb5415b815b8f11d",
+        "manifest_sha256": "8feab630e41a5e5e1662e33dc1f256ae1707bd62d712b0559b68af396d0c1465",
+        "worker_sha256": "8faa750bac88c56204772aeb7ae85a6969ffaa0b2deaf037e8b9905c03d7217a",
+        "build_receipt_sha256": "e9b9f63a1c3fc8f4f9b35e8e8200be645975950b8a1d58c63ccb05d33f281c58",
+        "retained": true,
+        "role": "direct_production_rollback_target"
+      },
+      "config_patch": {
+        "performed": false,
+        "production_masked_sha256_before": "060839aa3ee8dab954efe4512943840f6a41a01f831fbbbf1dda9c4412d40a84",
+        "production_masked_sha256_after": "060839aa3ee8dab954efe4512943840f6a41a01f831fbbbf1dda9c4412d40a84",
+        "preview_masked_sha256_before": "3340197fa4039f28bf943f34b93556e2acf31717c9618f404c414a237439c75e",
+        "preview_masked_sha256_after": "3340197fa4039f28bf943f34b93556e2acf31717c9618f404c414a237439c75e",
+        "production_and_preview_config_preserved": true
+      },
+      "availability_scope": {
+        "map_years": [
+          1999
+        ],
+        "files_available_years": [
+          1999
+        ],
+        "downloads_enabled": true,
+        "year_2026_opened": false,
+        "nationwide_1949_2026_opened": false,
+        "note": "Matches actual current cloud contract; first phase remains map/files [1999]. 1999 download availability consists of 5 scopes x 4 formats = 20 objects; 107094016 bytes is the sampled annual whole-year GPKG object used for HEAD/Range checks, not the only download object.",
+        "files_scope_count": 5,
+        "files_format_count": 4,
+        "files_object_count": 20,
+        "sampled_whole_year_gpkg_bytes": 107094016
+      },
+      "public_pages_and_assets": {
+        "domains": [
+          "shengshixian.com",
+          "www.shengshixian.com"
+        ],
+        "formal_browser_summary": {
+          "status": "FORMAL_DUAL_DOMAIN_PRODUCTION_PASS",
+          "verdict": {
+            "ok": true,
+            "status": "PASS",
+            "scope_note": "Formal dual-domain production browser PASS for dd62631/06b9e4ad: 2006/2010 new label plus all four real figures, 1999 single-province/drilldown without all requests, apex old-cache 304 zero-body 35-unit reuse, /clues public canonical 308 redirect + public comments + reply fold/unfold + anonymous protection, anonymous auth providers true/true, and unconfigured /admin fail-closed 503 on both domains. 320/360/390 and cold national bodies were not retested and are covered by same-package isolated evidence only."
+          },
+          "observed_window_utc": {
+            "first_screenshot": "2026-12-20T00:10:38.470186Z",
+            "last_screenshot": "2026-12-20T00:17:20.479460Z"
+          },
+          "years_checked": {
+            "2006": {
+              "new_label_present": true,
+              "old_label_public_simplified_count": 0,
+              "figure_decoded_bytes": 312405,
+              "figure_dimensions": [
+                2000,
+                1248
+              ]
+            },
+            "2010": {
+              "new_label_present": true,
+              "old_label_public_simplified_count": 0,
+              "figure_decoded_bytes": 369475,
+              "figure_dimensions": [
+                2000,
+                1248
+              ],
+              "beacon_stripped_live_page_sha256": "de3f46ed31075321ac76423e22610ea393e81b559d9a89daf4b3161bbd2c2ab7"
+            },
+            "2016": {
+              "new_label_present": true,
+              "old_label_public_simplified_count": 0,
+              "figure_decoded_bytes": 468988,
+              "figure_dimensions": [
+                2000,
+                1248
+              ]
+            },
+            "2018": {
+              "new_label_present": true,
+              "old_label_public_simplified_count": 0,
+              "figure_decoded_bytes": 443885,
+              "figure_dimensions": [
+                2000,
+                1248
+              ]
+            }
+          },
+          "note": "Formal production browser loaded canonical year pages on both apex and www; 2006/2010/2016/2018 new label and real figures confirmed; same-package isolated visuals reused for 2016/2018.",
+          "attribution": "Source: e9 formal production Chrome raw receipt 0b69b787...; observed browser window 2026-12-20T00:10:38.470186Z to 2026-12-20T00:17:20.479460Z. Clues HEAD probe in the same raw at 2026-12-20T00:17:33.926685+00:00 observed /clues/index.html -> 308 /clues/ and /clues, /clues/ -> 200 on both apex and www; no 301 response is asserted."
+        },
+        "changes_index": {
+          "bytes": 2021031,
+          "sha256": "7aee1de3d453e13e9315012bd34aec7fa821f2315a57c20999562515b5693afe",
+          "records": 2447,
+          "live_dual_domain_index_exact": true
+        },
+        "beacon_note": "Cloudflare injects a 367-byte beacon into some live HTML pages; page-content verification strips that injected beacon before comparing with frozen page hashes. Raw live HTML with beacon is not byte-equal to the frozen package page.",
+        "independent_http_review": {
+          "performer": "304c independent HTTP review",
+          "observed_utc_from": "2026-12-20T00:08:42Z",
+          "observed_utc_to": "2026-12-20T00:11:53Z",
+          "pages_checked": 14,
+          "beacon_stripped_bytes": 367,
+          "pages_after_beacon_strip_match_frozen": true,
+          "changes_index_sha256": "7aee1de3d453e13e9315012bd34aec7fa821f2315a57c20999562515b5693afe",
+          "range_1999": {
+            "status": 206,
+            "content_range": "bytes 0-15/107094016"
+          },
+          "anonymous_boundaries": {
+            "public_clues_status": 200,
+            "private_clues_status": 401
+          },
+          "not_performed_by_304c": [
+            "year-page or clues 301/308 redirect probes",
+            "external ReturnTo probe",
+            "host-only cookie probe"
+          ],
+          "note": "Only the fields above are attributed to 304c independent HTTP review; year/clues redirects, external ReturnTo, and host-only cookie are attributed to author promotion probes or e9 browser raw where actually observed, and unretested behavior is not claimed."
+        },
+        "scope": {
+          "available_years": [
+            1999
+          ],
+          "year_2026_opened": false,
+          "unreleased_year_2000_api_status": 404,
+          "note": "Production remains map/files 1999-only; historical year pages and their figures are public content but do not open 2000/2026 map or download availability."
+        }
+      },
+      "authentication_and_clues": {
+        "anonymous_session_providers": {
+          "apex": {
+            "email": true,
+            "github": true
+          },
+          "www": {
+            "email": true,
+            "github": true
+          }
+        },
+        "anonymous_private_clues_status": 401,
+        "public_clues_status": 200,
+        "public_clues_top_level_sample_items": 1,
+        "www_login_redirects_to_apex": true,
+        "external_returnTo_rejected_status": 400,
+        "otp_real_send_performed": false,
+        "otp_real_delivery_claimed": false,
+        "note": "No real login/email/OTP/comment/admin write performed; anonymous public clues/private-clue boundary and auth providers are recorded from author dual-domain probes and e9 raw; host-only cookie behavior is not claimed because it was not re-tested in this record.",
+        "source_attribution": {
+          "author_promotion_probes": {
+            "receipt_sha256": "5604e0964b63ddd524acb05ff1bc66f3295fba9f715581d13d6dd674cb842aed",
+            "observed_utc": [
+              "2026-12-20T00:06:01.344898+00:00",
+              "2026-12-20T00:06:10.485151+00:00"
+            ],
+            "www_login_redirects_to_apex": true,
+            "external_returnTo_rejected_status": 400,
+            "admin_fail_closed_status": 503,
+            "range_1999_status": 206
+          },
+          "e9_formal_browser_raw": {
+            "raw_sha256": "0b69b7874be7b3ab32947058d8af7d131e5980b7cb41c5392494a38372681d49",
+            "anonymous_providers": {
+              "apex": {
+                "email": true,
+                "github": true
+              },
+              "www": {
+                "email": true,
+                "github": true
+              }
+            },
+            "public_clues_status": 200,
+            "private_clues_status": 401,
+            "clues_head_probe_utc": "2026-12-20T00:17:33.926685+00:00",
+            "clues_index_html_status": 308,
+            "clues_index_html_location": "/clues/",
+            "clues_canonical_status": 200,
+            "admin_fail_closed_http_status": 503
+          },
+          "host_only_cookie": {
+            "status": "NOT_RETESTED_NOT_CLAIMED_IN_THIS_RECORD"
+          },
+          "note": "Author promotion probes and e9 original browser raw are kept distinct from 304c independent HTTP review."
+        }
+      },
+      "observation_time_only": {
+        "observed_window_utc": {
+          "browser_first_screenshot": "2026-12-20T00:10:38.470186Z",
+          "browser_last_screenshot": "2026-12-20T00:17:20.479460Z",
+          "clues_head_probe": "2026-12-20T00:17:33.926685+00:00"
+        },
+        "prefecture_button_label_observed": "地级 346",
+        "admin_document_title_observed": "403 · CTAmap",
+        "admin_http_status_observed": 503,
+        "note": "These are capture-time observations only: the prefecture button label is a transient UI label, not a stable native count or contract; the admin fail-closed response was HTTP 503 while its error HTML title displayed 403, not an HTTP 403 authorization decision."
+      }
+    }
+  },
+  "verification_summary": {
+    "author_promotion_receipt": "ok (sha256 5604e0964b63ddd524acb05ff1bc66f3295fba9f715581d13d6dd674cb842aed)",
+    "author_failures": [],
+    "preview_ed724d31": "success; independent 19/19 (receipt 803ed49d03556cbe83275b6c5c2c46d55640d3f7c069199eb18c7f121bfca8f3), author receipt ef4b1ee28b77f55b49fba503ee0286745c144d77e1b70c1c89190542c010a779; first failed probe receipt overwritten/not retained, provenance 791e7fbbe6f8c8aa01e3719ac7db0af164efe5e8c718f9228b0bbedbb9c8ee11 records no redeploy/no config change",
+    "formal_chrome_browser": "PASS; e9 production Chrome raw sha256 0b69b7874be7b3ab32947058d8af7d131e5980b7cb41c5392494a38372681d49; observed window 2026-12-20T00:10:38Z-00:17:20Z plus clues HEAD probe 00:17:33Z; year pages 2006/2010/2016/2018, 1999 single-province/drilldown with cached-all 304 zero-body reuse, clues public/reply/anonymous boundaries and 308 redirect probe, auth providers true/true, admin fail-closed 503",
+    "author_dual_domain_http": "PASS; derived receipt sha256 08ec9b81f167342eebdbacf1f242807b7193cd339ae3812f89f594c5b98a25bf; author production reads at 2026-12-20T00:06:01Z/00:06:10Z; map/files [1999], Range 1999 206, anonymous boundaries, www login 302 to apex, external ReturnTo 400 rejection, no config patch",
+    "independent_http_review_304c": "PASS observed UTC 2026-12-20T00:08:42Z-00:11:53Z; 14 pages after 367-byte beacon strip exact frozen match, changes index 7aee1de3..., Range 1999 206, anonymous clues boundaries; did not perform year/clues 301/308, external ReturnTo, or host-only cookie probes",
+    "current_scope": "map years [1999], files available years [1999], downloadsEnabled true; 1999 files are 5 scopes x 4 formats = 20 objects, with 107094016 bytes being the sampled whole-year GPKG; 2000/2026 unavailable; no nationwide 1949-2026 or original-precision claim",
+    "contains_no_internal_urls_or_paths": true
+  },
+  "limitations": {
+    "release_scope": "Production deployment is dd62631/06b9e4ad with map/files [1999] only; 1949-2026 nationwide availability is not opened and year 2026 is not opened.",
+    "browser_scope": "Formal Chrome checks cover the observed production pages and small 1999 actions; 320/360/390 narrow-layout and cold national full bodies were not re-run in production and use same-package isolated evidence only. Existing browser cache allowed a 1999 nationwide 304 zero-body reuse; this is not claimed as a new cache effect. No end-to-end timing or fresh cold nationwide body hash is claimed.",
+    "email_otp": "No real email/OTP send or delivery was performed or claimed; OTP configuration presence is not an OTP delivery test.",
+    "beacon_and_headers": "Cloudflare-injected beacon (367 bytes observed) is stripped before frozen-page hash comparison; live response headers and browser cache state are not part of the frozen package.",
+    "observation_time": "The button label 346 and admin HTML title 403 · CTAmap are recorded only for the stated capture window; admin HTTP status was 503 fail-closed, not 403 authorization.",
+    "preview_receipt_overwrite": "The first failed 75,105-byte preview receipt was overwritten at the same path during reconciliation and is not retained/readable; provenance records its hash and the 26 probe-path 308 explanation. Current corrected receipt and all independent checks refer to the same deployment ed724d31 with no redeploy or config patch.",
+    "national_stats_and_followups": "This record does not claim national 1949-2026 native statistics, original-precision availability, or admission of unadmitted 1960/2021/2022 content additions. Independent national successor checks require a separate actual admitted freeze; 7bb narrow verification status and Git/freeze follow-ups remain separate.",
+    "evidence_attribution": "Author promotion probes cover dual-domain login redirect, external ReturnTo rejection, admin 503 and Range; e9 formal Chrome raw covers year pages, clues public/reply/anonymous flows, clues HEAD 308 probe, auth providers and admin 503; 304c independent HTTP review covers only the 14-page beacon-stripped exact match, changes index, 1999 Range and anonymous clues boundaries at UTC 00:08:42-00:11:53. Year/clues 301/308, external ReturnTo and host-only cookie were not re-tested by 304c; host-only cookie is not claimed."
+  },
+  "deployment_status_observed_window": {
+    "from_utc": "2026-12-20T00:05:56.241184Z",
+    "to_utc": "2026-12-20T00:17:33.926685+00:00",
+    "scope_note": "production_live applies only to this observed window; no current or future state guarantee. Later light-sample timings must be taken from the real clock and are not backfilled here."
+  }
+}
