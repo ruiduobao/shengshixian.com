@@ -2942,4 +2942,15 @@ onBeforeUnmount(() => {
 .login-gate--compact .guestbook-hint {
   margin-bottom: 10px;
 }
+
+/* 触控区规则置于基础 summary 样式之后，移动端覆盖 padding/line-height；
+   保留原生 list-item 折叠标记、键盘与焦点，大字号随行高自然扩展。 */
+@media (max-width: 720px) {
+  .public-clue-replies__summary {
+    min-height: 44px;
+    padding: 11px 0;
+    line-height: 1.7;
+    box-sizing: border-box;
+  }
+}
 </style>
