@@ -1,7 +1,7 @@
 {
   "schema": "ctamap.research-coverage.public-registration.v1",
   "created_local": "2026-12-20",
-  "status": "PUBLIC_SAFE_CANDIDATE_PENDING_INDEPENDENT_REVIEW_NOT_WRITTEN_TO_GIT",
+  "status": "PUBLIC_SAFE_RESEARCH_COVERAGE_REGISTRATION",
   "revision": "v3-successor-from-coverage-v2",
   "purpose": "Minimal public-safe research coverage registration for 37-year same-period code/name comparison breadth and historical unresolved items; not a derived/online/production release record.",
   "privacy_policy": {
@@ -177,5 +177,5 @@
     "NOT proof that 2024/2025 official tables do not exist from bounded HEAD 404",
     "NOT derived single-copy promotion, source switch, national activation, or online availability"
   ],
-  "promotion_note": "Coverage registration only; no derived copy, source switch, or online release is implied or recorded here. Candidate requires independent review before a unique Git writer applies it."
+  "promotion_note": "Coverage registration only; no derived copy, source switch, or online release is implied or recorded here."
 }
