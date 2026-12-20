@@ -740,6 +740,7 @@ GEOMETRY_BEFORE_BATCH_ENTRY_FIELDS = ("feature_id", "geometry_sha256")
 BASE_FEATURE_FIELDS = ("feature_id", "baseline_ref", "identity_ref")
 BASE_FEATURE_PIN_FIELDS = ("feature_id", "feature_sha256")
 LOCAL_CONFIG_FIELDS = ("schema", "job_id", "job_version", "export_digest_sha256", "base", "source", "parent_guard")
+LOCAL_CONFIG_HISTORY_FIELDS = ("source_root", "source_manifest", "source_manifest_sha256", "version")
 LOCAL_CONFIG_BASE_FIELDS = ("root_index_sha256", "manifest_sha256", "parent_version", "feature_sha256")
 LOCAL_CONFIG_SOURCE_FIELDS = ("sealed", "root", "base_gpkg", "catalog", "parent_version_file", "files")
 LOCAL_CONFIG_PARENT_GUARD_FIELDS = (
@@ -1044,7 +1045,7 @@ def validate_export_document(raw: dict, *, expected_origin: str, expected_job_id
 
 def validate_local_config_shape(raw: dict, *, expected_job_id: str, expected_proposal_id: int,
                                 expected_version: int) -> dict:
-    require_keys(raw, LOCAL_CONFIG_FIELDS, "local_config")
+    require_keys(raw, LOCAL_CONFIG_FIELDS, "local_config", optional=("history",))
     if raw.get("schema") != LOCAL_CONFIG_SCHEMA:
         raise EntryError("local_config_invalid", "local_config.schema 不支持")
     job_id = require_str(raw["job_id"], "local_config.job_id", max_len=128)
@@ -1120,6 +1121,34 @@ def validate_local_config_shape(raw: dict, *, expected_job_id: str, expected_pro
     for key in ("expected_parent_source_sha256", "expected_after_sha256"):
         if key in parent_guard and parent_guard[key] is not None:
             require_sha(parent_guard[key], f"local_config.parent_guard.{key}")
+
+    history_cfg = None
+    if "history" in raw:
+        history = raw["history"]
+        require_keys(history, LOCAL_CONFIG_HISTORY_FIELDS, "local_config.history",
+                     optional=("parent_meta",))
+        history_source_root = require_str(history["source_root"], "local_config.history.source_root",
+                                          max_len=1024)
+        history_source_manifest = require_str(history["source_manifest"], "local_config.history.source_manifest",
+                                              max_len=1024)
+        if not Path(history_source_root).is_absolute():
+            raise EntryError("local_config_invalid", "local_config.history.source_root 必须为绝对路径")
+        if not Path(history_source_manifest).is_absolute():
+            raise EntryError("local_config_invalid", "local_config.history.source_manifest 必须为绝对路径")
+        require_sha(history["source_manifest_sha256"], "local_config.history.source_manifest_sha256")
+        history_version = require_str(history["version"], "local_config.history.version", max_len=128)
+        parent_meta = history.get("parent_meta")
+        if parent_meta is not None:
+            parent_meta = require_str(parent_meta, "local_config.history.parent_meta", max_len=1024)
+            if not Path(parent_meta).is_absolute():
+                raise EntryError("local_config_invalid", "local_config.history.parent_meta 必须为绝对路径")
+        history_cfg = {
+            "source_root": history_source_root,
+            "source_manifest": history_source_manifest,
+            "source_manifest_sha256": history["source_manifest_sha256"],
+            "version": history_version,
+            "parent_meta": parent_meta,
+        }
     return {
         "raw": raw,
         "job_id": job_id,
@@ -1144,6 +1173,7 @@ def validate_local_config_shape(raw: dict, *, expected_job_id: str, expected_pro
             "expected_parent_source_sha256": parent_guard.get("expected_parent_source_sha256"),
             "expected_after_sha256": parent_guard.get("expected_after_sha256"),
         },
+        "history": history_cfg,
     }
 
 
@@ -1804,6 +1834,7 @@ def normalize_export_task(export_info: dict, local_cfg: dict, *, work_root: Path
     }
     task["_raw_sha256"] = binding["normalized_task_sha256"]
     task["_binding"] = binding
+    task["_history"] = local_cfg.get("history")
     return task, sealed, binding
 
 
@@ -2953,6 +2984,23 @@ def quote_arg(value: str) -> str:
     return "'" + value + "'"
 
 
+def history_overlay_cli_args(task: dict, work_root: Path) -> list[str]:
+    cfg = task.get("_history") if isinstance(task, dict) else None
+    if not cfg:
+        return []
+    out_dir = Path(os.path.abspath(str(work_root))) / "ops" / "history-overlay"
+    args = [
+        "--history-source-root", cfg["source_root"],
+        "--history-source-manifest", cfg["source_manifest"],
+        "--history-source-manifest-sha256", cfg["source_manifest_sha256"],
+        "--history-version", cfg["version"],
+        "--history-overlay-out", str(out_dir),
+    ]
+    if cfg.get("parent_meta"):
+        args += ["--history-parent-meta", cfg["parent_meta"]]
+    return args
+
+
 def build_commands(task: dict, work_root: Path, sealed: dict, ops: dict, args, *, plan_sha=None):
     repo = Path(args.repo).resolve()
     runner_path = repo / "web-next" / "tools" / "ctamap_admin_publish.py"
@@ -3006,6 +3054,18 @@ def build_commands(task: dict, work_root: Path, sealed: dict, ops: dict, args, *
             "--version-sha", quote_arg(str(version_sha or "<VERSION_SHA>")),
             "--require-publication-binding", "--apply", "--plan-sha256", plan_sha,
         ]
+        h_args = history_overlay_cli_args(task, work_abs)
+        if h_args:
+            prefixed = []
+            for index, value in enumerate(h_args):
+                if index > 0 and h_args[index - 1] in (
+                    "--history-source-root", "--history-source-manifest", "--history-parent-meta",
+                    "--history-overlay-out",
+                ):
+                    prefixed.append(quote_arg(value))
+                else:
+                    prefixed.append(value)
+            rb_args.extend(prefixed)
         commands["mainline_publish_preview"] = command_string(rb_args)
         commands["readback_record"] = command_string(
             prefix + base_flags + ["--stage", STAGE_READBACK, "--readback-json", "\"<READBACK_JSON>\""]
@@ -3414,6 +3474,7 @@ def stage_verify(task, sealed, work_root, state, state_path, args, ops):
         "--version-sha", version_sha,
         "--require-publication-binding",
         "--receipt-out", str(dry_receipt_path),
+        *history_overlay_cli_args(task, work_root),
     ]
     dry_run = run_fixed(dry_cmd, cwd=repo, env=env)
     dry_payload = dry_run["json"] or {}
@@ -3435,6 +3496,25 @@ def stage_verify(task, sealed, work_root, state, state_path, args, ops):
         return _fail(task, sealed, receipt, state, state_path, "publication_binding_verified_required",
                      "dry-run 未确认 topology plan publicationBinding", stage=STAGE_VERIFY,
                      exit_code=2, retryable=True)
+    if task.get("_history"):
+        hist = dry_payload.get("history_overlay")
+        if (not isinstance(hist, dict)
+                or hist.get("activeVersion") != version_sha
+                or hist.get("parentVersion") != base.get("parent_version")
+                or hist.get("baseVersion") != base["version"]
+                or hist.get("rootIndexSha256") != base["root_index_sha256"]):
+            return _fail(task, sealed, receipt, state, state_path, "history_overlay_missing",
+                         "正常 admin dry-run 未生成与当前版本/基线绑定的累计历史 overlay", stage=STAGE_VERIFY,
+                         exit_code=2, retryable=True)
+        receipt["checks"]["history_overlay"] = {
+            "ok": True, "activeVersion": hist.get("activeVersion"),
+            "parentVersion": hist.get("parentVersion"), "baseVersion": hist.get("baseVersion"),
+            "rootIndexSha256": hist.get("rootIndexSha256"),
+            "overlay": hist.get("overlay"), "meta": hist.get("meta"),
+            "overlayContentSha256": hist.get("overlayContentSha256"),
+            "changesSha256": hist.get("changesSha256"), "counts": hist.get("counts"),
+            "parentMetaMode": hist.get("parentMetaMode"),
+        }
     dry_plan_sha = dry_payload["plan_sha256"]
     if not isinstance(dry_plan_sha, str) or not SHA_RE.fullmatch(dry_plan_sha):
         return _fail(task, sealed, receipt, state, state_path, "dry_run_plan_sha_invalid",
@@ -3653,6 +3733,7 @@ def stage_publish(task, sealed, work_root, state, state_path, args, ops, args_ns
         "--require-publication-binding",
         "--apply", "--plan-sha256", state["dry_run_plan_sha256"],
         "--receipt-out", str(publish_receipt_path),
+        *history_overlay_cli_args(task, work_root),
     ]
     state["cloud_write_started"] = True
     save_state(state_path, state)
@@ -3686,6 +3767,24 @@ def stage_publish(task, sealed, work_root, state, state_path, args, ops, args_ns
         return _fail(task, sealed, receipt, state, state_path, "publish_result_mismatch",
                      "publish 回执 version/plan 摘要与验证阶段不一致", stage=STAGE_PUBLISH,
                      exit_code=3, retryable=False)
+    if task.get("_history"):
+        hist = payload.get("history_overlay")
+        if (not isinstance(hist, dict)
+                or hist.get("activeVersion") != state["version_sha256"]
+                or not isinstance(hist.get("overlay"), dict)
+                or not isinstance(hist.get("meta"), dict)
+                or not isinstance(hist.get("readback"), dict)
+                or hist["readback"].get("readback_count") != 2):
+            return _fail(task, sealed, receipt, state, state_path, "history_overlay_publish_mismatch",
+                         "publish 回执未确认真实累计历史 overlay/companion meta 及 exact readback",
+                         stage=STAGE_PUBLISH, exit_code=3, retryable=False)
+        receipt["checks"]["history_overlay"] = {
+            "ok": True, "activeVersion": hist.get("activeVersion"),
+            "overlay": hist.get("overlay"), "meta": hist.get("meta"),
+            "overlayContentSha256": hist.get("overlayContentSha256"),
+            "changesSha256": hist.get("changesSha256"), "counts": hist.get("counts"),
+            "parent_binding": hist.get("parent_binding"), "readback": hist.get("readback"),
+        }
     receipt["version_sha256"] = state["version_sha256"]
     receipt["plan_sha256"] = state["dry_run_plan_sha256"]
     receipt["dry_run_plan_sha256"] = state["dry_run_plan_sha256"]
@@ -4128,6 +4227,13 @@ def main(argv=None):
         # Isolation is checked BEFORE any directory/file is created (including lock/state).
         ensure_paths_isolated(source_root, work_root)
         ensure_path_outside_trees(local_config_path, [(source_root, "source.root")], "local_config")
+        if local_cfg.get("history"):
+            for label, key in (("history.source_root", "source_root"),
+                               ("history.source_manifest", "source_manifest"),
+                               ("history.parent_meta", "parent_meta")):
+                value = local_cfg["history"].get(key)
+                if value:
+                    ensure_path_outside_trees(Path(value), [(source_root, "source.root")], label)
         if args.fixture:
             ensure_path_outside_trees(Path(os.path.abspath(args.fixture_export_file)), [(source_root, "source.root")], "fixture_export")
             if args.fixture_readback_response_file:
