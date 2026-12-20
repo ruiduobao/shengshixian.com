@@ -913,3 +913,180 @@ test('Worker 请求生命周期：ctx.waitUntil 存在时提交及时返回，�
   const row = sql.prepare('SELECT status,attempt_count FROM owner_notification_outbox').get();
   assert.deepEqual({ ...row }, { status: 'sent', attempt_count: 1 });
 });
+test('Worker 正常入口同一合成会话：公开留言和私有线索各唯一事件仅两次transport并验证公开/私有读回权限', async () => {
+  const transport = makeTransport();
+  const { sql, env } = setup({ env: notifyEnv(transport) });
+  const waitUntilTasks = [];
+  const ctx = { waitUntil(promise) { waitUntilTasks.push(Promise.resolve(promise)); } };
+  const flushWaitUntil = async () => {
+    while (waitUntilTasks.length) await Promise.all(waitUntilTasks.splice(0));
+  };
+  const cookieFor = (who) => 'ctamap_session=' + TOKENS[who].repeat(43);
+  const workerFetch = async (path, { method = 'GET', cookie, headers = {}, body } = {}) => {
+    const h = new Headers(headers);
+    if (cookie) h.set('Cookie', cookie);
+    if (method === 'POST') {
+      if (!h.has('Origin')) h.set('Origin', ORIGIN);
+      h.set('Sec-Fetch-Site', 'same-origin');
+      if (!h.has('Referer')) h.set('Referer', ORIGIN + '/');
+    }
+    return worker.fetch(new Request(`${ORIGIN}${path}`, { method, headers: h, body }), env, ctx);
+  };
+
+  // One public message through normal Worker entry using alice's synthetic session.
+  const publicBody = '合成公开留言_可公开_仅测试';
+  let res = await workerFetch('/api/clues/public', {
+    method: 'POST',
+    cookie: cookieFor('alice'),
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ body: publicBody, author: '合成公开作者' }),
+  });
+  assert.equal(res.status, 201, await res.clone().text());
+  const publicData = await res.json();
+  assert.match(publicData.sourceKey, /^message:[0-9a-f-]{36}$/);
+  await flushWaitUntil();
+  assert.equal(transport.calls.length, 1, 'public message must produce one transport call');
+  const firstCall = transport.calls[0];
+  assert.equal(firstCall.eventType, 'public_message_created');
+  assert.equal(firstCall.recordId, publicData.sourceKey);
+  assert.deepEqual(firstCall.payload, { record: '新评论 ' + publicData.sourceKey });
+  assert.equal(firstCall.to, OWNER);
+
+  // One private clue through normal Worker entry using the same alice synthetic session.
+  const privateDescription = '合成私有线索正文_不可公开_仅测试';
+  const form = new FormData();
+  for (const [key, value] of Object.entries({
+    description: privateDescription,
+    source: '合成私有来源_仅测试',
+    year: '1953',
+    level: 'county',
+    province: '110000',
+    featureId: 'syn-feature',
+    name: '合成地名',
+  })) form.append(key, value);
+  res = await workerFetch('/api/clues', { method: 'POST', cookie: cookieFor('alice'), body: form });
+  assert.equal(res.status, 201, await res.clone().text());
+  const privateData = await res.json();
+  assert.ok(Number.isSafeInteger(Number(privateData.id)) && Number(privateData.id) > 0);
+  await flushWaitUntil();
+  // Normal 60s drain cooldown leaves the second event pending, not lost or duplicated.
+  assert.equal(transport.calls.length, 1, 'second immediate drain must respect normal cooldown');
+  let rows = sql.prepare('SELECT event_type,record_id,event_key,status,attempt_count FROM owner_notification_outbox ORDER BY id').all();
+  assert.deepEqual(rows.map((row) => ({ ...row })), [
+    {
+      event_type: 'public_message_created',
+      record_id: publicData.sourceKey,
+      event_key: 'v1:public_message_created:' + publicData.sourceKey,
+      status: 'sent',
+      attempt_count: 1,
+    },
+    {
+      event_type: 'private_clue_created',
+      record_id: String(privateData.id),
+      event_key: 'v1:private_clue_created:' + privateData.id,
+      status: 'pending',
+      attempt_count: 0,
+    },
+  ]);
+
+  // Simulate elapsed cooldown on the test DB only (no product behavior change), then
+  // use the normal Worker protected retry entry once to deliver the pending second event.
+  sql.prepare("UPDATE owner_notification_outbox SET updated_at='2020-01-01T00:00:00.000Z' WHERE status='sent'").run();
+  res = await workerFetch('/api/clues/owner-notifications/retry', {
+    method: 'POST',
+    cookie: cookieFor('admin'),
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(res.status, 200, await res.clone().text());
+  const retryBody = await res.json();
+  assert.equal(retryBody.retry.attempted, true);
+  assert.equal(retryBody.retry.status, 'sent');
+  assert.equal(retryBody.retry.eventType, 'private_clue_created');
+
+  assert.equal(transport.calls.length, 2, 'exactly two transport calls for the two event types');
+  const publicCall = transport.calls.find((call) => call.eventType === 'public_message_created');
+  const privateCall = transport.calls.find((call) => call.eventType === 'private_clue_created');
+  assert.ok(publicCall && privateCall);
+  assert.equal(publicCall.recordId, publicData.sourceKey);
+  assert.equal(privateCall.recordId, String(privateData.id));
+  assert.deepEqual(privateCall.payload, { record: '新线索 ' + privateData.id });
+  assert.equal(privateCall.to, OWNER);
+  assert.notEqual(publicCall.eventKey, privateCall.eventKey);
+  assert.equal(new Set(transport.calls.map((call) => call.eventKey)).size, 2);
+
+  rows = sql.prepare('SELECT event_type,record_id,event_key,status,attempt_count,provider_message_id FROM owner_notification_outbox ORDER BY id').all();
+  assert.deepEqual(rows.map((row) => ({ ...row })), [
+    {
+      event_type: 'public_message_created',
+      record_id: publicData.sourceKey,
+      event_key: 'v1:public_message_created:' + publicData.sourceKey,
+      status: 'sent',
+      attempt_count: 1,
+      provider_message_id: 'msg-synthetic-1',
+    },
+    {
+      event_type: 'private_clue_created',
+      record_id: String(privateData.id),
+      event_key: 'v1:private_clue_created:' + privateData.id,
+      status: 'sent',
+      attempt_count: 1,
+      provider_message_id: 'msg-synthetic-2',
+    },
+  ]);
+  const sentText = JSON.stringify(transport.calls);
+  assert.equal(sentText.includes(privateDescription), false);
+  assert.equal(sentText.includes(publicBody), false);
+  assert.equal(sentText.includes('合成公开作者'), false);
+
+  // Immediate second retry must stay cooldown-bounded and not emit a third transport call.
+  res = await workerFetch('/api/clues/owner-notifications/retry', {
+    method: 'POST',
+    cookie: cookieFor('admin'),
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).retry.attempted, false);
+  assert.equal(transport.calls.length, 2);
+
+  // Public readback is anonymous and exposes only the public projection, not private clue content.
+  res = await workerFetch('/api/clues/public');
+  assert.equal(res.status, 200);
+  const publicRead = await res.json();
+  assert.ok(publicRead.items.some((item) => item.sourceKey === publicData.sourceKey && item.body === publicBody));
+  const publicReadText = JSON.stringify(publicRead);
+  assert.equal(publicReadText.includes(privateDescription), false);
+  assert.equal(publicReadText.includes('合成私有来源_仅测试'), false);
+  assert.equal(res.headers.get('Set-Cookie'), null);
+
+  // Private reads enforce permissions on the normal Worker entry.
+  res = await workerFetch('/api/clues');
+  assert.equal(res.status, 401);
+  res = await workerFetch('/api/clues?review=1');
+  assert.equal(res.status, 401);
+
+  res = await workerFetch('/api/clues', { cookie: cookieFor('bob') });
+  assert.equal(res.status, 200);
+  const bobRead = await res.json();
+  assert.equal(bobRead.items.some((item) => Number(item.id) === Number(privateData.id)), false);
+  assert.equal(JSON.stringify(bobRead).includes(privateDescription), false);
+
+  res = await workerFetch('/api/clues', { cookie: cookieFor('alice') });
+  assert.equal(res.status, 200);
+  const aliceRead = await res.json();
+  assert.equal(aliceRead.items.some((item) => Number(item.id) === Number(privateData.id) && item.description === privateDescription), true);
+  assert.equal(aliceRead.items.some((item) => item.description === publicBody), false);
+
+  res = await workerFetch('/api/clues?review=1', { cookie: cookieFor('alice') });
+  assert.equal(res.status, 403);
+  res = await workerFetch('/api/clues?review=1', { cookie: cookieFor('reviewer') });
+  assert.equal(res.status, 200);
+  const reviewRead = await res.json();
+  assert.equal(reviewRead.items.some((item) => Number(item.id) === Number(privateData.id)), true);
+
+  // All readbacks are side-effect free for notifications.
+  assert.equal(transport.calls.length, 2);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM owner_notification_outbox').get().n, 2);
+  sql.close();
+});
