@@ -186,6 +186,10 @@ const searchRemoteResults = ref([])
 const searchRemoteQuery = ref('')
 const searchRemoteYear = ref(null)
 const searchRemoteLoading = ref(false)
+const searchRemoteError = ref('')
+const searchRemoteErrorQuery = ref('')
+const searchRemoteErrorYear = ref(null)
+const searchRemoteRetry = ref(0)
 let searchRemoteSeq = 0
 let searchRemoteCtrl = null
 let searchRemoteTimer = null
@@ -2203,12 +2207,36 @@ watch(searchQuery, () => {
 })
 
 // 全局同年检索：同视口/未加载省均可查（复用既有 /api/search；新查询取消过期请求）
-watch([searchQuery, year], ([query, selectedYear]) => {
+const searchRemoteSettled = computed(() => {
+  const query = searchQuery.value.trim()
+  return Boolean(query) && searchRemoteQuery.value === query &&
+    Number(searchRemoteYear.value) === Number(year.value)
+})
+
+const searchRemoteErrorVisible = computed(() => {
+  const query = searchQuery.value.trim()
+  return Boolean(searchRemoteError.value) && Boolean(query) &&
+    searchRemoteErrorQuery.value === query &&
+    Number(searchRemoteErrorYear.value) === Number(year.value)
+})
+
+const searchPending = computed(() => {
+  if (!searchQuery.value.trim()) return false
+  if (loading.value) return true
+  if (searchRemoteErrorVisible.value) return false
+  if (searchRemoteSettled.value) return false
+  return true
+})
+
+watch([searchQuery, year, searchRemoteRetry], ([query, selectedYear]) => {
   const term = String(query || '').trim()
   searchRemoteSeq += 1
   const seq = searchRemoteSeq
   if (searchRemoteCtrl) { searchRemoteCtrl.abort(); searchRemoteCtrl = null }
   if (searchRemoteTimer) { clearTimeout(searchRemoteTimer); searchRemoteTimer = null }
+  searchRemoteError.value = ''
+  searchRemoteErrorQuery.value = ''
+  searchRemoteErrorYear.value = null
   if (!term || !selectedYear) {
     searchRemoteResults.value = []
     searchRemoteQuery.value = ''
@@ -2221,6 +2249,14 @@ watch([searchQuery, year], ([query, selectedYear]) => {
     searchRemoteTimer = null
     const controller = new AbortController()
     searchRemoteCtrl = controller
+    const fail = (message) => {
+      searchRemoteResults.value = []
+      searchRemoteQuery.value = ''
+      searchRemoteYear.value = null
+      searchRemoteError.value = message
+      searchRemoteErrorQuery.value = term
+      searchRemoteErrorYear.value = Number(selectedYear)
+    }
     try {
       const params = new URLSearchParams({ year: String(selectedYear), q: term })
       const response = await fetch(`/api/search?${params}`, {
@@ -2230,14 +2266,23 @@ watch([searchQuery, year], ([query, selectedYear]) => {
         cache: 'no-store'
       })
       if (seq !== searchRemoteSeq || controller.signal.aborted) return
-      const data = response.ok ? await response.json() : null
-      if (seq !== searchRemoteSeq) return
-      searchRemoteResults.value = Array.isArray(data?.results) ? data.results : []
+      if (!response.ok) {
+        fail(response.status === 503 ? '查找服务暂时不可用，请稍后重试。' : '查找暂时不可用，请稍后重试。')
+        return
+      }
+      let data = null
+      try { data = await response.json() } catch { data = null }
+      if (seq !== searchRemoteSeq || controller.signal.aborted) return
+      if (!data || !Array.isArray(data.results)) {
+        fail('查找暂时不可用，请稍后重试。')
+        return
+      }
+      searchRemoteResults.value = data.results
       searchRemoteQuery.value = term
       searchRemoteYear.value = Number(selectedYear)
     } catch (error) {
       if (seq !== searchRemoteSeq || isAbortError(error)) return
-      searchRemoteResults.value = []
+      fail('查找暂时不可用，请稍后重试。')
     } finally {
       if (seq === searchRemoteSeq) {
         searchRemoteLoading.value = false
@@ -2246,6 +2291,10 @@ watch([searchQuery, year], ([query, selectedYear]) => {
     }
   }, 160)
 })
+
+function retrySearch() {
+  searchRemoteRetry.value += 1
+}
 
 function onSearchInput() {
   searchOpen.value = true
@@ -3019,8 +3068,12 @@ onBeforeUnmount(() => {
             class="search__panel"
             role="listbox"
           >
-            <p v-if="loading" class="search__empty">加载中…</p>
-            <p v-else-if="!searchResults.length" class="search__empty">无匹配结果</p>
+            <div v-if="searchRemoteErrorVisible" class="search__error" role="alert" data-testid="atlas-search-error">
+              <span>{{ searchRemoteError }}</span>
+              <button type="button" class="search__retry" @mousedown.prevent @click="retrySearch">重试</button>
+            </div>
+            <p v-if="searchPending && !searchResults.length" class="search__empty" role="status" data-testid="atlas-search-loading">加载中…</p>
+            <p v-else-if="!searchResults.length && !searchRemoteErrorVisible" class="search__empty" data-testid="atlas-search-empty">无匹配结果</p>
             <button
               v-for="(item, index) in searchResults"
               :key="item.featureId"
@@ -3755,6 +3808,32 @@ onBeforeUnmount(() => {
   padding: 10px 8px;
   font-size: 12px;
   color: var(--ink-muted, #6b7f8a);
+}
+
+.search__error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 8px;
+  font-size: 12px;
+  color: #8a3329;
+}
+
+.search__retry {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-xs, 4px);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.search__retry:hover {
+  background: rgba(138, 51, 41, 0.08);
 }
 
 .search__item {
