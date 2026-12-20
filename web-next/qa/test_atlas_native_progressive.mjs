@@ -856,25 +856,21 @@ function createHome({ countsHook = null, featuresHook = null, downloadHook = nul
     unmount: () => { for (const fn of __lifecycle.unmounted) fn() },
     state: { year, format, stats, statsLoading, statsError, loading, error, features, count,
       downloadState, downloadInfo, downloadError, downloadYears, downloadYearAvailable,
-      currentDownloadFile, currentFormatMeta, downloadUrl, downloadStatusText },
-    helpers: {
-      carrierSummary: () => carrierSummary.value,
-      catalogueOnlySummary: () => catalogueOnlySummary.value,
-      countGroupText: (group) => countGroupText(group),
-    }
+      currentDownloadFile, currentFormatMeta, downloadUrl, downloadStatusText }
   };`;
   vm.runInContext(script + expose, context, { filename: 'Home.vue#script-setup' });
   return { api: context.__home, state: context.__home.state, fetchCalls };
 }
 
-test('Home stats: native 1999 totals, 00 carrier/catalogue separation, real drawn count, no legacy catalog call', async () => {
+test('Home stats: native 1999 totals, core stats DOM, no internal carrier/catalogue/drawn paragraph, no legacy catalog call', async () => {
   const source = fs.readFileSync(new URL('../src/views/Home.vue', import.meta.url), 'utf8');
+  const template = source.match(/<template>([\s\S]*?)<\/template>/)?.[1] || '';
   assert.doesNotMatch(source, /fetch\(\s*[`'"]\/api\/catalog/);
   assert.match(source, /fetchNativeLevelCounts/);
-  assert.match(source, /00 载体/);
-  assert.match(source, /仅名录/);
-  assert.match(source, /地图实绘/);
-  assert.match(source, /stats-values/);
+  assert.doesNotMatch(template, /00 载体|仅名录|地图实绘|旧目录计数|基底原始精度统计/);
+  assert.doesNotMatch(template, /stats-policy/);
+  assert.match(template, /统计暂不可用，请稍后重试/);
+  assert.match(template, /stats-values/);
 
   const home = createHome();
   await home.api.loadYear(1999);
@@ -886,11 +882,14 @@ test('Home stats: native 1999 totals, 00 carrier/catalogue separation, real draw
   assert.equal(home.state.statsError.value, false);
   assert.equal(home.state.count.value, 1, 'only drawable polygon is counted: carrier 不统计 and empty/Point geometries are excluded');
   assert.equal(home.fetchCalls.some((entry) => entry.includes('/api/catalog')), false);
-  assert.match(home.api.helpers.carrierSummary(), /省级 1 \/ 地级 1 \/ 县级 1/);
-  assert.match(home.api.helpers.catalogueOnlySummary(), /省级 0 \/ 地级 0 \/ 县级 0/);
-  assert.equal(home.api.helpers.countGroupText(null), '未提供');
-  assert.equal(home.api.helpers.countGroupText(makeCounts(1949).catalogueOnly), '省级 0 / 地级 0 / 县级 384');
-  assert.equal(home.api.helpers.countGroupText(makeCounts(1960).catalogueOnly), '省级 0 / 地级 0 / 县级 205');
+  assert.equal(home.state.stats.value.scope000000.province, 1);
+  assert.equal(home.state.stats.value.scope000000.prefecture, 1);
+  assert.equal(home.state.stats.value.scope000000.county, 1);
+  assert.equal(home.state.stats.value.catalogueOnly.province, 0);
+  assert.equal(home.state.stats.value.catalogueOnly.prefecture, 0);
+  assert.equal(home.state.stats.value.catalogueOnly.county, 0);
+  assert.equal(makeCounts(1949).catalogueOnly.county, 384);
+  assert.equal(makeCounts(1960).catalogueOnly.county, 205);
 });
 
 test('Home stats: failure marks unavailable without old numbers; late earlier-year response is ignored', async () => {
@@ -1006,7 +1005,7 @@ test('Home download entry uses real /api/files annual contract: 2026 disabled pr
   const source = fs.readFileSync(new URL('../src/views/Home.vue', import.meta.url), 'utf8');
   const template = source.match(/<template>([\s\S]*?)<\/template>/)?.[1] || '';
   assert.doesNotMatch(template, /native year index|R2|scope/i);
-  assert.match(template, /基底/);
+  assert.match(template, /stats-values/);
   assert.doesNotMatch(source, /\/api\/download\?year=\$\{year\}&format=\$\{format\}/);
   assert.match(source, /fetch\('\/api\/files'/);
   assert.match(source, /downloadUrl/);

@@ -85,15 +85,6 @@ const mapViewBox = computed(() => {
 })
 const ticks = [1949, 1960, 1970, 1980, 1990, 2000, 2010, 2020, 2026]
 const progress = computed(() => `${((year.value - 1949) / 77) * 100}%`)
-function countGroupText(group) {
-  if (!group || typeof group !== 'object') return '未提供'
-  const levels = [['省级', 'province'], ['地级', 'prefecture'], ['县级', 'county']]
-  const values = levels.map(([label, key]) => [label, group[key]])
-  if (values.some(([, value]) => !Number.isSafeInteger(value) || value < 0)) return '未提供'
-  return values.map(([label, value]) => `${label} ${value}`).join(' / ')
-}
-const carrierSummary = computed(() => countGroupText(stats.value?.scope000000))
-const catalogueOnlySummary = computed(() => countGroupText(stats.value?.catalogueOnly))
 function isAbort(error) {
   return Boolean(error && (error.name === 'AbortError' || error.aborted))
 }
@@ -361,9 +352,7 @@ async function loadYear(value, timeoutMs = FEATURES_TIMEOUT_MS) {
   } catch (e) {
     if (id !== requestId) return
     if (isAbort(e) && !timedOut) return
-    error.value = timedOut
-      ? '地图数据加载超时，请检查数据服务后重试。'
-      : `地图数据加载失败，请检查数据服务后重试。${e.message}`
+    error.value = '地图暂时无法加载，请稍后重试。'
   } finally {
     clearTimeout(timer)
     if (featureTimer === timer) featureTimer = null
@@ -453,14 +442,8 @@ onBeforeUnmount(() => {
         <div class="hero-note" aria-live="polite" :aria-busy="statsLoading">
           <span class="stats-label">区划统计</span>
           <span v-if="statsLoading" class="stats-state">统计读取中…</span>
-          <span v-else-if="statsError" class="stats-state">统计暂不可用（不使用旧目录计数）</span>
+          <span v-else-if="statsError" class="stats-state">统计暂不可用，请稍后重试</span>
           <span v-else-if="stats" class="stats-values">省级 <b>{{ stats.province.toLocaleString() }}</b><em>·</em>地级 <b>{{ stats.prefecture.toLocaleString() }}</b><em>·</em>县级 <b>{{ stats.county.toLocaleString() }}</b></span>
-          <span v-if="stats" class="stats-policy" role="note">
-            基底原始精度统计含 00 载体（{{ carrierSummary }}）；仅名录另列（{{ catalogueOnlySummary }}，为记录总数中的子集，不另加总）。
-            <template v-if="!loading && !error">地图实绘 {{ count }} 条省级区划（不含 00 载体及“覆盖/待核/无省级归属”载体）。</template>
-            <template v-else-if="loading">地图实绘读取中…</template>
-            <template v-else>地图未能加载，实绘 0 条。</template>
-          </span>
         </div>
       </div>
 
@@ -560,7 +543,6 @@ onBeforeUnmount(() => {
 .hero-note .stats-values{display:flex;align-items:center;flex-wrap:wrap;gap:2px 5px;color:#667e85}
 .stats-values b{font-family:var(--home-font-sans);font-size:13px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums}
 .stats-values em{font-style:normal;color:#b0c0bb;margin:0 2px}
-.hero-note .stats-policy{flex-basis:100%;color:#7a8f94;font-size:11.5px;line-height:1.55}
 
 .map-panel{grid-area:map;min-width:0;display:flex;flex-direction:column;background:#fff;border:1px solid #dbe4de;border-radius:var(--home-radius-lg);box-shadow:0 14px 40px rgba(20,47,64,.07),0 1px 2px rgba(20,47,64,.04);overflow:hidden}
 .map-top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px 10px}

@@ -140,7 +140,7 @@ function createDownloads({ fetchHook = null } = {}) {
   return { api: context.__downloads, state: context.__downloads.state, source };
 }
 
-test('Home features request times out via AbortSignal and reports timeout error', async () => {
+test('Home features request times out via AbortSignal and shows friendly retryable error', async () => {
   let aborted = false;
   let started = false;
   const home = createHome({
@@ -153,7 +153,9 @@ test('Home features request times out via AbortSignal and reports timeout error'
   await waitFor(() => !home.state.loading.value && started, 'Home timeout settle');
   assert.equal(aborted, true, 'features request signal must be aborted on timeout');
   assert.equal(home.state.loading.value, false);
-  assert.match(home.state.error.value, /加载超时/);
+  assert.equal(home.state.error.value, '地图暂时无法加载，请稍后重试。');
+  assert.doesNotMatch(home.state.error.value, /请检查数据服务|加载超时|HTTP/);
+  assert.doesNotMatch(home.source, /请检查数据服务后重试|\$\{e\.message\}/);
   assert.equal(home.state.features.value.length, 0);
   assert.equal(home.api.unmount(), undefined);
 });
@@ -169,8 +171,8 @@ test('Home features normal failure and manual cancel semantics remain unchanged'
   });
   await failed.api.loadYear(1999, 200);
   await waitFor(() => !failed.state.loading.value, 'Home 503 settle');
-  assert.match(failed.state.error.value, /地图数据加载失败/);
-  assert.match(failed.state.error.value, /HTTP 503/);
+  assert.equal(failed.state.error.value, '地图暂时无法加载，请稍后重试。');
+  assert.doesNotMatch(failed.state.error.value, /HTTP 503|数据服务|地图数据加载失败/);
 
   // Explicit unmount abort must not surface as a timeout error.
   const cancelled = createHome({
