@@ -1587,7 +1587,6 @@ onBeforeUnmount(() => {
         <div class="map-caption">{{ provinceCaption }} <span>/</span> {{ label }} <span>/</span> {{ singleYearView ? year : `${year} — ${to}` }}</div>
         <div v-if="!singleYearView" class="guide-tip" aria-hidden="true">拖动手柄切换两年边界</div>
       </div>
-      <p class="maritime-note">十段线为现代参考示意，独立于年度数据，不代表任何历史年度行政边界。</p>
       <p v-if="showLaiwuNote" class="case-note"><strong>案例说明</strong>2018 年莱芜市在地级层单列，2019 年并入济南市。</p>
       <div v-if="errors.length" class="error" role="alert">{{ COMPARE_LOAD_FAILED_TITLE }}，请<button type="button" @click="load(false)">重试</button></div>
       <div class="precision-strip" aria-live="polite">

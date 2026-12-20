@@ -11,9 +11,27 @@ const error = ref('')
 const active = ref(null)
 let requestId = 0
 let statsCtrl = null
+let featureCtrl = null
+let featureTimer = null
 let downloadCtrl = null
+let downloadTimer = null
 let downloadSeq = 0
+const FEATURES_TIMEOUT_MS = 20000
+const DOWNLOAD_TIMEOUT_MS = 15000
 const cache = new Map()
+// 局部几何补丁激活会切换 rootVersion：组件几何缓存键带 rootVersion，
+// 切根时立即清空，避免同一年份/范围复用旧几何。
+let activeRootVersion = ''
+function syncFeatureCacheRoot(root) {
+  const next = typeof root === 'string' ? root.trim() : ''
+  if (!next || next === activeRootVersion) return activeRootVersion
+  activeRootVersion = next
+  cache.clear()
+  return activeRootVersion
+}
+function featureCacheKey(value) {
+  return `${activeRootVersion}|${value}`
+}
 // 基底原始精度记录数（含 00 载体；仅名录单列），不再读取旧 /api/catalog 求和。
 const stats = ref(null)
 const statsLoading = ref(true)
@@ -82,11 +100,14 @@ function isAbort(error) {
 async function loadNativeStats(value, id, signal) {
   try {
     const data = await fetchNativeLevelCounts(value, signal)
-    if (id !== requestId || Number(data?.year) !== Number(value)) return
+    if (id !== requestId || Number(data?.year) !== Number(value)) return ''
+    const root = typeof data?.rootVersion === 'string' ? syncFeatureCacheRoot(data.rootVersion) : ''
     stats.value = data
+    return root
   } catch (error) {
-    if (isAbort(error) || id !== requestId) return
+    if (isAbort(error) || id !== requestId) return ''
     if (id === requestId) statsError.value = true
+    return ''
   } finally {
     if (id === requestId) statsLoading.value = false
   }
@@ -167,10 +188,19 @@ function directGpkgMeta(raw, year) {
 // 与 Downloads 使用同一 /api/files 年度合同：仅接受明确标注原精度的清单，
 // 年份范围来自 scope.availableYears（缺省时取实际返回的文件年份），链接只对
 // 当前年真实存在的格式开放；加载、错误或未开放年份不猜链接。
-async function loadDownloadContract() {
+async function loadDownloadContract(timeoutMs = DOWNLOAD_TIMEOUT_MS) {
   const seq = ++downloadSeq
   downloadCtrl?.abort()
-  downloadCtrl = new AbortController()
+  if (downloadTimer) clearTimeout(downloadTimer)
+  const controller = new AbortController()
+  downloadCtrl = controller
+  let timedOut = false
+  const timer = setTimeout(() => {
+    if (downloadCtrl !== controller) return
+    timedOut = true
+    controller.abort()
+  }, timeoutMs)
+  downloadTimer = timer
   downloadState.value = 'loading'
   downloadInfo.value = null
   downloadError.value = ''
@@ -178,7 +208,7 @@ async function loadDownloadContract() {
     const response = await fetch('/api/files', {
       cache: 'no-store',
       headers: { Accept: 'application/json' },
-      signal: downloadCtrl.signal
+      signal: controller.signal
     })
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
     const payload = await response.json()
@@ -215,9 +245,15 @@ async function loadDownloadContract() {
     downloadInfo.value = { availableYears, files: byYear }
     downloadState.value = 'ready'
   } catch (caught) {
-    if (seq !== downloadSeq || isAbort(caught)) return
-    downloadError.value = '下载信息暂不可用，请稍后重试'
+    if (seq !== downloadSeq) return
+    if (isAbort(caught) && !timedOut) return
+    downloadError.value = timedOut
+      ? '下载信息读取超时，请稍后重试'
+      : '下载信息暂不可用，请稍后重试'
     downloadState.value = 'error'
+  } finally {
+    clearTimeout(timer)
+    if (downloadTimer === timer) downloadTimer = null
   }
 }
 const downloadYears = computed(() => downloadInfo.value?.availableYears || [])
@@ -253,25 +289,53 @@ const downloadStatusText = computed(() => {
   }
   return ''
 })
-async function loadYear(value) {
+async function loadYear(value, timeoutMs = FEATURES_TIMEOUT_MS) {
   const id = ++requestId
   statsCtrl?.abort()
   statsCtrl = new AbortController()
+  featureCtrl?.abort()
+  if (featureTimer) clearTimeout(featureTimer)
+  const controller = new AbortController()
+  featureCtrl = controller
+  let timedOut = false
+  const timer = setTimeout(() => {
+    if (featureCtrl !== controller) return
+    timedOut = true
+    controller.abort()
+  }, timeoutMs)
+  featureTimer = timer
   stats.value = null
   statsLoading.value = true
   statsError.value = false
-  loadNativeStats(value, id, statsCtrl.signal)
+  const statsPromise = loadNativeStats(value, id, statsCtrl.signal)
   loading.value = true
   error.value = ''
   active.value = null
   features.value = []
   try {
-    let data = cache.get(value)
+    // 同一年份再次进入时先由统计响应的 rootVersion 确认根是否已切换；
+    // 新根会清空旧几何缓存，绝不把旧根缓存画在新根下。
+    const hasCachedYear = [...cache.keys()].some((key) => key.endsWith(`|${value}`))
+    if (hasCachedYear) {
+      const root = await statsPromise
+      if (id !== requestId) return
+      if (!root) cache.clear()
+    }
+    let data = cache.get(featureCacheKey(value))
     if (!data) {
-      const response = await fetch(`/api/features?year=${value}&level=province&province=all`)
+      const response = await fetch(`/api/features?year=${value}&level=province&province=all`, {
+        signal: controller.signal
+      })
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       const collection = await response.json()
       if (collection.type !== 'FeatureCollection' || !Array.isArray(collection.features)) throw new Error('数据格式错误')
+      const headerRoot = response.headers && typeof response.headers.get === 'function'
+        ? response.headers.get('X-CTAmap-Root-Version')
+        : ''
+      const responseRoot = typeof collection.rootVersion === 'string' && collection.rootVersion.trim()
+        ? collection.rootVersion
+        : headerRoot
+      if (responseRoot) syncFeatureCacheRoot(responseRoot)
       data = collection.features
         .filter(f => f.geometry && !f.properties?.identity?.isCarrier && !carrier.test(f.properties?.name || ''))
         .map((f, i) => {
@@ -286,12 +350,18 @@ async function loadYear(value) {
           }
         })
         .filter(Boolean)
-      cache.set(value, data)
+      cache.set(featureCacheKey(value), data)
     }
     if (id === requestId) features.value = data
   } catch (e) {
-    if (id === requestId) error.value = `地图数据加载失败，请检查数据服务后重试。${e.message}`
+    if (id !== requestId) return
+    if (isAbort(e) && !timedOut) return
+    error.value = timedOut
+      ? '地图数据加载超时，请检查数据服务后重试。'
+      : `地图数据加载失败，请检查数据服务后重试。${e.message}`
   } finally {
+    clearTimeout(timer)
+    if (featureTimer === timer) featureTimer = null
     if (id === requestId) loading.value = false
   }
 }
@@ -303,6 +373,12 @@ watch(year, (value, _, onCleanup) => {
   ++requestId
   statsCtrl?.abort()
   statsCtrl = null
+  featureCtrl?.abort()
+  featureCtrl = null
+  if (featureTimer) {
+    clearTimeout(featureTimer)
+    featureTimer = null
+  }
   stats.value = null
   statsLoading.value = true
   statsError.value = false
@@ -316,10 +392,20 @@ watch(year, (value, _, onCleanup) => {
 onBeforeUnmount(() => {
   statsCtrl?.abort()
   statsCtrl = null
+  featureCtrl?.abort()
+  featureCtrl = null
+  if (featureTimer) {
+    clearTimeout(featureTimer)
+    featureTimer = null
+  }
   downloadCtrl?.abort()
   downloadCtrl = null
   downloadSeq += 1
   requestId += 1
+  if (downloadTimer) {
+    clearTimeout(downloadTimer)
+    downloadTimer = null
+  }
 })
 </script>
 
@@ -341,7 +427,7 @@ onBeforeUnmount(() => {
             <AnnualFormat v-if="downloadYearAvailable" v-model="format" />
             <a v-if="downloadUrl" class="primary" :href="downloadUrl">下载 {{ year }} 年数据 <span aria-hidden="true">↓</span></a>
             <button v-else type="button" class="primary" disabled>下载 {{ year }} 年数据</button>
-            <p v-if="downloadStatusText" class="download-note" role="status">{{ downloadStatusText }}</p>
+            <p v-if="downloadStatusText" class="download-note" role="status">{{ downloadStatusText }}<button v-if="downloadState === 'error'" type="button" class="download-retry" @click="loadDownloadContract()">重试</button></p>
           </div>
         </div>
 
@@ -439,6 +525,7 @@ onBeforeUnmount(() => {
 .download-controls button.primary{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:0 12px;border:0;border-radius:var(--home-radius-md);font-family:var(--home-font-sans);font-size:14px;font-weight:600;line-height:1.4;white-space:nowrap;cursor:pointer}
 .download-controls button.primary:disabled{opacity:.6;cursor:not-allowed;box-shadow:none}
 .download-controls .download-note{margin:0;color:#7a8f94;font-size:11.5px;line-height:1.55}
+.download-controls .download-retry{margin-left:6px;border:0;background:none;color:var(--teal);font:inherit;font-weight:600;text-decoration:underline;cursor:pointer;padding:0}
 .actions .primary{background:var(--teal);color:#fff;box-shadow:0 6px 16px rgba(8,127,120,.18)}
 .actions .primary:hover{background:var(--teal-deep);color:#fff}
 

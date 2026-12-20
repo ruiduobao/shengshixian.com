@@ -68,7 +68,9 @@ export function countRenderableGeometry(features) {
 // 几何引用级缓存仅用于原精度场景（现有 Atlas 正常入口按几何引用替换，不原地改坐标）：
 // - 非 native（概览/legacy/编辑）与显式 cache:false 完全走原计算路径，不读写缓存；
 // - 每个几何只保留最近一个精度变体，避免集合变化导致 overview tolerance 反复变化时无界积累。
-// 源坐标保持不变，只缓存统计与按当前精度参数生成的 path/锚点/包围盒。
+// - 源坐标保持不变，只缓存统计与按当前精度参数生成的 path/锚点/包围盒。
+// - feature patch 会以新 Feature 对象（新 geometry 引用）替换旧对象；若调用方原地
+//   改写同一 geometry 引用，可用 `geometryVersion` 选项让缓存键失效，绝不按旧引用返回旧几何。
 const geometryCache = new WeakMap()
 
 function rawGeometryOf(geometry) {
@@ -77,12 +79,13 @@ function rawGeometryOf(geometry) {
   return raw && typeof raw === 'object' ? raw : null
 }
 
-function geometryEntry(rawGeometry) {
+function geometryEntry(rawGeometry, geometryVersion = '') {
   let entry = geometryCache.get(rawGeometry)
   if (!entry) {
-    entry = { stats: null, resultKey: null, result: null }
+    entry = { stats: null, statsKey: '', resultKey: '', result: null }
     geometryCache.set(rawGeometry, entry)
   }
+  entry.geometryVersion = geometryVersion == null ? '' : String(geometryVersion)
   return entry
 }
 
@@ -114,14 +117,15 @@ function computeRawStats(polygons) {
   return { minLon, minLat, maxLon, maxLat, pointCount }
 }
 
-function geometryStats(rawGeometry) {
-  const entry = geometryEntry(rawGeometry)
-  if (entry.stats) return entry.stats
+function geometryStats(rawGeometry, geometryVersion = '') {
+  const entry = geometryEntry(rawGeometry, geometryVersion)
+  if (entry.stats && entry.statsKey === entry.geometryVersion) return entry.stats
   entry.stats = computeRawStats(polygonList(rawGeometry))
+  entry.statsKey = entry.geometryVersion
   return entry.stats
 }
 
-function scanBounds(features, useGeometryCache) {
+function scanBounds(features, useGeometryCache, geometryVersion = '') {
   let minLon = Infinity
   let minLat = Infinity
   let maxLon = -Infinity
@@ -133,7 +137,7 @@ function scanBounds(features, useGeometryCache) {
     if (useGeometryCache) {
       const rawGeometry = rawGeometryOf(feature.geometry)
       if (!rawGeometry) continue
-      stats = geometryStats(rawGeometry)
+      stats = geometryStats(rawGeometry, geometryVersion)
     } else {
       stats = computeRawStats(polygonList(feature.geometry))
     }
@@ -381,10 +385,11 @@ export function buildScene(features, options = {}) {
 
   const native = options.precision === 'native'
   const useGeometryCache = native && options.cache !== false
+  const geometryVersion = options.geometryVersion == null ? '' : String(options.geometryVersion)
   const explicitTolerance = Number.isFinite(options.tolerance) ? Math.max(0, options.tolerance) : null
   const digits = Number.isFinite(options.digits) ? Math.max(0, Math.min(6, Math.trunc(options.digits))) : (native ? 4 : 3)
 
-  const stats = scanBounds(features, useGeometryCache)
+  const stats = scanBounds(features, useGeometryCache, geometryVersion)
   if (!Number.isFinite(stats.minLon) || stats.pointCount === 0) return empty
 
   const bounds = projectedBounds(stats)
@@ -398,7 +403,7 @@ export function buildScene(features, options = {}) {
     ? 1e-8
     : Math.max(tolerance * tolerance * 2, 0.01)
 
-  const resultKey = `${tolerance}|${digits}|${holeMinArea}`
+  const resultKey = `${geometryVersion}|${tolerance}|${digits}|${holeMinArea}`
   const items = []
   const seen = new Set()
   let totalPoints = 0
@@ -415,7 +420,7 @@ export function buildScene(features, options = {}) {
     if (useGeometryCache) {
       const rawGeometry = rawGeometryOf(feature.geometry)
       if (!rawGeometry) continue
-      const entry = geometryEntry(rawGeometry)
+      const entry = geometryEntry(rawGeometry, geometryVersion)
       if (entry.resultKey === resultKey) {
         result = entry.result
       } else {

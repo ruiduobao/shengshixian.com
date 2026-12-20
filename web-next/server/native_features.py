@@ -1092,6 +1092,47 @@ ROOT_MAX_SHARD_BYTES = 8 * 1024 * 1024
 ROOT_MAX_CHUNK_BYTES = 8 * 1024 * 1024
 ROOT_MAX_SCOPE_INDEX_BYTES = 4 * 1024 * 1024
 
+# Incremental native-feature update chain (same object contract as
+# cloud/native-feature-updates.mjs). Local root reads consume only the immutable
+# current -> version -> manifest -> patch graph; base root objects stay read-only.
+ROOT_UPDATE_SCHEMA = "ctamap-native-feature-updates-v1"
+ROOT_UPDATE_MANIFEST_SCHEMA = "ctamap-native-feature-update-manifest-v1"
+ROOT_PATCH_SCHEMA = "ctamap-native-feature-patch-v1"
+ROOT_PATCH_SCHEMA_V2 = "ctamap-native-feature-patch-v2"
+ROOT_UPDATE_PREFIX = "native-features/updates/"
+ROOT_PATCH_PREFIX = "native-features/patches/"
+ROOT_UPDATE_LIMITS = {
+    "maxCurrentBytes": 512 * 1024,
+    "maxVersionBytes": 512 * 1024,
+    "maxManifestBytes": 4 * 1024 * 1024,
+    "maxPatchBytes": 8 * 1024 * 1024,
+    "maxPatchEntries": 20000,
+}
+ROOT_UPDATE_PUBLIC_FIELDS = PROPERTY_FIELDS
+ROOT_UPDATE_V2_PATCH_TOP_KEYS = (
+    "schema", "sourceTable", "year", "level", "featureId", "baseVersion",
+    "sourceFid", "baseFeatureSha256", "from", "to",
+)
+ROOT_UPDATE_V2_SIDE_KEYS = (
+    "provinceCode", "bbox", "featureSha256", "geometrySha256", "geometryBytes",
+    "geometryEncoding", "geometryPrecision", "geometryCrs",
+)
+ROOT_UPDATE_V2_TO_KEYS = ROOT_UPDATE_V2_SIDE_KEYS + ("feature",)
+ROOT_UPDATE_SOURCE_TABLE_RE = re.compile(r"^T([0-9]{4})_(province|prefecture|county)$")
+ROOT_UPDATE_MANIFEST_KEY_RE = re.compile(
+    r"^native-features/updates/manifests/([0-9]{4})/(province|prefecture|county)/([0-9a-f]{64})\.json$"
+)
+ROOT_UPDATE_PATCH_KEY_RE = re.compile(
+    r"^native-features/patches/([0-9]{4})/(province|prefecture|county)/([0-9a-f]{64})\.json$"
+)
+ROOT_UPDATE_SCOPE_RE = re.compile(r"^([0-9]{4})/(province|prefecture|county)$")
+ROOT_UPDATE_FEATURE_ID_MAX = 256
+ROOT_UPDATE_GEOMETRY_ENCODING = "geojson"
+ROOT_UPDATE_GEOMETRY_PRECISION = "native"
+ROOT_UPDATE_GEOMETRY_CRS = "EPSG:4326"
+ROOT_UPDATE_NULL_GEOMETRY_SHA = hashlib.sha256(b"null").hexdigest()
+ROOT_UPDATE_NULL_GEOMETRY_BYTES = 4
+
 
 class RootContractError(Exception):
     def __init__(self, status, code, message, context=None):
@@ -1608,7 +1649,7 @@ def _root_assert_scope_registration(registered, year_scopes, error_ctx):
                     fail_full(f"完整根总清单未登记 {year}/{level}/{scope} 层对象，不能声称全国完整")
 
 
-def _root_load_contract(root):
+def _root_load_base_contract(root):
     index_path = root / "native-features" / "index.json"
     if not index_path.is_file():
         _root_fail(404, "not_built", "原生要素数据尚未构建")
@@ -1902,6 +1943,993 @@ def _root_read_scope_entry(root, contract, year, level, province, entry):
     return features, catalogue
 
 
+
+# ---------------------------------------------------------------------------
+# Local incremental update reader (v1 + v2 patches, current/version rollback)
+# ---------------------------------------------------------------------------
+
+
+def _ru_fail(status, code, message, context=None):
+    _root_fail(status, code, message, context)
+
+
+def _ru_is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _ru_is_object(value):
+    return isinstance(value, dict)
+
+
+def _ru_has_exact_keys(value, keys):
+    return isinstance(value, dict) and len(value) == len(keys) and all(k in value for k in keys)
+
+
+def _ru_valid_sha(value):
+    return isinstance(value, str) and bool(ROOT_SHA_RE.fullmatch(value))
+
+
+def _ru_valid_feature_id(value):
+    return (isinstance(value, str) and 0 < len(value) <= ROOT_UPDATE_FEATURE_ID_MAX
+            and not re.search(r"[\x00-\x1f\x7f]", value))
+
+
+def _ru_js_number(value):
+    """ECMAScript Number::toString-compatible finite number serialization."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        _ru_fail(503, "corrupt", "原生要素数值字段无效")
+    if isinstance(value, int):
+        return str(value)
+    if math.isnan(value) or math.isinf(value):
+        _ru_fail(503, "corrupt", "原生要素坐标非有限值")
+    if value == 0:
+        return "0"
+    negative = value < 0
+    ax = -value if negative else value
+    text = repr(ax)
+    if "e" in text or "E" in text:
+        mantissa, exponent_text = re.split(r"[eE]", text, maxsplit=1)
+        exponent = int(exponent_text)
+    else:
+        mantissa, exponent = text, 0
+    if "." in mantissa:
+        int_part, frac_part = mantissa.split(".", 1)
+    else:
+        int_part, frac_part = mantissa, ""
+    digits = (int_part + frac_part).lstrip("0")
+    if not digits:
+        return "0"
+    base_exp = exponent - len(frac_part)
+    stripped = digits.rstrip("0")
+    base_exp += len(digits) - len(stripped)
+    digits = stripped
+    k = len(digits)
+    n = k + base_exp
+    if k <= n <= 21:
+        out = digits + "0" * (n - k)
+    elif 0 < n <= 21:
+        out = digits[:n] + "." + digits[n:]
+    elif -6 < n <= 0:
+        out = "0." + "0" * (-n) + digits
+    else:
+        head = digits[0] if k == 1 else digits[0] + "." + digits[1:]
+        out = head + "e" + ("+" if n - 1 >= 0 else "-") + str(abs(n - 1))
+    return "-" + out if negative else out
+
+
+def _ru_canonical_string(value):
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _ru_canonical(value):
+    if value is None:
+        return "null"
+    if value is True:
+        return "true"
+    if value is False:
+        return "false"
+    if isinstance(value, str):
+        return _ru_canonical_string(value)
+    if isinstance(value, int) and not isinstance(value, bool):
+        return str(value)
+    if isinstance(value, float):
+        return _ru_js_number(value)
+    if isinstance(value, (list, tuple)):
+        return "[" + ",".join(_ru_canonical(item) for item in value) + "]"
+    if isinstance(value, dict):
+        if not all(isinstance(key, str) for key in value):
+            _ru_fail(503, "corrupt", "原生要素对象键无效")
+        return "{" + ",".join(
+            _ru_canonical_string(key) + ":" + _ru_canonical(value[key])
+            for key in sorted(value)
+        ) + "}"
+    _ru_fail(503, "corrupt", "原生要素值类型无效")
+
+
+def _ru_raw_json(value):
+    """Insertion-ordered compact JSON with JS-compatible number serialization."""
+    if value is None:
+        return "null"
+    if value is True:
+        return "true"
+    if value is False:
+        return "false"
+    if isinstance(value, str):
+        return _ru_canonical_string(value)
+    if isinstance(value, int) and not isinstance(value, bool):
+        return str(value)
+    if isinstance(value, float):
+        return _ru_js_number(value)
+    if isinstance(value, (list, tuple)):
+        return "[" + ",".join(_ru_raw_json(item) for item in value) + "]"
+    if isinstance(value, dict):
+        return "{" + ",".join(
+            _ru_canonical_string(key) + ":" + _ru_raw_json(value[key])
+            for key in value
+        ) + "}"
+    _ru_fail(503, "corrupt", "原生要素值类型无效")
+
+
+def _ru_stable_sha(value):
+    return _root_sha_bytes(_ru_canonical(value).encode("utf-8"))
+
+
+def _ru_raw_sha(value):
+    return _root_sha_bytes(_ru_raw_json(value).encode("utf-8"))
+
+
+def _ru_normalize_province_code(value, label):
+    if value is None:
+        return None
+    if not isinstance(value, str) or not _PROVINCE_RE.fullmatch(value):
+        _ru_fail(503, "corrupt", f"{label}无效")
+    return value
+
+
+def _ru_normalize_bbox(value, label, allow_null=True):
+    if value is None:
+        if allow_null:
+            return None
+        _ru_fail(503, "corrupt", f"{label}不能为空")
+    if not isinstance(value, list) or len(value) != 4:
+        _ru_fail(503, "corrupt", f"{label}无效")
+    for item in value:
+        if isinstance(item, bool) or not isinstance(item, (int, float)) or not math.isfinite(float(item)):
+            _ru_fail(503, "corrupt", f"{label}无效")
+    vals = [float(x) for x in value]
+    if vals[0] < -180 or vals[2] > 180 or vals[1] < -90 or vals[3] > 90:
+        _ru_fail(503, "corrupt", f"{label}超出 WGS84 范围")
+    if vals[0] > vals[2] or vals[1] > vals[3]:
+        _ru_fail(503, "corrupt", f"{label}范围无效")
+    return vals
+
+
+def _ru_same_bbox(a, b, tolerance=1e-9):
+    if a is None or b is None:
+        return a is None and b is None
+    if not isinstance(a, list) or not isinstance(b, list) or len(a) != 4 or len(b) != 4:
+        return False
+    return all(abs(float(a[i]) - float(b[i])) <= tolerance for i in range(4))
+
+
+def _ru_scan_geometry(geometry, label, strict_rings=False):
+    if geometry is None:
+        return None
+    if not isinstance(geometry, dict):
+        _ru_fail(503, "corrupt", f"{label}几何无效")
+    if set(geometry.keys()) != {"type", "coordinates"}:
+        _ru_fail(503, "corrupt", f"{label}几何字段无效")
+    gtype = geometry.get("type")
+    if gtype not in ("Polygon", "MultiPolygon"):
+        _ru_fail(503, "corrupt", f"{label}几何类型无效")
+    coordinates = geometry.get("coordinates")
+    if not isinstance(coordinates, list):
+        _ru_fail(503, "corrupt", f"{label}几何坐标无效")
+    min_x = min_y = math.inf
+    max_x = max_y = -math.inf
+    points = 0
+
+    def scan_ring(ring):
+        nonlocal min_x, min_y, max_x, max_y, points
+        if not isinstance(ring, list):
+            _ru_fail(503, "corrupt", f"{label}几何环无效")
+        if strict_rings and len(ring) < 4:
+            _ru_fail(503, "corrupt", f"{label}几何环无效")
+        for position in ring:
+            if (not isinstance(position, list) or len(position) < 2
+                    or any(isinstance(v, bool) or not isinstance(v, (int, float))
+                           or not math.isfinite(float(v)) for v in position)):
+                _ru_fail(503, "corrupt", f"{label}几何坐标无效")
+            x, y = float(position[0]), float(position[1])
+            if x < -180 or x > 180 or y < -90 or y > 90:
+                _ru_fail(503, "corrupt", f"{label}几何坐标超出 WGS84 范围")
+            min_x, max_x = min(min_x, x), max(max_x, x)
+            min_y, max_y = min(min_y, y), max(max_y, y)
+            points += 1
+        if strict_rings:
+            first, last = ring[0], ring[-1]
+            if float(first[0]) != float(last[0]) or float(first[1]) != float(last[1]):
+                _ru_fail(503, "corrupt", f"{label}几何环未闭合")
+
+    def scan_polygon(polygon):
+        if not isinstance(polygon, list):
+            _ru_fail(503, "corrupt", f"{label}几何多边形无效")
+        if strict_rings and not polygon:
+            _ru_fail(503, "corrupt", f"{label}几何多边形无效")
+        for ring in polygon:
+            scan_ring(ring)
+
+    if gtype == "Polygon":
+        scan_polygon(coordinates)
+    else:
+        for polygon in coordinates:
+            scan_polygon(polygon)
+    if points == 0:
+        _ru_fail(503, "corrupt", f"{label}几何无坐标")
+    return [min_x, min_y, max_x, max_y]
+
+
+def _ru_normalize_public_feature(raw, label):
+    if not isinstance(raw, dict) or raw.get("type") != "Feature" or not isinstance(raw.get("properties"), dict):
+        _ru_fail(503, "corrupt", f"{label}格式无效")
+    if set(raw.keys()) != {"type", "properties", "geometry"}:
+        _ru_fail(503, "corrupt", f"{label}字段无效")
+    source = raw["properties"]
+    if len(source) != len(ROOT_UPDATE_PUBLIC_FIELDS) or any(f not in source for f in ROOT_UPDATE_PUBLIC_FIELDS):
+        _ru_fail(503, "corrupt", f"{label}属性字段无效")
+    if not _ru_valid_feature_id(source.get("featureId")):
+        _ru_fail(503, "corrupt", f"{label}要素标识无效")
+    if source.get("level") not in LEVELS:
+        _ru_fail(503, "corrupt", f"{label}层级字段无效")
+    year_value = source.get("year")
+    valid_year = (_ru_is_int(year_value) and FIRST_YEAR <= year_value <= LAST_YEAR) or (
+        isinstance(year_value, str) and bool(re.fullmatch(r"(?:19[4-9][0-9]|20[0-2][0-9])", year_value))
+    )
+    if not valid_year:
+        _ru_fail(503, "corrupt", f"{label}年度字段无效")
+    for field in ("code", "name", "provinceName", "kind"):
+        value = source.get(field)
+        if value is not None and (not isinstance(value, str) or len(value) > 512
+                                  or re.search(r"[\x00-\x1f\x7f]", value)):
+            _ru_fail(503, "corrupt", f"{label}{field}字段无效")
+    pcode = source.get("provinceCode")
+    if pcode not in (None, "") and (not isinstance(pcode, str) or not _PROVINCE_RE.fullmatch(pcode)):
+        _ru_fail(503, "corrupt", f"{label}省码字段无效")
+    properties = {field: source.get(field) for field in ROOT_UPDATE_PUBLIC_FIELDS}
+    geometry = None
+    if raw.get("geometry") is not None:
+        _ru_scan_geometry(raw["geometry"], label, strict_rings=False)
+        geometry = {"type": raw["geometry"]["type"], "coordinates": raw["geometry"]["coordinates"]}
+    return {"type": "Feature", "properties": properties, "geometry": geometry}
+
+
+def _ru_feature_sha(feature):
+    return _ru_stable_sha(_ru_normalize_public_feature(feature, "要素"))
+
+
+def _ru_raw_feature_sha(feature):
+    return _ru_raw_sha(_ru_normalize_public_feature(feature, "要素"))
+
+
+def _ru_feature_digest_matches(feature, expected, label):
+    if not _ru_valid_sha(expected):
+        _ru_fail(503, "corrupt", f"{label}字段无效")
+    return _ru_feature_sha(feature) == expected or _ru_raw_feature_sha(feature) == expected
+
+
+def _ru_normalize_source_fid(value, label):
+    if not isinstance(value, dict) or "base" not in value or "next" not in value:
+        _ru_fail(503, "corrupt", f"{label}无效")
+    out = {}
+    for key in ("base", "next"):
+        item = value.get(key)
+        if item is not None and (not _ru_is_int(item) or item < 0):
+            _ru_fail(503, "corrupt", f"{label}无效")
+        out[key] = item
+    return out
+
+
+def _ru_validate_source_table(value, year, level, label):
+    if not isinstance(value, str):
+        _ru_fail(503, "corrupt", f"{label}源表无效")
+    match = ROOT_UPDATE_SOURCE_TABLE_RE.match(value)
+    if not match or int(match.group(1)) != year or match.group(2) != level:
+        _ru_fail(503, "corrupt", f"{label}源表与年份/层级不一致")
+    return value
+
+
+def _ru_validate_v2_side_meta(side, label, require_feature=False):
+    expected_keys = ROOT_UPDATE_V2_TO_KEYS if require_feature else ROOT_UPDATE_V2_SIDE_KEYS
+    if not _ru_has_exact_keys(side, expected_keys):
+        _ru_fail(503, "corrupt", f"{label}字段不符合 v2 白名单")
+    province_code = _ru_normalize_province_code(side.get("provinceCode"), f"{label}.provinceCode")
+    bbox = _ru_normalize_bbox(side.get("bbox"), f"{label}.bbox")
+    if (not _ru_valid_sha(side.get("featureSha256")) or not _ru_valid_sha(side.get("geometrySha256"))
+            or not _ru_is_int(side.get("geometryBytes"))
+            or not (1 <= side["geometryBytes"] <= ROOT_UPDATE_LIMITS["maxPatchBytes"])):
+        _ru_fail(503, "corrupt", f"{label}摘要/字节字段无效")
+    if (side.get("geometryEncoding") != ROOT_UPDATE_GEOMETRY_ENCODING
+            or side.get("geometryPrecision") != ROOT_UPDATE_GEOMETRY_PRECISION
+            or side.get("geometryCrs") != ROOT_UPDATE_GEOMETRY_CRS):
+        _ru_fail(503, "corrupt", f"{label}几何编码/精度/坐标系无效")
+    return {
+        "provinceCode": province_code,
+        "bbox": bbox,
+        "featureSha256": side["featureSha256"],
+        "geometrySha256": side["geometrySha256"],
+        "geometryBytes": side["geometryBytes"],
+    }
+
+
+def _ru_geometry_digest(geometry):
+    raw = _ru_canonical(geometry).encode("utf-8")
+    return _root_sha_bytes(raw), len(raw)
+
+
+def _ru_validate_patch_v2(raw, expected):
+    if not _ru_has_exact_keys(raw, ROOT_UPDATE_V2_PATCH_TOP_KEYS):
+        _ru_fail(503, "corrupt", "原生要素 v2 补丁字段不符合白名单")
+    if not _ru_valid_sha(raw.get("baseVersion")):
+        _ru_fail(503, "corrupt", "原生要素 v2 补丁 baseVersion 无效")
+    if expected.get("baseVersion") and raw["baseVersion"] != expected["baseVersion"]:
+        _ru_fail(503, "corrupt", "原生要素 v2 补丁 baseVersion 不匹配")
+    source_fid = _ru_normalize_source_fid(raw.get("sourceFid"), "原生要素补丁 sourceFid")
+    if raw.get("from") is not None and not _ru_valid_sha(raw.get("baseFeatureSha256")):
+        _ru_fail(503, "corrupt", "原生要素补丁 baseFeatureSha256 无效")
+    if raw.get("from") is None and raw.get("baseFeatureSha256") is not None:
+        _ru_fail(503, "corrupt", "原生要素补丁新增项不得携带 baseFeatureSha256")
+    if raw.get("from") is None and raw.get("to") is None:
+        _ru_fail(503, "corrupt", "原生要素补丁没有变更内容")
+    if raw.get("from") is None:
+        if source_fid["base"] is not None:
+            _ru_fail(503, "corrupt", "原生要素补丁源行 fid 与 from 不一致")
+    elif not _ru_is_int(source_fid["base"]):
+        _ru_fail(503, "corrupt", "原生要素补丁源行 fid 无效")
+    if raw.get("to") is None:
+        if source_fid["next"] is not None:
+            _ru_fail(503, "corrupt", "原生要素补丁源行 fid 与 to 不一致")
+    elif not _ru_is_int(source_fid["next"]):
+        _ru_fail(503, "corrupt", "原生要素补丁源行 fid 无效")
+
+    from_meta = None
+    if raw.get("from") is not None:
+        meta = _ru_validate_v2_side_meta(raw["from"], "原生要素补丁 from", require_feature=False)
+        if meta["featureSha256"] != raw["baseFeatureSha256"]:
+            _ru_fail(503, "corrupt", "原生要素补丁 from.featureSha256 与 baseFeatureSha256 不一致")
+        if meta["bbox"] is None and (meta["geometrySha256"] != ROOT_UPDATE_NULL_GEOMETRY_SHA
+                                     or meta["geometryBytes"] != ROOT_UPDATE_NULL_GEOMETRY_BYTES):
+            _ru_fail(503, "corrupt", "原生要素补丁 from.bbox 与几何摘要不一致")
+        from_meta = dict(meta)
+
+    to_meta = None
+    feature = None
+    if raw.get("to") is not None:
+        meta = _ru_validate_v2_side_meta(raw["to"], "原生要素补丁 to", require_feature=True)
+        if meta["provinceCode"] is None:
+            _ru_fail(503, "corrupt", "原生要素补丁 to.provinceCode 无效")
+        feature = _ru_normalize_public_feature(raw["to"].get("feature"), "原生要素补丁要素")
+        if (feature["properties"]["featureId"] != expected["featureId"]
+                or feature["properties"]["level"] != expected["level"]
+                or str(feature["properties"]["year"]) != str(expected["year"])
+                or feature["properties"]["provinceCode"] != meta["provinceCode"]):
+            _ru_fail(503, "corrupt", "原生要素补丁要素身份与元数据不一致")
+        geom = feature["geometry"]
+        computed = _ru_scan_geometry(geom, "原生要素补丁要素", strict_rings=True)
+        if not _ru_same_bbox(meta["bbox"], computed):
+            _ru_fail(503, "corrupt", "原生要素补丁 to.bbox 与几何不一致")
+        gsha, gbytes = _ru_geometry_digest(geom)
+        if gsha != meta["geometrySha256"] or gbytes != meta["geometryBytes"]:
+            _ru_fail(503, "corrupt", "原生要素补丁 to.geometrySha256/geometryBytes 校验失败")
+        if _ru_feature_sha(feature) != meta["featureSha256"]:
+            _ru_fail(503, "corrupt", "原生要素补丁 to.featureSha256 校验失败")
+        to_meta = dict(meta)
+        to_meta["feature"] = feature
+
+    return {
+        "schema": raw["schema"],
+        "sourceTable": raw["sourceTable"],
+        "level": raw["level"],
+        "year": raw["year"],
+        "featureId": raw["featureId"],
+        "sourceFid": source_fid,
+        "baseFeatureSha256": raw["baseFeatureSha256"],
+        "baseVersion": raw["baseVersion"],
+        "from": from_meta,
+        "to": to_meta,
+        "feature": feature,
+        "catalogueOnly": False,
+        "review": None,
+    }
+
+
+def _ru_validate_patch(raw, expected):
+    if not isinstance(raw, dict):
+        _ru_fail(503, "corrupt", "原生要素补丁无效")
+    if raw.get("schema") not in (ROOT_PATCH_SCHEMA, ROOT_PATCH_SCHEMA_V2):
+        _ru_fail(503, "corrupt", "原生要素补丁 schema 无效")
+    if not _ru_is_int(raw.get("year")) or raw.get("year") != expected["year"]:
+        _ru_fail(503, "corrupt", "原生要素补丁年份无效")
+    if raw.get("level") != expected["level"]:
+        _ru_fail(503, "corrupt", "原生要素补丁层级无效")
+    if not _ru_valid_feature_id(raw.get("featureId")) or raw.get("featureId") != expected["featureId"]:
+        _ru_fail(503, "corrupt", "原生要素补丁要素标识无效")
+    _ru_validate_source_table(raw.get("sourceTable"), expected["year"], expected["level"], "原生要素补丁")
+    if expected.get("sourceTable") is not None and raw.get("sourceTable") != expected["sourceTable"]:
+        _ru_fail(503, "corrupt", "原生要素补丁源表身份不匹配")
+    if raw["schema"] == ROOT_PATCH_SCHEMA_V2:
+        return _ru_validate_patch_v2(raw, expected)
+
+    source_fid = _ru_normalize_source_fid(raw.get("sourceFid"), "原生要素补丁 sourceFid")
+    if "baseFeatureSha256" not in raw:
+        _ru_fail(503, "corrupt", "原生要素补丁缺少 baseFeatureSha256")
+    if raw.get("from") is not None and not _ru_valid_sha(raw.get("baseFeatureSha256")):
+        _ru_fail(503, "corrupt", "原生要素补丁 baseFeatureSha256 无效")
+    if raw.get("from") is None and raw.get("baseFeatureSha256") is not None:
+        _ru_fail(503, "corrupt", "原生要素补丁新增项不得携带 baseFeatureSha256")
+    if "from" not in raw or "to" not in raw:
+        _ru_fail(503, "corrupt", "原生要素补丁缺少 from/to")
+    if raw.get("from") is None and raw.get("to") is None:
+        _ru_fail(503, "corrupt", "原生要素补丁没有变更内容")
+    if raw.get("from") is None:
+        if source_fid["base"] is not None:
+            _ru_fail(503, "corrupt", "原生要素补丁源行 fid 与 from 不一致")
+    elif not _ru_is_int(source_fid["base"]):
+        _ru_fail(503, "corrupt", "原生要素补丁源行 fid 无效")
+    if raw.get("to") is None:
+        if source_fid["next"] is not None:
+            _ru_fail(503, "corrupt", "原生要素补丁源行 fid 与 to 不一致")
+    elif not _ru_is_int(source_fid["next"]):
+        _ru_fail(503, "corrupt", "原生要素补丁源行 fid 无效")
+
+    from_obj = None
+    if raw.get("from") is not None:
+        f = raw["from"]
+        if not isinstance(f, dict) or "provinceCode" not in f or "bbox" not in f or not _ru_valid_sha(f.get("featureSha256")):
+            _ru_fail(503, "corrupt", "原生要素补丁 from 无效")
+        from_obj = {
+            "provinceCode": _ru_normalize_province_code(f.get("provinceCode"), "原生要素补丁 from.provinceCode"),
+            "bbox": _ru_normalize_bbox(f.get("bbox"), "原生要素补丁 from.bbox"),
+            "featureSha256": f["featureSha256"],
+        }
+
+    to_obj = None
+    feature = None
+    if raw.get("to") is not None:
+        t = raw["to"]
+        if (not isinstance(t, dict) or "provinceCode" not in t or "bbox" not in t
+                or not _ru_valid_sha(t.get("featureSha256")) or "feature" not in t):
+            _ru_fail(503, "corrupt", "原生要素补丁 to 无效")
+        province_code = _ru_normalize_province_code(t.get("provinceCode"), "原生要素补丁 to.provinceCode")
+        if province_code is None:
+            _ru_fail(503, "corrupt", "原生要素补丁 to.provinceCode 无效")
+        bbox = _ru_normalize_bbox(t.get("bbox"), "原生要素补丁 to.bbox")
+        feature = _ru_normalize_public_feature(t.get("feature"), "原生要素补丁要素")
+        if (feature["properties"]["featureId"] != expected["featureId"]
+                or feature["properties"]["level"] != expected["level"]
+                or str(feature["properties"]["year"]) != str(expected["year"])
+                or feature["properties"]["provinceCode"] != province_code):
+            _ru_fail(503, "corrupt", "原生要素补丁要素身份与元数据不一致")
+        computed = _ru_scan_geometry(feature["geometry"], "原生要素补丁要素", strict_rings=False)
+        if not _ru_same_bbox(bbox, computed):
+            _ru_fail(503, "corrupt", "原生要素补丁 to.bbox 与几何不一致")
+        if not _ru_feature_digest_matches(feature, t["featureSha256"], "原生要素补丁 to.featureSha256"):
+            _ru_fail(503, "corrupt", "原生要素补丁 to.featureSha256 校验失败")
+        to_obj = {"provinceCode": province_code, "bbox": bbox,
+                  "featureSha256": t["featureSha256"], "feature": feature}
+
+    catalogue_only = False
+    if "catalogueOnly" in raw:
+        if not isinstance(raw["catalogueOnly"], bool):
+            _ru_fail(503, "corrupt", "原生要素补丁 catalogueOnly 无效")
+        catalogue_only = raw["catalogueOnly"]
+    review = None
+    if "review" in raw:
+        if raw["review"] is not None and not isinstance(raw["review"], dict):
+            _ru_fail(503, "corrupt", "原生要素补丁 review 无效")
+        review = raw["review"]
+    if "op" in raw:
+        if (not isinstance(raw["op"], str) or not (0 < len(raw["op"]) <= 32)):
+            _ru_fail(503, "corrupt", "原生要素补丁 op 无效")
+    return {
+        "schema": raw["schema"],
+        "sourceTable": raw["sourceTable"],
+        "level": raw["level"],
+        "year": raw["year"],
+        "featureId": raw["featureId"],
+        "sourceFid": source_fid,
+        "baseFeatureSha256": raw["baseFeatureSha256"],
+        "from": from_obj,
+        "to": to_obj,
+        "feature": feature,
+        "catalogueOnly": catalogue_only,
+        "review": review,
+    }
+
+
+def _ru_optional_province(entry, key, nested_key, label):
+    if key in entry:
+        return _ru_normalize_province_code(entry[key], label), True
+    nested = entry.get(nested_key)
+    if isinstance(nested, dict) and "provinceCode" in nested:
+        return _ru_normalize_province_code(nested["provinceCode"], label), True
+    return None, False
+
+
+def _ru_optional_manifest_bbox(entry, key, nested_key, label):
+    if key in entry:
+        if entry[key] is None:
+            return None, True
+        return _ru_normalize_bbox(entry[key], label), True
+    nested = entry.get(nested_key)
+    if isinstance(nested, dict) and "bbox" in nested:
+        return _ru_normalize_bbox(nested["bbox"], label), True
+    return None, False
+
+
+def _ru_validate_manifest_entry(raw, year, level):
+    if not isinstance(raw, dict):
+        _ru_fail(503, "corrupt", "原生要素更新清单条目无效")
+    if not _ru_valid_sha(raw.get("sha256")):
+        _ru_fail(503, "corrupt", "原生要素更新清单条目摘要无效")
+    expected_key = f"{ROOT_PATCH_PREFIX}{year}/{level}/{raw['sha256']}.json"
+    if raw.get("key") != expected_key:
+        _ru_fail(503, "corrupt", "原生要素更新清单条目路径无效")
+    if (not _ru_is_int(raw.get("bytes"))
+            or not (1 <= raw["bytes"] <= ROOT_UPDATE_LIMITS["maxPatchBytes"])):
+        _ru_fail(503, "corrupt", "原生要素更新清单条目体积无效")
+    if not _ru_valid_feature_id(raw.get("featureId")):
+        _ru_fail(503, "corrupt", "原生要素更新清单条目标识无效")
+    _ru_validate_source_table(raw.get("sourceTable"), year, level, "原生要素更新清单条目")
+    entry = {
+        "key": raw["key"],
+        "bytes": raw["bytes"],
+        "sha256": raw["sha256"],
+        "featureId": raw["featureId"],
+        "sourceTable": raw["sourceTable"],
+    }
+    from_province, has_from_p = _ru_optional_province(raw, "fromProvince", "from", "原生要素更新清单 fromProvince")
+    to_province, has_to_p = _ru_optional_province(raw, "toProvince", "to", "原生要素更新清单 toProvince")
+    if has_from_p:
+        entry["fromProvince"] = from_province
+    if has_to_p:
+        entry["toProvince"] = to_province
+    old_bbox, has_old_b = _ru_optional_manifest_bbox(raw, "oldBBox", "from", "原生要素更新清单 oldBBox")
+    new_bbox, has_new_b = _ru_optional_manifest_bbox(raw, "newBBox", "to", "原生要素更新清单 newBBox")
+    if has_old_b:
+        entry["oldBBox"] = old_bbox
+    if has_new_b:
+        entry["newBBox"] = new_bbox
+    if "baseFeatureSha256" in raw:
+        value = raw["baseFeatureSha256"]
+        if value is not None and not _ru_valid_sha(value):
+            _ru_fail(503, "corrupt", "原生要素更新清单 baseFeatureSha256 无效")
+        entry["baseFeatureSha256"] = value
+    if "sourceFid" in raw:
+        entry["sourceFid"] = _ru_normalize_source_fid(raw["sourceFid"], "原生要素更新清单 sourceFid")
+    if "catalogueOnly" in raw:
+        if not isinstance(raw["catalogueOnly"], bool):
+            _ru_fail(503, "corrupt", "原生要素更新清单 catalogueOnly 无效")
+        entry["catalogueOnly"] = raw["catalogueOnly"]
+    if "review" in raw:
+        if raw["review"] is not None and not isinstance(raw["review"], dict):
+            _ru_fail(503, "corrupt", "原生要素更新清单 review 无效")
+        entry["review"] = raw["review"]
+    if "op" in raw:
+        if not isinstance(raw["op"], str) or not (0 < len(raw["op"]) <= 32):
+            _ru_fail(503, "corrupt", "原生要素更新清单 op 无效")
+        entry["op"] = raw["op"]
+    return entry
+
+
+def _ru_validate_manifest(raw, year, level):
+    if not isinstance(raw, dict):
+        _ru_fail(503, "corrupt", "原生要素更新清单无效")
+    if raw.get("schema") != ROOT_UPDATE_MANIFEST_SCHEMA:
+        _ru_fail(503, "corrupt", "原生要素更新清单 schema 无效")
+    if raw.get("year") != year or raw.get("level") != level:
+        _ru_fail(503, "corrupt", "原生要素更新清单年份/层级不一致")
+    base_raw = raw.get("base")
+    if not isinstance(base_raw, dict):
+        _ru_fail(503, "corrupt", "原生要素更新清单缺少 base")
+    if not _ru_valid_sha(base_raw.get("baseVersion")):
+        _ru_fail(503, "corrupt", "原生要素更新清单 baseVersion 无效")
+    if not _ru_valid_sha(base_raw.get("rootIndexSha256")):
+        _ru_fail(503, "corrupt", "原生要素更新清单 rootIndexSha256 无效")
+    msha = base_raw.get("manifestSha256")
+    if msha is not None and not _ru_valid_sha(msha):
+        _ru_fail(503, "corrupt", "原生要素更新清单 manifestSha256 无效")
+    base = {"baseVersion": base_raw["baseVersion"],
+            "rootIndexSha256": base_raw["rootIndexSha256"],
+            "manifestSha256": msha}
+    patches = raw.get("patches")
+    if not isinstance(patches, list):
+        _ru_fail(503, "corrupt", "原生要素更新清单缺少 patches")
+    if len(patches) > ROOT_UPDATE_LIMITS["maxPatchEntries"]:
+        _ru_fail(413, "too_large", "原生要素更新清单补丁数量过多")
+    entries = []
+    by_feature = {}
+    identities = set()
+    for item in patches:
+        entry = _ru_validate_manifest_entry(item, year, level)
+        identity = f"{entry['sourceTable']}|{year}|{level}|{entry['featureId']}"
+        if identity in identities or entry["featureId"] in by_feature:
+            _ru_fail(503, "corrupt", "原生要素更新清单同一身份存在多个补丁")
+        identities.add(identity)
+        by_feature[entry["featureId"]] = entry
+        entries.append(entry)
+    fid_claims = {}
+    for entry in entries:
+        if "sourceFid" not in entry:
+            continue
+        for side in ("base", "next"):
+            fid = entry["sourceFid"][side]
+            if fid is None:
+                continue
+            key = f"{side}:{fid}"
+            existing = fid_claims.get(key)
+            if existing is not None and existing != entry["featureId"]:
+                _ru_fail(503, "corrupt", "原生要素更新清单同一源表 FID 被多个身份引用")
+            fid_claims[key] = entry["featureId"]
+    catalogue_only_ids = []
+    if "catalogueOnlyIds" in raw:
+        if not isinstance(raw["catalogueOnlyIds"], list):
+            _ru_fail(503, "corrupt", "原生要素更新清单 catalogueOnlyIds 无效")
+        seen = set()
+        for fid in raw["catalogueOnlyIds"]:
+            if not _ru_valid_feature_id(fid) or fid in seen:
+                _ru_fail(503, "corrupt", "原生要素更新清单 catalogueOnlyIds 无效")
+            seen.add(fid)
+            catalogue_only_ids.append(fid)
+    return {"base": base, "entries": entries, "byFeature": by_feature,
+            "catalogueOnlyIds": catalogue_only_ids}
+
+
+def _ru_normalize_current(raw):
+    if not isinstance(raw, dict):
+        _ru_fail(503, "corrupt", "原生要素更新当前指针无效")
+    if raw.get("schema") != ROOT_UPDATE_SCHEMA:
+        _ru_fail(503, "corrupt", "原生要素更新当前指针 schema 无效")
+    if not _ru_is_int(raw.get("generation")) or raw["generation"] < 0:
+        _ru_fail(503, "corrupt", "原生要素更新当前指针 generation 无效")
+    if not _ru_valid_sha(raw.get("version")):
+        _ru_fail(503, "corrupt", "原生要素更新当前指针 version 无效")
+    out = {"schema": raw["schema"], "generation": raw["generation"], "version": raw["version"]}
+    if "baseVersion" in raw:
+        if not _ru_valid_sha(raw["baseVersion"]):
+            _ru_fail(503, "corrupt", "原生要素更新当前指针 baseVersion 无效")
+        out["baseVersion"] = raw["baseVersion"]
+    if "parentVersion" in raw:
+        if raw["parentVersion"] is not None and not _ru_valid_sha(raw["parentVersion"]):
+            _ru_fail(503, "corrupt", "原生要素更新当前指针 parentVersion 无效")
+        out["parentVersion"] = raw["parentVersion"]
+    if "scopes" in raw:
+        if not isinstance(raw["scopes"], dict):
+            _ru_fail(503, "corrupt", "原生要素更新当前指针 scopes 无效")
+        out["scopes"] = raw["scopes"]
+    if "activatedVersions" in raw:
+        if not isinstance(raw["activatedVersions"], list) or len(raw["activatedVersions"]) > 256:
+            _ru_fail(503, "corrupt", "原生要素更新当前指针 activatedVersions 无效")
+        seen = set()
+        versions = []
+        for item in raw["activatedVersions"]:
+            if not _ru_valid_sha(item) or item in seen:
+                _ru_fail(503, "corrupt", "原生要素更新当前指针 activatedVersions 无效")
+            seen.add(item)
+            versions.append(item)
+        out["activatedVersions"] = versions
+    return out
+
+
+def _ru_normalize_scope_ref(raw, scope_key):
+    if not isinstance(raw, dict):
+        _ru_fail(503, "corrupt", "原生要素更新范围索引无效")
+    if not _ru_valid_sha(raw.get("sha256")):
+        _ru_fail(503, "corrupt", "原生要素更新范围索引摘要无效")
+    match = ROOT_UPDATE_MANIFEST_KEY_RE.match(str(raw.get("key") or ""))
+    if not match or f"{match.group(1)}/{match.group(2)}" != scope_key or match.group(3) != raw["sha256"]:
+        _ru_fail(503, "corrupt", "原生要素更新范围索引路径无效")
+    if (not _ru_is_int(raw.get("bytes")) or raw["bytes"] < 1
+            or raw["bytes"] > ROOT_UPDATE_LIMITS["maxManifestBytes"]):
+        _ru_fail(503, "corrupt", "原生要素更新范围索引体积无效")
+    return {"key": raw["key"], "bytes": raw["bytes"], "sha256": raw["sha256"]}
+
+
+def _ru_validate_snapshot(raw):
+    if not isinstance(raw, dict):
+        _ru_fail(503, "corrupt", "原生要素更新版本无效")
+    if raw.get("schema") != ROOT_UPDATE_SCHEMA:
+        _ru_fail(503, "corrupt", "原生要素更新版本 schema 无效")
+    if "version" in raw:
+        _ru_fail(503, "corrupt", "原生要素更新版本不得包含自身 version")
+    if not _ru_valid_sha(raw.get("baseVersion")):
+        _ru_fail(503, "corrupt", "原生要素更新版本缺少 baseVersion")
+    if raw.get("parentVersion") is not None and not _ru_valid_sha(raw.get("parentVersion")):
+        _ru_fail(503, "corrupt", "原生要素更新版本 parentVersion 无效")
+    if not isinstance(raw.get("scopes"), dict):
+        _ru_fail(503, "corrupt", "原生要素更新版本缺少 scopes")
+    return {"schema": raw["schema"], "baseVersion": raw["baseVersion"],
+            "parentVersion": raw.get("parentVersion"), "scopes": raw["scopes"]}
+
+
+def _ru_validate_scopes(scopes):
+    if not isinstance(scopes, dict):
+        _ru_fail(503, "corrupt", "原生要素更新版本 scopes 无效")
+    normalized = {}
+    for scope_key in scopes:
+        if not isinstance(scope_key, str) or not ROOT_UPDATE_SCOPE_RE.fullmatch(scope_key):
+            _ru_fail(503, "corrupt", "原生要素更新版本 scopes 键无效")
+        normalized[scope_key] = _ru_normalize_scope_ref(scopes[scope_key], scope_key)
+    return normalized
+
+
+def _ru_load_activation(root, contract, explicit_version):
+    base_version = contract.get("baseVersion") or contract.get("versionId")
+    if not _ru_valid_sha(base_version):
+        _ru_fail(503, "corrupt", "原生要素更新基线版本无效", contract)
+    if explicit_version is not None and not _ru_valid_sha(explicit_version):
+        _ru_fail(400, "invalid_request", "更新版本必须是 64 位小写十六进制", contract)
+
+    current_raw = _root_read_bytes(
+        root, ROOT_UPDATE_PREFIX + "current.json", ROOT_UPDATE_LIMITS["maxCurrentBytes"],
+        "原生要素更新当前指针", optional=True,
+    )
+    if current_raw is None:
+        if explicit_version is not None:
+            _ru_fail(404, "not_found", "未找到已激活的原生要素更新版本", contract)
+        return None
+    current = _ru_normalize_current(_root_parse_json(current_raw, "原生要素更新当前指针"))
+    version = current["version"]
+    if explicit_version is not None:
+        activated = {current["version"], *current.get("activatedVersions", [])}
+        if explicit_version not in activated:
+            _ru_fail(404, "not_found", "未找到已激活的原生要素更新版本", contract)
+        version = explicit_version
+
+    version_bytes = _root_read_bytes(
+        root, f"{ROOT_UPDATE_PREFIX}versions/{version}.json",
+        ROOT_UPDATE_LIMITS["maxVersionBytes"], "原生要素更新版本", optional=True,
+    )
+    if version_bytes is None:
+        if explicit_version is not None:
+            _ru_fail(404, "not_found", "未找到指定原生要素更新版本", contract)
+        _ru_fail(503, "unavailable", "原生要素更新版本暂不可用", contract)
+    if _root_sha_bytes(version_bytes) != version:
+        _ru_fail(503, "corrupt", "原生要素更新版本摘要校验失败", contract)
+    snapshot_raw = _ru_validate_snapshot(_root_parse_json(version_bytes, "原生要素更新版本"))
+    scopes = _ru_validate_scopes(snapshot_raw["scopes"])
+
+    if "baseVersion" in current and current["baseVersion"] != snapshot_raw["baseVersion"]:
+        _ru_fail(503, "corrupt", "原生要素更新当前指针 baseVersion 不一致", contract)
+    if version == current["version"]:
+        if "parentVersion" in current and current["parentVersion"] != snapshot_raw["parentVersion"]:
+            _ru_fail(503, "corrupt", "原生要素更新当前指针 parentVersion 不一致", contract)
+        if "scopes" in current:
+            if _ru_canonical(current["scopes"]) != _ru_canonical(snapshot_raw["scopes"]):
+                _ru_fail(503, "corrupt", "原生要素更新当前指针 scopes 不一致", contract)
+    if snapshot_raw["baseVersion"] != base_version:
+        _ru_fail(409, "stale_base_version", "原生要素更新版本基线不匹配", contract)
+    return {
+        "activeVersion": version,
+        "baseVersion": snapshot_raw["baseVersion"],
+        "parentVersion": snapshot_raw["parentVersion"],
+        "scopes": scopes,
+        "generation": current["generation"],
+        "explicit": explicit_version is not None,
+    }
+
+
+def _ru_load_scope_updates(root, contract, activation, year, level):
+    scope_key = f"{year}/{level}"
+    if scope_key not in activation.get("scopes", {}):
+        return None
+    ref = activation["scopes"][scope_key]
+    raw_bytes = _root_read_bytes(root, ref["key"], ROOT_UPDATE_LIMITS["maxManifestBytes"],
+                                 "原生要素更新清单", optional=True)
+    if raw_bytes is None:
+        _ru_fail(503, "unavailable", "原生要素更新清单暂不可用", contract)
+    if len(raw_bytes) != ref["bytes"]:
+        _ru_fail(503, "corrupt", "原生要素更新清单体积不一致", contract)
+    if _root_sha_bytes(raw_bytes) != ref["sha256"]:
+        _ru_fail(503, "corrupt", "原生要素更新清单摘要校验失败", contract)
+    manifest = _ru_validate_manifest(_root_parse_json(raw_bytes, "原生要素更新清单"), year, level)
+    base = manifest["base"]
+    if base["baseVersion"] != activation["baseVersion"] or base["baseVersion"] != contract.get("baseVersion"):
+        _ru_fail(409, "stale_base_version", "原生要素更新清单基线版本不匹配", contract)
+    if base["rootIndexSha256"] != contract.get("rootIndexSha256"):
+        _ru_fail(409, "stale_base_version", "原生要素更新清单根索引基线不匹配", contract)
+    expected_manifest_sha = contract.get("manifestSha256")
+    if base["manifestSha256"] != expected_manifest_sha:
+        _ru_fail(409, "stale_base_version", "原生要素更新清单总清单基线不匹配", contract)
+    return {
+        "year": year,
+        "level": level,
+        "key": ref["key"],
+        "sha256": ref["sha256"],
+        "base": base,
+        "entries": manifest["entries"],
+        "byFeature": manifest["byFeature"],
+        "catalogueOnlyIds": manifest["catalogueOnlyIds"],
+    }
+
+
+def _ru_load_patch_object(root, entry, year, level, base_version=None):
+    if not isinstance(entry, dict) or not _ru_valid_feature_id(entry.get("featureId")):
+        _ru_fail(503, "corrupt", "原生要素补丁索引无效")
+    expected_key = f"{ROOT_PATCH_PREFIX}{year}/{level}/{entry.get('sha256')}.json"
+    if entry.get("key") != expected_key:
+        _ru_fail(503, "corrupt", "原生要素补丁路径无效")
+    if (not _ru_is_int(entry.get("bytes"))
+            or not (1 <= entry["bytes"] <= ROOT_UPDATE_LIMITS["maxPatchBytes"])):
+        _ru_fail(413, "too_large", "原生要素补丁体积无效")
+    raw_bytes = _root_read_bytes(root, entry["key"], ROOT_UPDATE_LIMITS["maxPatchBytes"],
+                                 "原生要素补丁", optional=True)
+    if raw_bytes is None:
+        _ru_fail(503, "unavailable", "原生要素补丁暂不可用")
+    if len(raw_bytes) != entry["bytes"]:
+        _ru_fail(503, "corrupt", "原生要素补丁体积不一致")
+    if _root_sha_bytes(raw_bytes) != entry["sha256"]:
+        _ru_fail(503, "corrupt", "原生要素补丁摘要校验失败")
+    raw = _root_parse_json(raw_bytes, "原生要素补丁")
+    expected = {"year": year, "level": level, "featureId": entry["featureId"],
+                "sourceTable": entry.get("sourceTable")}
+    if _ru_valid_sha(base_version):
+        expected["baseVersion"] = base_version
+    patch = _ru_validate_patch(raw, expected)
+    from_province = patch["from"]["provinceCode"] if patch.get("from") else None
+    to_province = patch["to"]["provinceCode"] if patch.get("to") else None
+    if "fromProvince" in entry and entry.get("fromProvince") != from_province:
+        _ru_fail(503, "corrupt", "原生要素补丁 fromProvince 与索引不一致")
+    if "toProvince" in entry and entry.get("toProvince") != to_province:
+        _ru_fail(503, "corrupt", "原生要素补丁 toProvince 与索引不一致")
+    old_bbox = patch["from"]["bbox"] if patch.get("from") else None
+    new_bbox = patch["to"]["bbox"] if patch.get("to") else None
+    if "oldBBox" in entry and not _ru_same_bbox(entry.get("oldBBox"), old_bbox):
+        _ru_fail(503, "corrupt", "原生要素补丁 oldBBox 与索引不一致")
+    if "newBBox" in entry and not _ru_same_bbox(entry.get("newBBox"), new_bbox):
+        _ru_fail(503, "corrupt", "原生要素补丁 newBBox 与索引不一致")
+    if "baseFeatureSha256" in entry and entry.get("baseFeatureSha256") != patch.get("baseFeatureSha256"):
+        _ru_fail(503, "corrupt", "原生要素补丁 baseFeatureSha256 与索引不一致")
+    if "sourceFid" in entry:
+        ef = entry.get("sourceFid") or {}
+        pf = patch.get("sourceFid") or {}
+        if ef.get("base") != pf.get("base") or ef.get("next") != pf.get("next"):
+            _ru_fail(503, "corrupt", "原生要素补丁 sourceFid 与索引不一致")
+    out = dict(patch)
+    out.update({
+        "key": entry["key"],
+        "bytes": entry["bytes"],
+        "sha256": entry["sha256"],
+        "entry": entry,
+        "fromProvince": from_province,
+        "toProvince": to_province,
+        "oldBBox": old_bbox,
+        "newBBox": new_bbox,
+        "catalogueOnly": entry.get("catalogueOnly") is True or patch.get("catalogueOnly") is True,
+    })
+    return out
+
+
+def _ru_entry_relevant(entry, province_filter):
+    if province_filter is None:
+        return True
+    if "fromProvince" not in entry and "toProvince" not in entry:
+        return True
+    frm = entry.get("fromProvince") if "fromProvince" in entry else None
+    to = entry.get("toProvince") if "toProvince" in entry else None
+    if frm is None and to is None:
+        return True
+    return frm == province_filter or to == province_filter
+
+
+def _ru_select_patch_feature(patch, province_filter):
+    frm = patch.get("fromProvince")
+    to = patch.get("toProvince")
+    feature = patch["to"]["feature"] if patch.get("to") else patch.get("feature")
+    if province_filter is None:
+        return True, feature
+    if to == province_filter:
+        return True, feature
+    if frm == province_filter:
+        return True, None
+    return False, None
+
+
+def _ru_apply_patches(features, patches, province_filter, catalogue_ids):
+    if not patches:
+        present = {f["properties"]["featureId"] for f in features
+                   if isinstance(f, dict) and isinstance(f.get("properties"), dict)}
+        return features, sorted({fid for fid in (catalogue_ids or []) if fid in present})
+    by_id = {}
+    for patch in patches:
+        fid = patch.get("featureId")
+        if not _ru_valid_feature_id(fid):
+            _ru_fail(503, "corrupt", "原生要素补丁身份无效")
+        if fid in by_id:
+            _ru_fail(503, "corrupt", "同一范围存在重复补丁身份")
+        by_id[fid] = patch
+    base_cat = set(catalogue_ids or [])
+    patch_cat = {p["featureId"] for p in patches
+                 if p.get("catalogueOnly") is True or (p.get("entry") or {}).get("catalogueOnly") is True}
+    seen = set()
+    applied = []
+    for feature in features:
+        props = feature.get("properties") if isinstance(feature, dict) else None
+        fid = props.get("featureId") if isinstance(props, dict) else None
+        if not _ru_valid_feature_id(fid):
+            _ru_fail(503, "corrupt", "原生要素补丁基础要素标识无效")
+        if fid in seen:
+            _ru_fail(503, "corrupt", "同一范围基础要素身份重复")
+        seen.add(fid)
+        patch = by_id.pop(fid, None)
+        if patch is None:
+            if province_filter is not None and props.get("provinceCode") != province_filter:
+                continue
+            applied.append(feature)
+            continue
+        matched, selected = _ru_select_patch_feature(patch, province_filter)
+        if not matched:
+            _ru_fail(503, "corrupt", "原生要素补丁身份与查询范围不一致")
+        if selected is not None:
+            applied.append(selected)
+    for patch in by_id.values():
+        matched, selected = _ru_select_patch_feature(patch, province_filter)
+        if matched and selected is not None:
+            applied.append(selected)
+    present = {f["properties"]["featureId"] for f in applied}
+    cats = sorted({fid for fid in (base_cat | patch_cat) if fid in present})
+    return applied, cats
+
+
+def _ru_apply_scope_updates(root, contract, year, level, features, catalogue_ids,
+                            province_filter, feature_id):
+    activation = contract.get("updateState")
+    if not activation:
+        return features, catalogue_ids
+    scope_updates = _ru_load_scope_updates(root, contract, activation, year, level)
+    if not scope_updates:
+        return features, catalogue_ids
+    if feature_id is not None:
+        entry = scope_updates["byFeature"].get(feature_id)
+        if entry is not None:
+            patch = _ru_load_patch_object(root, entry, year, level,
+                                          base_version=scope_updates["base"]["baseVersion"])
+            matched, selected = _ru_select_patch_feature(patch, province_filter)
+            if matched and selected is not None:
+                cats = [feature_id] if patch.get("catalogueOnly") is True else []
+                return [selected], cats
+            return [], []
+        filtered = [f for f in features
+                    if isinstance(f, dict) and isinstance(f.get("properties"), dict)
+                    and str(f["properties"].get("featureId", "")) == feature_id]
+        present = {f["properties"]["featureId"] for f in filtered}
+        return filtered, sorted({fid for fid in (catalogue_ids or []) if fid in present})
+    patches = []
+    for entry in scope_updates["entries"]:
+        if not _ru_entry_relevant(entry, province_filter):
+            continue
+        patches.append(_ru_load_patch_object(root, entry, year, level,
+                                             base_version=scope_updates["base"]["baseVersion"]))
+    return _ru_apply_patches(features, patches, province_filter, catalogue_ids)
+
+
+def _root_load_contract(root, explicit_version=None):
+    contract = _root_load_base_contract(root)
+    base_version = contract.get("versionId")
+    contract["baseVersion"] = base_version
+    contract["updateState"] = None
+    activation = _ru_load_activation(root, contract, explicit_version)
+    if activation is not None:
+        contract["updateState"] = activation
+        if contract.get("manifestSha256") is not None:
+            base_text = f"manifest:{contract['manifestSha256']}:root:{contract['rootIndexSha256']}"
+        else:
+            base_text = f"root:{contract['rootIndexSha256']}"
+        contract["versionId"] = _root_sha_bytes(
+            f"updates:{activation['activeVersion']}:{base_text}".encode("utf-8")
+        )
+    return contract
+
+
 def _root_lookup_scope(features, province, feature_id):
     out = []
     for feature in features:
@@ -1916,7 +2944,10 @@ def _root_lookup_scope(features, province, feature_id):
 
 def _handle_root_native(handler, root, query):
     try:
-        contract = _root_load_contract(root)
+        version_raw = catalog._q(query, "version")
+        if version_raw is not None and not _ru_valid_sha(version_raw):
+            _root_fail(400, "invalid_request", "更新版本必须是 64 位小写十六进制")
+        contract = _root_load_contract(root, version_raw)
         year = catalog._parse_year(query)
         if year is None:
             return _root_error_response(handler, 400, "invalid_request", "year 必须是 1949 至 2026 的四位年份")
@@ -1958,6 +2989,7 @@ def _handle_root_native(handler, root, query):
         levels = year_index["levels"]
         features = []
         catalogue_ids = []
+        patch_province_filter = None
         if level == "province":
             entries = levels.get(level)
             if not isinstance(entries, dict):
@@ -1966,12 +2998,15 @@ def _handle_root_native(handler, root, query):
                 if "all" not in entries:
                     _root_fail(404, "not_found", "未找到对应原生要素数据", contract)
                 features, catalogue_ids = _root_read_scope_entry(root, contract, year, level, "all", entries["all"])
+                patch_province_filter = None
             elif province in entries:
                 features, catalogue_ids = _root_read_scope_entry(root, contract, year, level, province, entries[province])
+                patch_province_filter = province
             elif "all" in entries:
                 all_features, _ = _root_read_scope_entry(root, contract, year, level, "all", entries["all"])
                 features = _root_lookup_scope(all_features, province, feature_id)
                 catalogue_ids = []
+                patch_province_filter = province
             else:
                 _root_fail(404, "not_found", "未找到对应原生要素数据", contract)
         else:
@@ -1989,10 +3024,16 @@ def _handle_root_native(handler, root, query):
                         part, part_cat = _root_read_scope_entry(root, contract, year, level, code, entries[code])
                         features.extend(part)
                         catalogue_ids.extend(part_cat)
+                patch_province_filter = None
             else:
                 if province not in entries:
                     _root_fail(404, "not_found", "未找到对应原生要素数据", contract)
                 features, catalogue_ids = _root_read_scope_entry(root, contract, year, level, province, entries[province])
+                patch_province_filter = province
+        features, catalogue_ids = _ru_apply_scope_updates(
+            root, contract, year, level, features, catalogue_ids,
+            patch_province_filter, feature_id,
+        )
         if feature_id is not None:
             filters = []
             for feature in features:

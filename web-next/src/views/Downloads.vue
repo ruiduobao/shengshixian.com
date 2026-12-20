@@ -174,6 +174,25 @@ let sizeController = null
 let sizeRequestId = 0
 let sizePromise = null
 let sizeRequestKey = ''
+const FILES_TIMEOUT_MS = 15000
+const HEAD_TIMEOUT_MS = 10000
+
+// 超时中止 fetch signal，并区分超时与调用方的显式取消。
+function createTimeoutAbort(timeoutMs) {
+  const controller = new AbortController()
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, timeoutMs)
+  return {
+    signal: controller.signal,
+    timedOut: () => timedOut,
+    cleanup() {
+      clearTimeout(timer)
+    }
+  }
+}
 
 function validSize(value) {
   return Number.isSafeInteger(value) && value >= 0 ? value : null
@@ -194,7 +213,7 @@ function sizeText(file, format = selectedFormat.value) {
   return state === 'loading' ? '正在计算…' : state === 'error' ? '计算失败，可重试' : format === 'gpkg' ? '清单未提供大小' : file.year === selectedYear.value && format === selectedFormat.value ? '等待计算…' : '选择该年计算'
 }
 
-function calculateSelectedSize() {
+function calculateSelectedSize(timeoutMs = HEAD_TIMEOUT_MS) {
   // 图层模式：链接只在可信原精度元数据命中时生成，不用 HEAD 补造大小/链接；
   // 既有整年整包仍走同一 HEAD 路径（旧 URL 不变；带 layer 的行会自动带 layer）。
   if (layerMode.value) return Promise.resolve()
@@ -216,6 +235,12 @@ function calculateSelectedSize() {
   sizeController = controller
   sizeRequestKey = key
   const id = ++sizeRequestId
+  let headTimedOut = false
+  const headTimer = setTimeout(() => {
+    if (id !== sizeRequestId) return
+    headTimedOut = true
+    controller.abort()
+  }, timeoutMs)
   file.sizeStates[format] = 'loading'
   sizePromise = (async () => {
     try {
@@ -258,8 +283,9 @@ function calculateSelectedSize() {
         delete file.sizeStates[format]
         return
       }
-      if (err.name !== 'AbortError') file.sizeStates[format] = 'error'
+      if (err.name !== 'AbortError' || headTimedOut) file.sizeStates[format] = 'error'
     } finally {
+      clearTimeout(headTimer)
       if (id === sizeRequestId) {
         sizeController = null
         sizePromise = null
@@ -270,7 +296,7 @@ function calculateSelectedSize() {
   return sizePromise
 }
 
-watch([selectedYear, selectedFormat, files], calculateSelectedSize)
+watch([selectedYear, selectedFormat, files], () => calculateSelectedSize())
 
 // 图层元数据按行规范化：只有明确 native 的元数据才标原精度；其余不认定为
 // 可信原精度，绝不把旧简化数据当原精度图层。内部对象 key/path 不进入此处。
@@ -708,40 +734,53 @@ function normalizeYearList(raw) {
   return [...seen].sort((a, b) => a - b)
 }
 
-async function fetchFilesList(year = null) {
+async function fetchFilesList(year = null, options = {}) {
   const target = year === null ? '/api/files' : `/api/files?year=${encodeURIComponent(year)}`
-  const response = await fetch(target, {
-    cache: 'no-store',
-    headers: { Accept: 'application/json' }
-  })
-  if (!response.ok) throw await responseStatusError(response)
-  const payload = await response.json()
-  if (!payload || !Array.isArray(payload.files)) {
-    throw new Error('文件清单格式不正确')
-  }
-  let scopeYears = null
-  if (payload.scope !== undefined) {
-    if (!payload.scope || !Array.isArray(payload.scope.availableYears)) {
-      throw new Error('下载范围格式不正确')
+  const timeout = createTimeoutAbort(options.timeoutMs ?? FILES_TIMEOUT_MS)
+  try {
+    const response = await fetch(target, {
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+      signal: timeout.signal
+    })
+    if (!response.ok) throw await responseStatusError(response)
+    const payload = await response.json()
+    if (!payload || !Array.isArray(payload.files)) {
+      throw new Error('文件清单格式不正确')
     }
-    scopeYears = normalizeYearList(payload.scope.availableYears)
-  }
-  // 失败响应（非 2xx、error 载荷）已在上方排除，只有成功清单才判定原生精度。
-  const headerPrecision = response.headers && typeof response.headers.get === 'function'
-    ? response.headers.get('X-CTAmap-Precision')
-    : ''
-  const listingPrecision = detectDownloadPrecision(payload, headerPrecision)
-  // 仅接受明确标注 native 的年度清单；缺失或非原精度清单一律不渲染、不出链。
-  if (listingPrecision !== 'native') return { listingPrecision, entries: [] }
-  const byYear = new Map()
-  for (const raw of payload.files) {
-    const file = normalizeFile(raw, listingPrecision)
-    if (file) byYear.set(file.year, file)
-  }
-  return {
-    listingPrecision,
-    entries: [...byYear.values()].sort((a, b) => a.year - b.year),
-    scopeYears
+    let scopeYears = null
+    if (payload.scope !== undefined) {
+      if (!payload.scope || !Array.isArray(payload.scope.availableYears)) {
+        throw new Error('下载范围格式不正确')
+      }
+      scopeYears = normalizeYearList(payload.scope.availableYears)
+    }
+    // 失败响应（非 2xx、error 载荷）已在上方排除，只有成功清单才判定原生精度。
+    const headerPrecision = response.headers && typeof response.headers.get === 'function'
+      ? response.headers.get('X-CTAmap-Precision')
+      : ''
+    const listingPrecision = detectDownloadPrecision(payload, headerPrecision)
+    // 仅接受明确标注 native 的年度清单；缺失或非原精度清单一律不渲染、不出链。
+    if (listingPrecision !== 'native') return { listingPrecision, entries: [] }
+    const byYear = new Map()
+    for (const raw of payload.files) {
+      const file = normalizeFile(raw, listingPrecision)
+      if (file) byYear.set(file.year, file)
+    }
+    return {
+      listingPrecision,
+      entries: [...byYear.values()].sort((a, b) => a.year - b.year),
+      scopeYears
+    }
+  } catch (err) {
+    if (timeout.timedOut()) {
+      const error = new Error('下载清单读取超时')
+      error.code = 'timeout'
+      throw error
+    }
+    throw err
+  } finally {
+    timeout.cleanup()
   }
 }
 
@@ -838,13 +877,13 @@ function selectSegment(segment) {
 
 // 显式加载旧完整清单 GET /api/files：不自动触发、并发去重；成功只补缺失年份
 // 元数据、不改当前选年与既有条目；失败只标记 fullList 状态并给出重试按钮。
-async function loadFullList() {
+async function loadFullList(timeoutMs = FILES_TIMEOUT_MS) {
   if (fullListState.value === 'loading') return
   fullListState.value = 'loading'
   fullListError.value = ''
   const request = ++fullListRequestId
   try {
-    const listing = await fetchFilesList(null)
+    const listing = await fetchFilesList(null, { timeoutMs })
     if (request !== fullListRequestId) return
     mergeYearRows(listing)
     applyTotalScope(listing)
@@ -864,7 +903,7 @@ async function loadFullList() {
   }
 }
 
-async function loadFiles() {
+async function loadFiles(timeoutMs = FILES_TIMEOUT_MS) {
   const request = ++catalogRequestId
   loading.value = true
   error.value = ''
@@ -873,7 +912,7 @@ async function loadFiles() {
   fullListError.value = ''
   try {
     // 下载可选年份只认 /api/files 原生精度范围，不借用地图 /api/years 或 78 兜底。
-    const listing = await fetchFilesList(null)
+    const listing = await fetchFilesList(null, { timeoutMs })
     if (request !== catalogRequestId) return
     mergeYearRows(listing)
     applyTotalScope(listing)
@@ -936,14 +975,14 @@ onUnmounted(() => {
 
     <div v-if="error && yearOptions.length" class="state state--error" role="alert">
       <p>{{ error }}</p>
-      <button type="button" class="button button--quiet" @click="loadFiles">重试读取下载目录</button>
+      <button type="button" class="button button--quiet" @click="loadFiles()">重试读取下载目录</button>
     </div>
 
     <p v-if="loading" class="state" role="status">正在读取可下载年份…</p>
 
     <div v-else-if="error && !yearOptions.length" class="state state--error" role="alert">
       <p>{{ error }}</p>
-      <button type="button" class="button button--quiet" @click="loadFiles">重新读取</button>
+      <button type="button" class="button button--quiet" @click="loadFiles()">重新读取</button>
     </div>
 
     <p v-else-if="!yearOptions.length" class="state" role="status">
@@ -1016,7 +1055,7 @@ onUnmounted(() => {
               <span class="download-cta__meta"><template v-if="layerMode">{{ activeLayerLabel }} · </template>{{ formatLabel }} · {{ sizeText(activeFile) }}</span>
             </a>
             <button type="button" class="button button--quiet" @click="copySelectedCitation">复制引用信息</button>
-            <BatchDownload :year="selectedYear" :format="selectedFormat" :files="batchFiles" :calculate-size="calculateSelectedSize" @select-year="selectYear" @retry-size="calculateSelectedSize" @refresh-files="loadFullList" />
+            <BatchDownload :year="selectedYear" :format="selectedFormat" :files="batchFiles" :calculate-size="calculateSelectedSize" @select-year="selectYear" @retry-size="calculateSelectedSize()" @refresh-files="loadFullList()" />
             <a class="text-link" :href="`/years/${activeFile.year}/`">查看 {{ activeFile.year }} 年资料 →</a>
           </template>
           <p v-else class="state" role="status">{{ nonNativeLinkNotice }}</p>
@@ -1033,10 +1072,10 @@ onUnmounted(() => {
           <p v-if="fullListState === 'loading'" class="state" role="status">正在读取全部年度完整清单…</p>
           <template v-else-if="fullListState === 'error'">
             <p class="state state--error" role="alert">{{ fullListError }}</p>
-            <button type="button" class="button button--quiet" @click="loadFullList">重试加载全部年度清单</button>
+            <button type="button" class="button button--quiet" @click="loadFullList()">重试加载全部年度清单</button>
           </template>
           <template v-else-if="fullListState === 'idle' && sortedFiles.length < yearOptions.length">
-            <button type="button" class="button button--quiet" @click="loadFullList">加载全部年度清单</button>
+            <button type="button" class="button button--quiet" @click="loadFullList()">加载全部年度清单</button>
             <span class="section-meta">批量下载仅包含已真实就绪的年度；完整清单按需加载，不阻塞单年下载。</span>
           </template>
           <p v-else-if="fullListState === 'ready'" class="section-meta">全部年度清单已读取（已就绪 {{ sortedFiles.length }} 个年份）。</p>

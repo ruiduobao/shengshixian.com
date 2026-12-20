@@ -224,6 +224,16 @@ const NATIVE_BATCH_CONCURRENCY = 2
 const NATIVE_BATCH_MAX_PROVINCES = 4
 const NATIVE_PROVINCE_CACHE_MAX = 8
 const nativeProvinceCache = new Map()
+// 局部几何补丁激活会切换 rootVersion：批量 native 省缓存键带 rootVersion，
+// 切根时清空组件缓存，避免同年同层同省复用旧几何。
+function syncNativeProvinceCacheRoot(root) {
+  const next = typeof root === 'string' ? root.trim() : ''
+  if (!next) return ''
+  for (const key of [...nativeProvinceCache.keys()]) {
+    if (!key.startsWith(`${next}|`)) nativeProvinceCache.delete(key)
+  }
+  return next
+}
 // 稳定请求目标键：scopeKey + 可见省集合；区分在途/已提交，防止迟到响应与旧帧残留
 let nationalDenseTargetKey = ''
 let featuresTargetKey = ''
@@ -465,7 +475,12 @@ const sceneFeatures = computed(() => {
   if (showCatalogueReference.value || !hidden.size) return features.value
   return features.value.filter((feature) => !hidden.has(feature.featureId))
 })
-const scene = computed(() => buildScene(sceneFeatures.value, { precision: scenePrecision.value }))
+const scene = computed(() => buildScene(sceneFeatures.value, {
+  precision: scenePrecision.value,
+  // 局部几何补丁激活会切换 rootVersion；把它纳入几何缓存键，
+  // 即使几何对象引用未变（或同 scope 重载），也不返回旧根的路径/包围盒。
+  geometryVersion: typeof nativeContract.value?.rootVersion === 'string' ? nativeContract.value.rootVersion : ''
+}))
 // 目录/原始精度不可用时仍保留可用的全国（或已选省）底图范围（投影坐标），
 // 让真实底图瓦片与打包十段线保持可见/可操作；有真实要素时始终使用 scene.bbox。
 const FALLBACK_NATIONAL_LONLAT = [73, 18, 135, 54]
@@ -933,11 +948,12 @@ async function fetchNativeProvinceBatch(yearValue, levelValue, codes, signal) {
   const results = []
   const failed = []
   let cursor = 0
+  let batchRoot = syncNativeProvinceCacheRoot(nativeContract.value?.rootVersion) || ''
   async function worker() {
     while (cursor < codes.length) {
       const code = codes[cursor++]
       if (signal?.aborted) throw nativeBatchAbortError()
-      const cacheKey = `${yearValue}|${levelValue}|${code}`
+      const cacheKey = `${batchRoot}|${yearValue}|${levelValue}|${code}`
       const cached = nativeProvinceCache.get(cacheKey)
       if (cached) {
         results.push({ code, result: cached })
@@ -950,7 +966,12 @@ async function fetchNativeProvinceBatch(yearValue, levelValue, codes, signal) {
           const cs = nativeContractState(nativeContractMeta(result), code)
           throw new Error('原始精度数据校验未通过（' + (cs.ok ? '年度/层级/省码/标识或重复冲突' : cs.note) + '）')
         }
-        nativeProvinceCache.set(cacheKey, result)
+        const resultRoot = typeof result?.rootVersion === 'string' ? result.rootVersion.trim() : ''
+        if (resultRoot && resultRoot !== batchRoot) {
+          // 本批次已提交到新根：清掉旧根缓存，后续同批/同根按新键复用。
+          batchRoot = syncNativeProvinceCacheRoot(resultRoot) || resultRoot
+        }
+        nativeProvinceCache.set(`${batchRoot}|${yearValue}|${levelValue}|${code}`, result)
         while (nativeProvinceCache.size > NATIVE_PROVINCE_CACHE_MAX) {
           const oldest = nativeProvinceCache.keys().next().value
           nativeProvinceCache.delete(oldest)
@@ -2571,7 +2592,10 @@ const revisionScene = computed(() => {
     synthetic.push({ featureId: `revision-${id}`, code: '', name: '', level: '', geometry })
   }
   if (!synthetic.length) return { items: [], bbox: null, pointCount: 0 }
-  return buildScene(synthetic, { precision: scenePrecision.value })
+  return buildScene(synthetic, {
+    precision: scenePrecision.value,
+    geometryVersion: typeof nativeContract.value?.rootVersion === 'string' ? nativeContract.value.rootVersion : ''
+  })
 })
 
 const attributeRevisedIds = computed(() => {
@@ -3028,8 +3052,10 @@ onBeforeUnmount(() => {
         <a class="rail__link" :href="compareHref" :title="`与 ${compareToYear} 年双年对比`" :aria-label="`与 ${compareToYear} 年双年对比`">双年对比</a>
       </div>
 
-      <div class="rail__legend" aria-hidden="true">
+      <div class="rail__legend" role="group" aria-label="图例">
         <span class="legend__item"><i class="legend__swatch legend__swatch--original"></i>原始几何</span>
+        <span class="legend__item"><i class="legend__swatch legend__swatch--boundary"></i>边界</span>
+        <span class="legend__item"><i class="legend__swatch legend__swatch--maritime"></i>十段线（参考）</span>
         <span v-if="revisionsActive" class="legend__item"><i class="legend__swatch legend__swatch--local"></i>协作修订</span>
       </div>
 
@@ -3069,8 +3095,6 @@ onBeforeUnmount(() => {
         @hover="hoverId = $event"
         @viewport-change="onViewportChange"
       />
-
-      <p class="maritime-note" role="note" aria-label="十段线为现代参考示意，不代表任何历史年度行政边界">十段线为现代参考示意，独立于年度数据，不代表任何历史年度行政边界。</p>
 
       <div v-if="loading || nativeLoading" class="stage__progress" aria-hidden="true"><i></i></div>
 
@@ -3824,8 +3848,22 @@ onBeforeUnmount(() => {
 }
 
 .legend__swatch--original {
-  background: #e7e0d1;
-  border: 1px solid #cfc7b6;
+  background: #e9e3d5;
+  border: 1px solid #8c826d;
+}
+
+.legend__swatch--boundary {
+  height: 0;
+  border: 0;
+  border-top: 1.5px solid #8c826d;
+  border-radius: 0;
+}
+
+.legend__swatch--maritime {
+  height: 0;
+  border: 0;
+  border-top: 1.5px dashed #000;
+  border-radius: 0;
 }
 
 .legend__swatch--local {
@@ -5351,7 +5389,15 @@ onBeforeUnmount(() => {
   }
 
   .rail__group--level {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
+    max-width: 100%;
+  }
+
+  .rail__counts,
+  .rail__counts p {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
   }
 
   .rail__group--province {
@@ -5432,7 +5478,7 @@ onBeforeUnmount(() => {
 
   .tools,
   .stage.has-detail .tools {
-    top: 58px;
+    top: 74px;
     right: 8px;
     gap: 4px;
   }
@@ -5444,16 +5490,16 @@ onBeforeUnmount(() => {
 
   .stage.has-detail .toast,
   .toast {
-    top: 98px;
+    top: 116px;
     right: 8px;
   }
 
   .stage.has-detail .info,
   .info {
-    top: 98px;
+    top: 116px;
     right: 8px;
     width: min(340px, calc(100% - 16px));
-    max-height: calc(100% - 162px);
+    max-height: calc(100% - 180px);
   }
 
   .tool {
@@ -5495,10 +5541,10 @@ onBeforeUnmount(() => {
     top: auto;
     left: 0;
     right: 0;
-    bottom: 0;
+    bottom: 140px;
     width: auto;
     max-width: none;
-    max-height: 64%;
+    max-height: min(64%, calc(100% - 254px));
     border-left: 0;
     border-top: 1px solid var(--line-strong, #cfc7b6);
     border-radius: var(--radius-lg, 12px) var(--radius-lg, 12px) 0 0;

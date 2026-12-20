@@ -422,7 +422,7 @@ def test_multibatch_cas_and_scope_reuse():
 
 def test_source_snapshot_lock():
     expected = {
-        SERVER_NF: "baedbccaccd256fd97d9cd350771054fe15bec9a986caf33e99aa82ca3a64b28",
+        SERVER_NF: "a009c92080c07f4b53e6c13dfaad3ab15c736e891897ad848950dcd40293a9a3",
         PRODUCER_NF: "f37468647bd5bbdc592dce9668b1cf2b15e38d95b84b6aabd401a80d7acbd005",
         BINDING_PY: "229794199058f03b2076a0b5fbf6e6cdf5d634b7c80235be27c3e157a1d42d95",
     }

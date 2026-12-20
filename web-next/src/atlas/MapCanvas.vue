@@ -80,6 +80,14 @@ const props = defineProps({
 const emit = defineEmits(['select', 'hover', 'viewport-change'])
 
 const FILLS = ['#e9e3d5', '#e5dece', '#ede7da', '#e7e0d1', '#ebe4d5', '#e3dccb']
+const LEVEL_ARIA = { province: '省级', prefecture: '地级', county: '县级' }
+
+function unitAriaLabel(item) {
+  const name = String(item?.name || item?.label || '').trim()
+  const code = String(item?.code || '').trim()
+  const level = LEVEL_ARIA[item?.level] || ''
+  return [name, level, code ? `代码 ${code}` : ''].filter(Boolean).join('，')
+}
 
 const rootEl = ref(null)
 const size = reactive({ w: 0, h: 0 })
@@ -748,7 +756,7 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
     @dblclick="onDblClick"
     @keydown="onKeydown"
   >
-    <svg class="map__svg" :viewBox="viewBox" preserveAspectRatio="xMidYMid meet" aria-hidden="true" @click="onBackgroundClick">
+    <svg class="map__svg" :viewBox="viewBox" preserveAspectRatio="xMidYMid meet" @click="onBackgroundClick">
       <g v-if="bounds" class="map__layer">
         <AtlasBasemap
           v-if="basemapActive && basemapSource"
@@ -774,12 +782,14 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
               'is-hover': item.id === hoverId && item.id !== selectedId
             }"
             :style="{ '--unit-fill': fillFor(item) }"
+            :aria-label="unitAriaLabel(item)"
+            role="img"
             fill-rule="evenodd"
             vector-effect="non-scaling-stroke"
             @pointerenter="onEnter(item.id)"
             @pointerleave="onLeave(item.id)"
             @click.stop="onPathClick(item.id)"
-          />
+          ><title>{{ unitAriaLabel(item) }}</title></path>
         </g>
 
         <g v-if="showRevisions && revisionItems.length" class="map__revisions" aria-hidden="true">
@@ -1013,8 +1023,8 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
 
 .unit {
   fill: var(--unit-fill, #e8e2d4);
-  stroke: #fbfaf6;
-  stroke-width: 0.85;
+  stroke: #8c826d;
+  stroke-width: 0.9;
   stroke-linejoin: round;
   pointer-events: auto;
   cursor: pointer;

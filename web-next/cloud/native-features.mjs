@@ -1784,6 +1784,7 @@ async function loadResolvedCore(bucket, year, level, scope, featureId, updateCon
         entry,
         year,
         level,
+        baseVersion: scopeUpdates.base && scopeUpdates.base.baseVersion,
         fail,
       });
       const selected = updateSelectPatchFeatureForProvince(patch, queryProvince);

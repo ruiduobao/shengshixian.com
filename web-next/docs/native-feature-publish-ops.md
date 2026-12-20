@@ -28,6 +28,13 @@ mkdir -p "$CTA_WORK/tmp" "$CTA_WORK/work"
 - **真实云与未上线边界**：唯一云工位已用受保护 profile/进程内凭据确认既有工程授权可用（基础权限已存在，**无需用户新申请长期 Key**），并已完成私有同字节叶子的真实 R2 S3 条件写探针 `412/412/200`（已有只读回字节/SHA/MIME/强 ETag 匹配）。凭据派生细节和值不写入本手册、命令行或回执；本手册沿用官方 AWS CLI 既有 profile/env 约定或受限包装命令，不淘汰官方约定。**生产 `current.json` 尚未切换/激活**，真实逐要素发布未端到端完成；真实 `publish/rollback` 只允许由唯一部署/云工位按授权流程执行。REST 初始发布不做 CAS，**不得用 REST 覆盖 `current.json` 或任一不可变 patch/manifest/version**，也不得与 S3 CAS 发布并发写。
 - **已实现但需显式开启的严格门禁**：`dry-run`/`publish` 的 `--require-publication-binding` 已在 CLI 实现并测试；提供 `plan` 报告时校验其 `publicationBinding`/`validationReportSha256` 与 producer summary、version/manifest/objects、baseline pins 一致。未带该 flag 时仍兼容 producer summary 作为 `--verified-list`；正式流程推荐带该 flag 并使用 `plan` 报告。
 
+### 0.1 生产 v1 局部 patch 的真实 pins、不可变写入与回滚/恢复
+
+- **真实 pins 不可替代**：生产 v1 局部 patch（只更新受影响 scope/feature，不重建 base 全量根）必须使用目标桶只读 base 对象实际字节计算出的真实 `baseVersion`、`rootIndexSha256`、`manifestSha256`，并与 `init-base` 计划输出及 `publish` 的 pins 核验一致；不得填 fixture、合成样例、占位或臆造值。`baseVersion = sha256("manifest:<manifestSha256>:root:<rootIndexSha256>")`（无总清单时为 `sha256("root:<rootIndexSha256>")`）。
+- **固定写入顺序**：先 `init-base` 建立空 `scopes` 基线 version 并以 `If-None-Match: *` 首次激活 `current.json`（`generation=1`，同时作为首次原版回滚锚点）；随后 `plan` 只生成变更对象；`publish` 按 `patch → manifest → version` 关系对 immutable `patch/manifest/version` 执行 create-only 写入（`reused: true` 对象只做桶内回读校验，不覆盖既有字节）；再以当前 `current.json` 的旧 ETag 执行一次 current CAS 切换 `generation+1` 并写入目标 version；最后执行 exact readback：逐对象核对字节与 SHA-256、验证 `version → manifest → patch` 引用图、读回 `current.json` 字节/ETag 与 `write-id`。
+- **回滚与恢复**：`rollback` 只允许切到 `current.version` 或 `activatedVersions` 中的已激活版本（含 `init-base` 空 `scopes` 基线）；先回读目标 `version → manifest → patch` 全链路摘要与 base pins，再以旧 ETag 执行 current CAS 切回并递增 `generation`。`restore` 通过同一 CAS 机制切回此前已激活版本（如回滚后恢复已发布版本），同样先读回校验；被替换版本保留在 `activatedVersions`，不可变对象不覆盖、不删除。
+- **证据边界**：已有 T2026 real-base package 与独立回执仅作为本地/离线证据引用（其路径与 SHA 由本轮独立回执记录，不在本手册写死候选目录）；本手册与本地候选/离线演练不构成云端成功，未经授权部署/云工位真实回执与目标桶/两域读回验证，不得写入未经验证的云端成功结论或生产已激活。
+
 ## 1. 身份确定、对象边界与父子证据
 
 1. **先锁身份**：从审批目标和目录/分级参考确定 `(year, level, featureId)`，其中 `level` 为 `province|prefecture|county`，源表固定为 `T{year}_{level}`。`featureId` 使用目录/加载器返回的权威身份（不是 FID）；`verified-list` 的 `targets` 至少带 `year`、`level`、`province`、`featureId`、`baseFid`/`nextFid`（也可用 `sourceFid.base/next`），改名/改码可带 `fromCode/fromName/toCode/toName`。`add` 时 `baseFid=null`，`delete` 时 `nextFid=null`。
@@ -221,6 +228,12 @@ done
 发布定版且真实回执确认后，及时归档实际 base GPKG、本次选用的实物（GPKG/catalog/参考/叠加等实际输入副本）与 native root（`native-features/index.json`、`.native-features-manifest.json`、根/年索引、manifest 与 shards 等完整基线），写入已有归口 `Z:/CTAmap/data`；D 盘只作临时，F 盘只留唯一代码，E 旧档保持只读不动，不另造第二归口。逐要素版本只保存新的 patch/manifest/version 对象、`current.json` 的版本号（`generation/version/activatedVersions`）及真实发布回执元数据，不把每个逐要素版本扩成整份 base 全量副本。
 
 完整版本归档按串行方式写入 Z（不覆盖既有包；读回不一致就按真实字节重做），生成并保存真实 SHA-256 manifest（相对路径、字节数、SHA-256、对应 Git 完整 commit），随后按 manifest 逐项读回核验，并从 Z 副本做至少一个要素的恢复抽验（恢复加载后核对 feature SHA/geometry SHA 与发布回读一致）。回执必须把代码 Git 版本指针（完整 commit SHA）与 Z 可重现数据版本（native root/base pins/version SHA 与 manifest SHA）成对绑定。逐要素 patch 正文、历史私有信息、审批私有内容和凭据/本机私有路径不写入公网页面、公开 API 或公众构建。**当前 Z 仅计划锁已冷备，约 20GB 主体尚未归档、不算完成，旧 Z `partial` 也仍不算完整备份；只有真实 SHA manifest 读回与恢复抽验通过、以真实回执为准的归档才算完成。**
+
+### 5.3 本地 `server/native_features.py` 根模式与生产写入边界
+
+- 设置 `CTAMAP_NATIVE_ROOT` 后，本地 `server/native_features.py` 根模式也消费同一 `current → version → manifest → patch` 图：根下存在 `native-features/updates/current.json` 时，`/api/native-features` 读取当前激活 version、按 scope 解析 manifest 与 v1/v2 patch，在只读 base 要素上内存叠加并返回；不存在 `current.json` 时按 base 根服务。`/api/native-features-meta` 的 `rootVersion` 与 Worker 一样随 active 版本派生，base pins（`baseVersion`/`rootIndexSha256`/`manifestSha256`）仍来自只读 base 根对象。
+- 版本与回滚语义与 Worker 对齐：显式 `version` 查询参数必须是 64 位小写十六进制且属于 `current.version` 或 `activatedVersions`，否则按合同拒绝；`current.json` 回滚/恢复后本地根模式自动读回目标版本或 `init-base` 空 `scopes` 基线。对象校验按字节长度、SHA-256、索引身份/字段与 `version → manifest → patch` 引用逐项 fail-closed；base 根对象与不可变对象只读，不写入。
+- 本地根模式只有只读 GET，不执行 `init-base`/`publish`/`rollback`/`restore` 写入，也不提供、代理或新增任何生产写入口；**生产写入仍只走 Worker** 侧受控发布/审批路径，并沿用既有授权部署/云工位执行流程，本地 `server/native_features.py` 不承担生产写入。
 
 ## 6. 验证入口（轻量、无真实 R2 写）
 
