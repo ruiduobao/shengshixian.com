@@ -1,0 +1,239 @@
+{
+  "schema": "ctamap.research-coverage.public-registration.delta.v1",
+  "created_local": "2026-12-20",
+  "status": "PUBLIC_SAFE_RESEARCH_COVERAGE_OFFICIAL_SAMPLING_DELTA",
+  "purpose": "Minimal public-safe research coverage delta recording official National Place Name Information Database sampling at cutoff 2025-12-31 (T2026 year-start), corrected code-length/trim rules, sample reconciliation with the T2026 research table and trusted transcription, and unchanged full official-table statistics.",
+  "acquired_local_date": "2026-12-20",
+  "base_public_registration": {
+    "revision": "v3-successor-from-coverage-v2",
+    "bytes": 8294,
+    "sha256": "b07ad9c29925eedba0ba40c73fe92ff40baf95ca7d8c58d0cf4686b070aa5750",
+    "status": "PUBLIC_SAFE_RESEARCH_COVERAGE_REGISTRATION",
+    "note": "References the current stable batch 51 public v3 registration."
+  },
+  "public_safe_scope": {
+    "public_urls_and_public_administrative_codes_names_only": true,
+    "contains_local_paths": false,
+    "contains_internal_work_paths": false,
+    "contains_api_request_secrets_or_headers": false,
+    "contains_identity_or_account_data": false,
+    "contains_geometry_or_boundary_data": false
+  },
+  "official_nmi_sampling": {
+    "source_page": {
+      "title": "行政区划代码",
+      "url": "https://dmfw.mca.gov.cn/XzqhVersionPublish.html",
+      "cutoff_date": "2025-12-31",
+      "cutoff_statement": "数据截止日期为2025年12月31日",
+      "bytes": 32547,
+      "sha256": "4b5198d67feed8fce221ecfdacd551793a629d3f0bb3e12ffed57de9539530fe",
+      "http_status_observed": 200,
+      "acquired_local_date": "2026-12-20"
+    },
+    "rule_reference": {
+      "title": "行政区划代码管理办法",
+      "url": "https://www.mca.gov.cn/n2623/n2687/n2696/n2743/c1662004999980005812/content.html",
+      "page_time": "2025-07-07",
+      "effective_date": "2025-09-01",
+      "article_16": "国务院民政部门应当在每年1月通过国家地名信息库发布截至上一年度末全国各级行政区划建制的行政区划代码信息",
+      "bytes": 19976,
+      "sha256": "c7fb76bea8b634c2f0dd69a749170671d4557ac6971a7cadd781712d09401a0c"
+    },
+    "applicability": {
+      "applies_to": "T2026 年初 / 2026-01-01 / 截至 2025-12-31 状态",
+      "does_not_fill": "T2025 年初 / 截至 2024-12-31 状态；2025-12-31 数据不能倒推补 T2025"
+    },
+    "public_query_surface": {
+      "description": "Public XzqhVersionPublish page UI uses public tree query GET https://dmfw.mca.gov.cn/xzqh/getList and public table query POST https://dmfw.mca.gov.cn/xzqh/getCodeList; default page tableName Xzqh20251231.",
+      "normal_public_export_or_download_entry_found": false,
+      "bulk_download_performed": false
+    }
+  },
+  "query_samples": {
+    "beijing": {
+      "tree_sample": {
+        "province": {
+          "raw_code": "11",
+          "normalized_code_6": "110000",
+          "name": "北京市",
+          "level": 1
+        },
+        "district_count": 16,
+        "examples": [
+          {
+            "code": "110101",
+            "name": "东城区"
+          },
+          {
+            "code": "110118",
+            "name": "密云区"
+          },
+          {
+            "code": "110119",
+            "name": "延庆区"
+          }
+        ]
+      },
+      "list_sample": {
+        "rows_level_1_3": 17,
+        "province": {
+          "padded_code": "110000000",
+          "code_6": "110000",
+          "name": "北京市",
+          "level": 1
+        },
+        "district_count": 16,
+        "example": {
+          "padded_code": "110101000",
+          "code_6": "110101",
+          "name": "东城区",
+          "level": 3
+        }
+      }
+    },
+    "hebei": {
+      "parent_query_rows_levels_1_2": 12,
+      "province": {
+        "padded_code": "130000000",
+        "code_6": "130000",
+        "name": "河北省",
+        "level": 1
+      },
+      "prefecture": {
+        "padded_code": "130100000",
+        "code_6": "130100",
+        "name": "石家庄市",
+        "level": 2
+      },
+      "county": {
+        "padded_code": "130102000",
+        "code_6": "130102",
+        "name": "长安区",
+        "level": 3,
+        "parent_padded": "130100000000"
+      },
+      "exact_lookups": {
+        "130100": {
+          "rows_level_1_3": 1,
+          "name": "石家庄市",
+          "level": 2
+        },
+        "130102": {
+          "rows_level_1_3": 1,
+          "name": "长安区",
+          "level": 3
+        }
+      }
+    },
+    "version_isolation_samples": {
+      "twojiang_500157": {
+        "present": true,
+        "name": "两江新区",
+        "level": 3
+      },
+      "653132": {
+        "present_in_sample": false,
+        "query_total": 0
+      },
+      "659013": {
+        "present_in_sample": false,
+        "query_total": 0
+      },
+      "caveat": "Absence of one or two specific 2026-later codes in a bounded query is only a sample consistency check, not proof about any full table or all 2026 changes; cut-off statement is 2025-12-31."
+    }
+  },
+  "code_length_conversion_rules": [
+    "getList tree with trimCode=true returns the level-1 province code trimmed to 2 digits (Beijing raw '11'); expand 2-digit province code to 6 digits (11 -> 110000) for 6-digit comparison. Beijing district children in the same tree response are 6-digit (e.g., 110101). Do not assume all tree rows are 6-digit.",
+    "getCodeList returns 9-digit codes. For level 1-3 province/prefecture/county rows, take the first 6 digits for comparison: 110000000 -> 110000; 110101000 -> 110101; 130100000 -> 130100; 130102000 -> 130102; 500157000 -> 500157.",
+    "Level-4 township codes remain 9 digits (e.g., 110101001) and are not truncated; they are outside the 3-level province/prefecture/county research table comparison.",
+    "The year field in sampled rows is 0 and is not publication year or data-year metadata; use the page cutoff statement and tableName Xzqh20251231 (cutoff 2025-12-31).",
+    "HTTP Last-Modified is not treated as page publication date; no explicit publication date is claimed."
+  ],
+  "reconciliation_with_T2026_research_table": {
+    "comparison_basis": "Official sample level 1-3 rows normalized to 6-digit codes and names compared against CTAmap T2026 thin research table and T2026 trusted transcription reference (non-official).",
+    "result": {
+      "sample_row_occurrences_levels_1_3": 49,
+      "unique_level_1_3_codes": 31,
+      "unique_exact_code_name_matches": 31,
+      "differences": [],
+      "beijing_tree_matched": 17,
+      "beijing_tree_total_levels_1_3": 17,
+      "beijing_list_matched": 17,
+      "beijing_list_total_levels_1_3": 17,
+      "hebei_parent_matched": 12,
+      "hebei_parent_total_levels_1_2": 12,
+      "hebei_exact_130100_matched": 1,
+      "hebei_exact_130102_matched": 1,
+      "twojiang_500157_matched": 1,
+      "all_level_1_3_sample_rows_matched": true,
+      "mismatch_count": 0,
+      "level4_rows_ignored": 12
+    },
+    "scope_note": "Sample-only reconciliation; not a full-table verification."
+  },
+  "complete_official_table_statistics_unchanged": {
+    "years_registered": 37,
+    "year_range": "1990-2026",
+    "same_period_thin_code_name_comparison_years": 37,
+    "official_full_code_name_years": 35,
+    "official_full_code_name_range": "1990-2024",
+    "trusted_transcription_full_years": 2,
+    "trusted_transcription_years": [
+      2025,
+      2026
+    ],
+    "official_aggregate_bounded_only_years": 0,
+    "T2026_category_unchanged": "trusted_transcription_full_match_non_official",
+    "T2026_full_official_table_upgrade": false,
+    "T2026_trusted_transcription_counts": {
+      "province": 34,
+      "prefecture": 333,
+      "county": 2845
+    },
+    "T2025_filled_by_this_delta": false,
+    "full_table_status_note": "Official NMI sampling supplements T2026 with partial official spot checks and rules only; complete T2026 code/name table remains trusted transcription (non-official). T2025 is not filled by this 2025-12-31 source."
+  },
+  "source_response_hashes": {
+    "beijing_tree_getList": {
+      "bytes": 1418,
+      "sha256": "f6dc42d4b166879a17a259ecfcaa6be17c01e8fe8b535db83c6286aa8b2a4cc8"
+    },
+    "beijing_getCodeList": {
+      "bytes": 2852,
+      "sha256": "559142d5e4ed1fcca435a771c4dac0ae849f45b37baa02662276cb4303888a7a"
+    },
+    "hebei_parent_getCodeList": {
+      "bytes": 2038,
+      "sha256": "07ea98337f3da6d3e994045f27a106940fe3e14c70ef2a25994df10f6815cda5"
+    },
+    "hebei_130100_getCodeList": {
+      "bytes": 239,
+      "sha256": "48625378d1793fbcdab80c30fce41d24f224916dad27b460be9897907ddbaec7"
+    },
+    "hebei_130102_getCodeList": {
+      "bytes": 994,
+      "sha256": "0770c1a805efad83b65d6632caf947991e799c864c979f44cf80b2c09648f835"
+    },
+    "chongqing_500157_getCodeList": {
+      "bytes": 968,
+      "sha256": "e784ddf2aa48f509b17dc8f9155dc5ecdc4b24d3ae4c4a19abacfba0940e3ace"
+    },
+    "query_653132_absent": {
+      "bytes": 72,
+      "sha256": "9e8d53e5f30a67afdf09442e20e77f0ad8da9d2d67b6b1148fda73d62a16c3cd"
+    },
+    "query_659013_absent": {
+      "bytes": 72,
+      "sha256": "9e8d53e5f30a67afdf09442e20e77f0ad8da9d2d67b6b1148fda73d62a16c3cd"
+    }
+  },
+  "not_claimed": [
+    "NOT a full official 2024 or 2025 static six-code table",
+    "NOT a full official table upgrade for T2026; full table remains trusted transcription",
+    "NOT proof that 2024/2025 official tables do not exist from 404 or zero-hit queries",
+    "NOT proof about all 2026 changes from absence of specific queried codes",
+    "NOT page publication date or document number inferred from HTTP Last-Modified",
+    "NOT derived single-copy promotion, source switch, national activation, online availability, or geometry/boundary/implementation-day verification"
+  ],
+  "promotion_note": "Coverage registration delta only; no derived copy, source switch, or online release is implied or recorded here."
+}
