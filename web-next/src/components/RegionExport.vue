@@ -38,6 +38,11 @@ const selectedFeature = ref(null)
 const loadingFeature = ref(false)
 const activeFormat = ref('')
 const nativeMeta = ref(null)
+const downloadState = ref('idle')
+const downloadYears = ref([])
+const downloadRowYears = ref([])
+let downloadController = null
+let downloadRequestId = 0
 let controller = null
 let previousFocus = null
 let requestId = 0
@@ -52,6 +57,119 @@ const validRegion = computed(() => validLevel.value && (/^\d{6}$/.test(provinceT
 const nationwideDense = computed(() => provinceText.value === 'all' && props.level !== 'province')
 const scopeLabel = computed(() => provinceText.value === 'all' ? `全国${levels[props.level] || ''}（原生精度）` : '本省（原生精度）')
 const downloadUrl = computed(() => `/api/download?${new URLSearchParams({ year: yearText.value })}`)
+const downloadYearNumber = computed(() => Number(yearText.value))
+const downloadYearAvailable = computed(() => downloadState.value === 'ready'
+  && validYear.value
+  && downloadYears.value.includes(downloadYearNumber.value)
+  && downloadRowYears.value.includes(downloadYearNumber.value))
+const downloadStatusText = computed(() => {
+  if (!validYear.value) return '请选择有效年份后下载。'
+  if (downloadState.value === 'loading') return '正在读取可下载年份…'
+  if (downloadState.value === 'error') return '下载范围暂不可用，请稍后重试。'
+  if (!downloadYearAvailable.value) {
+    const years = downloadYears.value
+    return years.length
+      ? `${yearText.value} 年完整数据暂未开放下载（当前可下载：${formatYearRanges(years)}）`
+      : '当前暂无可下载的年度完整数据。'
+  }
+  return ''
+})
+function formatYearRanges(years) {
+  const sorted = [...new Set(years)].sort((a, b) => a - b)
+  if (!sorted.length) return ''
+  const ranges = []
+  let start = sorted[0]
+  let prev = sorted[0]
+  for (let index = 1; index <= sorted.length; index += 1) {
+    const current = sorted[index]
+    if (current === prev + 1) { prev = current; continue }
+    ranges.push(start === prev ? String(start) : `${start}–${prev}`)
+    start = current
+    prev = current
+  }
+  return ranges.join('、')
+}
+function normalizeDownloadYears(raw) {
+  const seen = new Set()
+  for (const value of raw) {
+    const year = Number(value)
+    if (Number.isInteger(year) && year >= 1949 && year <= 2026) seen.add(year)
+  }
+  return [...seen].sort((a, b) => a - b)
+}
+function downloadPrecisionValue(value) {
+  return typeof value === 'string' && value.trim().toLowerCase() === 'native' ? 'native' : ''
+}
+function detectDownloadPrecision(payload, headerPrecision) {
+  const rows = Array.isArray(payload && payload.files) ? payload.files : []
+  return downloadPrecisionValue(payload && payload.precision) === 'native'
+    || downloadPrecisionValue(headerPrecision) === 'native'
+    || rows.some((row) => downloadPrecisionValue(row && row.precision) === 'native')
+    ? 'native'
+    : ''
+}
+function validDownloadRow(raw, year) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false
+  if (!Number.isSafeInteger(raw.bytes) || raw.bytes <= 0) return false
+  const rawUrl = typeof raw.url === 'string' ? raw.url.trim() : ''
+  if (!rawUrl.startsWith('/api/download?')) return false
+  try {
+    const parsed = new URL(rawUrl, 'https://example.invalid')
+    if (parsed.origin !== 'https://example.invalid' || parsed.pathname !== '/api/download' || parsed.hash) return false
+    if (parsed.searchParams.get('year') !== String(year)) return false
+  } catch {
+    return false
+  }
+  return true
+}
+async function loadDownloadAvailability() {
+  const id = ++downloadRequestId
+  downloadController?.abort()
+  downloadController = new AbortController()
+  downloadState.value = 'loading'
+  downloadYears.value = []
+  downloadRowYears.value = []
+  try {
+    const response = await fetch('/api/files', {
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+      signal: downloadController.signal
+    })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const payload = await response.json()
+    if (!payload || !Array.isArray(payload.files)) throw new Error('文件清单格式不正确')
+    let scopeYears = null
+    if (payload.scope !== undefined) {
+      if (!payload.scope || !Array.isArray(payload.scope.availableYears)) throw new Error('下载范围格式不正确')
+      scopeYears = normalizeDownloadYears(payload.scope.availableYears)
+    }
+    const headerPrecision = response.headers && typeof response.headers.get === 'function'
+      ? response.headers.get('X-CTAmap-Precision')
+      : ''
+    if (detectDownloadPrecision(payload, headerPrecision) !== 'native') throw new Error('下载清单未标注原始精度')
+    const rows = new Set()
+    for (const raw of payload.files) {
+      const year = Number(raw && raw.year)
+      if (!Number.isInteger(year) || year < 1949 || year > 2026) continue
+      if (validDownloadRow(raw, year)) rows.add(year)
+    }
+    const rowYears = [...rows].sort((a, b) => a - b)
+    const availableYears = scopeYears !== null ? scopeYears.filter((year) => rows.has(year)) : rowYears
+    if (id !== downloadRequestId) return
+    downloadYears.value = availableYears
+    downloadRowYears.value = rowYears
+    downloadState.value = 'ready'
+  } catch (error) {
+    if (id !== downloadRequestId || isAbortError(error)) return
+    downloadState.value = 'error'
+  }
+}
+function cancelDownloadAvailability() {
+  downloadRequestId += 1
+  downloadController?.abort()
+  downloadController = null
+  downloadState.value = 'idle'
+}
 const titleText = computed(() => props.selectedOnly ? '下载所选区划' : '导出当前范围')
 const eyebrowText = computed(() => props.selectedOnly ? 'CTAmap · 原始数据下载' : 'CTAmap · 原始数据导出')
 const selectedLabel = computed(() => {
@@ -162,6 +280,7 @@ function show() {
   nativeMeta.value = null
   open.value = true
   nextTick(() => dialog.value?.focus())
+  if (!props.selectedOnly) loadDownloadAvailability()
   if (!props.selectedOnly) return
   if (!validYear.value) { message.value = '请选择 1949—2026 年的有效年份。'; return }
   if (!validLevel.value) { message.value = '请选择有效的区划层级。'; return }
@@ -171,6 +290,7 @@ function show() {
 
 function close() {
   cancelRequest()
+  cancelDownloadAvailability()
   selectedFeature.value = null
   open.value = false
   nextTick(() => {
@@ -545,6 +665,7 @@ watch(() => [props.year, props.level, props.province, props.featureId, props.sel
 })
 onBeforeUnmount(() => {
   cancelRequest()
+  cancelDownloadAvailability()
   selectedFeature.value = null
 })
 </script>
@@ -579,8 +700,10 @@ onBeforeUnmount(() => {
         <template v-else>
           <template v-if="nationwideDense">
             <p class="re-status">全国地级 / 县级原生几何范围过大，本站不提供简化替代，也不以简图冒充原始数据。请下载 {{ yearText }} 年完整数据后自行裁切。</p>
-            <a v-if="validYear" :href="downloadUrl" class="re-link">下载 {{ yearText }} 年完整 GeoPackage</a>
-            <span v-else class="re-muted">请选择有效年份后下载。</span>
+            <template v-if="validYear && downloadYearAvailable">
+              <a :href="downloadUrl" class="re-link">下载 {{ yearText }} 年完整 GeoPackage</a>
+            </template>
+            <span v-else class="re-muted">{{ downloadStatusText }}</span>
           </template>
           <template v-else>
             <fieldset>
@@ -599,8 +722,10 @@ onBeforeUnmount(() => {
           <div class="re-original">
             <strong>需要全年数据？</strong>
             <p>年度 GeoPackage 包含该年省、地、县三级原始精度数据，不受当前范围或选中区划限制；具体内容以数据服务提供的版本为准。</p>
-            <a v-if="validYear" :href="downloadUrl" class="re-link">下载 {{ yearText }} 年 GeoPackage</a>
-            <span v-else class="re-muted">请选择有效年份后下载。</span>
+            <template v-if="validYear && downloadYearAvailable">
+              <a :href="downloadUrl" class="re-link">下载 {{ yearText }} 年 GeoPackage</a>
+            </template>
+            <span v-else class="re-muted">{{ downloadStatusText }}</span>
           </div>
         </template>
       </section>

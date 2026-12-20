@@ -928,7 +928,7 @@ onUnmounted(() => {
   <div class="downloads">
     <header class="page-head">
       <h1>下载年度行政区划数据</h1>
-      <p class="lede">选择年份和格式，下载当年行政区划数据。年度包为发布快照，不含后续协作修订。</p>
+      <p class="lede">选择已核验开放的年份、图层和格式，下载当年行政区划数据。年度包为发布快照，不含后续协作修订；地图可浏览 1949–2026 共 78 年，年度下载按已核验年份独立开放，实际可下载年份以本页及 <code>/api/files</code> 返回为准。</p>
     </header>
 
 
@@ -980,33 +980,7 @@ onUnmounted(() => {
           <AnnualFormat v-model="selectedFormat" />
           <p v-if="activeFile.whole === true" class="state" role="note">真实四层整包（省/地/县/十段线），沿用旧无 layer URL。</p>
           <p v-if="activeFile.previewOnly" class="state" role="note">本机研究预览（{{ activeFile.previewName }}），不代表公开发布或生产许可。</p>
-          <p class="panel-label">文件信息</p>
-          <dl class="facts" aria-label="当前年度的文件信息">
-            <div class="fact">
-              <dt>大小</dt>
-              <dd>{{ sizeText(activeFile) }} <button v-if="activeFile.sizeStates[selectedFormat] === 'error'" type="button" @click="calculateSelectedSize">重试</button></dd>
-            </div>
-            <div class="fact">
-              <dt>格式</dt>
-              <dd>{{ formatLabel }}{{ selectedFormat === 'gpkg' ? '' : ' · ZIP' }}</dd>
-            </div>
-            <div class="fact">
-              <dt>公开版本</dt>
-              <dd>{{ downloadSourceLabel(activeFile, selectedFormat) }}</dd>
-            </div>
-            <div class="fact">
-              <dt>精度</dt>
-              <dd>{{ downloadPrecisionLabel(activeFile) }}</dd>
-            </div>
-            <div class="fact">
-              <dt>溯源标识</dt>
-              <dd>{{ downloadVersionLabel(activeFile, selectedFormat) }}</dd>
-            </div>
-            <div class="fact fact--sha">
-              <dt>SHA-256</dt>
-              <dd class="fact__sha">{{ downloadShaLabel(activeFile, selectedFormat) }}</dd>
-            </div>
-          </dl>
+          <!-- 单位总数与类型计数摘要由摘要组件接入；此处不再展示公开版本/精度/溯源/SHA 技术块。 -->
         </div>
         <div v-else class="selection__facts selection__facts--state">
           <div v-if="selectionState === 'error'" class="state state--error" role="alert">
@@ -1031,7 +1005,7 @@ onUnmounted(() => {
               :download="fileName(activeFile)"
             >
               <span class="download-cta__title">一键下载 {{ activeFile.year }} 年{{ layerMode ? activeLayerLabel : '' }}数据</span>
-              <span class="download-cta__meta"><template v-if="layerMode">{{ activeLayerLabel }} · </template>{{ formatLabel }} · {{ sizeText(activeFile) }} · {{ downloadPrecisionLabel(activeFile) }}</span>
+              <span class="download-cta__meta"><template v-if="layerMode">{{ activeLayerLabel }} · </template>{{ formatLabel }} · {{ sizeText(activeFile) }}</span>
             </a>
             <button type="button" class="button button--quiet" @click="copySelectedCitation">复制引用信息</button>
             <BatchDownload :year="selectedYear" :format="selectedFormat" :files="batchFiles" :calculate-size="calculateSelectedSize" @select-year="selectYear" @retry-size="calculateSelectedSize" @refresh-files="loadFullList" />
@@ -1124,7 +1098,7 @@ onUnmounted(() => {
         <div class="page-notes__body">
           <template v-if="nativePrecision">
             <p>
-              当前年度包来自 CTAmap 团队修订公开版（1949–2026），为原始精度研究数据，几何保留原始顶点；<template v-if="correctedYearsText">其中 {{ correctedYearsText }} 年已应用经审核的修正版（见“公开版本”标注）；</template>Shapefile、KML、GeoJSON 为同精度格式转换，不代表法定测绘精度。R1/R2 仅作溯源标识。
+              当前年度包来自 CTAmap 团队修订公开版（1949–2026），为原始精度研究数据，几何保留原始顶点；<template v-if="correctedYearsText">其中 {{ correctedYearsText }} 年已应用经审核的修正版；</template>Shapefile、KML、GeoJSON 为同精度格式转换，不代表法定测绘精度。R1/R2 仅作溯源标识。地图覆盖 1949–2026 共 78 年，年度下载仅开放已核验年份。
             </p>
             <p v-if="hasLocalSource">
               本地研究批次仅供本地研究，不代表已公开发布或授权再分发；可下载年份与范围以 <code>/api/files</code> 原生精度范围（<code>scope.availableYears</code> / 实际文件年份）及页面目录为准；历史 Zenodo v2.0（2000–2026）记录仅对应旧出版范围，不适用于当前 1949–2026 团队版，也不替代当前版引用与许可说明；1949–1979 年早期数据存在已知问题，详见
@@ -1137,7 +1111,7 @@ onUnmounted(() => {
           </template>
           <template v-else>
             <p>
-              年度包统一采用 CTAmap 团队修订公开版（1949–2026）口径，来源与精度以页面标注为准：仅提供可信原精度年度包，不使用简化版替代；本地研究批次仅供本地研究，不代表已公开发布或授权再分发。R1/R2 仅作溯源标识。
+              年度包统一采用 CTAmap 团队修订公开版（1949–2026）口径，来源与精度以页面标注为准：仅提供可信原精度年度包，不使用简化版替代；本地研究批次仅供本地研究，不代表已公开发布或授权再分发。R1/R2 仅作溯源标识。地图年份与下载年份独立：地图覆盖 1949–2026 共 78 年，年度下载仅展示已核验年份。
             </p>
             <p>
               可下载年份与范围以 <code>/api/files</code> 原生精度范围（<code>scope.availableYears</code> / 实际文件年份）及页面目录为准；历史 Zenodo v2.0（2000–2026）记录仅对应旧出版范围，不适用于当前 1949–2026 团队版，也不替代当前版引用与许可说明；1949 年为名义快照，详见
