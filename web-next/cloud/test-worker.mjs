@@ -1166,3 +1166,398 @@ test('worker native meta: scoped route exposes year-index counts without geometr
   assert.equal(unavailableBody.ok, false);
   assert.equal(Object.hasOwn(unavailableBody, 'levelCounts'), false);
 });
+
+// --- Full-history omitted-year normal Worker entry regression (clean-checkout synthetic R2/ASSETS fixture) ---
+// The only fixed metadata is the public 11.5KB full-root index pin required by the production release map.
+// Everything else (manifest, scope registry, 78-year thin history index, overlays, versions/current) is synthetic.
+const FULL_HISTORY_ROOT_INDEX_B64 = [
+  'eyJjb3ZlcmFnZSI6eyJjb21wbGV0ZSI6dHJ1ZSwiZnVsbENvdmVyYWdlIjp0cnVlLCJsZXZlbHMiOlsicHJvdmluY2UiLCJwcmVmZWN0dXJlIiwiY291bnR5',
+  'Il0sIm1vZGUiOiJmdWxsIiwibm90TmF0aW9ud2lkZSI6ZmFsc2UsInllYXJzIjpbMTk0OSwxOTUwLDE5NTEsMTk1MiwxOTUzLDE5NTQsMTk1NSwxOTU2LDE5',
+  'NTcsMTk1OCwxOTU5LDE5NjAsMTk2MSwxOTYyLDE5NjMsMTk2NCwxOTY1LDE5NjYsMTk2NywxOTY4LDE5NjksMTk3MCwxOTcxLDE5NzIsMTk3MywxOTc0LDE5',
+  'NzUsMTk3NiwxOTc3LDE5NzgsMTk3OSwxOTgwLDE5ODEsMTk4MiwxOTgzLDE5ODQsMTk4NSwxOTg2LDE5ODcsMTk4OCwxOTg5LDE5OTAsMTk5MSwxOTkyLDE5',
+  'OTMsMTk5NCwxOTk1LDE5OTYsMTk5NywxOTk4LDE5OTksMjAwMCwyMDAxLDIwMDIsMjAwMywyMDA0LDIwMDUsMjAwNiwyMDA3LDIwMDgsMjAwOSwyMDEwLDIw',
+  'MTEsMjAxMiwyMDEzLDIwMTQsMjAxNSwyMDE2LDIwMTcsMjAxOCwyMDE5LDIwMjAsMjAyMSwyMDIyLDIwMjMsMjAyNCwyMDI1LDIwMjZdfSwiZm9ybWF0Ijoi',
+  'Y3RhbWFwLW5hdGl2ZS1mZWF0dXJlcyIsImZ1bGxDb3ZlcmFnZSI6dHJ1ZSwib3ZlcmxheSI6bnVsbCwicHJlY2lzaW9uIjoibmF0aXZlIiwicHJldmlld09u',
+  'bHkiOmZhbHNlLCJzY2hlbWFWZXJzaW9uIjoxLCJzY29wZSI6ImZ1bGwtbmF0aW9uYWwiLCJzaW1wbGlmaWVkIjpmYWxzZSwieWVhcnMiOnsiMTk0OSI6eyJi',
+  'eXRlcyI6NTY3ODksImtleSI6Im5hdGl2ZS1mZWF0dXJlcy9pbmRleC8xOTQ5Lmpzb24iLCJzaGEyNTYiOiJiYzU1MGNhODUxM2QzNzU2OTRlZmUxMDI2NGNm',
+  'NjBjYTBjOWU1OGVmNjZkNzA3YmJjYzc2ODY3YjFmOTBkMDllIn0sIjE5NTAiOnsiYnl0ZXMiOjcxOTM2LCJrZXkiOiJuYXRpdmUtZmVhdHVyZXMvaW5kZXgv',
+  'MTk1MC5qc29uIiwic2hhMjU2IjoiYzU1YTgzOGEwYzkxYTgyNjA3ZWM4MDRmM2JjNWNlOGMwMDk0MjQ2M2QwMDQ3ODUxMTZmN2RjYzgzMjliNGVjZCJ9LCIx',
+  'OTUxIjp7ImJ5dGVzIjo2ODk1OSwia2V5IjoibmF0aXZlLWZlYXR1cmVzL2luZGV4LzE5NTEuanNvbiIsInNoYTI1NiI6IjcxNjM3NmRhYTBiYjk3NzgzZDYz',
+  'YWY5NjY2ZWI0M2JiZGNhZDYzZGIwNWYxYjk5MTEyMjdhNTZmY2E3NjEyYWYifSwiMTk1MiI6eyJieXRlcyI6NzUyNjMsImtleSI6Im5hdGl2ZS1mZWF0dXJl',
+  'cy9pbmRleC8xOTUyLmpzb24iLCJzaGEyNTYiOiJhOTYzZWUwZGM1NmExNzQ0MjQxYTU1YTdjN2NhN2FlZmE1ZDhjOTA3YjIzZjA3NGZlMDc4ZTA3ZGVhNzQ3',
+  'YmFkIn0sIjE5NTMiOnsiYnl0ZXMiOjUyMzgwLCJrZXkiOiJuYXRpdmUtZmVhdHVyZXMvaW5kZXgvMTk1My5qc29uIiwic2hhMjU2IjoiNjk0NDQzMzVjYjZm',
+  'YTZkOWNjYWY5MjM1YmY2YTNhODdjOWExODUxYWM1ZWVhOWM4OTRlZTAzNzIxMDU3ZGM0MyJ9LCIxOTU0Ijp7ImJ5dGVzIjo0ODkyNSwia2V5IjoibmF0aXZl',
+  'LWZlYXR1cmVzL2luZGV4LzE5NTQuanNvbiIsInNoYTI1NiI6IjkzNDBlZTYzMDI4NjhmNzlhMWRiYTY5MjAzM2MxZDU5ZmE3MWRjNzY1MTdkY2M1OWJiMjY1',
+  'NzE0NzA0NWI1ZGIifSwiMTk1NSI6eyJieXRlcyI6Njg4OTQsImtleSI6Im5hdGl2ZS1mZWF0dXJlcy9pbmRleC8xOTU1Lmpzb24iLCJzaGEyNTYiOiJjYjhj',
+  'MTU3MzU1NTdmYmU5MTgyOTQyZDA4Nzg3M2E4MDcxY2Y4NjFmYjQyNDhlMjEwOTgxNzhkMjM5ZjVhZjk1In0sIjE5NTYiOnsiYnl0ZXMiOjM0MzQ4LCJrZXki',
+  'OiJuYXRpdmUtZmVhdHVyZXMvaW5kZXgvMTk1Ni5qc29uIiwic2hhMjU2IjoiODdlY2U2NzJhYWU3ZjNjNGMwOTNmNDY3OTUwNGUyY2I4NDg4YTM4ZTg0NDNh',
+  'OWE1YmU2YWJiNGJjYmM0MGFjYSJ9LCIxOTU3Ijp7ImJ5dGVzIjoyOTcyMiwia2V5IjoibmF0aXZlLWZlYXR1cmVzL2luZGV4LzE5NTcuanNvbiIsInNoYTI1',
+  'NiI6IjJhMGVjMjNjYTg2ZjAyNjExOGEwZDc1MTljNTE1YzliZGI4NWM0MDFkYjViN2MzNGZlNzc3Mzg2NGNjYTUyOTEifSwiMTk1OCI6eyJieXRlcyI6MzM1',
+  'MzksImtleSI6Im5hdGl2ZS1mZWF0dXJlcy9pbmRleC8xOTU4Lmpzb24iLCJzaGEyNTYiOiJiNGQxYTMwZTk5MDc0ZmJjNmI1ZmQ2NjAyZDEyNDZiMTU1M2Uz',
+  'MDU4YWI5OWI0MzIxNGRmZDA5MDRmNGJhMzllIn0sIjE5NTkiOnsiYnl0ZXMiOjI1MTkxLCJrZXkiOiJuYXRpdmUtZmVhdHVyZXMvaW5kZXgvMTk1OS5qc29u',
+  'Iiwic2hhMjU2IjoiN2NmYzA1OWRkMGY0NjE2MzVhNDI1ZjE4MTQ0ODA0NDY4MTJkZTU5MTcwMzExNDg1ZjdmNjA2NGZlOTQ4ZWUxMCJ9LCIxOTYwIjp7ImJ5',
+  'dGVzIjozMzMzMiwia2V5IjoibmF0aXZlLWZlYXR1cmVzL2luZGV4LzE5NjAuanNvbiIsInNoYTI1NiI6IjYxNTdkNjMyYzFlNDA3ZWRjYzYzOTdhOWRlNmJh',
+  'NjE1ODU5ZjE3ZDI1Zjk1YmZiYWZkYmNjYjUwOGRjOTAzYTYifSwiMTk2MSI6eyJieXRlcyI6NDcyOTMsImtleSI6Im5hdGl2ZS1mZWF0dXJlcy9pbmRleC8x',
+  'OTYxLmpzb24iLCJzaGEyNTYiOiJiZjJlMWMwMzhlMTVmN2ZhMzk5MzhkM2IwOGI0MDQ5ZThkZDJjMjZkNjUwYzNjYWVlNGQzMjdlZDEyYmRmOGNmIn0sIjE5',
+  'NjIiOnsiYnl0ZXMiOjQxMjE2LCJrZXkiOiJuYXRpdmUtZmVhdHVyZXMvaW5kZXgvMTk2Mi5qc29uIiwic2hhMjU2IjoiM2MzZjU3NTE1NTYyNTRmZWJkZGM5',
+  'YzMwMWM0MTY5MjZlNWU5YzI1NzZlMDQyODkwM2M1MGMxY2Y1Mjg5ZDVmNCJ9LCIxOTYzIjp7ImJ5dGVzIjozMzg3NSwia2V5IjoibmF0aXZlLWZlYXR1cmVz',
+  'L2luZGV4LzE5NjMuanNvbiIsInNoYTI1NiI6IjVhMjk5YmFkMGE1NjY0ZmM1YTUxMTA2MGFlZGE2MjAxZWE0MGY5NGUzMjBhYzI0NTYxMmNlNWQzY2U1OTI4',
+  'OWIifSwiMTk2NCI6eyJieXRlcyI6MjgwMDksImtleSI6Im5hdGl2ZS1mZWF0dXJlcy9pbmRleC8xOTY0Lmpzb24iLCJzaGEyNTYiOiJjZDU1OTM0MWMxNzA2',
+  'ZDA3OThiY2M5ZjU0NDY4NDRhZjFiYmZlOWFmNGU0NjZjM2U3NmFiNmZkN2E4NjY3MWE3In0sIjE5NjUiOnsiYnl0ZXMiOjI4MjQzLCJrZXkiOiJuYXRpdmUt',
+  'ZmVhdHVyZXMvaW5kZXgvMTk2NS5qc29uIiwic2hhMjU2IjoiOGY3NjJjYzFiMzE2YmU1MTc3MzZkYmFmN2U0ZDFiOTU2ZThjMWFjY2E1ZWZhZGYwZjRjYmZj',
+  'ZDI2MWExMGUxMSJ9LCIxOTY2Ijp7ImJ5dGVzIjoyNDg2Nywia2V5IjoibmF0aXZlLWZlYXR1cmVzL2luZGV4LzE5NjYuanNvbiIsInNoYTI1NiI6IjZkZjhm',
+  'Nzc3ODc2YjA1Y2MzZjFmNjdmM2E0OTJjOTliZTY4MzBjYmY3ZGU5YmQyNDZkNjg2OTNhNWU1ZGQ3NzkifSwiMTk2NyI6eyJieXRlcyI6MjQ3MDQsImtleSI6',
+  'Im5hdGl2ZS1mZWF0dXJlcy9pbmRleC8xOTY3Lmpzb24iLCJzaGEyNTYiOiJhNzhlMzk5OTM2ZTBiMGViNWYzYjI0MGQ1OTdjMDkxNmJiYjU4ZGNjMzVmZTI3',
+  'NmY5YTVlNDRiOTRhZjM2N2M1In0sIjE5NjgiOnsiYnl0ZXMiOjI0ODg1LCJrZXkiOiJuYXRpdmUtZmVhdHVyZXMvaW5kZXgvMTk2OC5qc29uIiwic2hhMjU2',
+  'IjoiZDhjNGQzMjQ3NTkxZjgyNThlMzc5MWI1OTRhNDA1YmQxMjgwNjRhMzhmMDEzOWUxYTI4NmRiZTdmYWYwN2FhNyJ9LCIxOTY5Ijp7ImJ5dGVzIjoyODk3',
+  'MCwia2V5IjoibmF0aXZlLWZlYXR1cmVzL2luZGV4LzE5NjkuanNvbiIsInNoYTI1NiI6IjNlNWNhZGI4NzEwNmZmMDkwZjMxM2I0MDRmOGNlYTllMzAxZTlm',
+  'MmIzYzljYThkMjA0M2U0N2I4OGFhNDY4MjIifSwiMTk3MCI6eyJieXRlcyI6MzAzNDEsImtleSI6Im5hdGl2ZS1mZWF0dXJlcy9pbmRleC8xOTcwLmpzb24i',
+  'LCJzaGEyNTYiOiIzZDQwMWY3OWQ4OTM0ZjE0OTFlNzgwY2Y5MzljNmNlMjdmODBmMjM2NTRkNWJiNzNhNWVjNzFkNzE1YmNiMzY5In0sIjE5NzEiOnsiYnl0',
+  'ZXMiOjI1NjIwLCJrZXkiOiJuYXRpdmUtZmVhdHVyZXMvaW5kZXgvMTk3MS5qc29uIiwic2hhMjU2IjoiMDY2ODJmNWVjY2I3MjYwMjllMTMyOTVkZjQyNDAx',
+  'NWIwMGMwODRmYzM0MTU3ZjI1M2IyMTExMzk0MjgwNGU1MiJ9LCIxOTcyIjp7ImJ5dGVzIjoyNjA4OCwia2V5IjoibmF0aXZlLWZlYXR1cmVzL2luZGV4LzE5',
+  'NzIuanNvbiIsInNoYTI1NiI6IjcyMzhhMzg0MmRmZGQ3MmNiODZlYzY2NTBlYmI0OTk1OTU2YjMzYzkwYTA2NDI0YTBhODU1YzYyNGMwM2E4NDcifSwiMTk3',
+  'MyI6eyJieXRlcyI6MjU2ODYsImtleSI6Im5hdGl2ZS1mZWF0dXJlcy9pbmRleC8xOTczLmpzb24iLCJzaGEyNTYiOiI0MDM4ZTI0MTE4MTg2ODc4NjU5Y2Fi',
+  'YzNmMzc3MTZjOWUzZGY0ZTcxMWE5YTFjMzBiZDNhMTliMTQwN2RjMzYyIn0sIjE5NzQiOnsiYnl0ZXMiOjI1MTUyLCJrZXkiOiJuYXRpdmUtZmVhdHVyZXMv',
+  'aW5kZXgvMTk3NC5qc29uIiwic2hhMjU2IjoiMGJlMjE1NjExMWVmYzNlN2U5NWQxOGNjNTBjYTI5YjZmNzY0NzRmYzg3MDE3Y2I2ZGZlMmU3ZDdhYzgwMjky',
+  'MyJ9LCIxOTc1Ijp7ImJ5dGVzIjoyODIzMywia2V5IjoibmF0aXZlLWZlYXR1cmVzL2luZGV4LzE5NzUuanNvbiIsInNoYTI1NiI6IjAzNTE5MmRjYzUwNTBm',
+  'NzlkZDkwZGExY2QyZGNiNDNmYjU1MTFhNmU2NGVlYmNhYjVmY2E5NDljODkwOTU0MGIifSwiMTk3NiI6eyJieXRlcyI6MjUzNTQsImtleSI6Im5hdGl2ZS1m',
+  'ZWF0dXJlcy9pbmRleC8xOTc2Lmpzb24iLCJzaGEyNTYiOiI3OWUyOGQxNDk0YmZjYTRkOGU2OGJhNDQ1YTI2OGExNGM0N2Q4OGM4MjlkMzU5MGM4NDlkM2Nl',
+  'MGMxMWQxYmRhIn0sIjE5NzciOnsiYnl0ZXMiOjI1MzU0LCJrZXkiOiJuYXRpdmUtZmVhdHVyZXMvaW5kZXgvMTk3Ny5qc29uIiwic2hhMjU2IjoiNWZiZTEz',
+  'OGIyMjY4MDA4ZGY3YmM3MzEyMTE1NmQ0OWVkZjE5NDlmNDM1Njg3NDIwYmJkMTBlYmVkYjViNzg1YyJ9LCIxOTc4Ijp7ImJ5dGVzIjoyNTU1NCwia2V5Ijoi',
+  'bmF0aXZlLWZlYXR1cmVzL2luZGV4LzE5NzguanNvbiIsInNoYTI1NiI6IjI1MjU1YzUyNjQyNDRjNjUxM2I4NDFjYWU3OTMwMTMwZjA4Yjg5Y2U1NmU3Yjlj',
+  'ZDY4ODY2NjM4OTExMDkxYWEifSwiMTk3OSI6eyJieXRlcyI6MjgzMDIsImtleSI6Im5hdGl2ZS1mZWF0dXJlcy9pbmRleC8xOTc5Lmpzb24iLCJzaGEyNTYi',
+  'OiJmYThjZGNiOWY5N2RjOGIwYjE5YWZiY2M0ODAyZTkxNjgzZmY0ZjFlNDIzMWNkY2JjZDY2ZGJkNjM2ZDMyOGMzIn0sIjE5ODAiOnsiYnl0ZXMiOjE3NjE4',
+  'LCJrZXkiOiJuYXRpdmUtZmVhdHVyZXMvaW5kZXgvMTk4MC5qc29uIiwic2hhMjU2IjoiYTg5NDIyMjZiZjc5NjJkMjQxNTNiNzkzYTQzZGFhOTE3NWZlNDVh',
+  'NDBiNTdmNTMzYzI2ODZkOWYzYzVkNTUwOSJ9LCIxOTgxIjp7ImJ5dGVzIjoxNzYyMSwia2V5IjoibmF0aXZlLWZlYXR1cmVzL2luZGV4LzE5ODEuanNvbiIs',
+  'InNoYTI1NiI6ImFlNmI0Nzc3Y2E3OGQ2ODQ5OWQ4OWVhODU5OTk5M2UwMjU0NGZlODk5OGE0ZjM1MzZkNTJjNDJmODU0ODI1MDQifSwiMTk4MiI6eyJieXRl',
+  'cyI6MTc2MTksImtleSI6Im5hdGl2ZS1mZWF0dXJlcy9pbmRleC8xOTgyLmpzb24iLCJzaGEyNTYiOiJjN2M4NTUxYjJlMjRjOGIyN2NmZDAwOGNlZjc2ZDVl',
+  'Y2Q2ZjQyNGQ3NjgxMTcyMmY2ZmFkNDMwNTk1YjIxYTExIn0sIjE5ODMiOnsiYnl0ZXMiOjE3NjIyLCJrZXkiOiJuYXRpdmUtZmVhdHVyZXMvaW5kZXgvMTk4',
+  'My5qc29uIiwic2hhMjU2IjoiNTg2ZGI0OGE4ZmQyMGFkNzYxNDVmNjdlYzM4NjdiNGJjMGMyNzJjOTlhMzZkZjQ4YTlmZDMxNmY2YjlkOTAwZiJ9LCIxOTg0',
+  'Ijp7ImJ5dGVzIjoxNzYyMCwia2V5IjoibmF0aXZlLWZlYXR1cmVzL2luZGV4LzE5ODQuanNvbiIsInNoYTI1NiI6Ijg2MTFkZmI4MzY0YTA5OWIzYjA3NzUw',
+  'MjllNzIxNDdiMjQyMDhmZjZhM2I2YzE1YzA1NDVhODM1ZDRlMGNmNGIifSwiMTk4NSI6eyJieXRlcyI6MTc2MjIsImtleSI6Im5hdGl2ZS1mZWF0dXJlcy9p',
+  'bmRleC8xOTg1Lmpzb24iLCJzaGEyNTYiOiJkY2IwMWYyN2E3YTIzYTEwNjAxNzU3OWY4NDMxMDJjNWMwZjJhN2I5NzYxM2RjODlmYTljMDA1NDk2NDU4M2Jk',
+  'In0sIjE5ODYiOnsiYnl0ZXMiOjE3NjIxLCJrZXkiOiJuYXRpdmUtZmVhdHVyZXMvaW5kZXgvMTk4Ni5qc29uIiwic2hhMjU2IjoiZGNlODBlZjNiNjc3ZTVj',
+  'MGI1MDE1NDljZTM2OTk3MzE3ZDk1YzFlYzQ3NzAzOWRkNjJmYjIyMGQwZDdlZmQwNyJ9LCIxOTg3Ijp7ImJ5dGVzIjoxNzYyMywia2V5IjoibmF0aXZlLWZl',
+  'YXR1cmVzL2luZGV4LzE5ODcuanNvbiIsInNoYTI1NiI6ImViNDYwZmIxMGIzZGVmMzk3YmM4NTcwMTc4NGYxNjg0YmYyOWJkMzZkMWE3NTc0YzAwMDQwMTA0',
+  'YWEzMTRkNmMifSwiMTk4OCI6eyJieXRlcyI6MTc2MjQsImtleSI6Im5hdGl2ZS1mZWF0dXJlcy9pbmRleC8xOTg4Lmpzb24iLCJzaGEyNTYiOiI5MTZjN2U0',
+  'YTkzYTg2NDk3Y2FjOTNlZWM3OTk5MDcyMzliMjQ3YjFhMzIxMTA4ZmIyODg5ZDBlNWYzNGRhNzhiIn0sIjE5ODkiOnsiYnl0ZXMiOjE4MjA1LCJrZXkiOiJu',
+  'YXRpdmUtZmVhdHVyZXMvaW5kZXgvMTk4OS5qc29uIiwic2hhMjU2IjoiMTgzNTZhNDdlNTQxYTEzMWRmZDc3ZmIxOTA4MjcwMzY3ZWVhNzkyM2ZjNGRlMDNj',
+  'NjQxYjRkNzYxYmY4MGZhNSJ9LCIxOTkwIjp7ImJ5dGVzIjoyMDg4NCwia2V5IjoibmF0aXZlLWZlYXR1cmVzL2luZGV4LzE5OTAuanNvbiIsInNoYTI1NiI6',
+  'ImJhYWY0MGZkMzIxY2ZlMDQxMWY1MTViMjFjNTI3ZGI4ZjAzMDVmMmQxNDY2MDMxMzYzZDVjNGZkZGM5Mjg2MWEifSwiMTk5MSI6eyJieXRlcyI6MjA4ODQs',
+  'ImtleSI6Im5hdGl2ZS1mZWF0dXJlcy9pbmRleC8xOTkxLmpzb24iLCJzaGEyNTYiOiIwNjYzZTM4OGJhNjA4MGM5NTkyZWY4N2RkYzQ2YjU2OWJkZWNjOTNm',
+  'OWI5YWNlZDhkNGQzNTEwZmFlMTgzMjhkIn0sIjE5OTIiOnsiYnl0ZXMiOjIwODg0LCJrZXkiOiJuYXRpdmUtZmVhdHVyZXMvaW5kZXgvMTk5Mi5qc29uIiwi',
+  'c2hhMjU2IjoiOGY0OTY2OWI0YWM3ZjFiNGJkN2Y1NGQwYzYwN2I0YzkwZjFkMWQyNDg5NWNhMDE5MjcxMjM4MWI5OGEzNzM1YSJ9LCIxOTkzIjp7ImJ5dGVz',
+  'IjoyMDg4NCwia2V5IjoibmF0aXZlLWZlYXR1cmVzL2luZGV4LzE5OTMuanNvbiIsInNoYTI1NiI6IjI2MDc5YTljOWQwNmM4OGUyMDRlMzgyYzMyZWJkOThi',
+  'MTExYjZlMjZmNGM5Y2E2OTg1NTA2YWFjYjM4NWRhZGUifSwiMTk5NCI6eyJieXRlcyI6MjA5MjEsImtleSI6Im5hdGl2ZS1mZWF0dXJlcy9pbmRleC8xOTk0',
+  'Lmpzb24iLCJzaGEyNTYiOiI3NWRhODJlOTExY2IzMTYzZWQ3MzljZjIyZjJmNjdlZjk3ZmNlZWViM2YyOTZlNTMxZDEzZjUwZDIyZDAxZmUzIn0sIjE5OTUi',
+  'OnsiYnl0ZXMiOjE5MTMzLCJrZXkiOiJuYXRpdmUtZmVhdHVyZXMvaW5kZXgvMTk5NS5qc29uIiwic2hhMjU2IjoiZTk5MjYxODkzYTg0ZDU2MDA2NjEzZDFl',
+  'NDk2ZTI5Y2RlN2U1NTUxZjRhYjliODM3ZjM4NDc3YTg4NWFkMDVkYiJ9LCIxOTk2Ijp7ImJ5dGVzIjoxOTEzNCwia2V5IjoibmF0aXZlLWZlYXR1cmVzL2lu',
+  'ZGV4LzE5OTYuanNvbiIsInNoYTI1NiI6ImFkYzM2OGI4NmJhNDA2YWY1ZGEwZTI5Y2NhOGNmZjk0NzA4NjVhNWFjMWIxYmNhN2Q5NTM0YTRhZDQwNzVhYzUi',
+  'fSwiMTk5NyI6eyJieXRlcyI6MjA1MjcsImtleSI6Im5hdGl2ZS1mZWF0dXJlcy9pbmRleC8xOTk3Lmpzb24iLCJzaGEyNTYiOiJlOWZhNjE3MmRjYjA4YjQ3',
+  'OGE2ZGQwZTYzZDQ4ZTBkMjU4NDQxNDMyNjI5MDMwMjFkZDBlNDNmZjBiOGIwNmQ1In0sIjE5OTgiOnsiYnl0ZXMiOjE5OTQxLCJrZXkiOiJuYXRpdmUtZmVh',
+  'dHVyZXMvaW5kZXgvMTk5OC5qc29uIiwic2hhMjU2IjoiNDRjZDFhNjFkY2ExODljYjIzZjkyNTFhMjkwMTA2NWI3MDU0YmI1MDYwYWZhMGU3NGFkNmY1MWZi',
+  'MzdmNjg3MiJ9LCIxOTk5Ijp7ImJ5dGVzIjoyMTY2MCwia2V5IjoibmF0aXZlLWZlYXR1cmVzL2luZGV4LzE5OTkuanNvbiIsInNoYTI1NiI6ImE0ZjNmMjFi',
+  'YmNkOTE5YmE4ZWE2MmE2MjIzZGMzZmE4OGRmN2QxNDA4MjdlMmJkZGEzZGNhNTAxMTBlNjNjNmQifSwiMjAwMCI6eyJieXRlcyI6MjEzMDcsImtleSI6Im5h',
+  'dGl2ZS1mZWF0dXJlcy9pbmRleC8yMDAwLmpzb24iLCJzaGEyNTYiOiIyYjc4MzJkZGRjNzAwZDg3YmI5Y2ZkMjY4ODQ1NDIyNTZjNmFjM2NlZGY4NTdhY2I1',
+  'ZWFjNTFlZTZiNjBkYWZhIn0sIjIwMDEiOnsiYnl0ZXMiOjIxMjMzLCJrZXkiOiJuYXRpdmUtZmVhdHVyZXMvaW5kZXgvMjAwMS5qc29uIiwic2hhMjU2Ijoi',
+  'M2I1MmNjMjc2MTg0MmJkMDY1MjE4Njc0MjcxOTdhNjQwYWE2NzBjZjdhNjgyYTA1OGY3ZTAzNWIxNGUwMTgyNCJ9LCIyMDAyIjp7ImJ5dGVzIjoyMTIzMywi',
+  'a2V5IjoibmF0aXZlLWZlYXR1cmVzL2luZGV4LzIwMDIuanNvbiIsInNoYTI1NiI6ImU3NzNhNzY5MGU5NDRjMGNhOThkMTMwZDkwY2UyOWJkOGIzM2UwZDFj',
+  'NWYxYzNjMzQ3YmZiOTg5ODNjZThiZGMifSwiMjAwMyI6eyJieXRlcyI6MjEyMzMsImtleSI6Im5hdGl2ZS1mZWF0dXJlcy9pbmRleC8yMDAzLmpzb24iLCJz',
+  'aGEyNTYiOiIyMWU5NDYzY2VlMDMwOTk5YTQ3NjNmYWRmM2ZiYTQzZDA2OWI3Zjk0ZTdkYjc5NTc4MjNlOTU1OWZkZTQwNTAyIn0sIjIwMDQiOnsiYnl0ZXMi',
+  'OjIxMjMzLCJrZXkiOiJuYXRpdmUtZmVhdHVyZXMvaW5kZXgvMjAwNC5qc29uIiwic2hhMjU2IjoiYjYzZTU2NTY1ZDI1MWM4MzQwM2U0NDIxOGZmMDYwZWFm',
+  'YjJhMDI2NTY2MzU5YWE0Nzc5NTE1MDg0NWUyMjdjNCJ9LCIyMDA1Ijp7ImJ5dGVzIjoyMTIzMiwia2V5IjoibmF0aXZlLWZlYXR1cmVzL2luZGV4LzIwMDUu',
+  'anNvbiIsInNoYTI1NiI6IjZlNmE4Mjk2MDk4MmVhZTY4ZmE0YzMzOTEwOGJlYTQ3MmYzZWM2ZTQwYTRkMWJkYjhlZWJiNmIzZmM2ODFhZWMifSwiMjAwNiI6',
+  'eyJieXRlcyI6MjEyMzEsImtleSI6Im5hdGl2ZS1mZWF0dXJlcy9pbmRleC8yMDA2Lmpzb24iLCJzaGEyNTYiOiJhMDBjNTQzNGU1NWI3ZGE0N2Q3YmQyYTVh',
+  'NjJkOWRlZDk3MzAwOTE5NTEwNmE3OTdjYWVkNzQxZGNkMGJlYjM5In0sIjIwMDciOnsiYnl0ZXMiOjIxMjMxLCJrZXkiOiJuYXRpdmUtZmVhdHVyZXMvaW5k',
+  'ZXgvMjAwNy5qc29uIiwic2hhMjU2IjoiMjRmMTQ4OGY5OGI5Y2FmM2M4OGU4NGEyMzg3MDRmOWJjOGZjMzdmOTUyZjExNThkZWZjNDJiNmM0YzczNDY5YSJ9',
+  'LCIyMDA4Ijp7ImJ5dGVzIjoyMTIzMSwia2V5IjoibmF0aXZlLWZlYXR1cmVzL2luZGV4LzIwMDguanNvbiIsInNoYTI1NiI6ImJjNWQ5NDc5MTVkOGZlYjk0',
+  'MWI4YzUxZDJkM2FmNTVhMzIxNTI0NmY1YzZiNzkyMGM0ODlhYWIyNzdmODhmMGEifSwiMjAwOSI6eyJieXRlcyI6MjEyMzEsImtleSI6Im5hdGl2ZS1mZWF0',
+  'dXJlcy9pbmRleC8yMDA5Lmpzb24iLCJzaGEyNTYiOiI2ZmE4ZWIzY2FlNzcwMDQzYTE4NDBlNmU4YjhkMzg2MjNmNDEyNmU2YWM3NDRiZGMxN2FlNjA4YzQ0',
+  'OTMwYWY3In0sIjIwMTAiOnsiYnl0ZXMiOjIxMjMxLCJrZXkiOiJuYXRpdmUtZmVhdHVyZXMvaW5kZXgvMjAxMC5qc29uIiwic2hhMjU2IjoiZGY1ZDE1N2U3',
+  'NTFmMTI5Y2FiN2ZkMDRmNzQzNmM3NjNmMDM2MWZlNzYyNzQzNWZlYTBiM2ZlZmM2YzFhNjAwMCJ9LCIyMDExIjp7ImJ5dGVzIjoyMTIzMywia2V5IjoibmF0',
+  'aXZlLWZlYXR1cmVzL2luZGV4LzIwMTEuanNvbiIsInNoYTI1NiI6ImI0YzNkZjdmYWEyOTU2YzdiMTM4MGNhYzA0ZGRkMzY5NTBjM2MyZTczOTcxOTViOWVk',
+  'NDIzNzc0ZjI4MTI4OGMifSwiMjAxMiI6eyJieXRlcyI6MjEyMzMsImtleSI6Im5hdGl2ZS1mZWF0dXJlcy9pbmRleC8yMDEyLmpzb24iLCJzaGEyNTYiOiI4',
+  'ZDE4MGUxNWYzMWU5ZWZiMzViYTY3ZjBkMTljNWQ2ODYxNzRjNmVmZDU3NzVkYmQxMWVhY2Q2MGYxYzI4MzNmIn0sIjIwMTMiOnsiYnl0ZXMiOjIxMjM1LCJr',
+  'ZXkiOiJuYXRpdmUtZmVhdHVyZXMvaW5kZXgvMjAxMy5qc29uIiwic2hhMjU2IjoiZTI5MjUwMGNlZWQ5MDg4NjBjODkwOWRhN2ZjZDIwYjMxNzcyNmIyNGU3',
+  'NTkyOTI3NDYwYWJmNTA3MWFmMzA1MiJ9LCIyMDE0Ijp7ImJ5dGVzIjoyMTIzNCwia2V5IjoibmF0aXZlLWZlYXR1cmVzL2luZGV4LzIwMTQuanNvbiIsInNo',
+  'YTI1NiI6ImQ3ZTM2ZWZhNjIzY2NiZDgzNDQ1NTdhMDVlMGYzYTVkMjFlZmNjNDg1OGE0OGQ1OTI5MTljMWU4MGJmZGZjMWYifSwiMjAxNSI6eyJieXRlcyI6',
+  'MjEyMzIsImtleSI6Im5hdGl2ZS1mZWF0dXJlcy9pbmRleC8yMDE1Lmpzb24iLCJzaGEyNTYiOiI2MDk0ZjVlMTg0NWMwZTA4YjAxMmI4N2Y1NTg2YTdlNGFh',
+  'NDQ4MWYyNGU0MmExY2JiNGIwNDc2NjZlMTY1YjNmIn0sIjIwMTYiOnsiYnl0ZXMiOjIxMjMzLCJrZXkiOiJuYXRpdmUtZmVhdHVyZXMvaW5kZXgvMjAxNi5q',
+  'c29uIiwic2hhMjU2IjoiYzc4MTViN2YyM2E0NDQyOGM2YTZiMDQ5YmI0MTYxNjNlNjcxNzk3NjA5NDkwZDRjMjBiZmE1YmM0MGViNzdjNSJ9LCIyMDE3Ijp7',
+  'ImJ5dGVzIjoyMTIzMywia2V5IjoibmF0aXZlLWZlYXR1cmVzL2luZGV4LzIwMTcuanNvbiIsInNoYTI1NiI6IjRmNzczMzZjODMzNWEzNDRmNDczMTlhODZj',
+  'OTFkMTkxZTg5NGVmNTkyOTBhYzY2YTQyNDVhYjAyZWE5ZTk0ODEifSwiMjAxOCI6eyJieXRlcyI6MjEyMzMsImtleSI6Im5hdGl2ZS1mZWF0dXJlcy9pbmRl',
+  'eC8yMDE4Lmpzb24iLCJzaGEyNTYiOiJiZjhlYjE5ZmY1YTFjNGQxYTZiM2MyMzRlOGM0Mjk5ZmQwMjNhNmY2MjE2ZDdlNTNlMjIyYjhjMjA1ODhjMDM3In0s',
+  'IjIwMTkiOnsiYnl0ZXMiOjIxMjMzLCJrZXkiOiJuYXRpdmUtZmVhdHVyZXMvaW5kZXgvMjAxOS5qc29uIiwic2hhMjU2IjoiODk0MGUyNTUxMDg0ZjFiN2Zm',
+  'OWUyZjA0MDM4YzFmNzcxNzYyZmYyODQ0NGY5YmQzYzRjOTU1MDM4YTJlOWU3NyJ9LCIyMDIwIjp7ImJ5dGVzIjoyMTIzMywia2V5IjoibmF0aXZlLWZlYXR1',
+  'cmVzL2luZGV4LzIwMjAuanNvbiIsInNoYTI1NiI6IjU4NmRmZDNhYmQxNWQ2NmEzM2Y5MDAwMGUyOGI1ZjQ2MTcwZTA2ODQyNmU0NjgxM2NiNmU3MGEwMDJm',
+  'NGVmM2EifSwiMjAyMSI6eyJieXRlcyI6MjEyMzMsImtleSI6Im5hdGl2ZS1mZWF0dXJlcy9pbmRleC8yMDIxLmpzb24iLCJzaGEyNTYiOiI2YzkyYTRkNjk4',
+  'ZDdlZDYyODBiMjhkYjVkNmI5ZWYwYTJkZTVjMzZlMDMzNzU4NDAyNjc1MWY5YmQwNjMzMzhmIn0sIjIwMjIiOnsiYnl0ZXMiOjIxMjMzLCJrZXkiOiJuYXRp',
+  'dmUtZmVhdHVyZXMvaW5kZXgvMjAyMi5qc29uIiwic2hhMjU2IjoiY2YwZjhmMWM0ZThiMjdhMDkzNzRlZmM3ZDkzN2E5ZTRlMmE1Y2M5Nzg5NmEwODUwOTI4',
+  'NTkxYzYzMzAzNjBlNCJ9LCIyMDIzIjp7ImJ5dGVzIjoyMTIzMywia2V5IjoibmF0aXZlLWZlYXR1cmVzL2luZGV4LzIwMjMuanNvbiIsInNoYTI1NiI6IjBi',
+  'ZTc2OTAzNjhlYmEzNzFmZmU1OThmMGQyYjMxYjE2NDM1ZWM2MDQzYjgwZjM5NjIxN2VjYmVlNjQxNjA1NjAifSwiMjAyNCI6eyJieXRlcyI6MjEyMzMsImtl',
+  'eSI6Im5hdGl2ZS1mZWF0dXJlcy9pbmRleC8yMDI0Lmpzb24iLCJzaGEyNTYiOiI4OTMzMzg0ZGQwMjlhNGUwMjRmMjBmMTYyZDRlNzg4ODRiZTljMmY1OTQ0',
+  'Mjk4YTgzZDA0OGU1ZGI4YWNkZWNiIn0sIjIwMjUiOnsiYnl0ZXMiOjIxMjMzLCJrZXkiOiJuYXRpdmUtZmVhdHVyZXMvaW5kZXgvMjAyNS5qc29uIiwic2hh',
+  'MjU2IjoiY2VmMmJiZjU0NzJlOTE1YTg3ZWRkYWYzYjBhNzcyODhmMTZjY2JlMzkwNzBlOWNiNmMxOTczMjBiNWQ0ODM0ZSJ9LCIyMDI2Ijp7ImJ5dGVzIjoy',
+  'MTIzMywia2V5IjoibmF0aXZlLWZlYXR1cmVzL2luZGV4LzIwMjYuanNvbiIsInNoYTI1NiI6IjQwZjM3OTFlMDJkY2JjOGVmNjlmZmVmMDMyNTc5NjNmNzNi',
+  'OTdhZTJkMzQ4ZDg0MGU5MDQ0NDc2ZThhZTZlYWYifX19'
+].join('');
+const FULL_HISTORY_VERSION = 'full-1949-2026-macau-composed-v1';
+const FULL_HISTORY_SOURCE_MANIFEST_SHA = '6b237566265a666fb61a779185c14d5bef7ee3fcc6431e5cc46329a8d382fa68';
+const FULL_HISTORY_OVERLAY_PREFIX = 'search-history/v1/';
+
+function buildFullHistoryEnv() {
+  const shaLocal = (value) => createHash('sha256').update(value).digest('hex');
+  const rootBytes = Buffer.from(FULL_HISTORY_ROOT_INDEX_B64, 'base64');
+  const root = JSON.parse(rootBytes.toString('utf8'));
+  const rootSha = shaLocal(rootBytes);
+  const yearsList = Array.from({ length: 78 }, (_, i) => 1949 + i);
+  const registryYears = {};
+  for (const year of yearsList) {
+    registryYears[String(year)] = {
+      province: { provinceCodes: ['110000'], scopeKeys: ['110000', 'all'], allScope: 'all' },
+      prefecture: { provinceCodes: ['110000'], scopeKeys: ['110000'] },
+      county: { provinceCodes: ['110000'], scopeKeys: ['110000'] },
+    };
+  }
+  const registry = {
+    schema: 'ctamap-native-full-scope-registry-v1',
+    firstYear: 1949,
+    lastYear: 2026,
+    levels: ['province', 'prefecture', 'county'],
+    rootIndex: { key: 'native-features/index.json', bytes: rootBytes.length, sha256: rootSha },
+    years: registryYears,
+  };
+  const registryText = JSON.stringify(registry);
+  const registrySha = shaLocal(registryText);
+  const files = [{ key: 'native-features/index.json', bytes: rootBytes.length, sha256: rootSha }];
+  for (const year of yearsList) {
+    const yearRecord = root.years[String(year)];
+    files.push({ key: yearRecord.key, bytes: yearRecord.bytes, sha256: yearRecord.sha256 });
+    for (const [level, scope] of [['province', 'all'], ['province', '110000'], ['prefecture', '110000'], ['county', '110000']]) {
+      files.push({ key: `native-features/scopes/${year}/${level}/${scope}.json`, bytes: 1, sha256: '0'.repeat(64) });
+    }
+  }
+  const totalBytes = files.reduce((sum, item) => sum + item.bytes, 0);
+  const scopeCount = files.filter((item) => item.key.includes('/scopes/')).length;
+  const manifest = {
+    schemaVersion: 1,
+    format: 'ctamap-native-features',
+    precision: 'native',
+    simplified: false,
+    entryIndex: { key: 'native-features/index.json', bytes: rootBytes.length, sha256: rootSha },
+    scope: root.scope,
+    fullCoverage: true,
+    overlay: null,
+    coverage: root.coverage,
+    years: yearsList.map(String),
+    levels: ['province', 'prefecture', 'county'],
+    files,
+    shardCount: 0,
+    scopeCount,
+    totalBytes,
+    fullScopeRegistry: {
+      key: '.native-features-full-scope-registry.json',
+      bytes: encoder.encode(registryText).byteLength,
+      sha256: registrySha,
+    },
+  };
+  const manifestText = JSON.stringify(manifest);
+
+  // Synthetic single-row 78-year thin history index (public 8 fields only, no geometry).
+  const mask = Buffer.alloc(10);
+  const bit = 2026 - 1949;
+  mask[Math.floor(bit / 8)] |= 1 << (bit % 8);
+  const shardRows = [[0, '110000', 0, 0, 0, 2026, 'f-2026', mask.toString('base64')]];
+  const shardText = JSON.stringify({ rows: shardRows });
+  const shardSha = shaLocal(shardText);
+  const shardKey = `objects/${shardSha}.json`;
+  const directory = {
+    schema: 'ctamap.search-history-index.v1',
+    format: 'synthetic-flat-v1',
+    firstYear: 1949,
+    lastYear: 2026,
+    years: yearsList,
+    names: ['北京市'],
+    nameStart: [0],
+    nameCount: [1],
+    codes: { 110000: [0] },
+    provinces: [['110000', '北京市']],
+    kinds: ['直辖市'],
+    shards: [{
+      index: 0, start: 0, end: 1, count: 1, key: shardKey,
+      sha256: shardSha, bytes: encoder.encode(shardText).byteLength,
+    }],
+    recordCount: 1,
+    identityGroupCount: 1,
+    sameYearRepresentativeRecords: 0,
+  };
+  const directoryText = JSON.stringify(directory);
+  const directorySha = shaLocal(directoryText);
+  const directoryKey = `objects/${directorySha}.json`;
+  const historyManifest = {
+    schema: 'ctamap.search-history-index-manifest.v1',
+    indexVersion: 'synthetic-v1',
+    version: FULL_HISTORY_VERSION,
+    pins: {
+      version: FULL_HISTORY_VERSION,
+      sourceManifestSha256: FULL_HISTORY_SOURCE_MANIFEST_SHA,
+      rootIndexSha256: rootSha,
+    },
+    layout: {
+      contentAddressed: true,
+      directory: {
+        key: directoryKey, sha256: directorySha,
+        bytes: encoder.encode(directoryText).byteLength,
+      },
+      shards: [{
+        index: 0, start: 0, end: 1, count: 1, key: shardKey,
+        sha256: shardSha, bytes: encoder.encode(shardText).byteLength,
+      }],
+      overlaySchema: 'ctamap.search-history-overlay.v1',
+      overlayKeyPattern: 'overlays/{activeVersion}.json',
+    },
+  };
+  const historyManifestText = JSON.stringify(historyManifest);
+  const historyManifestSha = shaLocal(historyManifestText);
+
+  const data = new FakeR2();
+  data.put('native-features/index.json', rootBytes);
+  data.put('.native-features-manifest.json', manifestText);
+  data.put('.native-features-full-scope-registry.json', registryText);
+  const assets = new FakeAssets();
+  const assetPrefix = `/search-history/${rootSha}/`;
+  assets.files.set(`${assetPrefix}manifest.json`, historyManifestText);
+  assets.files.set(`${assetPrefix}${directoryKey}`, directoryText);
+  assets.files.set(`${assetPrefix}${shardKey}`, shardText);
+  const env = {
+    DATA: data,
+    ASSETS: assets,
+    NATIVE_FULL_SCOPE_REGISTRY_SHA256: registrySha,
+    SEARCH_HISTORY_MANIFEST_SHA256: historyManifestSha,
+  };
+  return {
+    env, data, assets, shaLocal, rootSha, baseVersion: shaLocal(`manifest:${shaLocal(manifestText)}:root:${rootSha}`),
+  };
+}
+
+function putFullHistoryVersion(fx, { scopes = {}, parentVersion = null } = {}) {
+  const version = {
+    schema: 'ctamap-native-feature-updates-v1',
+    baseVersion: fx.baseVersion,
+    parentVersion,
+    scopes,
+  };
+  const text = JSON.stringify(version);
+  const versionSha = fx.shaLocal(text);
+  fx.data.put(`native-features/updates/versions/${versionSha}.json`, text);
+  return versionSha;
+}
+
+function putFullHistoryCurrent(fx, { generation, version, activatedVersions }) {
+  fx.data.put('native-features/updates/current.json', JSON.stringify({
+    schema: 'ctamap-native-feature-updates-v1',
+    generation,
+    version,
+    activatedVersions: activatedVersions ?? [version],
+  }));
+}
+
+function fullHistoryScopeRefs(fx) {
+  const manifest = {
+    schema: 'ctamap-native-feature-update-manifest-v1',
+    year: 2026,
+    level: 'province',
+    base: { baseVersion: fx.baseVersion, rootIndexSha256: fx.rootSha, manifestSha256: null },
+    patches: [],
+  };
+  const text = JSON.stringify(manifest);
+  const digest = fx.shaLocal(text);
+  const key = `native-features/updates/manifests/2026/province/${digest}.json`;
+  fx.data.put(key, text);
+  return { '2026/province': { key, bytes: encoder.encode(text).byteLength, sha256: digest } };
+}
+
+function fullHistoryEmptyOverlay(fx, activeVersion) {
+  return {
+    schema: 'ctamap.search-history-overlay.v1',
+    format: 'reprojected-from-prior-image-v1',
+    version: FULL_HISTORY_VERSION,
+    sourceManifestSha256: FULL_HISTORY_SOURCE_MANIFEST_SHA,
+    baseRootIndexSha256: fx.rootSha,
+    baseVersion: fx.baseVersion,
+    activeVersion,
+    changesSha256: fx.shaLocal(`empty:${activeVersion}`),
+    suppressIdentities: [],
+    rows: [],
+  };
+}
+
+async function fullHistorySearch(env, term = '110000') {
+  const response = await call(env, `/api/search?q=${encodeURIComponent(term)}`);
+  return { status: response.status, body: await json(response) };
+}
+
+test('full-history omitted-year: current absent serves original base history without overlay read', async () => {
+  const fx = buildFullHistoryEnv();
+  const result = await fullHistorySearch(fx.env);
+  assert.equal(result.status, 200);
+  const beijing = result.body.results.find((item) => item.name === '北京市' && item.level === 'province');
+  assert.ok(beijing);
+  assert.equal(beijing.code, '110000');
+  assert.equal(beijing.year, 2026);
+  assert.deepEqual(Object.keys(beijing).sort(), [
+    'code', 'featureId', 'kind', 'level', 'name', 'provinceCode', 'provinceName', 'year',
+  ]);
+  assert.equal(fx.data.calls.some((key) => key.includes('/overlays/')), false);
+});
+
+test('full-history omitted-year: empty-scopes base current serves original base history without overlay read', async () => {
+  const fx = buildFullHistoryEnv();
+  const baseVersionSha = putFullHistoryVersion(fx, { scopes: {} });
+  putFullHistoryCurrent(fx, { generation: 1, version: baseVersionSha });
+  const result = await fullHistorySearch(fx.env);
+  assert.equal(result.status, 200);
+  const beijing = result.body.results.find((item) => item.name === '北京市' && item.level === 'province');
+  assert.ok(beijing);
+  assert.equal(beijing.code, '110000');
+  assert.equal(beijing.year, 2026);
+  assert.equal(fx.data.calls.some((key) => key.includes('/overlays/')), false);
+});
+
+test('full-history omitted-year: non-empty active version without overlay stays 503 (fail closed)', async () => {
+  const fx = buildFullHistoryEnv();
+  const nonEmptySha = putFullHistoryVersion(fx, { scopes: fullHistoryScopeRefs(fx) });
+  putFullHistoryCurrent(fx, { generation: 1, version: nonEmptySha });
+  const result = await fullHistorySearch(fx.env);
+  assert.equal(result.status, 503);
+  assert.match(JSON.stringify(result.body), /全历史搜索索引暂不可用|history_index_unavailable/);
+  assert.equal(fx.data.calls.some((key) => key.includes(`/overlays/${nonEmptySha}.json`)), true);
+});
+
+test('full-history omitted-year: rollback current to empty-scopes base restores base history and retains old overlay', async () => {
+  const fx = buildFullHistoryEnv();
+  const baseVersionSha = putFullHistoryVersion(fx, { scopes: {} });
+  const nonEmptySha = putFullHistoryVersion(fx, {
+    scopes: fullHistoryScopeRefs(fx), parentVersion: baseVersionSha,
+  });
+  const overlayKey = `${FULL_HISTORY_OVERLAY_PREFIX}${fx.rootSha}/overlays/${nonEmptySha}.json`;
+  fx.data.put(overlayKey, JSON.stringify(fullHistoryEmptyOverlay(fx, nonEmptySha)));
+  putFullHistoryCurrent(fx, {
+    generation: 2, version: nonEmptySha, activatedVersions: [baseVersionSha, nonEmptySha],
+  });
+  let result = await fullHistorySearch(fx.env);
+  assert.equal(result.status, 200);
+  assert.equal(fx.data.calls.includes(overlayKey), true);
+  putFullHistoryCurrent(fx, {
+    generation: 3, version: baseVersionSha, activatedVersions: [nonEmptySha, baseVersionSha],
+  });
+  fx.data.calls = [];
+  fx.assets.calls = [];
+  result = await fullHistorySearch(fx.env);
+  assert.equal(result.status, 200);
+  const beijing = result.body.results.find((item) => item.name === '北京市' && item.level === 'province');
+  assert.ok(beijing);
+  assert.equal(beijing.year, 2026);
+  assert.equal(fx.data.calls.some((key) => key.includes('/overlays/')), false);
+  assert.equal(fx.data.entries.has(overlayKey), true, 'old non-empty overlay must remain retained');
+});

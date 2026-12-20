@@ -3844,7 +3844,9 @@ export async function searchNativeHistory(env, term, origin = null) {
   }
 
   let rows = baseRows;
-  if (contract.updateState) {
+  if (contract.updateState && !isObject(contract.updateState.scopes)) historyUnavailable();
+  const activeUpdateScopes = contract.updateState && Object.keys(contract.updateState.scopes).length > 0;
+  if (activeUpdateScopes) {
     const activeVersion = searchContractActiveVersion(contract);
     if (typeof activeVersion !== 'string' || !SHA_RE.test(activeVersion)) historyUnavailable();
     // Overlays remain live R2 objects keyed by the verified active version pin.
