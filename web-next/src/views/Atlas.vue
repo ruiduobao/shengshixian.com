@@ -7,6 +7,7 @@ import {
   FALLBACK_YEARS,
   fetchCatalog,
   fetchNativeFeatures,
+  fetchNativeLevelCounts,
   fetchReviews,
   fetchYears,
   isAbortError,
@@ -144,6 +145,11 @@ let pendingFocus = Boolean(initialQuery.featureId)
 const catalog = ref(null)
 const catalogLoading = ref(false)
 const catalogError = ref('')
+// 原始精度索引记录数（含 000000 载体；仅名录单列），独立于旧 /api/catalog 计数
+const nativeLevelCounts = ref(null)
+const nativeCountsLoading = ref(false)
+const nativeCountsError = ref('')
+let nativeCountsSeq = 0
 // 跨年份保留已加载目录中出现的省名，配合标准省名兜底
 const knownProvinceNames = ref({ ...STANDARD_PROVINCE_NAMES })
 
@@ -391,15 +397,61 @@ const provinceOptions = computed(() => {
   return out
 })
 
+const nativeCountsInfo = computed(() => {
+  const counts = nativeLevelCounts.value
+  if (!counts || Number(counts.year) !== Number(year.value)) return null
+  const currentRoot = nativeContract.value?.rootVersion
+  if (currentRoot && counts.rootVersion && counts.rootVersion !== currentRoot) return null
+  return counts
+})
+
+function countSummary(group) {
+  if (!group || typeof group !== 'object') return '未提供'
+  const entries = LEVELS.map(({ key, label }) => [label, group[key]])
+  if (entries.some(([, value]) => !Number.isSafeInteger(value) || value < 0)) return '未提供'
+  return entries.map(([label, value]) => `${label} ${value}`).join(' / ')
+}
+const carrierCountText = computed(() => nativeCountsInfo.value ? countSummary(nativeCountsInfo.value.scope000000) : '')
+const catalogueOnlyText = computed(() => nativeCountsInfo.value ? countSummary(nativeCountsInfo.value.catalogueOnly) : '')
+
+// 按钮计数只取 native year index 记录数；未就绪时隐藏，绝不用旧目录求和冒充。
 function levelCount(key) {
-  const list = catalog.value?.levels?.[key]
-  if (!Array.isArray(list) || !list.length) return null
-  // 目录条目既可能是要素列表（count=1），也可能是按省汇总（count=该省单元数），求和均可得到总量
-  let total = 0
-  for (const item of list) {
-    if (item && Number.isFinite(item.count) && item.count > 0) total += item.count
+  const info = nativeCountsInfo.value
+  if (!info) return null
+  const value = info.levelCounts ? info.levelCounts[key] : info[key]
+  return Number.isSafeInteger(value) && value >= 0 ? value : null
+}
+
+function levelButtonTitle(key) {
+  const item = LEVELS.find((entry) => entry.key === key)
+  const label = item ? item.label : key
+  const count = levelCount(key)
+  if (count == null) return `${label}：原始精度记录统计未就绪`
+  return `${label}：原始精度记录 ${count} 条（含 00 载体；仅名录单列为其中子集）`
+}
+
+async function loadNativeLevelCounts(y, signal) {
+  const seq = ++nativeCountsSeq
+  nativeLevelCounts.value = null
+  nativeCountsError.value = ''
+  if (typeof fetchNativeLevelCounts !== 'function') {
+    nativeCountsLoading.value = false
+    return null
   }
-  return total > 0 ? total : list.length
+  nativeCountsLoading.value = true
+  try {
+    const counts = await fetchNativeLevelCounts(y, signal)
+    if (seq !== nativeCountsSeq || Number(year.value) !== Number(y)) return null
+    nativeLevelCounts.value = counts
+    return counts
+  } catch (error) {
+    if (seq !== nativeCountsSeq || isAbortError(error)) return null
+    logLoadFailure('原始记录统计加载失败', error)
+    nativeCountsError.value = '原始记录统计暂不可用'
+    return null
+  } finally {
+    if (seq === nativeCountsSeq) nativeCountsLoading.value = false
+  }
 }
 
 const provinceName = computed(() => provinceDisplayName(province.value))
@@ -1640,6 +1692,8 @@ async function runLoadCatalog(y, { forceFeatures = false } = {}) {
   // 等待期间只显示顶部轻量进度条，不清空地图，避免播放闪烁/白屏。
   cancelFeatureLoad()
   featuresError.value = ''
+  // 与目录共用同一次取消/版本绑定；计数加载失败不影响地图与目录，但绝不回退旧目录计数。
+  loadNativeLevelCounts(y, catalogCtrl.signal)
   loadReviews(y)
   try {
     const data = await fetchCatalog(y, catalogCtrl.signal)
@@ -2797,6 +2851,16 @@ function unlockWorkspaceScroll() {
   document.body.style.overflow = previousBodyOverflow
 }
 
+watch(
+  () => nativeContract.value?.rootVersion || '',
+  (next, previous) => {
+    if (!next || !previous || next === previous || !booted.value) return
+    // 根切换：旧根计数立即清空，按当前年份/新绑定根重新取 scoped meta；
+    // 旧根在途响应由 API 的 version/epoch 校验丢弃，不跨根显示。
+    loadNativeLevelCounts(year.value, catalogCtrl?.signal)
+  }
+)
+
 onMounted(() => {
   window.addEventListener('popstate', onPopState)
   window.addEventListener('keydown', onGlobalKey)
@@ -2813,6 +2877,7 @@ onBeforeUnmount(() => {
   if (searchRemoteTimer) clearTimeout(searchRemoteTimer)
   yearsCtrl?.abort()
   catalogCtrl?.abort()
+  nativeCountsSeq += 1
   featureCtrl?.abort()
   reviewCtrl?.abort()
   cancelSupplement()
@@ -2841,11 +2906,21 @@ onBeforeUnmount(() => {
             class="seg__btn"
             :class="{ 'is-active': level === item.key }"
             :aria-pressed="level === item.key"
+            :title="levelButtonTitle(item.key)"
             @click="onLevelClick(item.key)"
           >
             {{ item.label }}
             <span v-if="levelCount(item.key) != null" class="seg__count">{{ levelCount(item.key) }}</span>
           </button>
+        </div>
+        <div class="rail__counts" role="note" aria-live="polite">
+          <template v-if="nativeCountsInfo">
+            <p><b>基底统计</b>数字为当前年份原始精度记录数（含 00 载体；仅名录单独列出，为记录总数中的子集）。</p>
+            <p><b>00 载体</b>（名称通常为“不统计”的载体）：{{ carrierCountText }}；<b>仅名录</b>：{{ catalogueOnlyText }}。</p>
+            <p><b>实际绘图</b>当前范围实绘 {{ drawnCount }} 条（按已加载的可绘制要素几何，含 00 载体几何；仅名录默认隐藏，开启“仅名录原始参考”后按原样绘制）。</p>
+          </template>
+          <p v-else-if="nativeCountsLoading || catalogLoading" class="rail__counts-state">原始记录统计读取中…</p>
+          <p v-else class="rail__counts-state">{{ nativeCountsError || '原始记录统计暂不可用；不显示旧目录计数。' }}</p>
         </div>
       </div>
 
@@ -3447,6 +3522,29 @@ onBeforeUnmount(() => {
   font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.14em;
+  color: var(--ink-muted, #6b7f8a);
+}
+
+.rail__counts {
+  display: grid;
+  gap: 3px;
+  margin-top: 2px;
+  color: var(--ink-muted, #6b7f8a);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.rail__counts p {
+  margin: 0;
+}
+
+.rail__counts b {
+  margin-right: 4px;
+  color: var(--ink-soft, #3c5766);
+  font-weight: 600;
+}
+
+.rail__counts-state {
   color: var(--ink-muted, #6b7f8a);
 }
 

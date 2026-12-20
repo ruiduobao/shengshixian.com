@@ -1,6 +1,7 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AnnualFormat from '../components/AnnualFormat.vue'
+import { fetchNativeLevelCounts } from '../atlas/api.js'
 
 const year = ref(2026)
 const format = ref('gpkg')
@@ -9,11 +10,18 @@ const loading = ref(true)
 const error = ref('')
 const active = ref(null)
 let requestId = 0
+let statsCtrl = null
+let downloadCtrl = null
+let downloadSeq = 0
 const cache = new Map()
-const catalogCache = new Map()
+// 基底原始精度记录数（含 00 载体；仅名录单列），不再读取旧 /api/catalog 求和。
 const stats = ref(null)
 const statsLoading = ref(true)
 const statsError = ref(false)
+const downloadState = ref('loading')
+const downloadInfo = ref(null)
+const downloadError = ref('')
+const FORMAT_LABELS = { gpkg: 'GeoPackage', shp: 'Shapefile', kml: 'KML', geojson: 'GeoJSON' }
 const colors = ['#b9d8cb', '#99c8b8', '#cbe0d1', '#abd1c1', '#d8e8d9', '#8dbfb0', '#c1d9c8']
 const carrier = /覆盖|待核|无省级归属|不统计/
 
@@ -59,34 +67,155 @@ const mapViewBox = computed(() => {
 })
 const ticks = [1949, 1960, 1970, 1980, 1990, 2000, 2010, 2020, 2026]
 const progress = computed(() => `${((year.value - 1949) / 77) * 100}%`)
-async function loadCatalog(value, id) {
+function countGroupText(group) {
+  if (!group || typeof group !== 'object') return '未提供'
+  const levels = [['省级', 'province'], ['地级', 'prefecture'], ['县级', 'county']]
+  const values = levels.map(([label, key]) => [label, group[key]])
+  if (values.some(([, value]) => !Number.isSafeInteger(value) || value < 0)) return '未提供'
+  return values.map(([label, value]) => `${label} ${value}`).join(' / ')
+}
+const carrierSummary = computed(() => countGroupText(stats.value?.scope000000))
+const catalogueOnlySummary = computed(() => countGroupText(stats.value?.catalogueOnly))
+function isAbort(error) {
+  return Boolean(error && (error.name === 'AbortError' || error.aborted))
+}
+async function loadNativeStats(value, id, signal) {
   try {
-    let totals = catalogCache.get(value)
-    if (!totals) {
-      const response = await fetch(`/api/catalog?year=${value}`)
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      const catalog = await response.json()
-      if (catalog.year !== value || !catalog.levels) throw new Error('目录数据格式错误')
-      totals = Object.fromEntries(['province', 'prefecture', 'county'].map(level => {
-        const items = catalog.levels[level]
-        if (!Array.isArray(items) || items.some(item => !Number.isFinite(item.count) || item.count < 0)) throw new Error('目录统计格式错误')
-        return [level, items.filter(item => !carrier.test(item.name || '')).reduce((sum, item) => sum + item.count, 0)]
-      }))
-      catalogCache.set(value, totals)
-    }
-    if (id === requestId) stats.value = totals
-  } catch {
+    const data = await fetchNativeLevelCounts(value, signal)
+    if (id !== requestId || Number(data?.year) !== Number(value)) return
+    stats.value = data
+  } catch (error) {
+    if (isAbort(error) || id !== requestId) return
     if (id === requestId) statsError.value = true
   } finally {
     if (id === requestId) statsLoading.value = false
   }
 }
+function normalizeDownloadYears(raw) {
+  const seen = new Set()
+  for (const value of raw) {
+    const yearValue = Number(value)
+    if (Number.isInteger(yearValue) && yearValue >= 1949 && yearValue <= 2026) seen.add(yearValue)
+  }
+  return [...seen].sort((a, b) => a - b)
+}
+function formatYearRanges(list) {
+  const sorted = [...new Set(list)].sort((a, b) => a - b)
+  if (!sorted.length) return ''
+  const ranges = []
+  let start = sorted[0]
+  let prev = sorted[0]
+  for (let i = 1; i <= sorted.length; i += 1) {
+    const current = sorted[i]
+    if (current === prev + 1) { prev = current; continue }
+    ranges.push(start === prev ? String(start) : `${start}–${prev}`)
+    start = current
+    prev = current
+  }
+  return ranges.join('、')
+}
+function downloadPrecisionValue(value) {
+  return typeof value === 'string' && value.trim().toLowerCase() === 'native' ? 'native' : ''
+}
+function detectDownloadPrecision(payload, headerPrecision) {
+  const rows = Array.isArray(payload && payload.files) ? payload.files : []
+  if (
+    downloadPrecisionValue(payload && payload.precision) === 'native' ||
+    downloadPrecisionValue(headerPrecision) === 'native' ||
+    rows.some((row) => downloadPrecisionValue(row && row.precision) === 'native')
+  ) return 'native'
+  return ''
+}
+// 与 Downloads 使用同一 /api/files 年度合同：仅接受明确标注原精度的清单，
+// 年份范围来自 scope.availableYears（缺省时取实际返回的文件年份），链接只对
+// 当前年真实存在的 formats[format] 开放；加载、错误或未开放年份不猜链接。
+async function loadDownloadContract() {
+  const seq = ++downloadSeq
+  downloadCtrl?.abort()
+  downloadCtrl = new AbortController()
+  downloadState.value = 'loading'
+  downloadInfo.value = null
+  downloadError.value = ''
+  try {
+    const response = await fetch('/api/files', {
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+      signal: downloadCtrl.signal
+    })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const payload = await response.json()
+    if (!payload || !Array.isArray(payload.files)) throw new Error('文件清单格式不正确')
+    let scopeYears = null
+    if (payload.scope !== undefined) {
+      if (!payload.scope || !Array.isArray(payload.scope.availableYears)) throw new Error('下载范围格式不正确')
+      scopeYears = normalizeDownloadYears(payload.scope.availableYears)
+    }
+    const headerPrecision = response.headers && typeof response.headers.get === 'function'
+      ? response.headers.get('X-CTAmap-Precision')
+      : ''
+    if (detectDownloadPrecision(payload, headerPrecision) !== 'native') throw new Error('下载清单未标注原始精度')
+    const byYear = new Map()
+    for (const raw of payload.files) {
+      const fileYear = Number(raw && raw.year)
+      if (!Number.isInteger(fileYear) || fileYear < 1949 || fileYear > 2026) continue
+      const formats = raw && raw.formats && typeof raw.formats === 'object' && !Array.isArray(raw.formats)
+        ? raw.formats
+        : {}
+      byYear.set(fileYear, { year: fileYear, formats })
+    }
+    const availableYears = scopeYears !== null
+      ? scopeYears
+      : [...byYear.keys()].sort((a, b) => a - b)
+    if (seq !== downloadSeq) return
+    downloadInfo.value = { availableYears, files: byYear }
+    downloadState.value = 'ready'
+  } catch (caught) {
+    if (seq !== downloadSeq || isAbort(caught)) return
+    downloadError.value = '下载信息暂不可用，请稍后重试'
+    downloadState.value = 'error'
+  }
+}
+const downloadYears = computed(() => downloadInfo.value?.availableYears || [])
+const downloadYearAvailable = computed(() => downloadState.value === 'ready' && downloadYears.value.includes(Number(year.value)))
+const currentDownloadFile = computed(() => {
+  if (!downloadYearAvailable.value) return null
+  const row = downloadInfo.value?.files?.get(Number(year.value))
+  return row && row.year === Number(year.value) ? row : null
+})
+const currentFormatMeta = computed(() => {
+  const row = currentDownloadFile.value
+  if (!row) return null
+  const meta = row.formats && row.formats[format.value]
+  return meta && typeof meta === 'object' && !Array.isArray(meta) ? meta : null
+})
+const downloadUrl = computed(() => {
+  if (!currentDownloadFile.value || !currentFormatMeta.value) return ''
+  return `/api/download?${new URLSearchParams({ year: String(year.value), format: format.value })}`
+})
+const downloadStatusText = computed(() => {
+  if (downloadState.value === 'loading') return '正在读取可下载范围…'
+  if (downloadState.value === 'error') return downloadError.value || '下载信息暂不可用，请稍后重试'
+  if (!downloadInfo.value) return '下载信息暂不可用'
+  if (!downloadYearAvailable.value) {
+    const years = downloadYears.value
+    if (years.length) return `${year.value} 年数据暂未开放下载；当前可下载年份：${formatYearRanges(years)}`
+    return '当前暂无可下载年份'
+  }
+  if (!currentDownloadFile.value) return `${year.value} 年下载信息未就绪`
+  if (!currentFormatMeta.value) {
+    const label = FORMAT_LABELS[format.value] || format.value
+    return `${year.value} 年暂未提供 ${label} 格式下载`
+  }
+  return ''
+})
 async function loadYear(value) {
   const id = ++requestId
+  statsCtrl?.abort()
+  statsCtrl = new AbortController()
   stats.value = null
   statsLoading.value = true
   statsError.value = false
-  loadCatalog(value, id)
+  loadNativeStats(value, id, statsCtrl.signal)
   loading.value = true
   error.value = ''
   active.value = null
@@ -98,15 +227,20 @@ async function loadYear(value) {
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       const collection = await response.json()
       if (collection.type !== 'FeatureCollection' || !Array.isArray(collection.features)) throw new Error('数据格式错误')
-      data = collection.features.filter(f => f.geometry && !f.properties?.identity?.isCarrier && !carrier.test(f.properties?.name || '')).map((f, i) => {
-        const bounds = [Infinity, Infinity, -Infinity, -Infinity]
-        const path = geometryPath(f.geometry, bounds)
-        return {
-          id: f.properties?.featureId || `${f.properties?.code || i}-${i}`,
-          name: f.properties?.name || '未命名', code: f.properties?.code || f.properties?.provinceCode || '',
-          path, bounds, color: colors[i % colors.length]
-        }
-      })
+      data = collection.features
+        .filter(f => f.geometry && !f.properties?.identity?.isCarrier && !carrier.test(f.properties?.name || ''))
+        .map((f, i) => {
+          const bounds = [Infinity, Infinity, -Infinity, -Infinity]
+          const path = geometryPath(f.geometry, bounds)
+          // 实绘数只数真正可绘制的面几何：空坐标、非面类型或无效范围不进入地图与计数。
+          if (!path || !bounds.every(Number.isFinite)) return null
+          return {
+            id: f.properties?.featureId || `${f.properties?.code || i}-${i}`,
+            name: f.properties?.name || '未命名', code: f.properties?.code || f.properties?.provinceCode || '',
+            path, bounds, color: colors[i % colors.length]
+          }
+        })
+        .filter(Boolean)
       cache.set(value, data)
     }
     if (id === requestId) features.value = data
@@ -116,9 +250,14 @@ async function loadYear(value) {
     if (id === requestId) loading.value = false
   }
 }
-onMounted(() => loadYear(year.value))
+onMounted(() => {
+  loadYear(year.value)
+  loadDownloadContract()
+})
 watch(year, (value, _, onCleanup) => {
   ++requestId
+  statsCtrl?.abort()
+  statsCtrl = null
   stats.value = null
   statsLoading.value = true
   statsError.value = false
@@ -128,6 +267,14 @@ watch(year, (value, _, onCleanup) => {
   features.value = []
   const timer = setTimeout(() => loadYear(value), 140)
   onCleanup(() => clearTimeout(timer))
+})
+onBeforeUnmount(() => {
+  statsCtrl?.abort()
+  statsCtrl = null
+  downloadCtrl?.abort()
+  downloadCtrl = null
+  downloadSeq += 1
+  requestId += 1
 })
 </script>
 
@@ -146,16 +293,24 @@ watch(year, (value, _, onCleanup) => {
             <a :href="`/changes/?year=${year}`">区划变更 <span aria-hidden="true">→</span></a>
           </div>
           <div class="download-controls">
-            <AnnualFormat v-model="format" />
-            <a class="primary" :href="`/api/download?year=${year}&format=${format}`">下载 {{ year }} 年数据 <span aria-hidden="true">↓</span></a>
+            <AnnualFormat v-if="downloadYearAvailable" v-model="format" />
+            <a v-if="downloadUrl" class="primary" :href="downloadUrl">下载 {{ year }} 年数据 <span aria-hidden="true">↓</span></a>
+            <button v-else type="button" class="primary" disabled>下载 {{ year }} 年数据</button>
+            <p v-if="downloadStatusText" class="download-note" role="status">{{ downloadStatusText }}</p>
           </div>
         </div>
 
         <div class="hero-note" aria-live="polite" :aria-busy="statsLoading">
           <span class="stats-label">区划统计</span>
           <span v-if="statsLoading" class="stats-state">统计读取中…</span>
-          <span v-else-if="statsError" class="stats-state">统计暂不可用</span>
+          <span v-else-if="statsError" class="stats-state">统计暂不可用（不使用旧目录计数）</span>
           <span v-else-if="stats" class="stats-values">省级 <b>{{ stats.province.toLocaleString() }}</b><em>·</em>地级 <b>{{ stats.prefecture.toLocaleString() }}</b><em>·</em>县级 <b>{{ stats.county.toLocaleString() }}</b></span>
+          <span v-if="stats" class="stats-policy" role="note">
+            基底原始精度统计含 00 载体（{{ carrierSummary }}）；仅名录另列（{{ catalogueOnlySummary }}，为记录总数中的子集，不另加总）。
+            <template v-if="!loading && !error">地图实绘 {{ count }} 条省级区划（不含 00 载体及“覆盖/待核/无省级归属”载体）。</template>
+            <template v-else-if="loading">地图实绘读取中…</template>
+            <template v-else>地图未能加载，实绘 0 条。</template>
+          </span>
         </div>
       </div>
 
@@ -236,6 +391,9 @@ watch(year, (value, _, onCleanup) => {
 .explore-links a:hover{background:var(--home-accent-soft-hover)}
 .download-controls{display:grid;gap:8px;min-width:0}
 .download-controls :deep(.annual-format){margin-bottom:0}
+.download-controls button.primary{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:0 12px;border:0;border-radius:var(--home-radius-md);font-family:var(--home-font-sans);font-size:14px;font-weight:600;line-height:1.4;white-space:nowrap;cursor:pointer}
+.download-controls button.primary:disabled{opacity:.6;cursor:not-allowed;box-shadow:none}
+.download-controls .download-note{margin:0;color:#7a8f94;font-size:11.5px;line-height:1.55}
 .actions .primary{background:var(--teal);color:#fff;box-shadow:0 6px 16px rgba(8,127,120,.18)}
 .actions .primary:hover{background:var(--teal-deep);color:#fff}
 
@@ -245,6 +403,7 @@ watch(year, (value, _, onCleanup) => {
 .hero-note .stats-values{display:flex;align-items:center;flex-wrap:wrap;gap:2px 5px;color:#667e85}
 .stats-values b{font-family:var(--home-font-sans);font-size:13px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums}
 .stats-values em{font-style:normal;color:#b0c0bb;margin:0 2px}
+.hero-note .stats-policy{flex-basis:100%;color:#7a8f94;font-size:11.5px;line-height:1.55}
 
 .map-panel{grid-area:map;min-width:0;display:flex;flex-direction:column;background:#fff;border:1px solid #dbe4de;border-radius:var(--home-radius-lg);box-shadow:0 14px 40px rgba(20,47,64,.07),0 1px 2px rgba(20,47,64,.04);overflow:hidden}
 .map-top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px 10px}
