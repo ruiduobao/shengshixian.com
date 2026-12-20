@@ -140,6 +140,82 @@ class OfficialThinCompareTests(unittest.TestCase):
         self.assertNotEqual(bad.returncode, 0)
         self.assertIn("sha256 mismatch", bad.stderr + bad.stdout)
 
+    def test_star_footnote_note_code90_single_trailing_star_controls_only(self):
+        note = ("注：1.台湾省、香港特别行政区和澳门特别行政区暂缺地市和区县信息。 "
+                "2.标记“*”的行政区划代码第三、四位90表示省（自治区）直辖县级行政区划汇总码。")
+        province = {"level": "province", "code": "410000", "name": "河南省",
+                    "kind": "省", "provinceCode": "410000"}
+
+        def make_official(rows, footer=note):
+            body = "".join(f"<tr><td>{c}</td><td>{n}</td></tr>" for c, n in rows)
+            foot = f"<tr><td>{footer}</td><td></td></tr>" if footer else ""
+            return f"<html><body><table>\n{body}\n{foot}\n</table></body></html>\n"
+
+        def run_case(name, official_html, thin_rows):
+            official = Path(self.tmp.name) / f"{name}.html"
+            thin = Path(self.tmp.name) / f"{name}.json"
+            official.write_text(official_html, encoding="utf-8")
+            thin.write_text(json.dumps({"results": thin_rows}, ensure_ascii=False), encoding="utf-8")
+            r = run_tool("--year", "2023", "--official", str(official),
+                         "--thin", str(thin), "--output", str(self.out))
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            return json.loads(self.out.read_text(encoding="utf-8"))
+
+        county = lambda code, name, kind="省直辖县级行政区划": {
+            "level": "county", "code": code, "name": name, "kind": kind, "provinceCode": "410000"}
+
+        # Positive: same-table explicit note + code positions 3-4=90 + single trailing star.
+        d = run_case("star_positive",
+                     make_official([("410000", "河南省"), ("419001", "济源市*")]),
+                     [province, county("419001", "济源市")])
+        self.assertEqual(d["formal_diff_counts"]["county_name_diff_review"], 0)
+        fn = d["footnote_normalization"]
+        self.assertTrue(fn["enabled"])
+        self.assertEqual(fn["normalized_count"], 1)
+        self.assertEqual(fn["normalized_rows"][0]["official_display_raw"], "济源市*")
+        self.assertEqual(fn["normalized_rows"][0]["official_comparison_name"], "济源市")
+        self.assertTrue(fn["raw_display_preserved"])
+        self.assertFalse(fn["generic_strip"])
+
+        # Negative: star on a code whose positions 3-4 are not 90 stays reported.
+        d = run_case("star_code_mismatch",
+                     make_official([("410000", "河南省"), ("410105", "金水区*")]),
+                     [province, county("410105", "金水区", "市辖区")])
+        self.assertEqual(d["formal_diff_counts"]["county_name_diff_review"], 1)
+        fn = d["footnote_normalization"]
+        self.assertFalse(fn["enabled"])
+        self.assertEqual(fn["normalized_count"], 0)
+        self.assertEqual([x["code"] for x in fn["untouched_star_rows"]], ["410105"])
+        self.assertEqual(d["review_items"][0]["official"], "金水区*")
+
+        # Negative: multiple stars or a star inside the name are not stripped.
+        d = run_case("star_bad_shape",
+                     make_official([("410000", "河南省"), ("419001", "济源市**"), ("419002", "济*源市")]),
+                     [province, county("419001", "济源市"), county("419002", "济源市")])
+        self.assertEqual(d["formal_diff_counts"]["county_name_diff_review"], 2)
+        fn = d["footnote_normalization"]
+        self.assertFalse(fn["enabled"])
+        self.assertEqual(fn["normalized_count"], 0)
+        self.assertEqual(sorted(x["official_display_raw"] for x in fn["untouched_star_rows"]),
+                         ["济*源市", "济源市**"])
+
+        # Negative: no note, note without explicit star-marker sentence, or note with wrong 90 rule.
+        bad_footers = [
+            None,
+            "注：1.台湾省、香港特别行政区和澳门特别行政区暂缺地市和区县信息。 "
+            "2.行政区划代码第三、四位90表示省（自治区）直辖县级行政区划汇总码。",
+            "注：1.台湾省、香港特别行政区和澳门特别行政区暂缺地市和区县信息。 "
+            "2.标记“*”的行政区划代码第三、四位80表示省（自治区）直辖县级行政区划汇总码。",
+        ]
+        for i, footer in enumerate(bad_footers):
+            d = run_case(f"star_bad_note_{i}",
+                         make_official([("410000", "河南省"), ("419001", "济源市*")], footer),
+                         [province, county("419001", "济源市")])
+            self.assertEqual(d["formal_diff_counts"]["county_name_diff_review"], 1)
+            self.assertNotIn("footnote_normalization", d)
+            self.assertEqual(d["review_items"][0]["official"], "济源市*")
+
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
