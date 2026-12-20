@@ -72,9 +72,11 @@ SNAP_JS = r"""() => {
     tags: [...document.querySelectorAll('.year-tag')].map(txt),
     precisionLines: [...document.querySelectorAll('.precision-line')].map(el => ({
       attr: el.getAttribute('data-precision'), text: txt(el),
+      drawnCount: txt(el.querySelector('[data-count="drawn"]')),
       focusNote: txt(el.querySelector('[data-focus-note]')),
       chip: txt(el.querySelector('.precision-chip'))
     })),
+    tagPrecisions: [...document.querySelectorAll('.year-tag')].map(el => el.getAttribute('data-precision') || ''),
     focusNotes: [...document.querySelectorAll('[data-focus-note]')].map(txt),
     layers: layerInfo,
     mask: !!document.querySelector('.map-status'),
@@ -500,7 +502,7 @@ def scenario_focus_failure(page, r, log, ctx):
     scope = fixture["scope"]
     counts_left = count_for_year(fixture, left)
     counts_right = count_for_year(fixture, right)
-    precision_label = fixture["labels"]["precision"]
+    expected_precision_key = "partial"
     focus_hint = fixture["labels"]["focus_failed"]
     focus_requests = []
 
@@ -534,8 +536,8 @@ def scenario_focus_failure(page, r, log, ctx):
             f"base pair counts unexpected: {[base_snap['layers'][0]['count'], base_snap['layers'][1]['count']]}",
         )
         r.check(
-            all(precision_label in tag for tag in base_snap["tags"]),
-            f"base tags lack precision label {precision_label!r}: {base_snap['tags']!r}",
+            all(key == expected_precision_key for key in base_snap["tagPrecisions"]),
+            f"base tags lack precision state {expected_precision_key!r}: {base_snap['tagPrecisions']!r}",
         )
         move_split(page, split_key)
         click_target_on_side(page, side, fixture, side_year)
@@ -579,11 +581,11 @@ def scenario_focus_failure(page, r, log, ctx):
             f"{[note_snap['layers'][0]['d_hash'], note_snap['layers'][1]['d_hash']]}",
         )
         r.check(
-            precision_label in line["text"] and f"实绘 {side_count} 条" in line["text"],
-            f"clicked side precision line downgraded/changed: {line['text']!r}",
+            line["attr"] == expected_precision_key and line["drawnCount"] == f"{side_count} 条",
+            f"clicked side precision line downgraded/changed: attr={line['attr']!r} drawn={line['drawnCount']!r} text={line['text']!r}",
         )
         r.check(
-            precision_label in other["text"] and other["text"] == base_snap["precisionLines"][1 - side]["text"],
+            other["attr"] == expected_precision_key and other["text"] == base_snap["precisionLines"][1 - side]["text"],
             f"other side precision line changed: before={base_snap['precisionLines'][1 - side]['text']!r} after={other['text']!r}",
         )
         r.check(not note_snap["mask"], f"unexpected full-map status mask after focus 503: {note_snap['mapStatusText']!r}")
