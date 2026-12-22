@@ -5,6 +5,8 @@
  * 所有请求支持外部 AbortSignal；小型 LRU 缓存降低重复年份切换的开销。
  */
 
+import { sanitizePublicMessage } from '../publicErrors.js'
+
 const API_BASE = '/api'
 const CATALOG_CACHE_MAX = 8
 const FEATURE_CACHE_MAX = 2
@@ -163,9 +165,8 @@ async function requestJson(url, { signal, timeout = 20000 } = {}) {
     if (signal && signal.aborted) throw abortError()
 
     if (!response.ok) {
-      const message = body && typeof body.error === 'string' && body.error
-        ? body.error
-        : `数据请求失败（HTTP ${response.status}）`
+      const rawMessage = body && typeof body.error === 'string' ? body.error : ''
+      const message = sanitizePublicMessage(rawMessage, `数据请求失败（HTTP ${response.status}）`)
       const error = new ApiError(message, response.status)
       if (body && typeof body.code === 'string' && body.code) error.code = body.code
       throw error
@@ -213,6 +214,8 @@ function normalizeFeature(raw, fallback) {
  * - featureId、year、level 为必须成员，缺失或与请求不一致即拒绝；
  * - 地级/县级具体省码必须与请求一致；省级要素省码/代码须为有效六位；
  * - 重复 featureId 视为冲突，整体拒绝；
+ * - 范围请求（无 featureId）且 native FeatureCollection 合法但 features=[] 是
+ *   成功的空范围结果，不视为网络/合同校验失败；单要素查询无命中仍按未找到错误拒绝；
  * - 显式 null 的合法成员（如原始 GPKG 空几何、空属性）按原样保留并给出提示，
  *   但绝不伪造几何或把缺失成员补成“原图”。
  */
@@ -356,8 +359,10 @@ function validateNativeCollection(data, params) {
   }
 
   if (featureId && features.length > 1) push('单要素请求返回了多个要素')
-  if (!features.length && !issues.length) {
-    push(featureId ? `未找到请求的原始精度要素 ${featureId}` : '原始精度数据为空')
+  // 无 featureId 的合法空范围属于成功结果（features=[]），不能伪装成校验失败；
+  // 单要素查询无命中仍保持未找到错误语义。
+  if (!features.length && !issues.length && featureId) {
+    push(`未找到请求的原始精度要素 ${featureId}`)
   }
   if (nullGeometry) {
     notices.push(`${nullGeometry} 个要素无几何（原始 GPKG 空几何，按原样保留为 null，未补面）`)
@@ -428,6 +433,11 @@ const NATIVE_META_URL = `${API_BASE}/native-features-meta`
 // (Atlas/Compare); expiry forces a fresh root-version check.
 const NATIVE_META_CACHE_TTL = 2000
 let nativeMetaCache = null
+// Track whether the 2s meta TTL has actually expired after a real prepare, so
+// explicit-root callers that never used meta keep their legacy behavior while
+// stale second-level feature cache entries cannot bypass a post-TTL meta check.
+let nativeMetaEverPrepared = false
+let nativeMetaExpired = false
 // Monotonic epoch for root binding + meta cache state. External setNativeRootVersion,
 // drift invalidation, and meta commits advance it, so a late meta response from an
 // older epoch can never rebind the current root or overwrite the valid cache.
@@ -436,15 +446,25 @@ let nativeMetaEpoch = 0
 // moved to another root. The next normal counts read re-prepares through the
 // shared meta cache/epoch and adopts the server's validated root.
 let nativeLevelCountsNeedsRootRefresh = false
+function pruneNativeFeatureCacheForRoot(rootVersion = '') {
+  const prefix = rootVersion ? `${rootVersion}|` : ''
+  for (const key of [...nativeFeatureCache.keys()]) {
+    if (!prefix || !key.startsWith(prefix)) nativeFeatureCache.delete(key)
+  }
+}
+
 export function setNativeRootVersion(versionId) {
   const next = versionId == null ? '' : String(versionId).trim()
   if (next !== nativeRootVersion) {
     nativeRootVersion = next
     // An external binding change makes any short-lived meta snapshot suspect.
     nativeMetaCache = null
+    nativeMetaExpired = nativeMetaEverPrepared
     nativeLevelCountsCache.clear()
     nativeLevelCountsNeedsRootRefresh = false
     nativeMetaEpoch += 1
+    // Never retain feature-cache residue for a root that is no longer bound.
+    pruneNativeFeatureCacheForRoot(next)
   }
 }
 
@@ -628,6 +648,7 @@ function nativeMetaCacheGet() {
   if (!nativeMetaCache) return null
   if (Date.now() >= nativeMetaCache.expiresAt) {
     nativeMetaCache = null
+    nativeMetaExpired = true
     return null
   }
   return nativeMetaCache.meta
@@ -637,10 +658,14 @@ function invalidateStaleNativeMeta(observedRootVersion = '') {
   // A stale response proves the bound epoch may no longer describe the server.
   // Mark counts for one controlled meta refresh on the next normal read.
   nativeLevelCountsNeedsRootRefresh = true
+  // The observed root (or an unverifiable root) invalidates old-root feature
+  // cache residue; root-key filtering also keeps a newer verified root intact.
+  pruneNativeFeatureCacheForRoot(observedRootVersion)
   if (nativeMetaCache && observedRootVersion && nativeMetaCache.meta.rootVersion === observedRootVersion) {
     return
   }
   nativeMetaCache = null
+  nativeMetaExpired = nativeMetaEverPrepared
   nativeLevelCountsCache.clear()
   nativeMetaEpoch += 1
 }
@@ -653,6 +678,19 @@ function apiErrorWithCode(message, code) {
 
 function staleNativeMetaError() {
   return apiErrorWithCode('原精度要素根版本在准备期间已变化，请重新获取根元数据', 'stale_root_version')
+}
+
+// An explicit rootVersion that disagrees with the short-lived meta snapshot
+// could be a newer override (cached meta was stale) or a stale caller (the
+// explicit root is old). Drop the snapshot and revalidate against the server
+// before using either the old-root cache or the network response.
+async function refreshNativeMetaForExplicitRoot(signal) {
+  if (signal && signal.aborted) throw abortError()
+  if (nativeMetaCache) {
+    nativeMetaCache = null
+    nativeMetaExpired = nativeMetaEverPrepared
+  }
+  return prepareNativeFeatures(signal)
 }
 
 /**
@@ -693,12 +731,83 @@ export async function prepareNativeFeatures(signal) {
       setNativeRootVersion(validated.rootVersion)
     }
     nativeMetaCache = { meta: validated, expiresAt: Date.now() + NATIVE_META_CACHE_TTL }
+    nativeMetaEverPrepared = true
+    nativeMetaExpired = false
     // Advance epoch on commit so any older same-epoch task (e.g. one detached by
     // a last-subscriber abort) cannot write afterwards.
     nativeMetaEpoch += 1
     return validated
   }, signal)
   return cloneNativeMeta(meta)
+}
+
+/**
+ * Combined optimistic root preparation for discovery-heavy first screens:
+ * GET /api/native-features-meta?year=YYYY&level=province returns the same root
+ * contract as the unscoped endpoint plus additive level counts. Validating and
+ * binding through the exact same root pin/contract rules lets Atlas/Home avoid
+ * an unscoped meta request followed by a scoped counts request; counts are
+ * best-effort and never weaken or block the validated root contract.
+ */
+export async function prepareNativeMetaAndCounts(year, signal) {
+  const requestedYear = Number(year)
+  if (!Number.isInteger(requestedYear) || requestedYear < YEAR_MIN || requestedYear > YEAR_MAX) {
+    throw new ApiError('年份参数无效：必须是 1949–2026 的四位年份')
+  }
+  if (signal && signal.aborted) throw abortError()
+  const cachedMeta = nativeMetaCacheGet()
+  if (cachedMeta) {
+    const cachedCounts = nativeLevelCountsCacheGet(`${cachedMeta.rootVersion}|${requestedYear}`)
+    if (cachedCounts) {
+      return { meta: cloneNativeMeta(cachedMeta), counts: cloneNativeLevelCounts(cachedCounts) }
+    }
+  }
+  // Snapshot epoch + bound version synchronously at call time. Keying the shared
+  // task by epoch+year prevents a call issued after a root change from joining
+  // an obsolete in-flight scoped read.
+  const observedEpoch = nativeMetaEpoch
+  const observedBinding = nativeRootVersion
+  const assertCurrent = (sharedSignal) => {
+    if (sharedSignal && sharedSignal.aborted) throw abortError()
+    if (nativeMetaEpoch !== observedEpoch || nativeRootVersion !== observedBinding) {
+      throw staleNativeMetaError()
+    }
+  }
+  const loaded = await sharedRequest(`native-features-meta|${observedEpoch}|${requestedYear}`, async (sharedSignal) => {
+    assertCurrent(sharedSignal)
+    const again = nativeMetaCacheGet()
+    if (again) {
+      const againCounts = nativeLevelCountsCacheGet(`${again.rootVersion}|${requestedYear}`)
+      if (againCounts) return { meta: again, counts: againCounts }
+    }
+    const query = new URLSearchParams({ year: String(requestedYear), level: 'province' })
+    const data = await requestJson(`${NATIVE_META_URL}?${query}`, { signal: sharedSignal, timeout: 15000 })
+    assertCurrent(sharedSignal)
+    const validated = validateNativeMeta(data)
+    assertCurrent(sharedSignal)
+    // Additive counts are best-effort: an invalid count block never weakens or
+    // blocks the validated root contract; callers may retry counts alone.
+    let counts = null
+    try {
+      counts = validateNativeLevelCounts(data, requestedYear, validated.rootVersion)
+    } catch {
+      counts = null
+    }
+    if (validated.rootVersion !== nativeRootVersion) {
+      setNativeRootVersion(validated.rootVersion)
+    }
+    nativeMetaCache = { meta: validated, expiresAt: Date.now() + NATIVE_META_CACHE_TTL }
+    nativeMetaEverPrepared = true
+    nativeMetaExpired = false
+    if (counts) nativeLevelCountsCacheSet(`${validated.rootVersion}|${requestedYear}`, counts)
+    // Advance epoch on commit so any older same-epoch task cannot write afterwards.
+    nativeMetaEpoch += 1
+    return { meta: validated, counts }
+  }, signal)
+  return {
+    meta: cloneNativeMeta(loaded.meta),
+    counts: loaded.counts ? cloneNativeLevelCounts(loaded.counts) : null
+  }
 }
 
 /** GET /api/years -> 排序后的年份数组 */
@@ -849,6 +958,30 @@ export async function fetchNativeLevelCounts(year, signal) {
   }
   if (signal && signal.aborted) throw abortError()
   let rootVersion = String(nativeRootVersion || '').trim()
+  if (!rootVersion) {
+    if (signal && signal.aborted) throw abortError()
+    // No root is bound yet: request the scoped meta+counter payload once so the
+    // same root pin/contract validation also supplies the counts (Home/Atlas).
+    // If that optimistic request fails, fall back to the original unscoped
+    // prepare path so root binding and error semantics stay unchanged.
+    try {
+      const combined = await prepareNativeMetaAndCounts(requestedYear, signal)
+      const combinedRoot = String(combined?.meta?.rootVersion || '').trim()
+      if (!combinedRoot) throw new ApiError('原精度要素根元数据无效：缺少 rootVersion')
+      rootVersion = combinedRoot
+      nativeLevelCountsNeedsRootRefresh = false
+      if (combined.counts) return cloneNativeLevelCounts(combined.counts)
+    } catch (error) {
+      if (isAbortError(error) || error?.code === 'stale_root_version') throw error
+      const meta = await prepareNativeFeatures(signal)
+      const metaRoot = String(meta?.rootVersion || '').trim()
+      if (!metaRoot) throw new ApiError('原精度要素根元数据无效：缺少 rootVersion')
+      if (String(nativeRootVersion || '').trim() !== metaRoot) setNativeRootVersion(metaRoot)
+      rootVersion = metaRoot
+      nativeLevelCountsNeedsRootRefresh = false
+      if (Number(error?.status) === 404 || error?.code === 'not_found') throw error
+    }
+  }
   if (!rootVersion || nativeLevelCountsNeedsRootRefresh) {
     if (signal && signal.aborted) throw abortError()
     const meta = await prepareNativeFeatures(signal)
@@ -984,6 +1117,34 @@ export async function fetchNativeFeatures({ year, level, province, featureId, ro
   const rootKey = pinnedRootVersion || 'unset-root-version'
   const key = `${rootKey}|${safeYear}|${safeLevel}|${safeProvince}|${safeFeatureId}`
   if (signal && signal.aborted) throw abortError()
+  // Validate the pinned root against the root meta snapshot before trusting
+  // either cache layer or network:
+  // - matching cached meta within TTL keeps the normal no-extra-meta path;
+  // - a cached-meta mismatch (e.g. meta B cached while old root A is requested)
+  //   is revalidated against the server and a still-mismatching root is rejected
+  //   here, so stale old-root data can never be accepted or backfilled;
+  // - after TTL expiry, refresh/validate meta the same fail-closed way.
+  if (pinnedRootVersion && nativeMetaEverPrepared) {
+    const cachedMeta = nativeMetaCacheGet()
+    let metaForCheck = cachedMeta
+    if (cachedMeta) {
+      const cachedRoot = typeof cachedMeta.rootVersion === 'string' ? cachedMeta.rootVersion.trim() : ''
+      if (cachedRoot !== pinnedRootVersion) {
+        metaForCheck = await refreshNativeMetaForExplicitRoot(signal)
+      }
+    } else if (nativeMetaExpired) {
+      metaForCheck = await prepareNativeFeatures(signal)
+    }
+    if (metaForCheck) {
+      const metaRoot = typeof metaForCheck?.rootVersion === 'string' ? metaForCheck.rootVersion.trim() : ''
+      if (!metaRoot) throw new ApiError('原精度要素根元数据无效：缺少 rootVersion')
+      if (metaRoot !== pinnedRootVersion) {
+        throw apiErrorWithCode('原始精度要素数据版本与当前根不一致', 'stale_root_version')
+      }
+      if (signal && signal.aborted) throw abortError()
+    }
+  }
+  const requestStartMetaEpoch = nativeMetaEpoch
   const cached = cacheGet(nativeFeatureCache, key)
   if (cached) return cached
 
@@ -1073,6 +1234,16 @@ export async function fetchNativeFeatures({ year, level, province, featureId, ro
         invalidateStaleNativeMeta(responseRootVersion)
         throw apiErrorWithCode('原始精度数据版本与当前根不一致', 'stale_root_version')
       }
+      if (nativeMetaEverPrepared && nativeMetaEpoch !== requestStartMetaEpoch) {
+        const currentMeta = nativeMetaCacheGet()
+        const currentRoot = currentMeta && typeof currentMeta.rootVersion === 'string'
+          ? currentMeta.rootVersion.trim() : ''
+        if (currentRoot !== pinnedRootVersion) {
+          // A concurrent meta/root change happened while this old-root response
+          // was in flight: never backfill the old-root second-level cache.
+          throw apiErrorWithCode('原始精度数据版本与当前根不一致', 'stale_root_version')
+        }
+      }
     }
     const rawPrecision = typeof data.precision === 'string' ? data.precision.trim().toLowerCase() : ''
     const params = {
@@ -1124,6 +1295,7 @@ export async function fetchNativeFeatures({ year, level, province, featureId, ro
       province: safeProvince,
       features,
       precision: rawPrecision,
+      empty: rawPrecision === 'native' && features.length === 0 && !safeFeatureId,
       reviewedOverlay,
       catalogueOnlyIds,
       warnings,

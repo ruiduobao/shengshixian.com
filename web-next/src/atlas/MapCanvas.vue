@@ -1,9 +1,7 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { project } from './geo.js'
 import { maritimeSegments, maritimePaths } from './maritime.js'
-import AtlasBasemap from './AtlasBasemap.vue'
-import { atlasSatelliteSources } from '../editor/satelliteSources.js'
 
 /* PURE_FIT_START */
 const FIT_PADDING = 1.12
@@ -77,9 +75,17 @@ const props = defineProps({
   nameOverrides: { type: Object, default: null }
 })
 
-const emit = defineEmits(['select', 'hover', 'viewport-change'])
+const emit = defineEmits(['select', 'drill', 'hover', 'viewport-change'])
 
 const FILLS = ['#e9e3d5', '#e5dece', '#ede7da', '#e7e0d1', '#ebe4d5', '#e3dccb']
+const LEVEL_ARIA = { province: '省级', prefecture: '地级', county: '县级' }
+
+function unitAriaLabel(item) {
+  const name = String(item?.name || item?.label || '').trim()
+  const code = String(item?.code || '').trim()
+  const levelName = LEVEL_ARIA[item?.level] || ''
+  return [name, levelName, code ? `代码 ${code}` : ''].filter(Boolean).join('，')
+}
 
 const rootEl = ref(null)
 const size = reactive({ w: 0, h: 0 })
@@ -241,13 +247,48 @@ const BASEMAP_ERROR_FAILED = '底图瓦片加载失败，请检查网络或切�
 
 const basemapOpen = ref(false)
 const basemapEnabled = ref(false)
-const basemapSourceId = ref(atlasSatelliteSources[0]?.id || '')
+const basemapSourceId = ref('')
 const basemapOpacity = ref(0.75)
 const basemapError = ref('')
-const basemapSource = computed(() =>
-  atlasSatelliteSources.find((source) => source.id === basemapSourceId.value) || atlasSatelliteSources[0] || null
+// 底图组件与图源列表只在用户勾选“启用底图”时加载，避免 Atlas 首屏下发卫星底图代码。
+const basemapSources = ref([])
+const basemapComponent = shallowRef(null)
+const basemapLoading = ref(false)
+const basemapLoadError = ref('')
+let basemapModulesPromise = null
+const basemapSource = computed(() => {
+  const sources = basemapSources.value
+  return sources.find((source) => source.id === basemapSourceId.value) || sources[0] || null
+})
+const basemapActive = computed(() =>
+  basemapEnabled.value && Boolean(basemapSource.value) && Boolean(basemapComponent.value)
 )
-const basemapActive = computed(() => basemapEnabled.value && Boolean(basemapSource.value))
+
+function loadBasemapModules() {
+  if (basemapModulesPromise) return basemapModulesPromise
+  basemapLoading.value = true
+  basemapLoadError.value = ''
+  basemapModulesPromise = Promise.all([
+    import('./AtlasBasemap.vue'),
+    import('../editor/satelliteSources.js')
+  ]).then(([componentModule, sourcesModule]) => {
+    const sources = Array.isArray(sourcesModule.atlasSatelliteSources) ? sourcesModule.atlasSatelliteSources : []
+    basemapComponent.value = componentModule.default || null
+    basemapSources.value = sources
+    if (!basemapSourceId.value && sources.length) basemapSourceId.value = sources[0].id
+    basemapLoading.value = false
+    return true
+  }).catch(() => {
+    basemapModulesPromise = null
+    basemapComponent.value = null
+    basemapSources.value = []
+    basemapLoading.value = false
+    basemapLoadError.value = '底图模块加载失败，请稍后重试；区划仍可正常查看。'
+    basemapEnabled.value = false
+    return false
+  })
+  return basemapModulesPromise
+}
 
 function isOffline() {
   return typeof navigator !== 'undefined' && navigator.onLine === false
@@ -255,6 +296,9 @@ function isOffline() {
 
 watch([basemapSourceId, basemapEnabled], () => {
   basemapError.value = ''
+})
+watch(basemapEnabled, (enabled) => {
+  if (enabled) loadBasemapModules()
 })
 
 function onBasemapError(error) {
@@ -483,14 +527,85 @@ function onPointerLeave() {
   if (pointers.size === 0 && props.hoverId) emit('hover', '')
 }
 
-function onPathClick(id) {
+// 单击与双击区分：单击延后极短窗口确认不是双击；双击取消待选并发出下钻事件，
+// 路径自身阻止默认事件，避免地图双击放大与单击选择冲突；空白处仍由根节点双击放大。
+const CLICK_CONFIRM_MS = 240
+let clickTimer = null
+let pendingSelectId = ''
+
+function clearPendingClick() {
+  if (clickTimer) {
+    clearTimeout(clickTimer)
+    clickTimer = null
+  }
+  pendingSelectId = ''
+}
+
+function onPathClick(id, event) {
   if (moved) return
-  emit('select', id)
+  const detail = Number(event?.detail || 1)
+  if (detail > 1 && pendingSelectId === id) {
+    clearPendingClick()
+    return
+  }
+  clearPendingClick()
+  pendingSelectId = id
+  clickTimer = setTimeout(() => {
+    clickTimer = null
+    const pending = pendingSelectId
+    pendingSelectId = ''
+    if (pending) emit('select', pending)
+  }, CLICK_CONFIRM_MS)
+}
+
+function onPathDblClick(id, event) {
+  if (moved) return
+  if (event && typeof event.preventDefault === 'function') event.preventDefault()
+  clearPendingClick()
+  emit('drill', id)
 }
 
 function onBackgroundClick() {
   if (moved) return
+  clearPendingClick()
   emit('select', '')
+}
+
+function onUnitFocus(id) {
+  if (!dragging.value) emit('hover', id)
+}
+
+function onUnitKeydown(event, item) {
+  if (event.defaultPrevented) return
+  if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
+    event.preventDefault()
+    event.stopPropagation()
+    clearPendingClick()
+    emit('select', item.id)
+    return
+  }
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    clearPendingClick()
+    emit('select', '')
+    emit('hover', '')
+    return
+  }
+  const navKeys = ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End']
+  if (!navKeys.includes(event.key)) return
+  const units = [...(rootEl.value?.querySelectorAll('.map__units .unit') || [])]
+  if (!units.length) return
+  const current = units.indexOf(event.currentTarget)
+  const base = current < 0 ? 0 : current
+  let next = base
+  if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (base + 1) % units.length
+  else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (base - 1 + units.length) % units.length
+  else if (event.key === 'Home') next = 0
+  else if (event.key === 'End') next = units.length - 1
+  event.preventDefault()
+  event.stopPropagation()
+  units[next]?.focus()
 }
 
 function onDblClick(event) {
@@ -514,6 +629,7 @@ function onKeydown(event) {
   else if (event.key === '-' || event.key === '_') zoomAt(view.cx, view.cy, 1.33)
   else if (event.key === 'Home' || event.key === '0') fit()
   else if (event.key === 'Escape') {
+    clearPendingClick()
     emit('select', '')
     emit('hover', '')
   } else handled = false
@@ -716,6 +832,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  clearPendingClick()
   if (viewportTimer) {
     clearTimeout(viewportTimer)
     viewportTimer = null
@@ -731,7 +848,11 @@ onBeforeUnmount(() => {
   dragStart = null
 })
 
-defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
+function focusCanvas() {
+  rootEl.value?.focus?.()
+}
+
+defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit, focusCanvas })
 </script>
 
 <template>
@@ -740,7 +861,8 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
     class="map"
     :class="{ 'is-dragging': dragging, 'is-empty': !bounds, 'has-basemap': basemapActive }"
     role="application"
-    aria-label="行政区划地图，可拖拽平移、滚轮缩放、点击选择区划"
+    aria-label="行政区划地图，可拖拽平移、滚轮缩放、点击或按 Enter 选择区划"
+    aria-describedby="map-canvas-instructions"
     tabindex="0"
     @wheel.prevent="onWheel"
     @pointerdown="onPointerDown"
@@ -748,10 +870,15 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
     @dblclick="onDblClick"
     @keydown="onKeydown"
   >
-    <svg class="map__svg" :viewBox="viewBox" preserveAspectRatio="xMidYMid meet" aria-hidden="true" @click="onBackgroundClick">
+    <span class="map__sr" role="img" :aria-label="`行政区划地图图形，共 ${items.length} 个可交互区划单元`"></span>
+    <p id="map-canvas-instructions" class="map__sr">
+      使用方向键平移地图，加号或减号缩放，0 或 Home 复位；按 Tab 聚焦区划，方向键切换区划，Enter 或空格选择区划，Escape 取消选择。
+    </p>
+    <svg class="map__svg" :viewBox="viewBox" preserveAspectRatio="xMidYMid meet" @click="onBackgroundClick">
       <g v-if="bounds" class="map__layer">
-        <AtlasBasemap
-          v-if="basemapActive && basemapSource"
+        <component
+          :is="basemapComponent"
+          v-if="basemapActive && basemapSource && basemapComponent"
           :source="basemapSource"
           :opacity="basemapOpacity"
           :cx="view.cx"
@@ -762,7 +889,7 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
           :viewport-height="size.h"
           @tile-error="onBasemapError"
         />
-        <path class="map__graticule" :d="graticulePath" vector-effect="non-scaling-stroke" />
+        <path class="map__graticule" :d="graticulePath" vector-effect="non-scaling-stroke" aria-hidden="true" />
         <g class="map__units">
           <path
             v-for="item in items"
@@ -774,12 +901,20 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
               'is-hover': item.id === hoverId && item.id !== selectedId
             }"
             :style="{ '--unit-fill': fillFor(item) }"
+            :aria-label="unitAriaLabel(item)"
+            :aria-pressed="item.id === selectedId ? 'true' : 'false'"
+            role="button"
+            tabindex="0"
             fill-rule="evenodd"
             vector-effect="non-scaling-stroke"
             @pointerenter="onEnter(item.id)"
             @pointerleave="onLeave(item.id)"
-            @click.stop="onPathClick(item.id)"
-          />
+            @focus="onUnitFocus(item.id)"
+            @blur="onLeave(item.id)"
+            @keydown="onUnitKeydown($event, item)"
+            @click.stop="onPathClick(item.id, $event)"
+            @dblclick.stop.prevent="onPathDblClick(item.id, $event)"
+          ><title>{{ unitAriaLabel(item) }}</title></path>
         </g>
 
         <g v-if="showRevisions && revisionItems.length" class="map__revisions" aria-hidden="true">
@@ -890,13 +1025,14 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
       <div v-if="basemapOpen" id="atlas-basemap-panel" class="basemap__panel" role="group" aria-label="底图设置">
         <div class="basemap__body" role="group" aria-label="底图">
           <label class="basemap__row basemap__check" title="开启或关闭地图底图">
-            <input v-model="basemapEnabled" type="checkbox" :disabled="!atlasSatelliteSources.length" aria-label="启用底图" />
+            <input v-model="basemapEnabled" type="checkbox" :disabled="basemapLoading" aria-label="启用底图" />
             <span>启用底图</span>
           </label>
           <label class="basemap__row">
             <span>图源</span>
             <select v-model="basemapSourceId" aria-label="底图图源" :title="basemapSource?.label || ''">
-              <option v-for="source in atlasSatelliteSources" :key="source.id" :value="source.id">{{ source.label }}</option>
+              <option v-if="!basemapSources.length" value="" disabled>{{ basemapLoading ? '正在加载底图…' : '勾选后加载图源' }}</option>
+              <option v-for="source in basemapSources" :key="source.id" :value="source.id">{{ source.label }}</option>
             </select>
           </label>
           <label class="basemap__row basemap__range">
@@ -911,7 +1047,7 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
             />
           </label>
           <small class="basemap__note">底图仅作地理参考，不代表历史界线。</small>
-          <small v-if="basemapError" class="basemap__error" role="status">{{ basemapError }}</small>
+          <small v-if="basemapError || basemapLoadError" class="basemap__error" role="status">{{ basemapLoadError || basemapError }}</small>
         </div>
       </div>
 
@@ -931,10 +1067,10 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
       </p>
 
       <p
-        v-if="basemapError && !basemapOpen"
+        v-if="(basemapError || basemapLoadError) && !basemapOpen"
         class="basemap__credit basemap__error basemap__error--inline"
         role="status"
-      >{{ basemapError }}</p>
+      >{{ basemapLoadError || basemapError }}</p>
     </div>
 
     <div v-if="scaleInfo" class="map__scale" aria-hidden="true">
@@ -976,6 +1112,18 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
   shape-rendering: geometricPrecision;
 }
 
+.map__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .map__layer {
   pointer-events: visiblePainted;
 }
@@ -1013,8 +1161,8 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
 
 .unit {
   fill: var(--unit-fill, #e8e2d4);
-  stroke: #fbfaf6;
-  stroke-width: 0.85;
+  stroke: #8c826d;
+  stroke-width: 0.9;
   stroke-linejoin: round;
   pointer-events: auto;
   cursor: pointer;
@@ -1035,6 +1183,12 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
   fill: #bfe0da;
   stroke: #05635e;
   stroke-width: 1.3;
+}
+
+.unit:focus-visible {
+  outline: none;
+  stroke: #05635e;
+  stroke-width: 1.8;
 }
 
 .map.has-basemap .unit.is-hover {

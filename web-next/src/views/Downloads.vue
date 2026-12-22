@@ -1,8 +1,14 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import AnnualFormat from '../components/AnnualFormat.vue'
 import BatchDownload from '../components/BatchDownload.vue'
-import UnitCountSummary from '../components/UnitCountSummary.vue'
+import { sanitizePublicMessage } from '../publicErrors.js'
+
+// 年度单位分类汇总数据约 790KB；只随本页按需分块加载，不进入 Downloads 首屏 chunk。
+// vm 源码测试会把 import 行剥离，这里保留无 defineAsyncComponent 时的占位回退。
+const UnitCountSummary = typeof defineAsyncComponent === 'function'
+  ? defineAsyncComponent(() => import('../components/UnitCountSummary.vue'))
+  : { name: 'UnitCountSummary' }
 
 const PUBLIC_VERSION_LABEL = 'CTAmap 团队修订公开版（1949–2026）'
 
@@ -50,10 +56,11 @@ const manifestPrecision = ref('')
 // 当前选年的元数据状态：idle | loading | ready | empty | error。
 const selectionState = ref('idle')
 const selectionError = ref('')
-// 显式“加载全部年度清单”的状态：idle | loading | ready | error（不自动重拉）。
+// 显式“加载全部年份”的状态：idle | loading | ready | error（不自动重拉）。
 const fullListState = ref('idle')
 const fullListError = ref('')
 const formatLabels = { gpkg: 'GeoPackage', shp: 'Shapefile', kml: 'KML', geojson: 'GeoJSON' }
+const ALL_FORMATS = ['gpkg', 'shp', 'kml', 'geojson']
 function downloadPrecisionValue(value) {
   return typeof value === 'string' && value.trim().toLowerCase() === 'native' ? 'native' : ''
 }
@@ -105,8 +112,7 @@ function sourceLabelFor(source, corrected, version) {
 function downloadSourceLabel(file, format = 'gpkg') {
   if (!file) return '未标明'
   if (file.layer) {
-    if (file.shared) return `${PUBLIC_VERSION_LABEL} · 共享现代参考${file.materialVersion ? ' · ' + file.materialVersion : ''}`
-    if (file.sourceVersion) return `${PUBLIC_VERSION_LABEL} · 溯源标识 ${file.sourceVersion}`
+    if (file.shared) return `${PUBLIC_VERSION_LABEL} · 现代共享参考`
     return PUBLIC_VERSION_LABEL
   }
   const meta = downloadObjectMeta(file, format)
@@ -114,13 +120,13 @@ function downloadSourceLabel(file, format = 'gpkg') {
 }
 function downloadVersionLabel(file, format = 'gpkg') {
   if (!file) return '未标明'
-  if (file.layer) return file.materialVersion || file.sourceVersion || downloadObjectMeta(file, format).version || '未标明'
+  if (file.layer) return file.version || downloadObjectMeta(file, format).version || '未标明'
   return downloadObjectMeta(file, format).version || '未标明'
 }
 function downloadShaLabel(file, format = 'gpkg') {
-  if (!file) return '未提供（当前接口未返回）'
+  if (!file) return '未提供'
   const sha = downloadObjectMeta(file, format).sha256
-  return sha || '未提供（当前接口未返回）'
+  return sha || '未提供'
 }
 function buildCitation(file, format, sizeTextValue, downloadUrlValue = '') {
   if (!file) return ''
@@ -133,8 +139,6 @@ function buildCitation(file, format, sizeTextValue, downloadUrlValue = '') {
     layerName ? `CTAmap ${file.year} 年${layerName}图层数据` : `CTAmap ${file.year} 年年度行政区划数据`,
     ...(layerName ? [`图层：${layerName}`] : []),
     `公开版本：${PUBLIC_VERSION_LABEL}`,
-    `溯源标识：${meta.version || '未标明'}`,
-    `版本标注：${downloadSourceLabel(file, fmt)}`,
     `精度：${downloadPrecisionLabel(file)}`,
     `格式：${formatNames[fmt] || fmt || '未标明'}`,
     `大小：${sizeTextValue || '未知'}`,
@@ -161,6 +165,7 @@ const selectedLayer = ref(readLayerParam())
 function selectLayer(layer) {
   const next = layer === null || LAYER_CODES.includes(layer) ? layer : null
   selectedLayer.value = next
+  syncSelectedFormat()
   if (selectedYear.value !== null) updateUrl(selectedYear.value)
   statusMessage.value = next === null ? '已选择整年整包。' : `已选择「${LAYER_LABELS[next]}」图层。`
 }
@@ -174,6 +179,25 @@ let sizeController = null
 let sizeRequestId = 0
 let sizePromise = null
 let sizeRequestKey = ''
+const FILES_TIMEOUT_MS = 15000
+const HEAD_TIMEOUT_MS = 10000
+
+// 超时中止 fetch signal，并区分超时与调用方的显式取消。
+function createTimeoutAbort(timeoutMs) {
+  const controller = new AbortController()
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, timeoutMs)
+  return {
+    signal: controller.signal,
+    timedOut: () => timedOut,
+    cleanup() {
+      clearTimeout(timer)
+    }
+  }
+}
 
 function validSize(value) {
   return Number.isSafeInteger(value) && value >= 0 ? value : null
@@ -191,17 +215,25 @@ function sizeText(file, format = selectedFormat.value) {
   const bytes = fileSize(file, format)
   if (bytes !== null) return formatSize(bytes)
   const state = file.sizeStates[format]
-  return state === 'loading' ? '正在计算…' : state === 'error' ? '计算失败，可重试' : format === 'gpkg' ? '清单未提供大小' : file.year === selectedYear.value && format === selectedFormat.value ? '等待计算…' : '选择该年计算'
+  if (state === 'loading') return '正在计算…'
+  if (state === 'error') return '计算失败，可重试'
+  if (format === 'gpkg') return '未提供大小'
+  if (file && (file.whole || file.layer)) return '未提供'
+  if (file && !legacyAvailableFormats(file).includes(format)) return '未提供'
+  return file.year === selectedYear.value && format === selectedFormat.value ? '等待计算…' : '选择该年计算'
 }
 
-function calculateSelectedSize() {
+function calculateSelectedSize(timeoutMs = HEAD_TIMEOUT_MS) {
   // 图层模式：链接只在可信原精度元数据命中时生成，不用 HEAD 补造大小/链接；
   // 既有整年整包仍走同一 HEAD 路径（旧 URL 不变；带 layer 的行会自动带 layer）。
   if (layerMode.value) return Promise.resolve()
   const file = selectedFile.value
   const format = selectedFormat.value
-  if (!file || format === 'gpkg' || fileSize(file, format) !== null
-    || (file.whole && wholeCompleteForFormat(file.whole, format))) return Promise.resolve()
+  if (!file || format === 'gpkg' || fileSize(file, format) !== null) return Promise.resolve()
+  // Modern whole rows must be proven by the manifest; never HEAD-probe an
+  // unlisted format into existence. Legacy rows without whole keep size probing.
+  if (file.whole) return Promise.resolve()
+  if (!legacyAvailableFormats(file).includes(format)) return Promise.resolve()
   const tokenAtStart = selectionToken
   const layerAtStart = selectedLayer.value
   const key = `${file.year}:${format}`
@@ -216,11 +248,17 @@ function calculateSelectedSize() {
   sizeController = controller
   sizeRequestKey = key
   const id = ++sizeRequestId
+  let headTimedOut = false
+  const headTimer = setTimeout(() => {
+    if (id !== sizeRequestId) return
+    headTimedOut = true
+    controller.abort()
+  }, timeoutMs)
   file.sizeStates[format] = 'loading'
   sizePromise = (async () => {
     try {
       const response = await fetch(downloadUrl(file, format), { method: 'HEAD', cache: 'no-store', redirect: 'error', signal: controller.signal })
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      if (!response.ok) throw new Error('下载链接暂时不可用')
       // HEAD 核年/层/格式/版本（及图层绑定），拒绝跨年/错格式/旧版本响应。
       if (response.headers.get('X-CTAmap-Year') !== String(file.year)) throw new Error('响应年份与请求不一致')
       const versionHeader = response.headers.get('X-CTAmap-Version')
@@ -258,8 +296,9 @@ function calculateSelectedSize() {
         delete file.sizeStates[format]
         return
       }
-      if (err.name !== 'AbortError') file.sizeStates[format] = 'error'
+      if (err.name !== 'AbortError' || headTimedOut) file.sizeStates[format] = 'error'
     } finally {
+      clearTimeout(headTimer)
       if (id === sizeRequestId) {
         sizeController = null
         sizePromise = null
@@ -270,7 +309,7 @@ function calculateSelectedSize() {
   return sizePromise
 }
 
-watch([selectedYear, selectedFormat, files], calculateSelectedSize)
+watch([selectedYear, selectedFormat, files], () => calculateSelectedSize())
 
 // 图层元数据按行规范化：只有明确 native 的元数据才标原精度；其余不认定为
 // 可信原精度，绝不把旧简化数据当原精度图层。内部对象 key/path 不进入此处。
@@ -310,7 +349,8 @@ function normalizeLayerRow(raw, year, code, listingPrecision) {
         source: typeof meta.source === 'string' ? meta.source.trim() : '',
         version: typeof meta.version === 'string' && meta.version.trim() ? meta.version : '',
         corrected: typeof meta.corrected === 'boolean' ? meta.corrected : undefined,
-        url: typeof meta.url === 'string' && meta.url ? meta.url : ''
+        url: typeof meta.url === 'string' && meta.url ? meta.url : '',
+        registered: Boolean(raw.formats && typeof raw.formats === 'object' && Object.prototype.hasOwnProperty.call(raw.formats, format))
       }]
     })),
     sizeStates: {}
@@ -333,7 +373,8 @@ function normalizeWholeRow(raw, year, listingPrecision) {
       source,
       version: typeof meta.version === 'string' && meta.version.trim() ? meta.version.trim() : version,
       corrected: raw.corrected === true || /-corrected$/i.test(source),
-      url: typeof meta.url === 'string' && meta.url ? meta.url : ''
+      url: typeof meta.url === 'string' && meta.url ? meta.url : '',
+      registered: Boolean(raw.formats && typeof raw.formats === 'object' && Object.prototype.hasOwnProperty.call(raw.formats, format))
     }]
   }))
   const layers = Array.isArray(raw.layers)
@@ -399,7 +440,8 @@ function normalizeFile(raw, listingPrecision = '') {
         source: typeof meta.source === 'string' ? meta.source.trim() : '',
         version: typeof meta.version === 'string' && meta.version.trim() ? meta.version : '',
         corrected: typeof meta.corrected === 'boolean' ? meta.corrected : undefined,
-        url: typeof meta.url === 'string' && meta.url ? meta.url : ''
+        url: typeof meta.url === 'string' && meta.url ? meta.url : '',
+        registered: Boolean(raw.formats && typeof raw.formats === 'object' && Object.prototype.hasOwnProperty.call(raw.formats, format))
       }]
     })),
     layers,
@@ -514,6 +556,14 @@ function wholeAllFormatsReady(row) {
   return ['gpkg', 'kml', 'shp', 'geojson'].every(format => wholeCompleteForFormat(row, format))
 }
 
+function legacyAvailableFormats(file) {
+  if (!file || file.whole || !isTrustedNativeRow(file)) return []
+  return ALL_FORMATS.filter((format) => {
+    if (format === 'gpkg') return validSize(file.bytes) !== null && typeof file.url === 'string' && file.url.startsWith('/api/download?')
+    return Boolean(file.formats?.[format]?.registered)
+  })
+}
+
 const layerMode = computed(() => selectedLayer.value !== null)
 const layerInvalid = computed(() => selectedLayer.value === INVALID_LAYER)
 const activeLayerCode = computed(() => LAYER_CODES.includes(selectedLayer.value) ? selectedLayer.value : null)
@@ -535,18 +585,55 @@ const selectedWholeFile = computed(() => {
     ? selectedFile.value.whole
     : null
 })
+const selectedAvailableFormats = computed(() => {
+  if (layerMode.value) {
+    if (!activeLayerCode.value || layerInvalid.value || !layerTrusted.value) return []
+    return ALL_FORMATS.filter((format) => layerFormatMetaReady(selectedLayerFile.value, format))
+  }
+  const file = selectedFile.value
+  if (!file) return []
+  if (file.whole) return ALL_FORMATS.filter((format) => wholeCompleteForFormat(file.whole, format))
+  return legacyAvailableFormats(file)
+})
+function syncSelectedFormat() {
+  const formats = selectedAvailableFormats.value
+  if (!formats.length) return
+  if (formats.includes(selectedFormat.value)) return
+  selectedFormat.value = formats.includes('gpkg') ? 'gpkg' : formats[0]
+}
+watch(selectedAvailableFormats, syncSelectedFormat, { immediate: true, flush: 'sync' })
 const activeFile = computed(() => {
-  if (selectedLayer.value === null) return selectedWholeFile.value || selectedFile.value
+  if (selectedLayer.value === null) {
+    if (!selectedFile.value) return null
+    if (selectedFile.value.whole) {
+      return wholeCompleteForFormat(selectedFile.value.whole, selectedFormat.value) ? selectedFile.value.whole : selectedFile.value
+    }
+    return selectedFile.value
+  }
   if (!activeLayerCode.value) return null
   return layerTrusted.value ? selectedLayerFile.value : null
 })
+function isPreviewWholeRow(row) {
+  if (!row || typeof row !== 'object') return false
+  if (row.previewOnly === true) return true
+  return typeof row.previewName === 'string' && row.previewName.trim() !== ''
+}
+function isVerifiedWholeFourLayerRow(row, format = '') {
+  if (!row || row.whole !== true || row.precision !== 'native' || isPreviewWholeRow(row)) return false
+  if (!Array.isArray(row.layers) || row.layers.length !== LAYER_CODES.length) return false
+  if (!LAYER_CODES.every((code) => row.layers.includes(code))) return false
+  if (!SHA256_HEX_RE.test(row.indexSha256 || '')) return false
+  if (format) return strictFormatMetaReady(row, format)
+  return true
+}
+const showWholeFourLayerNote = computed(() => isVerifiedWholeFourLayerRow(activeFile.value, selectedFormat.value))
 const layerNotice = computed(() => {
   if (!layerMode.value) return null
   if (selectionState.value !== 'ready') return null
-  if (layerInvalid.value) return { kind: 'error', text: '未知图层参数：仅支持 maritime、county、prefecture 或 province。' }
-  if (!selectedLayerFile.value) return { kind: 'notice', text: `${selectedYear.value} 年未提供「${activeLayerLabel.value}」图层元数据，不提供下载。` }
-  if (!layerTrusted.value) return { kind: 'error', text: `「${activeLayerLabel.value}」图层元数据不是可信原精度，不提供下载。` }
-  if (!layerFormatReady.value) return { kind: 'notice', text: `「${activeLayerLabel.value}」图层未提供 ${formatLabel.value} 格式元数据，不提供下载。` }
+  if (layerInvalid.value) return { kind: 'error', text: '图层参数无效，请从页面选项重新选择图层。' }
+  if (!selectedLayerFile.value) return { kind: 'notice', text: `${selectedYear.value} 年暂未提供「${activeLayerLabel.value}」图层，不提供下载。` }
+  if (!layerTrusted.value) return { kind: 'error', text: `「${activeLayerLabel.value}」图层数据未确认原始精度，不提供下载。` }
+  if (!layerFormatReady.value) return { kind: 'notice', text: `「${activeLayerLabel.value}」图层暂未提供 ${formatLabel.value} 格式，不提供下载。` }
   return null
 })
 const showReadyPanel = computed(() => {
@@ -558,7 +645,8 @@ const showReadyPanel = computed(() => {
 const legacyLinkAllowed = computed(() => !layerMode.value
   && selectionState.value === 'ready'
   && Boolean(activeFile.value)
-  && isTrustedNativeRow(activeFile.value))
+  && isTrustedNativeRow(activeFile.value)
+  && selectedAvailableFormats.value.includes(selectedFormat.value))
 const layerLinkAllowed = computed(() => layerMode.value
   && selectionState.value === 'ready'
   && Boolean(activeFile.value)
@@ -568,29 +656,36 @@ const layerLinkAllowed = computed(() => layerMode.value
 const linkAllowed = computed(() => layerMode.value ? layerLinkAllowed.value : legacyLinkAllowed.value)
 const nonNativeLinkNotice = computed(() => {
   if (layerMode.value || selectionState.value !== 'ready' || !selectedFile.value || legacyLinkAllowed.value) return ''
-  return '当前年度清单不是可信原精度元数据，不提供下载链接。'
+  if (!selectedAvailableFormats.value.length) return '该年份暂未提供可下载格式。'
+  if (!selectedAvailableFormats.value.includes(selectedFormat.value)) return `${selectedYear.value} 年未提供 ${formatLabel.value} 格式下载。`
+  return '该年份暂不提供下载链接。'
 })
 const batchFiles = computed(() => {
   if (!layerMode.value) {
-    return sortedFiles.value.map((file) => {
-      const wholeRow = file.whole
-      return wholeRow && wholeAllFormatsReady(wholeRow) ? wholeRow : file
-    })
+    const out = []
+    for (const file of sortedFiles.value) {
+      if (file.whole) {
+        if (wholeCompleteForFormat(file.whole, selectedFormat.value)) out.push(file.whole)
+      } else if (isTrustedNativeRow(file) && legacyAvailableFormats(file).includes(selectedFormat.value)) {
+        out.push(file)
+      }
+    }
+    return out
   }
   if (!activeLayerCode.value) return []
   const out = []
   for (const file of sortedFiles.value) {
     const layerRow = file.layers ? file.layers[activeLayerCode.value] : null
     if (layerRow && layerRow.layer === activeLayerCode.value
-      && isTrustedNativeRow(layerRow) && layerRow.year === file.year) out.push(layerRow)
+      && isTrustedNativeRow(layerRow) && layerRow.year === file.year
+      && layerFormatMetaReady(layerRow, selectedFormat.value)) out.push(layerRow)
   }
   return out
 })
 function cardDisplayFile(item) {
   if (!layerMode.value) {
     if (!item.file) return null
-    const wholeRow = item.file.whole
-    return wholeRow && wholeCompleteForFormat(wholeRow, selectedFormat.value) ? wholeRow : item.file
+    return item.file.whole || item.file
   }
   if (!item.file || !activeLayerCode.value) return null
   const layerRow = item.file.layers ? item.file.layers[activeLayerCode.value] : null
@@ -601,7 +696,7 @@ function cardLinkFile(item) {
   if (!file) return null
   if (layerMode.value) return layerFormatMetaReady(file, selectedFormat.value) ? file : null
   if (file.whole === true) return wholeCompleteForFormat(file, selectedFormat.value) ? file : null
-  return isTrustedNativeRow(file) ? file : null
+  return isTrustedNativeRow(file) && legacyAvailableFormats(file).includes(selectedFormat.value) ? file : null
 }
 
 // 页脚精度说明跟随当前选中行（图层模式跟随该层行）；无选中行时才按已就绪行共同精度。
@@ -612,9 +707,39 @@ const nativePrecision = computed(() => {
     : files.value.length > 0 && files.value.every((file) => rowPrecisionKind(file) === 'native')
 })
 
-const totalBytes = computed(() => sortedFiles.value.some((file) => fileSize(file) === null)
-  ? null
-  : sortedFiles.value.reduce((sum, file) => sum + fileSize(file), 0))
+// Current layer/format rows only: unavailable years are excluded from both the
+// available-year count and the total size.
+const currentModeRows = computed(() => {
+  const rows = []
+  for (const file of sortedFiles.value) {
+    if (layerMode.value) {
+      if (layerInvalid.value || !activeLayerCode.value) continue
+      const row = file.layers ? file.layers[activeLayerCode.value] : null
+      if (!row || row.layer !== activeLayerCode.value || row.year !== file.year) continue
+      if (!isTrustedNativeRow(row) || !layerFormatMetaReady(row, selectedFormat.value)) continue
+      rows.push({ file, row })
+    } else if (file.whole) {
+      if (!wholeCompleteForFormat(file.whole, selectedFormat.value)) continue
+      rows.push({ file, row: file.whole })
+    } else {
+      if (!isTrustedNativeRow(file) || !legacyAvailableFormats(file).includes(selectedFormat.value)) continue
+      rows.push({ file, row: file })
+    }
+  }
+  return rows
+})
+const availableYearCount = computed(() => currentModeRows.value.length)
+const totalBytes = computed(() => {
+  const rows = currentModeRows.value
+  if (!rows.length) return null
+  let sum = 0
+  for (const { row } of rows) {
+    const size = fileSize(row, selectedFormat.value)
+    if (size === null) return null
+    sum += size
+  }
+  return sum
+})
 
 function formatSize(bytes) {
   if (bytes === null || bytes === undefined || !Number.isFinite(Number(bytes))) return '体积未知'
@@ -662,8 +787,8 @@ async function copySelectedCitation() {
       area.remove()
     }
     statusMessage.value = `已复制 ${file.year} 年 ${formatLabels[format] || format} 引用信息。`
-  } catch (err) {
-    statusMessage.value = `复制失败：${err && err.message ? err.message : '未知错误'}。`
+  } catch {
+    statusMessage.value = '复制失败，请手动复制。'
   }
 }
 
@@ -694,9 +819,15 @@ async function responseStatusError(response) {
   let detail = ''
   try {
     const body = await response.json()
-    if (body && typeof body.error === 'string' && body.error.trim()) detail = body.error.trim()
+    if (body && typeof body.error === 'string' && body.error.trim()) {
+      detail = sanitizePublicMessage(body.error.trim(), '')
+    }
   } catch {}
-  return new Error(detail ? `${detail}（HTTP ${response.status}）` : `请求失败（HTTP ${response.status}）`)
+  if (response.status === 503) return new Error('下载服务暂不可用，请稍后重试。')
+  const safeDetail = detail && !/\/api\/|HTTP\s*\d|rootVersion|scope|coverage|partial|featureId|stack|TypeError|ReferenceError|JSON/i.test(detail)
+    ? detail
+    : ''
+  return new Error(safeDetail || '下载信息暂时不可用，请稍后重试。')
 }
 
 function normalizeYearList(raw) {
@@ -708,40 +839,53 @@ function normalizeYearList(raw) {
   return [...seen].sort((a, b) => a - b)
 }
 
-async function fetchFilesList(year = null) {
+async function fetchFilesList(year = null, options = {}) {
   const target = year === null ? '/api/files' : `/api/files?year=${encodeURIComponent(year)}`
-  const response = await fetch(target, {
-    cache: 'no-store',
-    headers: { Accept: 'application/json' }
-  })
-  if (!response.ok) throw await responseStatusError(response)
-  const payload = await response.json()
-  if (!payload || !Array.isArray(payload.files)) {
-    throw new Error('文件清单格式不正确')
-  }
-  let scopeYears = null
-  if (payload.scope !== undefined) {
-    if (!payload.scope || !Array.isArray(payload.scope.availableYears)) {
-      throw new Error('下载范围格式不正确')
+  const timeout = createTimeoutAbort(options.timeoutMs ?? FILES_TIMEOUT_MS)
+  try {
+    const response = await fetch(target, {
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+      signal: timeout.signal
+    })
+    if (!response.ok) throw await responseStatusError(response)
+    const payload = await response.json()
+    if (!payload || !Array.isArray(payload.files)) {
+      throw new Error('文件清单格式不正确')
     }
-    scopeYears = normalizeYearList(payload.scope.availableYears)
-  }
-  // 失败响应（非 2xx、error 载荷）已在上方排除，只有成功清单才判定原生精度。
-  const headerPrecision = response.headers && typeof response.headers.get === 'function'
-    ? response.headers.get('X-CTAmap-Precision')
-    : ''
-  const listingPrecision = detectDownloadPrecision(payload, headerPrecision)
-  // 仅接受明确标注 native 的年度清单；缺失或非原精度清单一律不渲染、不出链。
-  if (listingPrecision !== 'native') return { listingPrecision, entries: [] }
-  const byYear = new Map()
-  for (const raw of payload.files) {
-    const file = normalizeFile(raw, listingPrecision)
-    if (file) byYear.set(file.year, file)
-  }
-  return {
-    listingPrecision,
-    entries: [...byYear.values()].sort((a, b) => a.year - b.year),
-    scopeYears
+    let scopeYears = null
+    if (payload.scope !== undefined) {
+      if (!payload.scope || !Array.isArray(payload.scope.availableYears)) {
+        throw new Error('下载范围格式不正确')
+      }
+      scopeYears = normalizeYearList(payload.scope.availableYears)
+    }
+    // 失败响应（非 2xx、error 载荷）已在上方排除，只有成功清单才判定原生精度。
+    const headerPrecision = response.headers && typeof response.headers.get === 'function'
+      ? response.headers.get('X-CTAmap-Precision')
+      : ''
+    const listingPrecision = detectDownloadPrecision(payload, headerPrecision)
+    // 仅接受明确标注 native 的年度清单；缺失或非原精度清单一律不渲染、不出链。
+    if (listingPrecision !== 'native') return { listingPrecision, entries: [] }
+    const byYear = new Map()
+    for (const raw of payload.files) {
+      const file = normalizeFile(raw, listingPrecision)
+      if (file) byYear.set(file.year, file)
+    }
+    return {
+      listingPrecision,
+      entries: [...byYear.values()].sort((a, b) => a.year - b.year),
+      scopeYears
+    }
+  } catch (err) {
+    if (timeout.timedOut()) {
+      const error = new Error('下载清单读取超时')
+      error.code = 'timeout'
+      throw error
+    }
+    throw err
+  } finally {
+    timeout.cleanup()
   }
 }
 
@@ -787,6 +931,7 @@ function loadYearMeta(year, token) {
     // 单年 year-filtered 响应只补元数据，不覆盖 /api/files 总 scope 的年份选项。
     mergeYearRows(listing)
     if (token !== selectionToken) return
+    syncSelectedFormat()
     if (!manifestPrecision.value && listing.listingPrecision) manifestPrecision.value = listing.listingPrecision
     const target = files.value.find((file) => file.year === year) || null
     selectionState.value = target ? 'ready' : 'empty'
@@ -799,7 +944,7 @@ function loadYearMeta(year, token) {
       return
     }
     selectionState.value = 'error'
-    selectionError.value = `${year} 年下载信息加载失败，请重试（${err && err.message ? err.message : '未知错误'}）。`
+    selectionError.value = `${year} 年下载信息加载失败，请稍后重试。`
   })
 }
 
@@ -809,6 +954,7 @@ function selectYear(year, options = {}) {
   if (!Number.isInteger(target) || !known) return
   selectionToken += 1
   selectedYear.value = target
+  syncSelectedFormat()
   const segment = segments.value.find((item) => item.years.includes(target))
   if (segment) activeSegment.value = segment.key
   if (options.updateUrl !== false) updateUrl(target)
@@ -838,16 +984,17 @@ function selectSegment(segment) {
 
 // 显式加载旧完整清单 GET /api/files：不自动触发、并发去重；成功只补缺失年份
 // 元数据、不改当前选年与既有条目；失败只标记 fullList 状态并给出重试按钮。
-async function loadFullList() {
+async function loadFullList(timeoutMs = FILES_TIMEOUT_MS) {
   if (fullListState.value === 'loading') return
   fullListState.value = 'loading'
   fullListError.value = ''
   const request = ++fullListRequestId
   try {
-    const listing = await fetchFilesList(null)
+    const listing = await fetchFilesList(null, { timeoutMs })
     if (request !== fullListRequestId) return
     mergeYearRows(listing)
     applyTotalScope(listing)
+    syncSelectedFormat()
     if (!manifestPrecision.value && listing.listingPrecision) manifestPrecision.value = listing.listingPrecision
     fullListState.value = 'ready'
     if (selectedYear.value !== null
@@ -860,11 +1007,11 @@ async function loadFullList() {
   } catch (err) {
     if (request !== fullListRequestId) return
     fullListState.value = 'error'
-    fullListError.value = `全部年度清单读取失败：${err && err.message ? err.message : '未知错误'}。`
+    fullListError.value = '全部年度清单读取失败，请稍后重试。'
   }
 }
 
-async function loadFiles() {
+async function loadFiles(timeoutMs = FILES_TIMEOUT_MS) {
   const request = ++catalogRequestId
   loading.value = true
   error.value = ''
@@ -873,10 +1020,11 @@ async function loadFiles() {
   fullListError.value = ''
   try {
     // 下载可选年份只认 /api/files 原生精度范围，不借用地图 /api/years 或 78 兜底。
-    const listing = await fetchFilesList(null)
+    const listing = await fetchFilesList(null, { timeoutMs })
     if (request !== catalogRequestId) return
     mergeYearRows(listing)
     applyTotalScope(listing)
+    syncSelectedFormat()
     if (!manifestPrecision.value && listing.listingPrecision) manifestPrecision.value = listing.listingPrecision
     if (!years.value.length) {
       selectedYear.value = null
@@ -890,7 +1038,7 @@ async function loadFiles() {
     selectYear(target)
   } catch (err) {
     if (request !== catalogRequestId) return
-    error.value = `下载年份暂不可用：${err && err.message ? err.message : '未知错误'}。请稍后重试。`
+    error.value = '下载年份暂不可用，请稍后重试。'
     loading.value = false
   }
 }
@@ -905,6 +1053,7 @@ function syncFromUrl() {
     if (requested !== selectedYear.value) {
       selectYear(requested, { updateUrl: false })
     }
+    syncSelectedFormat()
   } finally {
     syncingUrl = false
   }
@@ -929,21 +1078,21 @@ onUnmounted(() => {
   <div class="downloads">
     <header class="page-head">
       <h1>下载年度行政区划数据</h1>
-      <p class="lede">选择已核验开放的年份、图层和格式，下载当年行政区划数据。年度包为发布快照，不含后续协作修订；地图可浏览 1949–2026 共 78 年，年度下载按已核验年份独立开放，实际可下载年份以本页及 <code>/api/files</code> 返回为准。</p>
+      <p class="lede">选择年份、图层和格式，下载当年行政区划数据。年度包为发布快照，不含后续协作修订；当前可下载年份以本页显示为准。</p>
     </header>
 
 
 
     <div v-if="error && yearOptions.length" class="state state--error" role="alert">
       <p>{{ error }}</p>
-      <button type="button" class="button button--quiet" @click="loadFiles">重试读取下载目录</button>
+      <button type="button" class="button button--quiet" @click="loadFiles()">重试读取下载目录</button>
     </div>
 
     <p v-if="loading" class="state" role="status">正在读取可下载年份…</p>
 
     <div v-else-if="error && !yearOptions.length" class="state state--error" role="alert">
       <p>{{ error }}</p>
-      <button type="button" class="button button--quiet" @click="loadFiles">重新读取</button>
+      <button type="button" class="button button--quiet" @click="loadFiles()">重新读取</button>
     </div>
 
     <p v-else-if="!yearOptions.length" class="state" role="status">
@@ -958,7 +1107,7 @@ onUnmounted(() => {
             <option v-for="year in [...yearOptions].reverse()" :key="year" :value="year">{{ year }} 年</option>
           </select>
           <p class="selection__number">{{ selectedYear }}<span>年</span></p>
-          <p class="selection__batch">十段线 / 省 / 市 / 县分层可选</p>
+          <p class="selection__batch">十段线 / 省级 / 地级 / 县级分层可选</p>
           <div class="selection__layer">
             <span class="field-label">图层选择</span>
             <div class="layer-options" role="group" aria-label="下载图层">
@@ -973,14 +1122,20 @@ onUnmounted(() => {
                 @click="selectLayer(opt.value)"
               >{{ opt.label }}</button>
             </div>
-            <p class="layer-note">十段线为已锁定的原始十段现代参考，各年份共享同一参考（1949 与 2026 同版几何），并非逐年历史界线。</p>
+            <p class="layer-note">十段线为现代参考线，各年共用同一几何。</p>
           </div>
         </div>
 
         <div v-if="showReadyPanel" class="selection__facts">
-          <AnnualFormat v-model="selectedFormat" />
-          <p v-if="activeFile.whole === true" class="state" role="note">真实四层整包（省/地/县/十段线），沿用旧无 layer URL。</p>
-          <p v-if="activeFile.previewOnly" class="state" role="note">本机研究预览（{{ activeFile.previewName }}），不代表公开发布或生产许可。</p>
+          <AnnualFormat
+            v-if="selectedAvailableFormats.length"
+            v-model="selectedFormat"
+            :available="selectedAvailableFormats"
+            :layer="layerMode ? activeLayerCode : null"
+            :layers="activeFile && Array.isArray(activeFile.layers) ? activeFile.layers : null"
+          />
+          <p v-if="showWholeFourLayerNote" class="state" role="note">包含省、地、县与十段线四层数据。</p>
+          <p v-if="activeFile.previewOnly" class="state" role="note">本机预览数据（{{ activeFile.previewName }}）。</p>
           <UnitCountSummary
             :year="selectedYear"
             :level="selectedLayer || 'all'"
@@ -993,16 +1148,16 @@ onUnmounted(() => {
         <div v-else class="selection__facts selection__facts--state">
           <div v-if="selectionState === 'error'" class="state state--error" role="alert">
             <p>{{ selectionError }}</p>
-            <button type="button" class="button button--quiet" @click="retrySelection">重试读取 {{ selectedYear }} 年元数据</button>
+            <button type="button" class="button button--quiet" @click="retrySelection">重试读取 {{ selectedYear }} 年下载信息</button>
           </div>
           <div v-else-if="selectionState === 'empty'" class="state" role="status">
-            <p>{{ selectedYear }} 年暂无可下载的元数据。</p>
-            <button type="button" class="button button--quiet" @click="retrySelection">重试读取 {{ selectedYear }} 年元数据</button>
+            <p>{{ selectedYear }} 年暂无可下载文件。</p>
+            <button type="button" class="button button--quiet" @click="retrySelection">重试读取 {{ selectedYear }} 年下载信息</button>
           </div>
           <div v-else-if="layerNotice" class="state" :class="{ 'state--error': layerNotice.kind === 'error' }" :role="layerNotice.kind === 'error' ? 'alert' : 'status'">
             <p>{{ layerNotice.text }}</p>
           </div>
-          <p v-else class="state" role="status">正在读取 {{ selectedYear }} 年元数据…</p>
+          <p v-else class="state" role="status">正在读取 {{ selectedYear }} 年下载信息…</p>
         </div>
 
         <div v-if="showReadyPanel" class="selection__actions">
@@ -1011,12 +1166,14 @@ onUnmounted(() => {
               class="button button--primary download-cta"
               :href="downloadUrl(activeFile)"
               :download="fileName(activeFile)"
+              :title="`${activeFile.year} 年 · ${formatLabel} · ${sizeText(activeFile)}`"
+              :aria-label="`下载 ${activeFile.year} 年${layerMode ? activeLayerLabel : ''}数据（${formatLabel}）`"
             >
               <span class="download-cta__title">一键下载 {{ activeFile.year }} 年{{ layerMode ? activeLayerLabel : '' }}数据</span>
               <span class="download-cta__meta"><template v-if="layerMode">{{ activeLayerLabel }} · </template>{{ formatLabel }} · {{ sizeText(activeFile) }}</span>
             </a>
             <button type="button" class="button button--quiet" @click="copySelectedCitation">复制引用信息</button>
-            <BatchDownload :year="selectedYear" :format="selectedFormat" :files="batchFiles" :calculate-size="calculateSelectedSize" @select-year="selectYear" @retry-size="calculateSelectedSize" @refresh-files="loadFullList" />
+            <BatchDownload :year="selectedYear" :format="selectedFormat" :files="batchFiles" :calculate-size="calculateSelectedSize" @select-year="selectYear" @retry-size="calculateSelectedSize()" @refresh-files="loadFullList()" />
             <a class="text-link" :href="`/years/${activeFile.year}/`">查看 {{ activeFile.year }} 年资料 →</a>
           </template>
           <p v-else class="state" role="status">{{ nonNativeLinkNotice }}</p>
@@ -1026,20 +1183,20 @@ onUnmounted(() => {
       <section class="browse" aria-labelledby="browse-title">
         <div class="section-head">
           <h2 id="browse-title">按年份选择</h2>
-          <p class="section-meta">已激活可下载 {{ yearOptions.length }} 个年度 · 已就绪 {{ sortedFiles.length }} 个<template v-if="sortedFiles.length === yearOptions.length && totalBytes !== null"> · 合计 {{ formatSize(totalBytes) }}</template></p>
+          <p class="section-meta">可下载 {{ yearOptions.length }} 个年度 · 当前{{ layerMode ? (activeLayerCode ? activeLayerLabel : '图层') : '整年整包' }} {{ formatLabel }} 可用 {{ availableYearCount }} 个<template v-if="availableYearCount && totalBytes !== null"> · 合计 {{ formatSize(totalBytes) }}</template></p>
         </div>
 
         <div class="full-list">
-          <p v-if="fullListState === 'loading'" class="state" role="status">正在读取全部年度完整清单…</p>
+          <p v-if="fullListState === 'loading'" class="state" role="status">正在读取全部年份…</p>
           <template v-else-if="fullListState === 'error'">
             <p class="state state--error" role="alert">{{ fullListError }}</p>
-            <button type="button" class="button button--quiet" @click="loadFullList">重试加载全部年度清单</button>
+            <button type="button" class="button button--quiet" @click="loadFullList()">重试加载全部年份</button>
           </template>
           <template v-else-if="fullListState === 'idle' && sortedFiles.length < yearOptions.length">
-            <button type="button" class="button button--quiet" @click="loadFullList">加载全部年度清单</button>
-            <span class="section-meta">批量下载仅包含已真实就绪的年度；完整清单按需加载，不阻塞单年下载。</span>
+            <button type="button" class="button button--quiet" @click="loadFullList()">加载全部年份</button>
+            <span class="section-meta">按需加载全部年份，不影响当前年份下载。</span>
           </template>
-          <p v-else-if="fullListState === 'ready'" class="section-meta">全部年度清单已读取（已就绪 {{ sortedFiles.length }} 个年份）。</p>
+          <p v-else-if="fullListState === 'ready'" class="section-meta">已加载全部年份（已就绪 {{ sortedFiles.length }} 个）。</p>
         </div>
 
         <div class="segments" role="group" aria-label="选择年份区间">
@@ -1068,7 +1225,7 @@ onUnmounted(() => {
               type="button"
               class="year-card__select"
               :aria-pressed="selectedYear === item.year ? 'true' : 'false'"
-              :title="cardDisplayFile(item) ? `${item.year} 年 · ${formatLabel} · ${sizeText(cardDisplayFile(item))}` : `${item.year} 年 · 选择后读取元数据`"
+              :title="cardDisplayFile(item) ? `${item.year} 年 · ${formatLabel} · ${sizeText(cardDisplayFile(item))}` : `${item.year} 年 · 选择后读取下载信息`"
               @click="selectYear(item.year)"
             >
               <span class="year-card__year">{{ item.year }}</span>
@@ -1080,7 +1237,7 @@ onUnmounted(() => {
                   <span v-if="selectedYear === item.year" class="year-card__current">当前</span>
                 </template>
                 <template v-else>
-                  <span>{{ layerMode ? (activeLayerCode ? '该图层未提供' : '未知图层') : '元数据待读取' }}</span>
+                  <span>{{ layerMode ? (activeLayerCode ? '该图层未提供' : '图层无效') : '下载信息待读取' }}</span>
                 </template>
               </span>
             </button>
@@ -1091,7 +1248,7 @@ onUnmounted(() => {
               :download="fileName(cardLinkFile(item))"
               :aria-label="`下载 ${item.year} 年 ${formatLabel}`"
             >下载</a>
-            <span v-else class="year-card__pending">{{ cardDisplayFile(item) ? (layerMode ? '该格式未提供' : '非原精度不提供链接') : '待加载' }}</span>
+            <span v-else class="year-card__pending">{{ cardDisplayFile(item) ? '该格式未提供' : '暂不可用' }}</span>
           </li>
         </ul>
       </section>
@@ -1106,31 +1263,20 @@ onUnmounted(() => {
         <div class="page-notes__body">
           <template v-if="nativePrecision">
             <p>
-              当前年度包来自 CTAmap 团队修订公开版（1949–2026），为原始精度研究数据，几何保留原始顶点；<template v-if="correctedYearsText">其中 {{ correctedYearsText }} 年已应用经审核的修正版；</template>Shapefile、KML、GeoJSON 为同精度格式转换，不代表法定测绘精度。R1/R2 仅作溯源标识。地图覆盖 1949–2026 共 78 年，年度下载仅开放已核验年份。
-            </p>
-            <p v-if="hasLocalSource">
-              本地研究批次仅供本地研究，不代表已公开发布或授权再分发；可下载年份与范围以 <code>/api/files</code> 原生精度范围（<code>scope.availableYears</code> / 实际文件年份）及页面目录为准；历史 Zenodo v2.0（2000–2026）记录仅对应旧出版范围，不适用于当前 1949–2026 团队版，也不替代当前版引用与许可说明；1949–1979 年早期数据存在已知问题，详见
-              <a href="/guide/#early-data">早期数据说明</a>。也可<a href="/guide/">阅读完整资料与使用说明</a>。
-            </p>
-            <p v-else>
-              可下载年份与范围以 <code>/api/files</code> 原生精度范围（<code>scope.availableYears</code> / 实际文件年份）及页面目录为准；历史 Zenodo v2.0（2000–2026）记录仅对应旧出版范围，不适用于当前 1949–2026 团队版，也不替代当前版引用与许可说明；1949–1979 年早期数据存在已知问题，详见
-              <a href="/guide/#early-data">早期数据说明</a>。也可<a href="/guide/">阅读完整资料与使用说明</a>。
+              年度数据为 CTAmap 团队修订公开版（1949–2026）原始精度成果，几何保留原始顶点，不代表法定测绘精度；<template v-if="correctedYearsText">其中 {{ correctedYearsText }} 年已应用经审核的修正版；</template>Shapefile、KML、GeoJSON 为同精度格式转换。
             </p>
           </template>
           <template v-else>
-            <p>
-              年度包统一采用 CTAmap 团队修订公开版（1949–2026）口径，来源与精度以页面标注为准：仅提供可信原精度年度包，不使用简化版替代；本地研究批次仅供本地研究，不代表已公开发布或授权再分发。R1/R2 仅作溯源标识。地图年份与下载年份独立：地图覆盖 1949–2026 共 78 年，年度下载仅展示已核验年份。
-            </p>
-            <p>
-              可下载年份与范围以 <code>/api/files</code> 原生精度范围（<code>scope.availableYears</code> / 实际文件年份）及页面目录为准；历史 Zenodo v2.0（2000–2026）记录仅对应旧出版范围，不适用于当前 1949–2026 团队版，也不替代当前版引用与许可说明；1949 年为名义快照，详见
-              <a href="/guide/#early-data">早期数据说明</a>。也可<a href="/guide/">阅读完整资料与使用说明</a>。
-            </p>
+            <p>页面仅展示可信原始精度年度包，不使用简化版替代。</p>
           </template>
+          <p>
+            1949–1979 年早期数据为研究参考，详见<a href="/guide/#early-data">早期数据说明</a>，或<a href="/guide/">阅读完整资料与使用说明</a>。
+          </p>
         </div>
       </details>
       <p class="historical-entry">
-        历史出版记录仅对应旧 Zenodo v2.0（2000–2026，原 81 条），不适用于当前 CTAmap 团队修订公开版（1949–2026）：
-        <a href="https://doi.org/10.5281/zenodo.22179207" target="_blank" rel="noopener noreferrer">历史 Zenodo 存档入口（DOI 10.5281/zenodo.22179207）</a>。
+        历史 Zenodo v2.0（2000–2026）仅对应旧版记录：
+        <a href="https://doi.org/10.5281/zenodo.22179207" target="_blank" rel="noopener noreferrer">DOI 10.5281/zenodo.22179207</a>。
       </p>
     </footer>
 

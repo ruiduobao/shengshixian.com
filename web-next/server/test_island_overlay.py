@@ -129,5 +129,124 @@ class IslandOverlayTests(unittest.TestCase):
                 spec[field] = old
 
 
+class ConcurrentDigestTests(unittest.TestCase):
+    def test_concurrent_digest_single_flight_and_distinct_parallel(self):
+        import concurrent.futures
+        import threading
+        import types
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            first = root / "first.bin"
+            second = root / "second.bin"
+            first.write_bytes(b"a" * 4096)
+            second.write_bytes(b"b" * 4096)
+            real_sha256 = hashlib.sha256
+            calls = []
+            lock = threading.Lock()
+
+            def counting_sha256(*args, **kwargs):
+                with lock:
+                    calls.append(1)
+                return real_sha256(*args, **kwargs)
+
+            with patch.object(overlay, "hashlib", types.SimpleNamespace(sha256=counting_sha256)):
+                with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
+                    values = list(executor.map(lambda _: overlay._digest(first), range(8)))
+            self.assertEqual(len(set(values)), 1)
+            self.assertEqual(len(calls), 1)
+
+            both_active = threading.Event()
+            state = {"active": 0, "max_active": 0}
+
+            class SlowHash:
+                def update(self, _block):
+                    with lock:
+                        state["active"] += 1
+                        state["max_active"] = max(state["max_active"], state["active"])
+                        if state["active"] >= 2:
+                            both_active.set()
+                    both_active.wait(2.0)
+                    with lock:
+                        state["active"] -= 1
+
+                def hexdigest(self):
+                    return "0" * 64
+
+            third = root / "third.bin"
+            fourth = root / "fourth.bin"
+            third.write_bytes(b"c" * 4096)
+            fourth.write_bytes(b"d" * 4096)
+            with patch.object(overlay, "hashlib", types.SimpleNamespace(sha256=lambda: SlowHash())):
+                with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+                    values = list(executor.map(overlay._digest, (third, fourth)))
+            self.assertEqual(len(values), 2)
+            self.assertTrue(both_active.is_set(), "both distinct paths must enter hashing concurrently")
+            self.assertEqual(state["max_active"], 2)
+
+    def test_digest_owner_failure_releases_waiters_then_retry_and_stat_change(self):
+        import concurrent.futures
+        import threading
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "sample.bin"
+            path.write_bytes(b"first-version")
+            real_open = Path.open
+            state = {"fail": True, "opens": 0}
+            owner_started = threading.Event()
+            release_fail = threading.Event()
+            waiter_entered_result = threading.Event()
+            lock = threading.Lock()
+
+            def failing_open(self, *args, **kwargs):
+                if Path(self).resolve() == path.resolve() and state["fail"]:
+                    with lock:
+                        state["opens"] += 1
+                    owner_started.set()
+                    release_fail.wait(2.0)
+                    raise OSError("simulated read failure")
+                return real_open(self, *args, **kwargs)
+
+            with patch.object(Path, "open", failing_open):
+                with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+                    owner = executor.submit(overlay._digest, path)
+                    self.assertTrue(owner_started.wait(2.0))
+                    inflight = [
+                        future for key, future in list(overlay._DIGEST_INFLIGHT.items())
+                        if key[0] == str(path.resolve())
+                    ]
+                    self.assertEqual(len(inflight), 1, "owner must expose one in-flight digest future")
+                    original_result = inflight[0].result
+
+                    def observed_result(*args, **kwargs):
+                        waiter_entered_result.set()
+                        return original_result(*args, **kwargs)
+
+                    inflight[0].result = observed_result
+                    waiter = executor.submit(overlay._digest, path)
+                    self.assertTrue(waiter_entered_result.wait(2.0),
+                                    "waiter must enter the shared Future.result")
+                    self.assertFalse(waiter.done(), "waiter must remain blocked until the owner fails")
+                    release_fail.set()
+                    with self.assertRaises(OSError):
+                        owner.result(timeout=2.0)
+                    with self.assertRaises(OSError):
+                        waiter.result(timeout=2.0)
+                    self.assertEqual(state["opens"], 1)
+                self.assertNotIn(True, [key[0] == str(path.resolve()) for key in overlay._DIGEST_INFLIGHT])
+
+            state["fail"] = False
+            expected = hashlib.sha256(path.read_bytes()).hexdigest()
+            self.assertEqual(overlay._digest(path), expected)
+            self.assertEqual(state["opens"], 1)
+
+            path.write_bytes(b"second-version-longer")
+            changed = hashlib.sha256(path.read_bytes()).hexdigest()
+            self.assertNotEqual(changed, expected)
+            self.assertEqual(overlay._digest(path), changed)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -1,5 +1,6 @@
 import { reactive } from 'vue'
 import { AuthApiError, fetchAuthSession, logout as apiLogout } from './api.js'
+import { clearSessionFetchCache } from '../shared/sessionFetch.js'
 
 /*
  * 全站账户会话状态。只在内存中保存当前用户与登录方式配置；
@@ -20,6 +21,7 @@ let sequence = 0
 export function loadAuthSession({ force = false, fetchImpl } = {}) {
   if (!force && authState.status === 'ready') return Promise.resolve(authState)
   if (!force && inFlight) return inFlight
+  if (force) clearSessionFetchCache()
 
   const current = ++sequence
   authState.status = 'loading'
@@ -82,6 +84,7 @@ export function applyUser(user) {
   // 使任何先前发出的会话请求失效，避免旧请求稍后返回时覆盖刚登录的用户。
   sequence += 1
   inFlight = null
+  clearSessionFetchCache()
   authState.user = user
   authState.status = 'ready'
   authState.message = ''
@@ -98,6 +101,7 @@ export async function logoutCurrentUser({ fetchImpl } = {}) {
   // 使退出前发出的会话请求失效，避免旧请求稍后返回时把用户状态重新置为已登录。
   sequence += 1
   inFlight = null
+  clearSessionFetchCache()
   authState.user = null
   authState.status = 'ready'
   authState.message = ''

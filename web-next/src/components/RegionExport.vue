@@ -13,7 +13,11 @@ const props = defineProps({
   selectedOnly: { type: Boolean, default: false },
   // 地图当前选中的要素（可选）。province=all 且层级为地/县级时，
   // 用它携带的 provinceCode/code 定位单省原生数据；父组件可按需传入。
-  feature: { type: Object, default: null }
+  feature: { type: Object, default: null },
+  // 由延迟加载外壳触发时隐藏组件自带按钮，避免出现两个 .re-trigger。
+  hideTrigger: { type: Boolean, default: false },
+  // 延迟加载外壳每次点击递增该令牌以打开弹窗（默认 0：不改变原组件用法）。
+  openTrigger: { type: Number, default: 0 }
 })
 
 const fields = ['featureId', 'code', 'name', 'level', 'provinceCode', 'provinceName', 'year', 'kind']
@@ -663,6 +667,9 @@ watch(() => [props.year, props.level, props.province, props.featureId, props.sel
   if (!selectedId.value) { message.value = '请先在地图上选中一个区划。'; return }
   loadSelectedFeature()
 })
+watch(() => props.openTrigger, (value) => {
+  if (Number(value) > 0) show()
+}, { immediate: true })
 onBeforeUnmount(() => {
   cancelRequest()
   cancelDownloadAvailability()
@@ -671,7 +678,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <button ref="trigger" type="button" class="re-trigger" @click="show">{{ selectedOnly ? '下载' : '导出当前范围' }}</button>
+  <button v-if="!hideTrigger" ref="trigger" type="button" class="re-trigger" @click="show">{{ selectedOnly ? '下载' : '导出当前范围' }}</button>
   <Teleport to="body">
     <div v-if="open" class="re-overlay" @click.self="close">
       <section ref="dialog" class="re-dialog" role="dialog" aria-modal="true" aria-labelledby="re-title" tabindex="-1" @keydown="onKeydown">

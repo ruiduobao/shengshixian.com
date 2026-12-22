@@ -1129,9 +1129,13 @@ onBeforeUnmount(() => {
     <div class="wrap review-wrap">
       <header class="review-head">
         <div class="head-copy">
-          <h1>修改审核</h1>
+          <h1>{{ activeSection === 'clues' ? '线索处理' : '修改审核' }}</h1>
           <p class="lede">
-            逐条核对修改，选择采纳、驳回或撤回。
+            {{
+              activeSection === 'clues'
+                ? '核对提交线索与私有附件，选择采纳或驳回，不会直接改动地图。'
+                : '逐条核对修改，选择采纳、驳回或撤回。'
+            }}
           </p>
         </div>
       </header>
@@ -2369,11 +2373,17 @@ select.field-control {
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+.module-tab:hover {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.6);
 }
 .module-tab[aria-selected="true"] {
   background: var(--paper-raised);
   color: var(--ink);
   font-weight: 600;
+  box-shadow: 0 1px 3px rgba(20, 47, 64, 0.12);
 }
 
 /* ---------- 状态栏 ---------- */
@@ -3794,6 +3804,18 @@ select.field-control {
 
   .gate-actions .btn {
     flex: 1 1 auto;
+  }
+
+  .module-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    overflow: visible;
+  }
+
+  .module-tab {
+    min-height: 44px;
+    padding-inline: 8px;
   }
 
   .status-tabs {

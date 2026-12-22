@@ -1,6 +1,8 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AnnualFormat from '../components/AnnualFormat.vue'
+import { maritimePaths, maritimeSegments } from '../atlas/maritime.js'
+import { resolveUnitSummaryView } from '../atlas/unitCategorySummary.js'
 import { fetchNativeLevelCounts } from '../atlas/api.js'
 
 const year = ref(2026)
@@ -11,10 +13,39 @@ const error = ref('')
 const active = ref(null)
 let requestId = 0
 let statsCtrl = null
+let featureCtrl = null
+let featureTimer = null
 let downloadCtrl = null
+let downloadTimer = null
 let downloadSeq = 0
+const FEATURES_TIMEOUT_MS = 20000
+const DOWNLOAD_TIMEOUT_MS = 15000
+let firstGeometryNotified = false
 const cache = new Map()
-// 基底原始精度记录数（含 00 载体；仅名录单列），不再读取旧 /api/catalog 求和。
+// 根切换（增量几何补丁激活）会改变 rootVersion：组件几何缓存键带 rootVersion，
+// 切根时清空旧几何，避免同一年份重访复用旧根 path/bounds。
+let activeRootVersion = ''
+let requestFeatureRoot = ''
+let requestFeatureUnverified = false
+let requestStatsRoot = ''
+function syncFeatureCacheRoot(root) {
+  const next = typeof root === 'string' ? root.trim() : ''
+  if (!next) return ''
+  if (next === activeRootVersion) return activeRootVersion
+  activeRootVersion = next
+  cache.clear()
+  return activeRootVersion
+}
+function featureCacheKey(value, root = activeRootVersion) {
+  return `${root}|${value}`
+}
+function invalidateMismatchedStats(root) {
+  if (stats.value && String(stats.value.rootVersion || '').trim() !== root) {
+    stats.value = null
+    statsError.value = true
+  }
+}
+// 计数响应仍用于根版本与几何缓存校验；页面展示的单位数来自可靠单位摘要。
 const stats = ref(null)
 const statsLoading = ref(true)
 const statsError = ref(false)
@@ -55,8 +86,30 @@ function geometryPath(geometry, bounds) {
   return polygons.flatMap(poly => poly.map(ring => linePath(ring, true, bounds))).join('')
 }
 const count = computed(() => features.value.length)
+// 十段线共用真实矢量：与省面使用 Home 同一 Albers 投影，并纳入全国 viewBox。
+const maritimeProject = (lon, lat) => project([lon, lat])
+const maritimePathList = maritimePaths(maritimeProject)
+const maritimeBounds = (() => {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+  for (const segment of maritimeSegments) {
+    if (!Array.isArray(segment)) continue
+    for (const pos of segment) {
+      if (!Array.isArray(pos) || pos.length < 2) continue
+      const lon = Number(pos[0]), lat = Number(pos[1])
+      if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue
+      const [x, y] = project([lon, lat])
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue
+      if (x < minX) minX = x
+      if (x > maxX) maxX = x
+      if (y < minY) minY = y
+      if (y > maxY) maxY = y
+    }
+  }
+  return Number.isFinite(minX) ? [minX, minY, maxX, maxY] : null
+})()
 const mapViewBox = computed(() => {
   const boxes = features.value.map(feature => feature.bounds).filter(box => box && box.every(Number.isFinite))
+  if (maritimeBounds) boxes.push(maritimeBounds)
   if (!boxes.length) return '0 0 1000 850'
   const minX = Math.min(...boxes.map(box => box[0]))
   const minY = Math.min(...boxes.map(box => box[1]))
@@ -67,26 +120,46 @@ const mapViewBox = computed(() => {
 })
 const ticks = [1949, 1960, 1970, 1980, 1990, 2000, 2010, 2020, 2026]
 const progress = computed(() => `${((year.value - 1949) / 77) * 100}%`)
-function countGroupText(group) {
-  if (!group || typeof group !== 'object') return '未提供'
-  const levels = [['省级', 'province'], ['地级', 'prefecture'], ['县级', 'county']]
-  const values = levels.map(([label, key]) => [label, group[key]])
-  if (values.some(([, value]) => !Number.isSafeInteger(value) || value < 0)) return '未提供'
-  return values.map(([label, value]) => `${label} ${value}`).join(' / ')
+const unitSummaryView = computed(() => resolveUnitSummaryView({ year: year.value, level: 'all', scope: 'all' }))
+const unitSummaryLevels = computed(() => {
+  const summary = unitSummaryView.value.state === 'ready' ? unitSummaryView.value.summary : null
+  const levels = summary && summary.kind === 'whole' ? summary.levels : []
+  const read = (level) => {
+    const row = levels.find((item) => item.level === level)
+    return row && Number.isSafeInteger(row.normalCount) ? row.normalCount : null
+  }
+  return { province: read('province'), prefecture: read('prefecture'), county: read('county') }
+})
+const unitSpecialTotal = computed(() => {
+  const summary = unitSummaryView.value.state === 'ready' ? unitSummaryView.value.summary : null
+  return summary && summary.kind === 'whole' && Number.isSafeInteger(summary.specialCount) ? summary.specialCount : 0
+})
+function formatUnitCount(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? value.toLocaleString() : '—'
 }
-const carrierSummary = computed(() => countGroupText(stats.value?.scope000000))
-const catalogueOnlySummary = computed(() => countGroupText(stats.value?.catalogueOnly))
 function isAbort(error) {
   return Boolean(error && (error.name === 'AbortError' || error.aborted))
 }
 async function loadNativeStats(value, id, signal) {
   try {
     const data = await fetchNativeLevelCounts(value, signal)
-    if (id !== requestId || Number(data?.year) !== Number(value)) return
+    if (id !== requestId || Number(data?.year) !== Number(value)) return ''
+    const root = typeof data?.rootVersion === 'string' ? data.rootVersion.trim() : ''
+    if (!root || (requestFeatureRoot && requestFeatureRoot !== root)) {
+      // 缺根或与本请求已提交几何的根不一致：不得贴旧根、不得混显统计。
+      stats.value = null
+      statsError.value = true
+      return ''
+    }
     stats.value = data
+    requestStatsRoot = root
+    // 几何响应缺根（未核）时只展示统计，不把任何根绑定到几何缓存/activeRoot。
+    if (requestFeatureUnverified) return ''
+    return syncFeatureCacheRoot(data.rootVersion)
   } catch (error) {
-    if (isAbort(error) || id !== requestId) return
+    if (isAbort(error) || id !== requestId) return ''
     if (id === requestId) statsError.value = true
+    return ''
   } finally {
     if (id === requestId) statsLoading.value = false
   }
@@ -167,10 +240,19 @@ function directGpkgMeta(raw, year) {
 // 与 Downloads 使用同一 /api/files 年度合同：仅接受明确标注原精度的清单，
 // 年份范围来自 scope.availableYears（缺省时取实际返回的文件年份），链接只对
 // 当前年真实存在的格式开放；加载、错误或未开放年份不猜链接。
-async function loadDownloadContract() {
+async function loadDownloadContract(timeoutMs = DOWNLOAD_TIMEOUT_MS) {
   const seq = ++downloadSeq
   downloadCtrl?.abort()
-  downloadCtrl = new AbortController()
+  if (downloadTimer) clearTimeout(downloadTimer)
+  const controller = new AbortController()
+  downloadCtrl = controller
+  let timedOut = false
+  const timer = setTimeout(() => {
+    if (downloadCtrl !== controller) return
+    timedOut = true
+    controller.abort()
+  }, timeoutMs)
+  downloadTimer = timer
   downloadState.value = 'loading'
   downloadInfo.value = null
   downloadError.value = ''
@@ -178,7 +260,7 @@ async function loadDownloadContract() {
     const response = await fetch('/api/files', {
       cache: 'no-store',
       headers: { Accept: 'application/json' },
-      signal: downloadCtrl.signal
+      signal: controller.signal
     })
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
     const payload = await response.json()
@@ -204,9 +286,21 @@ async function loadDownloadContract() {
         const meta = rawFormats[key]
         if (meta && typeof meta === 'object' && !Array.isArray(meta)) formats[key] = meta
       }
+      const wholeFormats = raw && raw.whole && raw.whole.formats && typeof raw.whole.formats === 'object' && !Array.isArray(raw.whole.formats)
+        ? raw.whole.formats
+        : null
+      for (const key of ['shp', 'kml', 'geojson']) {
+        const meta = wholeFormats && wholeFormats[key]
+        if (meta && typeof meta === 'object' && !Array.isArray(meta) && validPositiveBytes(meta.size)) {
+          formats[key] = { ...(formats[key] || {}), size: meta.size, sha256: typeof meta.sha256 === 'string' ? meta.sha256 : '' }
+        }
+      }
       const gpkg = directGpkgMeta(raw, fileYear)
       if (gpkg) formats.gpkg = gpkg
-      byYear.set(fileYear, { year: fileYear, formats })
+      const rawWholeLayers = raw && raw.whole && Array.isArray(raw.whole.layers)
+        ? raw.whole.layers.filter((code) => typeof code === 'string')
+        : null
+      byYear.set(fileYear, { year: fileYear, formats, layers: rawWholeLayers })
     }
     const availableYears = scopeYears !== null
       ? scopeYears
@@ -215,18 +309,43 @@ async function loadDownloadContract() {
     downloadInfo.value = { availableYears, files: byYear }
     downloadState.value = 'ready'
   } catch (caught) {
-    if (seq !== downloadSeq || isAbort(caught)) return
-    downloadError.value = '下载信息暂不可用，请稍后重试'
+    if (seq !== downloadSeq) return
+    if (isAbort(caught) && !timedOut) return
+    downloadError.value = timedOut
+      ? '下载信息读取超时，请稍后重试'
+      : '下载信息暂不可用，请稍后重试'
     downloadState.value = 'error'
+  } finally {
+    clearTimeout(timer)
+    if (downloadTimer === timer) downloadTimer = null
   }
 }
 const downloadYears = computed(() => downloadInfo.value?.availableYears || [])
+const currentDownloadLayers = computed(() => currentDownloadFile.value?.layers || null)
+function selectDownloadYear(value) {
+  const next = Number(value)
+  if (!downloadYears.value.includes(next)) return
+  year.value = next
+}
 const downloadYearAvailable = computed(() => downloadState.value === 'ready' && downloadYears.value.includes(Number(year.value)))
 const currentDownloadFile = computed(() => {
   if (!downloadYearAvailable.value) return null
   const row = downloadInfo.value?.files?.get(Number(year.value))
   return row && row.year === Number(year.value) ? row : null
 })
+const DOWNLOAD_FORMATS = ['gpkg', 'shp', 'kml', 'geojson']
+const downloadAvailableFormats = computed(() => {
+  const row = currentDownloadFile.value
+  if (!row) return []
+  return DOWNLOAD_FORMATS.filter((key) => {
+    const meta = row.formats && row.formats[key]
+    return meta && typeof meta === 'object' && !Array.isArray(meta) && validPositiveBytes(meta.size)
+  })
+})
+watch(downloadAvailableFormats, (formats) => {
+  if (!formats.length) return
+  if (!formats.includes(format.value)) format.value = formats.includes('gpkg') ? 'gpkg' : formats[0]
+}, { immediate: true, flush: 'sync' })
 const currentFormatMeta = computed(() => {
   const row = currentDownloadFile.value
   if (!row) return null
@@ -253,25 +372,89 @@ const downloadStatusText = computed(() => {
   }
   return ''
 })
-async function loadYear(value) {
+async function loadYear(value, timeoutMs = FEATURES_TIMEOUT_MS) {
   const id = ++requestId
+  requestFeatureRoot = ''
+  requestFeatureUnverified = false
+  requestStatsRoot = ''
   statsCtrl?.abort()
-  statsCtrl = new AbortController()
+  const statsController = new AbortController()
+  statsCtrl = statsController
+  featureCtrl?.abort()
+  if (featureTimer) clearTimeout(featureTimer)
+  const controller = new AbortController()
+  featureCtrl = controller
+  let timedOut = false
+  const timer = setTimeout(() => {
+    if (featureCtrl !== controller) return
+    timedOut = true
+    controller.abort()
+  }, timeoutMs)
+  featureTimer = timer
   stats.value = null
   statsLoading.value = true
   statsError.value = false
-  loadNativeStats(value, id, statsCtrl.signal)
+  const statsPromise = loadNativeStats(value, id, statsController.signal)
   loading.value = true
   error.value = ''
   active.value = null
   features.value = []
   try {
-    let data = cache.get(value)
+    // 同一年份再次进入时先由统计响应的 rootVersion 确认根是否已切换；
+    // 新根会清空旧几何缓存，绝不把旧根缓存画在新根下。
+    const hasCachedYear = [...cache.keys()].some((key) => key.endsWith(`|${value}`))
+    if (hasCachedYear) {
+      const root = await statsPromise
+      if (id !== requestId) return
+      if (!root) cache.clear()
+    }
+    let data = cache.get(featureCacheKey(value))
+    let responseRoot = ''
     if (!data) {
-      const response = await fetch(`/api/features?year=${value}&level=province&province=all`)
+      const response = await fetch(`/api/features?year=${value}&level=province&province=all`, { signal: controller.signal })
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       const collection = await response.json()
       if (collection.type !== 'FeatureCollection' || !Array.isArray(collection.features)) throw new Error('数据格式错误')
+      // 旧年份请求在 await 后才返回：不得清理/改写当前选择的新根缓存。
+      if (id !== requestId) return
+      const rawHeaderRoot = response.headers && typeof response.headers.get === 'function'
+        ? response.headers.get('X-CTAmap-Root-Version')
+        : ''
+      const bodyRoot = typeof collection.rootVersion === 'string' ? collection.rootVersion.trim() : ''
+      const headerRoot = typeof rawHeaderRoot === 'string' ? rawHeaderRoot.trim() : ''
+      if (bodyRoot && headerRoot && bodyRoot !== headerRoot) {
+        // 头体根声明冲突：fail closed，不绑定任何根、不写几何缓存、不显示该几何。
+        requestFeatureRoot = ''
+        requestFeatureUnverified = true
+        activeRootVersion = ''
+        cache.clear()
+        stats.value = null
+        statsError.value = true
+        throw new Error('响应头与响应体 rootVersion 不一致')
+      }
+      responseRoot = bodyRoot || headerRoot
+      if (responseRoot && requestStatsRoot && responseRoot !== requestStatsRoot) {
+        // 同一请求中统计已先提交根（例如切根后的 B），迟到要素响应仍是旧根 A：
+        // 两个根声明冲突时 fail closed，丢弃旧几何且不保留冲突根/缓存。
+        requestFeatureRoot = ''
+        requestFeatureUnverified = false
+        activeRootVersion = ''
+        cache.clear()
+        stats.value = null
+        statsError.value = true
+        throw new Error('地图数据版本与当前统计根不一致，已丢弃旧版本结果，请重试')
+      }
+      if (responseRoot) {
+        requestFeatureRoot = responseRoot
+        syncFeatureCacheRoot(responseRoot)
+        invalidateMismatchedStats(responseRoot)
+      } else {
+        // 几何响应缺少 rootVersion：不贴旧根、不写入旧根缓存。
+        requestFeatureRoot = ''
+        requestFeatureUnverified = true
+        activeRootVersion = ''
+        cache.clear()
+      }
       data = collection.features
         .filter(f => f.geometry && !f.properties?.identity?.isCarrier && !carrier.test(f.properties?.name || ''))
         .map((f, i) => {
@@ -286,12 +469,30 @@ async function loadYear(value) {
           }
         })
         .filter(Boolean)
-      cache.set(value, data)
+      if (responseRoot) cache.set(featureCacheKey(value, responseRoot), data)
     }
-    if (id === requestId) features.value = data
+    // 缓存命中时也要以当前请求的已提交/已核根校验统计，避免迟到 stats(A) 贴到 B 几何上。
+    const committedRoot = requestFeatureRoot || activeRootVersion || responseRoot
+    if (committedRoot && stats.value && String(stats.value.rootVersion || '').trim() !== committedRoot) {
+      stats.value = null
+      statsError.value = true
+    }
+    if (id === requestId) {
+      features.value = data
+      if (features.value.length && !firstGeometryNotified) {
+        firstGeometryNotified = true
+        if (typeof window !== 'undefined' && typeof CustomEvent === 'function' && typeof window.dispatchEvent === 'function') {
+          window.dispatchEvent(new CustomEvent('ctamap:first-geometry'))
+        }
+      }
+    }
   } catch (e) {
-    if (id === requestId) error.value = `地图数据加载失败，请检查数据服务后重试。${e.message}`
+    if (id !== requestId) return
+    if (isAbort(e) && !timedOut) return
+    error.value = '地图暂时无法加载，请稍后重试。'
   } finally {
+    clearTimeout(timer)
+    if (featureTimer === timer) featureTimer = null
     if (id === requestId) loading.value = false
   }
 }
@@ -303,6 +504,12 @@ watch(year, (value, _, onCleanup) => {
   ++requestId
   statsCtrl?.abort()
   statsCtrl = null
+  featureCtrl?.abort()
+  featureCtrl = null
+  if (featureTimer) {
+    clearTimeout(featureTimer)
+    featureTimer = null
+  }
   stats.value = null
   statsLoading.value = true
   statsError.value = false
@@ -316,10 +523,20 @@ watch(year, (value, _, onCleanup) => {
 onBeforeUnmount(() => {
   statsCtrl?.abort()
   statsCtrl = null
+  featureCtrl?.abort()
+  featureCtrl = null
+  if (featureTimer) {
+    clearTimeout(featureTimer)
+    featureTimer = null
+  }
   downloadCtrl?.abort()
   downloadCtrl = null
   downloadSeq += 1
   requestId += 1
+  if (downloadTimer) {
+    clearTimeout(downloadTimer)
+    downloadTimer = null
+  }
 })
 </script>
 
@@ -338,24 +555,39 @@ onBeforeUnmount(() => {
             <a :href="`/changes/?year=${year}`">区划变更 <span aria-hidden="true">→</span></a>
           </div>
           <div class="download-controls">
-            <AnnualFormat v-if="downloadYearAvailable" v-model="format" />
+            <AnnualFormat
+              v-if="downloadYearAvailable && downloadAvailableFormats.length"
+              v-model="format"
+              :available="downloadAvailableFormats"
+              :layers="currentDownloadLayers"
+            />
             <a v-if="downloadUrl" class="primary" :href="downloadUrl">下载 {{ year }} 年数据 <span aria-hidden="true">↓</span></a>
             <button v-else type="button" class="primary" disabled>下载 {{ year }} 年数据</button>
-            <p v-if="downloadStatusText" class="download-note" role="status">{{ downloadStatusText }}</p>
+            <p v-if="downloadStatusText" class="download-note" role="status">{{ downloadStatusText }}<button v-if="downloadState === 'error'" type="button" class="download-retry" @click="loadDownloadContract()">重试</button></p>
+            <div v-if="downloadYears.length" class="download-years" role="group" aria-label="当前可下载年份">
+              <span class="download-years-label">当前可下载年份</span>
+              <div class="download-years-list">
+                <button
+                  v-for="availableYear in downloadYears"
+                  :key="availableYear"
+                  type="button"
+                  class="download-year"
+                  :class="{ selected: Number(year) === availableYear }"
+                  :aria-pressed="Number(year) === availableYear ? 'true' : 'false'"
+                  @click="selectDownloadYear(availableYear)"
+                >{{ availableYear }}</button>
+              </div>
+            </div>
           </div>
         </div>
 
-        <div class="hero-note" aria-live="polite" :aria-busy="statsLoading">
-          <span class="stats-label">区划统计</span>
-          <span v-if="statsLoading" class="stats-state">统计读取中…</span>
-          <span v-else-if="statsError" class="stats-state">统计暂不可用（不使用旧目录计数）</span>
-          <span v-else-if="stats" class="stats-values">省级 <b>{{ stats.province.toLocaleString() }}</b><em>·</em>地级 <b>{{ stats.prefecture.toLocaleString() }}</b><em>·</em>县级 <b>{{ stats.county.toLocaleString() }}</b></span>
-          <span v-if="stats" class="stats-policy" role="note">
-            基底原始精度统计含 00 载体（{{ carrierSummary }}）；仅名录另列（{{ catalogueOnlySummary }}，为记录总数中的子集，不另加总）。
-            <template v-if="!loading && !error">地图实绘 {{ count }} 条省级区划（不含 00 载体及“覆盖/待核/无省级归属”载体）。</template>
-            <template v-else-if="loading">地图实绘读取中…</template>
-            <template v-else>地图未能加载，实绘 0 条。</template>
-          </span>
+        <div class="hero-note" aria-live="polite">
+          <span class="stats-label">{{ year }} 年单位统计</span>
+          <template v-if="unitSummaryView.state === 'ready'">
+            <span class="stats-values">省级 <b>{{ formatUnitCount(unitSummaryLevels.province) }}</b><em>·</em>地级 <b>{{ formatUnitCount(unitSummaryLevels.prefecture) }}</b><em>·</em>县级 <b>{{ formatUnitCount(unitSummaryLevels.county) }}</b></span>
+            <span v-if="unitSpecialTotal" class="stats-special">另特殊面 {{ formatUnitCount(unitSpecialTotal) }} 个，不计入行政单位</span>
+          </template>
+          <span v-else class="stats-state">该年份暂无单位统计</span>
         </div>
       </div>
 
@@ -364,9 +596,12 @@ onBeforeUnmount(() => {
           <div class="map-heading"><strong>{{ year }}</strong><span>年 · 省级区划</span></div>
         </div>
         <div class="map-frame" :aria-busy="loading">
-          <svg :viewBox="mapViewBox" role="img" :aria-label="`${year}年中国省级行政区划地图`">
+          <svg :viewBox="mapViewBox" role="img" :aria-label="maritimePathList.length ? `${year}年中国省级行政区划地图，含十段线现代参考` : `${year}年中国省级行政区划地图`">
             <g class="provinces">
               <path v-for="province in features" :key="province.id" :d="province.path" :fill="province.color" fill-rule="evenodd" tabindex="0" role="img" :aria-label="`${province.name} ${province.code}`" @mouseenter="active = province" @mouseleave="active = null" @focus="active = province" @blur="active = null"><title>{{ province.name }} · {{ province.code }}</title></path>
+            </g>
+            <g v-if="maritimePathList.length" class="maritime-layer" aria-hidden="true" pointer-events="none">
+              <path v-for="(maritimePath, index) in maritimePathList" :key="`maritime-${index}`" :d="maritimePath" fill="none" stroke="#162b2b" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" pointer-events="none" />
             </g>
           </svg>
           <div v-if="loading" class="map-status">正在读取 {{ year }} 年地图…</div>
@@ -374,7 +609,7 @@ onBeforeUnmount(() => {
           <div v-else-if="!count" class="map-status">该年份暂无省级地图数据</div>
           <div v-if="active" class="map-tooltip"><strong>{{ active.name }}</strong><span>{{ active.code }}</span></div>
         </div>
-        <div class="map-caption"><span>数据来源：CTAmap</span></div>
+        <div class="map-caption"><span>数据来源：CTAmap<template v-if="maritimePathList.length"> · 十段线仅作现代参考</template></span></div>
       </div>
 
       <section class="timeline" aria-labelledby="timeline-title">
@@ -387,7 +622,7 @@ onBeforeUnmount(() => {
             <strong>{{ year }}</strong><span>年</span><i aria-hidden="true"></i>
             <span v-if="loading" class="year-state">读取中</span>
             <span v-else-if="error" class="year-state">数据不可用</span>
-            <span v-else>全国 <b>{{ count }}</b> 个省级区划</span>
+            <span v-else>全国 <b>{{ formatUnitCount(unitSummaryLevels.province) }}</b> 个省级单位</span>
           </div>
         </div>
         <div class="range-wrap">
@@ -439,6 +674,13 @@ onBeforeUnmount(() => {
 .download-controls button.primary{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:0 12px;border:0;border-radius:var(--home-radius-md);font-family:var(--home-font-sans);font-size:14px;font-weight:600;line-height:1.4;white-space:nowrap;cursor:pointer}
 .download-controls button.primary:disabled{opacity:.6;cursor:not-allowed;box-shadow:none}
 .download-controls .download-note{margin:0;color:#7a8f94;font-size:11.5px;line-height:1.55}
+.download-controls .download-retry{margin-left:6px;border:0;background:none;color:var(--teal);font:inherit;font-weight:600;text-decoration:underline;cursor:pointer;padding:0}
+.download-years{display:grid;gap:6px;min-width:0}
+.download-years-label{color:#7a8f94;font-size:11.5px;line-height:1.4}
+.download-years-list{display:flex;flex-wrap:wrap;gap:6px;max-height:124px;overflow-y:auto;padding-right:2px}
+.download-year{min-width:46px;padding:7px 10px;border:1px solid #b9ded4;border-radius:var(--home-radius-pill);background:var(--home-accent-soft);color:var(--teal-deep);font-family:var(--home-font-sans);font-size:12px;font-weight:600;line-height:1;font-variant-numeric:tabular-nums;cursor:pointer;transition:background .16s ease,color .16s ease,border-color .16s ease}
+.download-year:hover{background:var(--home-accent-soft-hover)}
+.download-year.selected{background:var(--teal);border-color:var(--teal);color:#fff}
 .actions .primary{background:var(--teal);color:#fff;box-shadow:0 6px 16px rgba(8,127,120,.18)}
 .actions .primary:hover{background:var(--teal-deep);color:#fff}
 
@@ -448,7 +690,7 @@ onBeforeUnmount(() => {
 .hero-note .stats-values{display:flex;align-items:center;flex-wrap:wrap;gap:2px 5px;color:#667e85}
 .stats-values b{font-family:var(--home-font-sans);font-size:13px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums}
 .stats-values em{font-style:normal;color:#b0c0bb;margin:0 2px}
-.hero-note .stats-policy{flex-basis:100%;color:#7a8f94;font-size:11.5px;line-height:1.55}
+.hero-note .stats-special{color:#7a8f94;font-size:11.5px;line-height:1.55}
 
 .map-panel{grid-area:map;min-width:0;display:flex;flex-direction:column;background:#fff;border:1px solid #dbe4de;border-radius:var(--home-radius-lg);box-shadow:0 14px 40px rgba(20,47,64,.07),0 1px 2px rgba(20,47,64,.04);overflow:hidden}
 .map-top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px 10px}
@@ -459,6 +701,8 @@ onBeforeUnmount(() => {
 .provinces path{stroke:#fff;stroke-width:1.05;vector-effect:non-scaling-stroke;transition:fill .16s ease,filter .16s ease;cursor:pointer}
 .provinces path:hover,.provinces path:focus{fill:var(--teal);filter:drop-shadow(0 2px 4px rgba(20,47,64,.25));outline:none}
 .provinces path:focus-visible{stroke:var(--ink);stroke-width:1.8}
+.maritime-layer,.maritime-layer path{pointer-events:none}
+.maritime-layer path{fill:none;stroke:#162b2b;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
 .map-status{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;color:#55726a;font-size:14px;background:rgba(247,251,249,.74)}
 .map-status.error{flex-direction:column;gap:8px}
 .map-status button{border:0;background:none;color:var(--teal);font:inherit;font-weight:600;text-decoration:underline;cursor:pointer}

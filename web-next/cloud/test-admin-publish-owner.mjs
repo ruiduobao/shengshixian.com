@@ -1001,6 +1001,10 @@ test('admin error page title/status matches 503/401/403 and preserves owner shel
     assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(r.headers.get('x-robots-tag'), 'noindex, nofollow');
     assert.equal(r.headers.get('referrer-policy'), 'no-referrer');
+    assert.match(r.text, /<meta name="robots" content="noindex,nofollow">/);
+    assert.match(r.text, /<meta name="viewport"/);
+    assert.match(r.text, /<a href="\/">返回首页<\/a>/);
+    assert.match(r.text, /<p>访问受限<\/p>/);
   };
 
   // Isolated preview with owner protection config absent must fail closed 503,

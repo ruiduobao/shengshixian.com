@@ -12,6 +12,8 @@
  * 邮箱与验证码只保留在调用方内存中，不写入持久化存储，也不打印。
  */
 
+import { fetchSessionText } from '../shared/sessionFetch.js'
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const MAX_EMAIL = 254
 const MAX_CODE = 64
@@ -187,8 +189,27 @@ export function githubLoginUrl(returnTo, { origin } = {}) {
   return `/api/auth/github?returnTo=${encodeURIComponent(safe)}`
 }
 
-export async function fetchAuthSession({ signal, fetchImpl } = {}) {
-  const data = await requestJson('/api/auth/session', { signal, fetchImpl })
+export async function fetchAuthSession({ signal, fetchImpl, force = false } = {}) {
+  let data
+  if (typeof fetchImpl === 'function') {
+    data = await requestJson('/api/auth/session', { signal, fetchImpl })
+  } else {
+    let raw
+    try {
+      raw = await fetchSessionText('/api/auth/session', { signal, force })
+    } catch (error) {
+      if (error && (error.name === 'AbortError' || error.aborted)) throw error
+      throw new AuthApiError('无法连接登录服务，请检查网络或服务状态后重试。', {
+        kind: 'network'
+      })
+    }
+    const response = {
+      status: raw.status,
+      ok: raw.ok,
+      async text() { return raw.text }
+    }
+    data = await parseJsonResponse(response)
+  }
   const user = normalizeUser(data.user)
   if (user === undefined) {
     throw new AuthApiError('登录服务返回的用户信息格式不正确。', { kind: 'invalid' })

@@ -4,6 +4,7 @@
 
 输出（仅这些路径会被写入，不清理 dist，不改旧站文件，不替换 sitemap.xml）：
   dist/years/1949/index.html ... dist/years/2026/index.html  共 78 页
+  dist/years/index.html  年度索引（供 /years/ 路由消费）
   dist/sitemap-years.xml
 
 数据源（全部只读；路径经项目根 local_paths.get_path 解析，不含硬编码盘符）：
@@ -27,6 +28,7 @@ import html
 import json
 import os
 import re
+import shutil
 import sqlite3
 import sys
 from pathlib import Path
@@ -67,6 +69,17 @@ FIG_1949_MANIFEST_SHA256 = "d43d14595b160113c58c888253932c22629ef3c4719642dc6f73
 LEVELS = ("province", "prefecture", "county")
 LEVEL_CN = {"province": "省级", "prefecture": "地级", "county": "县级"}
 
+# 构建输入检查：图件资产与 1999 Macau 媒体注册/变换 spec 的固定 SHA 不可被静默替换。
+PUBLIC_ASSETS_DIR = SITE_ROOT / "public"
+ANNUAL_MEDIA_1999_DIR = SITE_ROOT / "tools" / "annual-media" / "1999"
+MACAU_1999_META_FILE = "annual-1999-macau-820000-prefecture.json"
+MACAU_1999_DELTA_SPEC_FILE = "year-pages-transform-spec-1999-media-delta.json"
+MACAU_1999_FIGURE_ID = "fig-1999-macau-820000"
+MACAU_1999_FIGURE_SHA256 = "1b9ad3c411187dbbdf657d5bceb93d6c19656bea11c412037ebe4ad9f1389e33"
+MACAU_1999_FIGURE_BYTES = 320145
+MACAU_1999_FIGURE_WIDTH = 1440
+MACAU_1999_FIGURE_HEIGHT = 1080
+
 _CODE6_RE = re.compile(r"^[0-9]{6}$")
 _PUBLIC_NAME_MAX = 128
 _PUBLIC_URL_MAX = 500
@@ -75,6 +88,16 @@ _PUBLIC_VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")
 _INTERNAL_SUFFIX_RE = re.compile(
     r"(?i)_(?:neilingding-island|nld)(?=\.(?:gpkg|zip|7z)(?:[?#]|$)|[?#/]|$)"
 )
+
+# 年度图件媒体清单（最小公开 schema）。研究候选图中的 license_unconfirmed /
+# internal-only-* 不得进入公开年度页；清单中的路径均为 packages/YYYY/ 下的相对路径。
+ANNUAL_MEDIA_SCHEMA = "ctamap.annual_media.v1"
+ANNUAL_MEDIA_MANIFEST_NAME = "media.json"
+PUBLIC_MEDIA_LICENSE_STATUSES = frozenset({"public-license-verified", "approved-public"})
+_MEDIA_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_MEDIA_PATH_RE = re.compile(r"^assets/[A-Za-z0-9][A-Za-z0-9._/-]*$")
+_MEDIA_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp"})
+_MEDIA_FORBIDDEN_TOKENS = ("legacy", "pages/", "pics", "public-simplified")
 
 BASIS_LABELS = {
     "partitioned_not_unified_jan1": "分区建国初期：按各分区资料时间分别观察，不是全国统一元旦状态。",
@@ -651,6 +674,212 @@ def load_public_downloads(public_root: Path) -> dict:
     return parse_public_download_index(raw)
 
 
+def _media_is_link(path: Path) -> bool:
+    try:
+        if path.is_symlink():
+            return True
+        if hasattr(os.path, "isjunction") and os.path.isjunction(path):
+            return True
+    except OSError:
+        return True
+    return False
+
+
+def _media_sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _media_require_sha(value, label: str) -> str:
+    if not isinstance(value, str) or not _MEDIA_SHA256_RE.fullmatch(value):
+        raise RuntimeError(f"{label} 必须是 64 位小写 sha256")
+    return value
+
+
+def _media_require_int(value, label: str, *, minimum: int = 0) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+        raise RuntimeError(f"{label} 必须是 >= {minimum} 的整数")
+    return value
+
+
+def _media_require_text(value, label: str, *, max_len: int = 4000) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise RuntimeError(f"{label} 必须是非空字符串")
+    text = value.strip()
+    if len(text) > max_len:
+        raise RuntimeError(f"{label} 超过长度上限 {max_len}")
+    if any(ord(ch) < 32 and ch not in "\n\t" for ch in text):
+        raise RuntimeError(f"{label} 含控制字符")
+    return text
+
+
+def _media_require_label(value, label: str, *, max_len: int = 300) -> str:
+    text = _media_require_text(value, label, max_len=max_len)
+    parts = text.split("/")
+    if ":" in text or "\\" in text or text.startswith("/") or any(part in ("", ".", "..") for part in parts):
+        raise RuntimeError(f"{label} 必须是公开可展示的相对标签，不得含本机路径")
+    return text
+
+
+def _media_safe_path(value, label: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise RuntimeError(f"{label} 必须是非空相对路径")
+    text = value.strip()
+    if "\\" in text or text.startswith("/") or re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", text):
+        raise RuntimeError(f"{label} 必须是 assets/ 下的站内相对路径")
+    if not _MEDIA_PATH_RE.fullmatch(text):
+        raise RuntimeError(f"{label} 必须匹配 assets/<文件名>")
+    parts = text.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        raise RuntimeError(f"{label} 不得含穿越或空路径段")
+    if any(token in text.lower() for token in _MEDIA_FORBIDDEN_TOKENS):
+        raise RuntimeError(f"{label} 不得来自旧归档/旧图库：{text}")
+    if Path(text).suffix.lower() not in _MEDIA_SUFFIXES:
+        raise RuntimeError(f"{label} 仅支持 png/jpg/jpeg/webp 图件：{text}")
+    return text
+
+
+def load_public_media(public_root: Path, year: int) -> dict:
+    """读取 packages/YYYY/media.json；不存在时返回空图件列表。
+
+    只接受公开清权（public-license-verified/approved-public）且实际字节 SHA 匹配的
+    图件；任何 license_unconfirmed/internal-only-* 都会拒绝，避免研究候选图误入公网。
+    """
+    package_dir = (Path(public_root) / "packages" / str(year)).resolve()
+    manifest_path = package_dir / ANNUAL_MEDIA_MANIFEST_NAME
+    if _media_is_link(manifest_path):
+        raise RuntimeError(f"{year} 年度媒体清单不是常规文件：{manifest_path.name}")
+    if not manifest_path.exists():
+        return {"figures": [], "release_ready": False}
+    if not manifest_path.is_file():
+        raise RuntimeError(f"{year} 年度媒体清单不是常规文件：{manifest_path.name}")
+    try:
+        raw = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f"{year} 年度媒体清单无法读取或不是有效 JSON：{manifest_path.name}") from exc
+    if not isinstance(raw, dict):
+        raise RuntimeError(f"{year} 年度媒体清单必须是 JSON 对象")
+    if raw.get("schema") != ANNUAL_MEDIA_SCHEMA:
+        raise RuntimeError(f"{year} 年度媒体清单 schema 必须为 {ANNUAL_MEDIA_SCHEMA}")
+    if raw.get("year") not in (year, str(year)):
+        raise RuntimeError(f"{year} 年度媒体清单年份不匹配")
+    top_release_ready = raw.get("release_ready", False)
+    if not isinstance(top_release_ready, bool):
+        raise RuntimeError(f"{year} 年度媒体清单 release_ready 必须是布尔值")
+    dataset = raw.get("dataset")
+    top_dataset_sha = None
+    top_dataset_file = ""
+    if dataset is not None:
+        if not isinstance(dataset, dict):
+            raise RuntimeError(f"{year} 年度媒体清单 dataset 必须是对象")
+        top_dataset_sha = _media_require_sha(dataset.get("sha256"), f"{year} dataset.sha256")
+        if dataset.get("file") is not None:
+            top_dataset_file = _media_require_label(dataset.get("file"), f"{year} dataset.file")
+    items = raw.get("figures", [])
+    if not isinstance(items, list):
+        raise RuntimeError(f"{year} 年度媒体清单 figures 必须是数组")
+    figures = []
+    seen_paths = set()
+    seen_roles = set()
+    for index, item in enumerate(items):
+        label = f"{year} media.figures[{index}]"
+        if not isinstance(item, dict):
+            raise RuntimeError(f"{label} 必须是对象")
+        if "year" in item and item.get("year") not in (year, str(year)):
+            raise RuntimeError(f"{label} year 与页面年份不匹配")
+        rel_path = _media_safe_path(item.get("path"), f"{label}.path")
+        if rel_path in seen_paths:
+            raise RuntimeError(f"{label} 图件路径重复：{rel_path}")
+        seen_paths.add(rel_path)
+        role = _media_require_text(item.get("figure_role"), f"{label}.figure_role", max_len=160)
+        if role in seen_roles:
+            raise RuntimeError(f"{label} figure_role 重复：{role}")
+        seen_roles.add(role)
+        comparison_kind = _media_require_text(
+            item.get("comparison_kind"), f"{label}.comparison_kind", max_len=200
+        )
+        source_year = _media_require_int(item.get("source_year"), f"{label}.source_year", minimum=1)
+        width = _media_require_int(item.get("width"), f"{label}.width", minimum=1)
+        height = _media_require_int(item.get("height"), f"{label}.height", minimum=1)
+        if width > 100000 or height > 100000:
+            raise RuntimeError(f"{label} 图件尺寸超出上限")
+        alt = _media_require_text(item.get("alt"), f"{label}.alt", max_len=2000)
+        caption = _media_require_text(item.get("caption"), f"{label}.caption", max_len=8000)
+        license_status = item.get("license_status")
+        if license_status not in PUBLIC_MEDIA_LICENSE_STATUSES:
+            raise RuntimeError(
+                f"{label} 图件许可未公开清权（{license_status!r}）；"
+                "license_unconfirmed/internal-only-* 仅可用于本机 fixture，不得进入公开年度页"
+            )
+        license_text = _media_require_text(item.get("license"), f"{label}.license", max_len=2000)
+        evidence_sha = _media_require_sha(item.get("evidence_sha256"), f"{label}.evidence_sha256")
+        evidence_label = ""
+        if item.get("evidence_label") is not None:
+            evidence_label = _media_require_label(item.get("evidence_label"), f"{label}.evidence_label")
+        release_ready = item.get("release_ready", top_release_ready)
+        if not isinstance(release_ready, bool):
+            raise RuntimeError(f"{label}.release_ready 必须是布尔值")
+
+        asset_path = (package_dir / Path(*rel_path.split("/"))).resolve()
+        try:
+            asset_path.relative_to(package_dir)
+        except ValueError as exc:
+            raise RuntimeError(f"{label} 图件路径越出 packages/{year}") from exc
+        if _media_is_link(asset_path) or not asset_path.is_file():
+            raise RuntimeError(f"{label} 图件文件缺失或不是常规文件：{rel_path}")
+        data = asset_path.read_bytes()
+        declared_bytes = _media_require_int(item.get("bytes"), f"{label}.bytes", minimum=0)
+        if len(data) != declared_bytes:
+            raise RuntimeError(f"{label} 图件字节数与清单不一致：{rel_path}")
+        image_sha = _media_require_sha(item.get("sha256"), f"{label}.sha256")
+        actual_sha = _media_sha256_bytes(data)
+        if actual_sha != image_sha:
+            raise RuntimeError(f"{label} 图件实际 SHA256 与清单不一致：{rel_path}")
+        source_sha = _media_require_sha(item.get("source_sha256"), f"{label}.source_sha256")
+        if source_sha != image_sha:
+            raise RuntimeError(f"{label} source_sha256 必须等于实际图件 sha256（未改字节复制）")
+        if "source_image_sha256" in item:
+            source_image_sha = _media_require_sha(
+                item.get("source_image_sha256"), f"{label}.source_image_sha256"
+            )
+            if source_image_sha != image_sha:
+                raise RuntimeError(f"{label} source_image_sha256 必须等于实际图件 sha256")
+        dataset_sha = _media_require_sha(item.get("dataset_sha256"), f"{label}.dataset_sha256")
+        if dataset_sha == image_sha:
+            raise RuntimeError(f"{label} 同源数据 SHA 与图像 SHA 必须属于不同值类")
+        if top_dataset_sha is not None and dataset_sha != top_dataset_sha:
+            raise RuntimeError(f"{label} dataset_sha256 与顶层 dataset.sha256 不一致")
+        if item.get("dataset_file") is not None:
+            dataset_file = _media_require_label(item.get("dataset_file"), f"{label}.dataset_file")
+        else:
+            dataset_file = top_dataset_file
+        if not dataset_file:
+            raise RuntimeError(f"{label} 缺少 dataset_file（或顶层 dataset.file）")
+        figures.append(
+            {
+                "path": rel_path,
+                "bytes": declared_bytes,
+                "sha256": image_sha,
+                "source_sha256": image_sha,
+                "source_image_sha256": image_sha,
+                "dataset_file": dataset_file,
+                "dataset_sha256": dataset_sha,
+                "source_year": source_year,
+                "comparison_kind": comparison_kind,
+                "figure_role": role,
+                "width": width,
+                "height": height,
+                "alt": alt,
+                "caption": caption,
+                "license": license_text,
+                "license_status": license_status,
+                "evidence_sha256": evidence_sha,
+                "evidence_label": evidence_label,
+                "release_ready": release_ready,
+            }
+        )
+    return {"figures": figures, "release_ready": top_release_ready}
+
+
 def load_public_catalog(public_root: Path, year: int) -> dict:
     path = Path(public_root) / "packages" / str(year) / "catalog.json"
     try:
@@ -950,6 +1179,7 @@ def collect_public_data(public_root: Path, native_stats: dict | None = None) -> 
     for year, entry in entries:
         display = level_totals(entry)
         provinces, others = build_province_directory(entry)
+        media = load_public_media(root, year)
         item = {
             "year": year,
             "sourceYear": entry["sourceYear"],
@@ -958,6 +1188,8 @@ def collect_public_data(public_root: Path, native_stats: dict | None = None) -> 
             "provinces": provinces,
             "others": others,
             "downloads": downloads.get(year, []),
+            "figures": media["figures"],
+            "media_release_ready": media["release_ready"],
         }
         if native_stats is not None:
             ymeta = native_stats["years"].get(year)
@@ -1111,6 +1343,18 @@ tbody tr:last-child td{border-bottom:0}
 .footer-links a{color:var(--ink-muted)}
 .footer-links a:hover{color:var(--teal-deep)}
 .footer-note{flex-basis:100%;font-size:12px;color:var(--ink-muted);border-top:1px solid var(--line);padding-top:12px}
+/* annual-media-mobile-wrap */
+html,body{max-width:100%}
+main,.wrap,.card,.figure-wrap,.figure-grid{min-width:0;max-width:100%}
+.year-figures{margin-top:22px}
+.figure-grid{display:grid;grid-template-columns:1fr;gap:16px;margin-top:14px}
+.figure-wrap{margin:0;padding:14px;border:1px solid var(--line);border-radius:var(--radius);background:var(--paper-raised);box-shadow:var(--shadow-soft)}
+.figure-link{display:block;min-width:0;max-width:100%}
+.figure-wrap img{display:block;width:100%;max-width:100%;height:auto;border:1px solid var(--line);border-radius:6px}
+.figure-wrap figcaption{margin-top:10px;font-size:13.5px;line-height:1.65;color:var(--ink-soft);overflow-wrap:anywhere;word-break:break-word}
+.figure-meta{display:block;margin-top:8px;font-family:var(--font-mono);font-size:11.5px;line-height:1.55;color:var(--ink-muted);overflow-wrap:anywhere;word-break:break-word}
+.figure-open{display:inline-block;margin-top:6px;font-weight:600;overflow-wrap:anywhere;word-break:break-word}
+.figure-wrap a{overflow-wrap:anywhere;word-break:break-word}
 @media(max-width:900px){
   .year-grid{grid-template-columns:repeat(10,minmax(0,1fr))}
   .prov-list{grid-template-columns:1fr}
@@ -1134,6 +1378,8 @@ tbody tr:last-child td{border-bottom:0}
   .pager{flex-direction:column}
   .pager .next{text-align:left;align-items:flex-start}
   .btn{flex:1 1 auto}
+  .figure-wrap{padding:10px}
+  .figure-wrap figcaption{font-size:13px}
 }
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 """.strip()
@@ -1152,16 +1398,29 @@ def _quality_full(quality: str) -> str:
     return f"{label}（{quality}）" if label != quality else quality
 
 
+def _public_version_label(value: str) -> str:
+    """Map internal source/version labels to reader-facing Chinese labels."""
+    if value in ("R1", "r1"):
+        return "原生参考版"
+    if value in ("R2", "r2"):
+        return "定向修正版"
+    if value == "R1/R2":
+        return "原生参考版与定向修正版"
+    if value:
+        return value.replace("R1/R2", "原生参考版与定向修正版").replace("R1", "原生参考版").replace("R2", "定向修正版")
+    return ""
+
+
 def _edition_short(edition: str) -> str:
     if not edition:
         return "未标注"
     if "earlymerge" in edition:
-        return "earlymerge R6 参考版"
+        return "早期参考版（earlymerge）"
     if "年度研究交付_1980_2026_v9" in edition:
         return "年度研究交付 v9"
     if "06_output_gpkg_1949_1999" in edition:
         return "1949–1999 旧版研究输出"
-    return edition
+    return _public_version_label(edition) or edition
 
 
 def _delta_text(value: int) -> str:
@@ -1233,8 +1492,8 @@ def _render_version_section(data: dict) -> str:
   <h2 id="version-title">数据版本说明与统计口径</h2>
   <dl class="kv">
     <dt>快照时点</dt><dd>{esc(data['snapshot'])}</dd>
-    <dt>当前选版</dt><dd><code>{esc(data['edition'] or '未标注')}</code></dd>
-    <dt>证据等级</dt><dd>{esc(quality_text)}；项目内部证据等级，不代表政府法定认证。</dd>
+    <dt>当前选版</dt><dd><code>{esc(_edition_short(data['edition']) if data['edition'] else '未标注')}</code></dd>
+    <dt>证据等级</dt><dd>{esc(quality_text)}；项目研究分级，不代表政府法定认证。</dd>
     <dt>时间依据</dt><dd>{esc(basis_text)}</dd>
     <dt>记录口径</dt><dd>{esc(caliber)}</dd>{notes_html}{annex_html}
   </dl>
@@ -1266,7 +1525,7 @@ def _render_grade_section(data: dict) -> str:
         return f"""
 <section class="card" id="grades" aria-labelledby="grades-title">
   <h2 id="grades-title">分级参考限制与位置说明（1949–1979）</h2>
-  <p>本年适用 1949–1979 R1 分级参考包。该包仅作辅助浏览和制图参考，不是已签史证、权威行政区划、法定边界或可直接用于法定用途的成果；法定规划、权属、执法、统计等用途须另按权威来源与程序核验。</p>
+  <p>本年适用 1949–1979 分级参考包。该包仅作辅助浏览和制图参考，不是已签史证、权威行政区划、法定边界或可直接用于法定用途的成果；法定规划、权属、执法、统计等用途须另按权威来源与程序核验。</p>
   <div class="mini-stats" aria-label="本年分级参考数量">
     <div><b>{g['main']}</b><span>主层可定位参考</span></div>
     <div><b>{g['limited']}</b><span>受限定位层</span></div>
@@ -1280,7 +1539,7 @@ def _render_grade_section(data: dict) -> str:
     return f"""
 <section class="card" id="grades" aria-labelledby="grades-title">
   <h2 id="grades-title">分级参考限制与位置说明</h2>
-  <p>1949–1979 R1 分级参考包仅覆盖 1949–1979 年，本年（{year} 年）不适用该分级包。</p>
+  <p>1949–1979 分级参考包仅覆盖 1949–1979 年，本年（{year} 年）不适用该分级包。</p>
   <p>本年数据仍为项目研究参考，不是法定边界认证成果，不替代法定界线或行政区划文件；用于法定用途时须另按适用的权威来源与程序核验。</p>
 </section>"""
 
@@ -1288,23 +1547,23 @@ def _render_grade_section(data: dict) -> str:
 def _render_r2_section(data: dict) -> str:
     year = data["year"]
     common = (
-        "本页统计与地图集展示 R1 当前选版；下载接口 1995–1999 年返回 R2 定向修正版 GeoPackage，"
-        "其他年份返回 R1 原生 GeoPackage。R1 主包与验收目录未因 R2 修改。"
+        "本页统计与地图集展示当前选版；下载接口 1995–1999 年返回定向修正版 GeoPackage，"
+        "其他年份返回原生 GeoPackage。主包与验收目录不因下载修正而修改。"
     )
     if year not in R2_YEARS:
         return f"""
 <section class="card" id="r2" aria-labelledby="r2-title">
-  <h2 id="r2-title">R2 下载与 R1 展示差异</h2>
+  <h2 id="r2-title">下载版本与本页展示差异</h2>
   <p>{esc(common)}</p>
-  <p>本年不在 R2 修正范围内，下载与展示均使用 R1 版本，记录数一致。</p>
+  <p>本年不在下载修正范围内，下载与展示均使用同一版本，记录数一致。</p>
 </section>"""
     r2 = data.get("r2")
     if not r2:
         return f"""
 <section class="card" id="r2" aria-labelledby="r2-title">
-  <h2 id="r2-title">R2 下载与 R1 展示差异</h2>
+  <h2 id="r2-title">下载版本与本页展示差异</h2>
   <p>{esc(common)}</p>
-  <p>本年属于 R2 修正范围（1995–1999），但本地未读到 R2 GPKG，暂无法列出 R2 分层行数；下载入口仍指向该版本。</p>
+  <p>本年属于下载修正范围（1995–1999），但暂未读到修正版 GPKG 数据，暂无法列出修正后分层行数；下载入口仍提供该版本。</p>
 </section>"""
     r1 = data["display"]
     rows = []
@@ -1317,8 +1576,8 @@ def _render_r2_section(data: dict) -> str:
     extra = ""
     if year == 1995:
         extra = (
-            "<p>1995 年县级层另有 5 处备注文本修正在 R2 中生效，记录数不变；"
-            "澳门在 R2 中以占位码 0 的省级直辖载体承接 3 个县级面，它不是正式地级单位。</p>"
+            "<p>1995 年县级层另有 5 处备注文本修正在下载修正版中生效，记录数不变；"
+            "澳门在下载修正版中以占位码 0 的省级直辖载体承接 3 个县级面，它不是正式地级单位。</p>"
         )
     elif year in (1996, 1997, 1998, 1999):
         extra = (
@@ -1327,16 +1586,16 @@ def _render_r2_section(data: dict) -> str:
         )
     return f"""
 <section class="card" id="r2" aria-labelledby="r2-title">
-  <h2 id="r2-title">R2 下载与 R1 展示差异</h2>
+  <h2 id="r2-title">下载版本与本页展示差异</h2>
   <p>{esc(common)}</p>
-  <p>本年属于 R2 修正范围（1995–1999）。R2 修复 2026-12-15 三遍审查确认的上级覆盖缺口，并纳入 1995 年县级备注的 5 处逐格文本修正。下表对照本页 R1 展示数量与 R2 下载版本行数：</p>
+  <p>本年属于下载修正范围（1995–1999）。下载修正版修复 2026-12-15 三遍审查确认的上级覆盖缺口，并纳入 1995 年县级备注的 5 处逐格文本修正。下表对照本页当前选版展示数量与下载版本行数：</p>
   <div class="table-wrap">
     <table>
-      <thead><tr><th>层级</th><th>R1 展示（本页）</th><th>R2 下载</th><th>差值</th></tr></thead>
+      <thead><tr><th>层级</th><th>本页展示（当前选版）</th><th>下载版本</th><th>差值</th></tr></thead>
       <tbody>{''.join(rows)}</tbody>
     </table>
   </div>
-  <p class="note">R2 新增的地级/省级要素是把当年已有县级面按缺失父码合并成的上级载体（标识 R2_CARRIER_PATCH），不是官方边界，不能作为法定边界依据；补丁只抬高上级覆盖，不改变县级面。</p>{extra}
+  <p class="note">下载修正版新增的地级/省级要素是把当年已有县级面按缺失父码合并成的上级载体（补齐上级载体），不是官方边界，不能作为法定边界依据；补丁只抬高上级覆盖，不改变县级面。</p>{extra}
 </section>"""
 
 
@@ -1367,10 +1626,13 @@ def _render_province_section(data: dict, map_available: bool = True) -> str:
         items = []
         for item in others:
             label = item["name"]
-            if not label or label.isdigit():
+            if item.get("code") == "000000":
+                label = "未归入省级载体的记录"
+            elif not label or label.isdigit():
                 label = "其他（无对应省级载体或未统计）"
+            code_html = "" if item.get("code") == "000000" else f" <code>{esc(item['code'])}</code>"
             items.append(
-                f"<li>{esc(label)} <code>{esc(item['code'])}</code>："
+                f"<li>{esc(label)}{code_html}："
                 f"地级 {item['prefecture']} 条、县级 {item['county']} 条</li>"
             )
         other_html = (
@@ -1385,15 +1647,15 @@ def _render_province_section(data: dict, map_available: bool = True) -> str:
         )
     if year in R2_YEARS and data.get("r2"):
         note_extra += (
-            " 1995–1999 年 R1 省级目录缺少的上级载体在 R2 下载版本中已补齐，"
-            "因此本页省级目录与 R2 下载层数可能不同，详见“R2 下载与 R1 展示差异”。"
+            " 1995–1999 年当前选版省级目录缺少的上级载体在下载修正版中已补齐，"
+            "因此本页省级目录与下载层数可能不同，详见“下载版本与本页展示差异”。"
         )
     if native:
         if map_available:
-            province_help = f"按当年省级 scope 列出原生原始精度索引 records_total，共 {len(provinces)} 个省级条目；点击省级名称可在新站地图集中按年份与省级代码筛选查看。"
+            province_help = f"按当年省级范围列出原生原始精度索引记录数，共 {len(provinces)} 个省级条目；点击省级名称可在新站地图集中按年份与省级代码筛选查看。"
         else:
-            province_help = f"按当年省级 scope 列出原生原始精度索引 records_total，共 {len(provinces)} 个省级条目；当前未提供本年专属地图入口，省级名称不提供地图跳转，请使用动态地图总页。"
-        note_base = "地级、县级数字为原生原始精度索引各 scope 的 records_total（含 000000 scope 与仅名录记录）；不等同几何面数（geometry rows）或法定行政单位数。"
+            province_help = f"按当年省级范围列出原生原始精度索引记录数，共 {len(provinces)} 个省级条目；当前未提供本年专属地图入口，省级名称不提供地图跳转，请使用动态地图总页。"
+        note_base = "地级、县级数字为原生原始精度索引各范围记录数（含未归入省级载体的记录与仅名录记录）；不等同几何面数或法定行政单位数。"
     else:
         if map_available:
             province_help = f"按当年省级载体列出地图集要素数量，共 {len(provinces)} 个省级条目；点击省级名称可在新站地图集中按年份与省级代码筛选查看。"
@@ -1593,7 +1855,7 @@ def _render_1949_figure() -> str:
   <figure id="fig-1949-partition-timeline" data-page-year="1949"
     data-source-year="1949" data-figure-kind="original-explanatory-timeline"
     data-boundary-redraw="false" data-image-bytes="{FIG_1949_BYTES}"
-    data-image-sha256="{FIG_1949_SHA256}" style="margin:18px 0 0">
+    style="margin:18px 0 0">
     <a href="{FIG_1949_PATH}" rel="noopener" aria-label="打开 1949 年分区时间说明图原图" style="display:block">
       <img src="{FIG_1949_PATH}" alt="1949 年分区建国初期名义快照原创时间说明图：1949-01-01 统一元旦不采用；1949-06（月级批次）文件/批准与 1949-07-03 实施/观察记录北平郊区改号及重组；1949-09-27 实施/观察记录北平改称北京；1949 层仅作研究参考，原生县面严重错位，不把县面当法定界线。"
         width="{FIG_1949_WIDTH}" height="{FIG_1949_HEIGHT}" loading="lazy" decoding="async"
@@ -1607,11 +1869,275 @@ def _render_1949_figure() -> str:
       <p><strong>参考局限：</strong>1949 层仅作研究参考，待逐界证实；不把县面当法定界线，不替代行政区划文件；
       原生县面存在严重错位，原面只供查错，不作为可用位置图层；记录数描述图层内容，不等同行政单位数。</p>
       <p style="color:#5d736f;font-size:.82rem">图件：<code>fig-1949-partition-timeline.png</code> · {FIG_1949_WIDTH}×{FIG_1949_HEIGHT} ·
-      {FIG_1949_BYTES} B · SHA-256 <code>{FIG_1949_SHA256}</code>。</p>
+      {FIG_1949_BYTES} B。</p>
     </figcaption>
   </figure>
 </section>"""
 
+
+
+
+def _is_link_path(path: Path) -> bool:
+    try:
+        if path.is_symlink():
+            return True
+        if hasattr(os.path, "isjunction") and os.path.isjunction(path):
+            return True
+        return False
+    except OSError:
+        return True
+
+
+def _read_regular_bytes(path: Path, label: str) -> bytes:
+    if _is_link_path(path) or not path.is_file():
+        raise RuntimeError(f"build input missing or not a regular file: {label}")
+    try:
+        return path.read_bytes()
+    except OSError as exc:
+        raise RuntimeError(f"build input unreadable: {label}") from exc
+
+
+def _read_json_input(path: Path, label: str):
+    raw = _read_regular_bytes(path, label)
+    try:
+        return json.loads(raw.decode("utf-8-sig"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise RuntimeError(f"build input is not valid JSON: {label}") from exc
+
+
+def _verify_public_asset(src: str, expected_bytes: int, expected_sha256: str, label: str) -> bytes:
+    if not isinstance(src, str) or not src.startswith("/img/years/"):
+        raise RuntimeError(f"build input asset path invalid: {label}")
+    rel = src.lstrip("/")
+    if ".." in rel.split("/") or "\\" in rel:
+        raise RuntimeError(f"build input asset path invalid: {label}")
+    path = PUBLIC_ASSETS_DIR / rel
+    data = _read_regular_bytes(path, label)
+    if len(data) != expected_bytes:
+        raise RuntimeError(f"build input asset bytes mismatch: {label}")
+    if _sha256_bytes(data) != expected_sha256:
+        raise RuntimeError(f"build input asset SHA-256 mismatch: {label}")
+    return data
+
+
+def _load_1999_macau_fragment() -> dict:
+    """Consume the 1999 Macau media registration and delta spec with fail-closed pins."""
+    meta_path = ANNUAL_MEDIA_1999_DIR / MACAU_1999_META_FILE
+    meta = _read_json_input(meta_path, MACAU_1999_META_FILE)
+    if not isinstance(meta, dict) or meta.get("schema") != "ctamap.annual_media_figures.media.v1":
+        raise RuntimeError("1999 Macau media metadata schema mismatch")
+    if (
+        meta.get("id") != "1999-prefecture-820000-macau-original-precision"
+        or meta.get("year") != 1999
+        or meta.get("level") != "prefecture"
+        or str(meta.get("code")) != "820000"
+        or meta.get("precision") != "native"
+        or meta.get("simplified") is not False
+    ):
+        raise RuntimeError("1999 Macau media metadata identity mismatch")
+    asset = meta.get("asset")
+    if not isinstance(asset, dict):
+        raise RuntimeError("1999 Macau media metadata missing asset")
+    if asset.get("bytes") != MACAU_1999_FIGURE_BYTES or asset.get("sha256") != MACAU_1999_FIGURE_SHA256:
+        raise RuntimeError("1999 Macau media asset pin mismatch")
+    if asset.get("width_px") != MACAU_1999_FIGURE_WIDTH or asset.get("height_px") != MACAU_1999_FIGURE_HEIGHT:
+        raise RuntimeError("1999 Macau media dimensions mismatch")
+    src = asset.get("page_embed_src")
+    if src != asset.get("public_src"):
+        raise RuntimeError("1999 Macau media public src mismatch")
+    _verify_public_asset(src, MACAU_1999_FIGURE_BYTES, MACAU_1999_FIGURE_SHA256, "annual-1999-macau-820000-prefecture.png")
+
+    spec_path = ANNUAL_MEDIA_1999_DIR / MACAU_1999_DELTA_SPEC_FILE
+    spec = _read_json_input(spec_path, MACAU_1999_DELTA_SPEC_FILE)
+    if not isinstance(spec, dict) or spec.get("schema") != "ctamap.years_transform.v1":
+        raise RuntimeError("1999 Macau transform spec schema mismatch")
+    if spec.get("appliesTo") != "years/1999/index.html":
+        raise RuntimeError("1999 Macau transform spec appliesTo mismatch")
+    baseline = spec.get("baseline")
+    if not isinstance(baseline, dict) or baseline.get("year") != 1999:
+        raise RuntimeError("1999 Macau transform baseline mismatch")
+    if not isinstance(baseline.get("afterImageBytes"), int) or isinstance(baseline.get("afterImageBytes"), bool):
+        raise RuntimeError("1999 Macau transform baseline bytes invalid")
+    if not _is_sha256_hex(baseline.get("afterImageSha256")):
+        raise RuntimeError("1999 Macau transform baseline SHA invalid")
+    replacements = spec.get("replacements")
+    if not isinstance(replacements, list) or len(replacements) != 1:
+        raise RuntimeError("1999 Macau transform spec must contain one replacement")
+    rule = replacements[0]
+    if not isinstance(rule, dict) or rule.get("years") != [1999]:
+        raise RuntimeError("1999 Macau transform replacement target mismatch")
+    if rule.get("required") is not True or rule.get("expectedCount") not in (1, None):
+        raise RuntimeError("1999 Macau transform replacement count contract mismatch")
+    old, new = rule.get("old"), rule.get("new")
+    if not isinstance(old, str) or not isinstance(new, str) or not old or not new.startswith(old):
+        raise RuntimeError("1999 Macau transform replacement anchor mismatch")
+    fragment = new[len(old):].lstrip("\n")
+    if not fragment.startswith(f'<figure id="{MACAU_1999_FIGURE_ID}"') or not fragment.endswith("</figure>"):
+        raise RuntimeError("1999 Macau figure fragment contract mismatch")
+    required_fragments = (
+        f'<img src="{src}"',
+        f'width="{MACAU_1999_FIGURE_WIDTH}"',
+        f'height="{MACAU_1999_FIGURE_HEIGHT}"',
+        f'data-image-sha256="{MACAU_1999_FIGURE_SHA256}"',
+        f'SHA256 <code>{MACAU_1999_FIGURE_SHA256}</code>',
+        str(asset.get("alt") or ""),
+    )
+    for expected in required_fragments:
+        if not expected or expected not in fragment:
+            raise RuntimeError("1999 Macau figure fragment does not match registered metadata")
+    return {"meta": meta, "spec": spec, "fragment": fragment}
+
+
+def validate_build_inputs() -> None:
+    """Check every referenced figure/media input before writing any output."""
+    if not PUBLIC_ASSETS_DIR.is_dir() or _is_link_path(PUBLIC_ASSETS_DIR):
+        raise RuntimeError("build input public asset directory missing")
+    fixed = (
+        (FIG_1949_PATH, FIG_1949_BYTES, FIG_1949_SHA256, "fig-1949-partition-timeline.png"),
+        ("/img/years/2006/annual-2006-jiangyuan-220625-timeline.png", FIG_2006_BYTES, FIG_2006_SHA256, "annual-2006-jiangyuan-220625-timeline.png"),
+        ("/img/years/2010/annual-2010-luxi-mangshi-533103-timeline.png", FIG_2010_BYTES, FIG_2010_SHA256, "annual-2010-luxi-mangshi-533103-timeline.png"),
+    )
+    for src, size, sha, label in fixed:
+        _verify_public_asset(src, size, sha, label)
+    for year, card in sorted(_load_year_page_content_cards().items()):
+        fig = card.get("figure") or {}
+        src = fig.get("path")
+        _verify_public_asset(
+            src,
+            int(fig.get("bytes") or 0),
+            str(fig.get("sha256") or ""),
+            f"year_page_content/{year}.json figure",
+        )
+    _load_1999_macau_fragment()
+
+
+def _render_1999_macau_update() -> str:
+    fragment = _load_1999_macau_fragment()["fragment"]
+    return (
+        '\n<section class="card year-figures" id="macau-1999-update" '
+        'aria-labelledby="macau-1999-update-title" data-figure-count="1">\n'
+        '  <h2 id="macau-1999-update-title">1999 年相关图件</h2>\n'
+        f'  {fragment}\n'
+        '</section>'
+    )
+
+
+def _validated_output_years(all_data: list[dict]) -> list[int]:
+    if not isinstance(all_data, list) or not all_data:
+        raise ValueError("year page data is empty")
+    years: list[int] = []
+    for item in all_data:
+        if not isinstance(item, dict):
+            raise ValueError("year page data item is not an object")
+        year = item.get("year")
+        if isinstance(year, bool) or not isinstance(year, int) or year not in YEARS:
+            raise ValueError(f"年份超出范围：{year}")
+        if year in years:
+            raise ValueError(f"duplicate year page data: {year}")
+        years.append(year)
+    return sorted(years)
+
+
+def render_years_index_html(all_data: list[dict], public_mode: bool = False) -> str:
+    """Render the /years/ hub consumed by serve.py and the Pages worker."""
+    years = _validated_output_years(all_data)
+    title = "年度索引｜CTAmap 中国时序行政区划地图集"
+    canonical = f"{SITE_ORIGIN}/years/"
+    if len(years) == 1:
+        scope_text = f"当前构建包含 {years[0]} 年年度页面。"
+    else:
+        scope_text = f"当前构建包含 {len(years)} 个年度页面（{years[0]}–{years[-1]} 年）。"
+    description = (
+        "CTAmap 中国省市县行政区划年度页面索引："
+        + scope_text
+        + "点击年份查看对应年度的行政区划数据说明与公开入口。"
+    )
+    keywords = "CTAmap,年度索引,中国行政区划,省市县行政区划"
+    links = "".join(
+        f'<a href="/years/{year}/" data-year="{year}">{year}</a>'
+        for year in years
+    )
+    jsonld = json.dumps(
+        {
+            "@context": "https://schema.org",
+            "@type": "CollectionPage",
+            "name": "CTAmap 中国省市县行政区划年度页面索引",
+            "description": description,
+            "url": canonical,
+        },
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).replace("<", "\\u003c")
+    page_mode_attr = ' data-page-mode="public"' if public_mode else ""
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#faf9f5">
+<title>{esc(title)}</title>
+<meta name="description" content="{esc(description)}">
+<meta name="keywords" content="{esc(keywords)}">
+<meta name="robots" content="index,follow">
+<meta name="author" content="CTAmap">
+<link rel="canonical" href="{esc(canonical)}">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="CTAmap · 中国时序行政区划地图集">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:title" content="{esc(title)}">
+<meta property="og:description" content="{esc(description)}">
+<meta property="og:url" content="{esc(canonical)}">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="{esc(title)}">
+<meta name="twitter:description" content="{esc(description)}">
+<style>{BASE_CSS}</style>
+<script type="application/ld+json">{jsonld}</script>
+</head>
+<body{page_mode_attr}>
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="/"><strong>CTAmap</strong><span>中国时序行政区划地图集</span></a>
+    <nav class="site-nav" aria-label="主导航">
+      <a href="/">首页</a>
+      <a href="/atlas/">年度地图</a>
+      <a href="/download/">数据下载</a>
+      <a href="/edit/">协作修订</a>
+      <a href="/guide/">文档</a>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <nav class="crumbs" aria-label="面包屑">
+    <a href="/">首页</a><span aria-hidden="true">/</span>
+    <span aria-current="page">年度索引</span>
+  </nav>
+  <section class="hero">
+    <p class="eyebrow">年度索引</p>
+    <h1>中国省市县行政区划年度页面</h1>
+    <p class="lead">{esc(scope_text)}</p>
+  </section>
+  <section class="card" id="years-index" aria-labelledby="years-index-title">
+    <h2 id="years-index-title">全部年度页面</h2>
+    <nav class="year-grid" aria-label="年度页面">{links}</nav>
+  </section>
+</main>
+<footer class="site-footer">
+  <div class="wrap footer-inner">
+    <p class="footer-brand">CTAmap · 中国时序行政区划地图集</p>
+    <nav class="footer-links" aria-label="页脚导航">
+      <a href="/">首页</a>
+      <a href="/atlas/">年度地图</a>
+      <a href="/download/">数据下载</a>
+      <a href="/edit/">协作修订</a>
+      <a href="/guide/">文档</a>
+    </nav>
+    <p class="footer-note">研究参考，不替代法定界线或行政区划文件；数据以对应版本为准。</p>
+  </div>
+</footer>
+</body>
+</html>
+"""
 
 def render_year_html(data: dict, all_data: list[dict] | None = None, availability_contract: dict | None = None) -> str:
     """渲染单个年度页；data 为 collect_year_data 返回的年度字典（可注入测试数据）。"""
@@ -1657,7 +2183,7 @@ def render_year_html(data: dict, all_data: list[dict] | None = None, availabilit
             description = (
                 f"{year} 年中国省市县行政区划数据（CTAmap）：地图集要素 省级 {display['province']} 条、"
                 f"地级 {display['prefecture']} 条、县级 {display['county']} 条，原生记录县级 {native['county']} 条。"
-                f"含数据版本、分级参考、R2 说明、省级目录与江源县批复说明；{map_text}；{files_text}。"
+                f"含数据版本、分级参考、下载版本说明、省级目录与江源县批复说明；{map_text}；{files_text}。"
             )
         elif availability is not None:
             map_text = "地图入口按公开合同提供" if availability["map_available"] else f"当前公开地图合同未包含 {year} 年专属地图入口"
@@ -1665,13 +2191,13 @@ def render_year_html(data: dict, all_data: list[dict] | None = None, availabilit
             description = (
                 f"{year} 年中国省市县行政区划数据（CTAmap）：地图集要素 省级 {display['province']} 条、"
                 f"地级 {display['prefecture']} 条、县级 {display['county']} 条，原生记录县级 {native['county']} 条。"
-                f"含数据版本、分级参考、R2 说明与省级目录；{map_text}；{files_text}。"
+                f"含数据版本、分级参考、下载版本说明与省级目录；{map_text}；{files_text}。"
             )
         else:
             description = (
                 f"{year} 年中国省市县行政区划数据（CTAmap）：地图集要素 省级 {display['province']} 条、"
                 f"地级 {display['prefecture']} 条、县级 {display['county']} 条，原生记录县级 {native['county']} 条。"
-                "含数据版本、分级参考、R2 说明、省级目录与地图集/下载/修订入口。"
+                "含数据版本、分级参考、下载版本说明、省级目录与地图集/下载/修订入口。"
             )
     keywords = (
         f"{year}年行政区划,{year}年省市县,{year}年中国行政区划,CTAmap,"
@@ -1809,10 +2335,12 @@ def render_year_html(data: dict, all_data: list[dict] | None = None, availabilit
     if year == 2006 and availability is not None and not availability["files_available"]:
         r2_section = ""
     content_section = _render_year_page_content(year)
+    figure_1999 = _render_1999_macau_update() if year == 1999 else ""
     main_sections = (
         _render_version_section(data)
         + early_callout
         + figure_section
+        + figure_1999
         + content_section
         + _render_grade_section(data)
         + r2_section
@@ -1834,10 +2362,13 @@ def render_year_html(data: dict, all_data: list[dict] | None = None, availabilit
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="CTAmap · 中国时序行政区划地图集">
+<meta property="og:locale" content="zh_CN">
 <meta property="og:title" content="{esc(title)}">
 <meta property="og:description" content="{esc(description)}">
 <meta property="og:url" content="{esc(canonical)}">
 <meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="{esc(title)}">
+<meta name="twitter:description" content="{esc(description)}">
 <style>{BASE_CSS}</style>
 <script type="application/ld+json">{jsonld}</script>
 </head>
@@ -2006,12 +2537,12 @@ def _render_public_2006_update() -> str:
   <p><strong>年初快照与批复后实体：</strong>2006 年年初快照保留变更前状态：江源县（220625）仍在快照中；批复后的江源区（220605）为年内后续实体，尚未据以改写年初快照，实施时态为批准待实施，实施与挂牌日期待核。</p>
   <figure id="fig-2006-jiangyuan-220625" style="margin:18px 0 0">
     <a href="{FIG_2006_PATH}" rel="noopener" aria-label="打开 2006 年江源县 220625 年初快照与年内批复时间线原图" style="display:block">
-      <img src="{FIG_2006_PATH}" alt="2006 年年初快照中的江源县 220625 与年内批复：国函〔2006〕44号批复日期 2006-06-05，批复后实体为白山市江源区 220605（挂牌/实施日待核）。文字时间线示意，非地图。" width="{FIG_2006_WIDTH}" height="{FIG_2006_HEIGHT}" loading="lazy" decoding="async" data-image-bytes="{FIG_2006_BYTES}" data-image-sha256="{FIG_2006_SHA256}" style="display:block;width:100%;max-width:100%;height:auto">
+      <img src="{FIG_2006_PATH}" alt="2006 年年初快照中的江源县 220625 与年内批复：国函〔2006〕44号批复日期 2006-06-05，批复后实体为白山市江源区 220605（挂牌/实施日待核）。文字时间线示意，非地图。" width="{FIG_2006_WIDTH}" height="{FIG_2006_HEIGHT}" loading="lazy" decoding="async" data-image-bytes="{FIG_2006_BYTES}" style="display:block;width:100%;max-width:100%;height:auto">
     </a>
     <figcaption style="margin-top:12px;color:#2a4743;font-size:.9rem;line-height:1.75">
       <p><strong>2006 年江源县 220625 与白山市江源区 220605：年初快照、年内批复与批复后实体时间线。</strong>本图为项目原创文字时间线示意，非地图；不推定实施或挂牌日期，不承诺已向云端切换数据。</p>
       <p><strong>来源：</strong>中国政府网国务院公报/目录（索引号 {FIG_2006_INDEX_NUMBER}）、白山市人民政府页、官方公开文字与 CTAmap 项目原创版式。</p>
-      <p style="color:#5d736f;font-size:.82rem">图件：<code>annual-2006-jiangyuan-220625-timeline.png</code> · {FIG_2006_WIDTH}×{FIG_2006_HEIGHT} · {FIG_2006_BYTES} B · SHA-256 <code>{FIG_2006_SHA256}</code></p>
+      <p style="color:#5d736f;font-size:.82rem">图件：<code>annual-2006-jiangyuan-220625-timeline.png</code> · {FIG_2006_WIDTH}×{FIG_2006_HEIGHT} · {FIG_2006_BYTES} B</p>
     </figcaption>
   </figure>
 </section>"""
@@ -2038,12 +2569,12 @@ def _render_public_2010_update() -> str:
   <p><strong>快照与实施口径：</strong>2010 年年初页面目录保持原样，不据本次日期校正改写年初名称或代码；实施时态保留“批准待实施”，实施与挂牌日期待核。</p>
   <figure id="fig-2010-luxi-mangshi-533103" style="margin:18px 0 0">
     <a href="{FIG_2010_PATH}" rel="noopener" aria-label="打开 2010 年潞西市 533103 与芒市 533103 批复日期时间线原图" style="display:block">
-      <img src="{FIG_2010_PATH}" alt="2010 年潞西市 533103 与芒市 533103：民函〔2010〕166号批复日期 2010-07-12，2010 年年初快照背景与批复后名称；实施/挂牌日待核。文字时间线示意，非地图。" width="{FIG_2010_WIDTH}" height="{FIG_2010_HEIGHT}" loading="lazy" decoding="async" data-image-bytes="{FIG_2010_BYTES}" data-image-sha256="{FIG_2010_SHA256}" style="display:block;width:100%;max-width:100%;height:auto">
+      <img src="{FIG_2010_PATH}" alt="2010 年潞西市 533103 与芒市 533103：民函〔2010〕166号批复日期 2010-07-12，2010 年年初快照背景与批复后名称；实施/挂牌日待核。文字时间线示意，非地图。" width="{FIG_2010_WIDTH}" height="{FIG_2010_HEIGHT}" loading="lazy" decoding="async" data-image-bytes="{FIG_2010_BYTES}" style="display:block;width:100%;max-width:100%;height:auto">
     </a>
     <figcaption style="margin-top:12px;color:#2a4743;font-size:.9rem;line-height:1.75">
       <p><strong>2010 年潞西市 533103 与芒市 533103：年初快照背景、年内批复日期与批复后名称时间线。</strong>本图为项目原创文字时间线示意，非地图；仅确证批准/批复日期 2010-07-12，不将年初名称/代码、挂牌或实施写成已证变化，不推定实施或挂牌日期，不承诺已向云端切换数据。</p>
       <p><strong>来源：</strong>芒市人民政府《2020年芒市统计年鉴》（记 2010-07-12 国务院批准潞西市更名为芒市）；民政部全国行政区划信息查询平台 2010 年云南省县级以上行政区划变更情况（列“潞西市更名为芒市”，未载日期/文号）；民政部民函〔2010〕166号批复转录（落款 2010-07-12，原件未直接见）；官方公开文字与 CTAmap 项目原创版式。</p>
-      <p style="color:#5d736f;font-size:.82rem">图件：<code>annual-2010-luxi-mangshi-533103-timeline.png</code> · {FIG_2010_WIDTH}×{FIG_2010_HEIGHT} · {FIG_2010_BYTES} B · SHA-256 <code>{FIG_2010_SHA256}</code></p>
+      <p style="color:#5d736f;font-size:.82rem">图件：<code>annual-2010-luxi-mangshi-533103-timeline.png</code> · {FIG_2010_WIDTH}×{FIG_2010_HEIGHT} · {FIG_2010_BYTES} B</p>
     </figcaption>
   </figure>
 </section>"""
@@ -2109,12 +2640,12 @@ def _render_year_page_content(year: int) -> str:
   {paragraph_html}
   <figure id="{esc(fig["id"])}" style="margin:18px 0 0">
     <a href="{esc(fig["path"])}" rel="noopener" aria-label="{esc(fig["aria_label"])}" style="display:block">
-      <img src="{esc(fig["path"])}" alt="{esc(fig["alt"])}" width="{int(fig["width"])}" height="{int(fig["height"])}" loading="lazy" decoding="async" data-image-bytes="{int(fig["bytes"])}" data-image-sha256="{esc(fig["sha256"])}" style="display:block;width:100%;max-width:100%;height:auto">
+      <img src="{esc(fig["path"])}" alt="{esc(fig["alt"])}" width="{int(fig["width"])}" height="{int(fig["height"])}" loading="lazy" decoding="async" data-image-bytes="{int(fig["bytes"])}" style="display:block;width:100%;max-width:100%;height:auto">
     </a>
     <figcaption style="margin-top:12px;color:#2a4743;font-size:.9rem;line-height:1.75">
       {caption_html}
       <p><strong>来源：</strong>{source_html}</p>
-      <p style="color:#5d736f;font-size:.82rem">图件：<code>{esc(filename)}</code> · {int(fig["width"])}×{int(fig["height"])} · {int(fig["bytes"])} B · SHA-256 <code>{esc(fig["sha256"])}</code></p>
+      <p style="color:#5d736f;font-size:.82rem">图件：<code>{esc(filename)}</code> · {int(fig["width"])}×{int(fig["height"])} · {int(fig["bytes"])} B</p>
     </figcaption>
   </figure>
 </section>"""
@@ -2129,23 +2660,23 @@ def _render_public_note(data: dict, downloads_available: bool = True) -> str:
     if native:
         if downloads_available:
             source_html = (
-                f"  <p>省地县统计来自已按外部原生清单/根索引原始 SHA 固定的逐年原生原始精度年度索引（native year index）；"
-                f"公开目录 <code>packages/{year}/catalog.json</code> 与公开下载索引 <code>downloads/index.json</code> "
-                "仅用于省级名称/链接与公开下载条目。旧公开目录统计为历史统计口径（不含 000000 与仅名录记录），不作为本页当前统计。</p>"
+                f"  <p>省地县统计来自已按外部清单/索引固定的逐年原生原始精度年度索引；"
+                "公开年度目录与公开下载索引仅用于省级名称/链接与公开下载条目。"
+                "旧公开目录统计为历史统计口径（不含未归入省级载体的记录与仅名录记录），不作为本页当前统计。</p>"
             )
         else:
             source_html = (
-                f"  <p>省地县统计来自已按外部原生清单/根索引原始 SHA 固定的逐年原生原始精度年度索引（native year index）；"
-                f"公开目录 <code>packages/{year}/catalog.json</code> 仅用于省级名称/链接与历史目录对照；"
-                "旧公开目录统计为历史统计口径（不含 000000 与仅名录记录），不作为本页当前统计。</p>"
+                f"  <p>省地县统计来自已按外部清单/索引固定的逐年原生原始精度年度索引；"
+                "公开年度目录仅用于省级名称/链接与历史目录对照；"
+                "旧公开目录统计为历史统计口径（不含未归入省级载体的记录与仅名录记录），不作为本页当前统计。</p>"
             )
         title = "公开目录与统计口径说明"
     else:
         if downloads_available:
-            source_html = f"  <p>本页由云端公开目录 <code>packages/{year}/catalog.json</code> 与公开下载索引 <code>downloads/index.json</code> 直接生成，仅展示公开的省地县统计、省级目录与公开下载条目。</p>"
+            source_html = f"  <p>本页由公开年度目录与公开下载索引生成，仅展示公开的省地县统计、省级目录与公开下载条目。</p>"
         else:
             update_suffix = "与江源县批复说明" if year == 2006 else ""
-            source_html = f"  <p>本页由云端公开目录 <code>packages/{year}/catalog.json</code> 直接生成，仅展示公开的省地县统计、省级目录{update_suffix}。</p>"
+            source_html = f"  <p>本页由公开年度目录生成，仅展示公开的省地县统计、省级目录{update_suffix}。</p>"
         title = "公开目录说明"
     return f"""
 <section class="card" id="public-note" aria-labelledby="public-title">
@@ -2164,7 +2695,9 @@ def _render_public_downloads(data: dict) -> str:
         for item in items:
             meta_parts = []
             if item.get("version"):
-                meta_parts.append(f"版本 {item['version']}")
+                shown_version = _public_version_label(str(item["version"]))
+                if shown_version:
+                    meta_parts.append(f"版本 {shown_version}")
             if item.get("bytes") is not None:
                 meta_parts.append(_format_bytes(item["bytes"]))
             meta = " · ".join(meta_parts)
@@ -2180,8 +2713,57 @@ def _render_public_downloads(data: dict) -> str:
     return f"""
 <section class="card" id="downloads" aria-labelledby="downloads-title" data-download-count="{len(items)}">
   <h2 id="downloads-title">{year} 年公开下载</h2>
-  <p>以下条目来自公开下载索引 downloads/index.json。</p>
+  <p>以下条目来自公开下载索引。</p>
   {body}
+</section>"""
+
+
+def _render_public_figures(data: dict) -> str:
+    """渲染年度媒体清单中的真实 HTML 图件；无图件时保持原页面不变。"""
+    year = int(data["year"])
+    figures = data.get("figures") or []
+    if not figures:
+        return ""
+    items = []
+    for figure in figures:
+        license_status = figure.get("license_status")
+        if license_status not in PUBLIC_MEDIA_LICENSE_STATUSES:
+            raise ValueError(f"{year} 配图许可未公开清权：{license_status!r}")
+        rel_path = _media_safe_path(figure.get("path"), f"{year} figure path")
+        src = "./" + rel_path
+        release = "true" if figure.get("release_ready") else "false"
+        source_image_sha = figure.get("source_image_sha256", figure["sha256"])
+        items.append(
+            f'<figure class="figure-wrap" data-page-year="{year}" '
+            f'data-source-year="{esc(figure["source_year"])}" '
+            f'data-comparison-kind="{esc(figure["comparison_kind"])}" '
+            f'data-figure-role="{esc(figure["figure_role"])}" '
+            f'data-image-sha256="{esc(figure["sha256"])}" '
+            f'data-source-image-sha256="{esc(source_image_sha)}" '
+            f'data-dataset-sha256="{esc(figure["dataset_sha256"])}" '
+            f'data-dataset-file="{esc(figure["dataset_file"])}" '
+            f'data-evidence-sha256="{esc(figure["evidence_sha256"])}" '
+            f'data-license-status="{esc(license_status)}" data-release-ready="{release}">'
+            f'<a class="figure-link" href="{esc(src)}" rel="noopener">'
+            f'<img src="{esc(src)}" alt="{esc(figure["alt"])}" '
+            f'width="{int(figure["width"])}" height="{int(figure["height"])}" '
+            f'loading="lazy" decoding="async"></a>'
+            f'<figcaption><strong>{esc(figure["caption"])}</strong>'
+            f'<span class="figure-meta">来源年份 {esc(figure["source_year"])} · '
+            f'同源数据 {esc(figure["dataset_file"])} SHA256 <code>{esc(figure["dataset_sha256"])}</code> · '
+            f'图件 SHA256 <code>{esc(figure["sha256"])}</code> · '
+            f'证据 SHA256 <code>{esc(figure["evidence_sha256"])}</code> · '
+            f'使用状态 {esc(license_status)} · 许可 {esc(figure["license"])}</span>'
+            f'<a class="figure-open" href="{esc(src)}" rel="noopener">点击打开原图</a>'
+            f'</figcaption></figure>'
+        )
+    return f"""
+<section class="card year-figures" id="annual-media-figures" aria-labelledby="annual-media-figures-title" data-figure-count="{len(figures)}">
+  <h2 id="annual-media-figures-title">{year} 年相关图件</h2>
+  <p class="note">图件由 packages/{year}/{ANNUAL_MEDIA_MANIFEST_NAME} 年度媒体清单嵌入；保留图像 SHA、同源数据 SHA 与使用状态，点击图片或“点击打开原图”查看原图。</p>
+  <div class="figure-grid">
+    {''.join(items)}
+  </div>
 </section>"""
 
 
@@ -2202,7 +2784,7 @@ def render_public_year_html(data: dict, all_data: list[dict] | None = None, avai
         if is_native else None
     )
     county_catalogue_note = (
-        f"（县级其中仅名录 catalogueOnly {catalogue_only['county']} 条）"
+        f"（县级其中仅名录 {catalogue_only['county']} 条）"
         if is_native and catalogue_only["county"] > 0 else ""
     )
     years = sorted(int(item["year"]) for item in all_data) if all_data else [year]
@@ -2268,7 +2850,7 @@ def render_public_year_html(data: dict, all_data: list[dict] | None = None, avai
     for level in LEVELS:
         if is_native:
             co = int(catalogue_only[level])
-            sub = f'<span class="stat-sub">其中仅名录（catalogueOnly）{co} 条</span>' if co > 0 else ""
+            sub = f'<span class="stat-sub">其中仅名录 {co} 条</span>' if co > 0 else ""
             stat_cards.append(
                 f'<div class="stat"><span class="stat-label">{LEVEL_CN[level]}</span>'
                 f'<strong class="stat-num" id="stat-{level}" data-count="{totals[level]}" '
@@ -2326,8 +2908,8 @@ def render_public_year_html(data: dict, all_data: list[dict] | None = None, avai
             '</ul>'
         )
         note_text = (
-            "数字为原生原始精度索引 records_total（含仅名录 catalogueOnly 记录与 000000 scope 记录），具体各层仅名录数见统计卡；不是几何面数，也不等同法定行政单位数。"
-            "旧公开目录统计为历史统计口径（不含 000000 与仅名录记录），不作为本页当前统计。"
+            "数字为原生原始精度索引记录数（含未归入省级载体的记录与仅名录记录），具体各层仅名录数见统计卡；不是几何面数，也不等同法定行政单位数。"
+            "旧公开目录统计为历史统计口径（不含未归入省级载体的记录与仅名录记录），不作为本页当前统计。"
             if is_native else "数字为公开目录记录数，记录数描述目录内容，不等同法定行政单位数。"
         )
         footer_note = "研究参考，不替代法定界线或行政区划文件；数据以对应版本为准。"
@@ -2396,16 +2978,18 @@ def render_public_year_html(data: dict, all_data: list[dict] | None = None, avai
             f'<li>{PRODUCT_VERSION_LABEL}</li>'
             + ('<li>统计：原生原始精度索引</li>' if is_native else '')
             + f'<li>年度：{year}</li>'
-            + f'<li>目录：packages/{year}/catalog.json</li>'
+            + f'<li>目录：公开年度目录</li>'
             + '</ul>'
         )
         note_text = (
-            "数字为原生原始精度索引 records_total（含仅名录 catalogueOnly 记录与 000000 scope 记录），具体各层仅名录数见统计卡；不是几何面数，也不等同法定行政单位数。"
+            "数字为原生原始精度索引记录数（含未归入省级载体的记录与仅名录记录），具体各层仅名录数见统计卡；不是几何面数，也不等同法定行政单位数。"
             if is_native else "数字为公开目录要素记录数，记录数描述目录内容，不等同法定行政单位数。"
         )
+    update_1999 = _render_1999_macau_update() if year == 1999 else ""
     update_2006 = _render_public_2006_update() if year == 2006 else ""
     update_2010 = _render_public_2010_update() if year == 2010 else ""
     content_section = _render_year_page_content(year)
+    media_figures = _render_public_figures(data)
     stats_aria = "省地县原生原始精度索引记录数量" if is_native else "省地县公开目录数量"
     return f"""<!DOCTYPE html>
 <html lang="zh-CN">
@@ -2422,10 +3006,13 @@ def render_public_year_html(data: dict, all_data: list[dict] | None = None, avai
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="CTAmap · 中国时序行政区划地图集">
+<meta property="og:locale" content="zh_CN">
 <meta property="og:title" content="{esc(title)}">
 <meta property="og:description" content="{esc(description)}">
 <meta property="og:url" content="{esc(canonical)}">
 <meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="{esc(title)}">
+<meta name="twitter:description" content="{esc(description)}">
 <style>{BASE_CSS}</style>
 <script type="application/ld+json">{jsonld}</script>
 </head>
@@ -2456,7 +3043,7 @@ def render_public_year_html(data: dict, all_data: list[dict] | None = None, avai
   </section>
   <section class="stats" aria-label="{stats_aria}">{''.join(stat_cards)}</section>
   <p class="note">{note_text}</p>
-  {availability_section}{update_2006}{update_2010}{content_section}
+  {availability_section}{update_1999}{update_2006}{update_2010}{content_section}{media_figures}
   {actions_html}
   {downloads_html}
   {sections}
@@ -2501,7 +3088,9 @@ def render_sitemap(years: tuple[int, ...] | list[int] | None = None) -> str:
 
 
 def write_outputs(all_data: list[dict], dist_dir: Path, availability_contract: dict | None = None) -> dict:
-    """只写 78 个年度页与 sitemap-years.xml；不清理、不改动 dist 其他文件。"""
+    """只写年度页、年度索引与 sitemap-years.xml；不清理、不改动 dist 其他文件。"""
+    _validated_output_years(all_data)
+    validate_build_inputs()
     dist_dir = Path(dist_dir)
     years_dir = dist_dir / "years"
     years_dir.mkdir(parents=True, exist_ok=True)
@@ -2513,9 +3102,16 @@ def write_outputs(all_data: list[dict], dist_dir: Path, availability_contract: d
         target = target_dir / "index.html"
         target.write_text(render_year_html(data, all_data, availability_contract), encoding="utf-8")
         written_pages += 1
+    index_path = years_dir / "index.html"
+    index_path.write_text(render_years_index_html(all_data, public_mode=False), encoding="utf-8")
     sitemap = dist_dir / "sitemap-years.xml"
     sitemap.write_text(render_sitemap(), encoding="utf-8")
-    return {"pages": written_pages, "sitemap": str(sitemap), "dist": str(dist_dir)}
+    return {
+        "pages": written_pages,
+        "index": str(index_path),
+        "sitemap": str(sitemap),
+        "dist": str(dist_dir),
+    }
 
 
 def build(dist_dir: Path, availability_contract: dict | None = None, **paths) -> dict:
@@ -2523,28 +3119,82 @@ def build(dist_dir: Path, availability_contract: dict | None = None, **paths) ->
     return write_outputs(all_data, dist_dir, availability_contract)
 
 
-def write_public_outputs(all_data: list[dict], dist_dir: Path, availability_contract: dict | None = None) -> dict:
-    """写出团队修订公开版年度页与仅含公开年份的 sitemap-years.xml。"""
+def _write_public_media(data: dict, target_dir: Path, source_root: Path | None) -> int:
+    """复制年度图件并写出脱敏媒体清单；字节不改并再次核对 SHA。"""
+    year = int(data["year"])
+    figures = data.get("figures") or []
+    if not figures:
+        return 0
+    if source_root is None:
+        raise RuntimeError(f"{year} 含年度图件时必须提供公开根目录以复制图件字节")
+    source_root = Path(source_root)
+    copied = 0
+    for figure in figures:
+        rel_path = _media_safe_path(figure.get("path"), f"{year} figure path")
+        source = source_root / "packages" / str(year) / Path(*rel_path.split("/"))
+        target = target_dir / Path(*rel_path.split("/"))
+        if _media_is_link(source) or not source.is_file():
+            raise RuntimeError(f"{year} 图件源文件缺失或不是常规文件：{rel_path}")
+        raw = source.read_bytes()
+        if len(raw) != int(figure["bytes"]) or _media_sha256_bytes(raw) != figure["sha256"]:
+            raise RuntimeError(f"{year} 图件源文件字节或 SHA 与清单不一致：{rel_path}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+        copied_raw = target.read_bytes()
+        if copied_raw != raw or _media_sha256_bytes(copied_raw) != figure["sha256"]:
+            raise RuntimeError(f"{year} 复制后的图件未保持字节/SHA：{rel_path}")
+        copied += 1
+    manifest = {
+        "schema": ANNUAL_MEDIA_SCHEMA,
+        "year": year,
+        "release_ready": bool(data.get("media_release_ready", False)),
+        "figures": figures,
+    }
+    manifest_path = target_dir / ANNUAL_MEDIA_MANIFEST_NAME
+    manifest_path.write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    return copied
+
+
+def write_public_outputs(
+    all_data: list[dict], dist_dir: Path, availability_contract: dict | None = None,
+    source_root: Path | None = None,
+) -> dict:
+    """写出团队修订公开版年度页、年度索引与仅含公开年份的 sitemap-years.xml。"""
+    _validated_output_years(all_data)
+    validate_build_inputs()
     dist_dir = Path(dist_dir)
     years_dir = dist_dir / "years"
     years_dir.mkdir(parents=True, exist_ok=True)
     written_pages = 0
+    copied_assets = 0
     for data in all_data:
         year = int(data["year"])
         target_dir = years_dir / str(year)
         target_dir.mkdir(parents=True, exist_ok=True)
         target = target_dir / "index.html"
         target.write_text(render_public_year_html(data, all_data, availability_contract), encoding="utf-8")
+        copied_assets += _write_public_media(data, target_dir, source_root)
         written_pages += 1
+    index_path = years_dir / "index.html"
+    index_path.write_text(render_years_index_html(all_data, public_mode=True), encoding="utf-8")
     sitemap = dist_dir / "sitemap-years.xml"
     sitemap.write_text(render_sitemap([int(d["year"]) for d in all_data]), encoding="utf-8")
-    return {"pages": written_pages, "sitemap": str(sitemap), "dist": str(dist_dir)}
+    return {
+        "pages": written_pages,
+        "index": str(index_path),
+        "sitemap": str(sitemap),
+        "dist": str(dist_dir),
+        "mediaAssets": copied_assets,
+    }
 
 
 def build_public(public_root: Path, dist_dir: Path, availability_contract: dict | None = None,
                  native_stats: dict | None = None) -> dict:
     all_data = collect_public_data(public_root, native_stats=native_stats)
-    return write_public_outputs(all_data, dist_dir, availability_contract)
+    return write_public_outputs(all_data, dist_dir, availability_contract, source_root=public_root)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -2592,7 +3242,7 @@ def main(argv: list[str] | None = None) -> int:
         result = build_public(public_root, dist_dir, availability_contract, native_stats=native_stats)
         print(
             f"已生成 {result['pages']} 个团队修订公开版年度页 → {Path(result['dist']) / 'years'}"
-            f"；sitemap → {result['sitemap']}"
+            f"；年度索引 → {result['index']}；sitemap → {result['sitemap']}"
         )
         return 0
 
@@ -2614,7 +3264,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(
         f"已生成 {result['pages']} 个年度页 → {Path(result['dist']) / 'years'}"
-        f"；sitemap → {result['sitemap']}"
+        f"；年度索引 → {result['index']}；sitemap → {result['sitemap']}"
     )
     return 0
 

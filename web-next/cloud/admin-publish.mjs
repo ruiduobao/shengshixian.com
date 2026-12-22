@@ -427,7 +427,7 @@ async function resolveCanonicalBaseRootVersion(env, row) {
   try { mod = await import('./native-features.mjs'); } catch { return null; }
   if (!mod || typeof mod.loadNativeRootContract !== 'function') return null;
   let contract;
-  try { contract = await mod.loadNativeRootContract(env); } catch { return null; }
+  try { contract = await mod.loadNativeRootContract(env, { includePins: true }); } catch { return null; }
   if (!isObject(contract)) return null;
   const rootIndexSha = contract.rootIndexSha256;
   const manifestSha = contract.manifestSha256 ?? null;

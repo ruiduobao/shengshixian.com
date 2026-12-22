@@ -17,6 +17,8 @@
  * 口令只保存在调用方的内存变量里，本模块不写入任何持久化存储，也不打印口令。
  */
 
+import { fetchSessionText } from '../shared/sessionFetch.js'
+
 const STATUS_KEYS = new Set(['pending', 'accepted', 'rejected'])
 const ALL_STATUSES = new Set(['pending', 'accepted', 'rejected', 'all'])
 const DECISIONS = new Set(['accept', 'reject', 'revert'])
@@ -228,7 +230,7 @@ function extractProposals(data) {
  *   { mode: 'cloud', authenticated, role } 云端会话有效，按角色决定是否可审阅
  *   { mode: 'error', message }             云端会话服务不可用/格式异常，需要给出说明并重试
  */
-export async function fetchSession({ signal, hostname } = {}) {
+export async function fetchSession({ signal, hostname, force = false } = {}) {
   let host =
     typeof hostname === 'string'
       ? hostname
@@ -243,15 +245,15 @@ export async function fetchSession({ signal, hostname } = {}) {
 
   let response
   try {
-    response = await fetch('/api/session', {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      credentials: 'same-origin',
-      cache: 'no-store',
-      signal
-    })
+    const raw = await fetchSessionText('/api/session', { signal, force })
+    response = {
+      status: raw.status,
+      ok: raw.ok,
+      async text() { return raw.text },
+      async json() { return JSON.parse(raw.text) }
+    }
   } catch (error) {
-    if (error && error.name === 'AbortError') throw error
+    if (error && (error.name === 'AbortError' || error.aborted)) throw error
     return {
       mode: 'error',
       authenticated: false,

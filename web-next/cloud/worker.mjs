@@ -6,6 +6,7 @@
 // Account/session and proposal handlers are loaded dynamically so the worker
 // can be bundled by esbuild while keeping those modules independently owned.
 import legacyRouteMap from '../compat/legacy-route-map.json' with { type: 'json' };
+import { sanitizePublicMessage } from './public-errors.mjs';
 
 const FIRST_YEAR = 1949;
 const LAST_YEAR = 2026;
@@ -29,10 +30,11 @@ const DENIED_FIRST_SEGMENTS = new Set([
   'server', 'dist', 'legacy', 'node_modules', 'src', 'tools',
   'runtime', 'cloud', 'compat', 'logs', 'qa',
 ]);
-const STATIC_PREFIXES = ['/assets/', '/home/', '/years/', '/img/', '/crowd/', '/markmap/', '/pages/', '/en/', '/blog/'];
+const STATIC_PREFIXES = ['/assets/', '/home/', '/years/', '/img/', '/crowd/', '/markmap/', '/pages/', '/en/', '/blog/', '/relations/'];
 const CHANGES_DIFF_RE = /^\/changes\/diffs\/(\d{4})\.json$/;
 const CHANGES_DIFF_FIRST_YEAR = 1950;
 const CHANGES_DIFF_LAST_YEAR = 2026;
+const RELATIONS_SHARD_RE = /^\/relations\/by-year\/(\d{4})\/(\d{6})\.json$/;
 
 const JSON_HEADERS = {
   'Content-Type': 'application/json; charset=utf-8',
@@ -56,15 +58,21 @@ function jsonTextResponse(text, status = 200, extra = {}) {
 }
 
 function errorJson(status, message, extra = {}) {
-  return jsonResponse({ error: message }, status, extra);
+  return jsonResponse({ error: sanitizePublicMessage(message, '服务暂不可用') }, status, extra);
 }
 
 function notFound(path) {
   if (path === '/api' || path.startsWith('/api/')) return errorJson(404, '接口不存在');
-  return new Response(
-    '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>404 · CTAmap</title></head><body><h1>页面不存在</h1></body></html>',
-    { status: 404, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } },
-  );
+  const html = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>404 · CTAmap</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#faf9f5;color:#142f40;font:16px/1.7 "Noto Sans SC","Microsoft YaHei",sans-serif}main{width:min(560px,100%);padding:32px;border:1px solid #e3ded2;border-radius:12px;background:#fff}h1{margin:0 0 8px;font-size:1.6rem}p{margin:0 0 14px;color:#3c5766}a{color:#05635e}</style></head><body><main><p>页面不存在</p><h1>404 · 未找到该页面</h1><p>该地址可能已变更或输入有误。</p><p><a href="/">返回首页</a></p></main></body></html>';
+  return new Response(html, {
+    status: 404,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Robots-Tag': 'noindex, nofollow',
+    },
+  });
 }
 
 function redirectResponse(status, target, search = '') {
@@ -886,6 +894,22 @@ async function handleNewPage(request, env, url, path, method) {
   });
 }
 
+async function handleRelationsAsset(request, env, url, path, method) {
+  if (path !== '/relations' && !path.startsWith('/relations/')) return null;
+  let allowed = path === '/relations/index.json';
+  if (!allowed) {
+    const match = RELATIONS_SHARD_RE.exec(path);
+    if (match) {
+      const year = Number(match[1]);
+      allowed = year >= FIRST_YEAR && year <= LAST_YEAR;
+    }
+  }
+  if (!allowed) return notFound(path);
+  const response = await fetchAsset(request, env, url, path, method);
+  if (!staticAssetOk(response)) return notFound(path);
+  return withHeaders(response, { 'X-CTAmap-Site': 'next' });
+}
+
 async function handleChangesAsset(request, env, url, path, method) {
   if (path === '/changes/index.json') {
     const response = await fetchAsset(request, env, url, path, method);
@@ -908,6 +932,8 @@ async function handleChangesAsset(request, env, url, path, method) {
 }
 
 async function handleSpecial(request, env, url, path, method) {
+  const relationsResponse = await handleRelationsAsset(request, env, url, path, method);
+  if (relationsResponse) return relationsResponse;
   const changesResponse = await handleChangesAsset(request, env, url, path, method);
   if (changesResponse) return changesResponse;
   if (ROOT_FILES.has(path)) {

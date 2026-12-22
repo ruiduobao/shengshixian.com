@@ -1,6 +1,7 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, toRaw, watch } from 'vue'
-import RegionExport from '../components/RegionExport.vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, toRaw, watch } from 'vue'
+import PublicPropertyList from '../components/PublicPropertyList.vue'
+import RegionExport from '../components/RegionExportLazy.vue'
 import * as atlasApi from '../atlas/api.js'
 import {
   getRememberedYear,
@@ -14,6 +15,7 @@ import {
 } from '../atlas/yearAvailability.js'
 import { project } from '../atlas/geo.js'
 import { maritimePaths, maritimeSegments } from '../atlas/maritime.js'
+import { pickPublicProperties, PUBLIC_FEATURE_FIELDS } from '../atlas/publicProperties.js'
 
 const params = new URLSearchParams(window.location.search)
 const validYear = (value, fallback) => validYearValue(value) ?? fallback
@@ -29,10 +31,35 @@ const level = ref(['province', 'prefecture', 'county'].includes(params.get('leve
 const levels = [{ value: 'province', label: '省级' }, { value: 'prefecture', label: '地级' }, { value: 'county', label: '县级' }]
 const COMPARE_LOAD_FAILED_TITLE = '地图暂时未能加载'
 const COMPARE_LOAD_FAILED_HINT = '请重试，底图与十段线仍可查看'
+const CONTRACT_INVALID_NOTE = '当前数据信息不完整，暂时无法加载'
+const CONTRACT_CONFLICT_NOTE = '当前数据信息不一致，暂时无法加载'
+
+function publicCompareWarnings(list) {
+  if (!Array.isArray(list)) return []
+  const out = []
+  for (const item of list) {
+    const text = String(item || '').trim()
+    if (!text) continue
+    let friendly = ''
+    if (/未认定为原始精度/.test(text)) friendly = '当前结果未确认为原始精度。'
+    else if (/reviewedOverlay|catalogueOnlyIds|格式无效/.test(text)) friendly = '部分附加信息格式异常，已忽略。'
+    else if (/\/api\/|rootVersion|scope|coverage|fullCoverage|precision=|featureId|\bpartial\b/i.test(text)) continue
+    else friendly = text
+    if (friendly && !out.includes(friendly)) out.push(friendly)
+  }
+  return out
+}
 const years = ref([])
 const yearLookup = ref('loading')
 const yearError = ref('')
 const yearOptions = computed(() => mergeYearOptions(years.value, preservedYearOptions(year.value, to.value)))
+// 全年下载链接只认 /api/files 原生精度清单的实际可用年份：
+// 加载中、失败、空清单或不在范围内的年份都不生成可点击的 /api/download 链接。
+const downloadState = ref('loading')
+const downloadYears = ref([])
+const downloadError = ref('')
+let downloadController = null
+let downloadRequestId = 0
 const catalog = ref([null, null])
 const data = ref([[], []])
 const errors = ref([])
@@ -96,6 +123,8 @@ const split = ref(50)
 const selected = ref(null)
 const view = ref(initialView())
 const mapElement = ref(null)
+const detailPanel = ref(null)
+let detailReturnFocus = null
 const mapSize = ref({ width: 0, height: 0 })
 let resizeObserver
 let controller
@@ -109,6 +138,83 @@ const DENSE_VIEWPORT_DEBOUNCE = 150
 let denseViewportTimer = null
 let denseTargetKeys = ['', '']
 let denseInflightKeys = ['', '']
+
+// 遥感底图：复用 Atlas 的 AtlasBasemap 与 atlasSatelliteSources（既有图源清单，
+// 不新增外部服务）；仅在用户主动启用时动态加载模块，首屏不下载底图代码。
+const BASEMAP_ERROR_DISCONNECTED = '网络已断开，底图暂不可用；边界仍可正常查看。'
+const BASEMAP_ERROR_TIMEOUT = '底图加载超时，请检查网络或切换图源；边界仍可正常查看。'
+const BASEMAP_ERROR_FAILED = '底图瓦片加载失败，请检查网络或切换图源；边界仍可正常查看。'
+const basemapOpen = ref(false)
+const basemapEnabled = ref(false)
+const basemapSourceId = ref('')
+const basemapOpacity = ref(0.75)
+const basemapError = ref('')
+const basemapSources = ref([])
+const basemapComponent = shallowRef(null)
+const basemapLoading = ref(false)
+const basemapLoadError = ref('')
+let basemapModulesPromise = null
+const basemapSource = computed(() => {
+  const sources = basemapSources.value
+  return sources.find((source) => source.id === basemapSourceId.value) || sources[0] || null
+})
+const basemapActive = computed(() =>
+  basemapEnabled.value && Boolean(basemapSource.value) && Boolean(basemapComponent.value)
+)
+
+function loadBasemapModules() {
+  if (basemapModulesPromise) return basemapModulesPromise
+  basemapLoading.value = true
+  basemapLoadError.value = ''
+  basemapModulesPromise = Promise.all([
+    import('../atlas/AtlasBasemap.vue'),
+    import('../editor/satelliteSources.js')
+  ]).then(([componentModule, sourcesModule]) => {
+    const sources = Array.isArray(sourcesModule.atlasSatelliteSources) ? sourcesModule.atlasSatelliteSources : []
+    basemapComponent.value = componentModule.default || null
+    basemapSources.value = sources
+    if (!basemapSourceId.value && sources.length) basemapSourceId.value = sources[0].id
+    basemapLoading.value = false
+    return true
+  }).catch(() => {
+    basemapModulesPromise = null
+    basemapComponent.value = null
+    basemapSources.value = []
+    basemapLoading.value = false
+    basemapLoadError.value = '底图模块加载失败，请稍后重试；边界与十段线仍可正常查看。'
+    basemapEnabled.value = false
+    return false
+  })
+  return basemapModulesPromise
+}
+
+function basemapIsOffline() {
+  return typeof navigator !== 'undefined' && navigator.onLine === false
+}
+
+watch([basemapSourceId, basemapEnabled], () => {
+  basemapError.value = ''
+})
+
+watch(basemapEnabled, (enabled) => {
+  if (enabled) loadBasemapModules()
+})
+
+function onBasemapError(error) {
+  if (error?.sourceId && error.sourceId !== basemapSource.value?.id) return
+  if (error?.reason === 'offline' || basemapIsOffline()) basemapError.value = BASEMAP_ERROR_DISCONNECTED
+  else if (error?.reason === 'timeout') basemapError.value = BASEMAP_ERROR_TIMEOUT
+  else basemapError.value = BASEMAP_ERROR_FAILED
+}
+
+function onWindowOffline() {
+  if (basemapActive.value) basemapError.value = BASEMAP_ERROR_DISCONNECTED
+}
+
+function onWindowOnline() {
+  if (basemapActive.value) basemapError.value = ''
+}
+
 
 const provinces = computed(() => {
   const items = new Map([['all', { code: 'all', name: '全国' }]])
@@ -148,7 +254,7 @@ const precisionInfo = computed(() => sides.value.map((side, index) => {
   const state = side.precision
   const yearText = index ? to.value : year.value
   const counts = sideCounts(side, index)
-  const title = [side.precisionNote, ...(Array.isArray(side.warnings) ? side.warnings : [])].filter(Boolean).join('；')
+  const title = [side.precisionNote, ...publicCompareWarnings(side.warnings)].filter(Boolean).join('；')
   const withCounts = (base) => [base, counts.text].filter(Boolean).join('；')
   const version = String(side.rootVersion || '')
   const meta = {
@@ -189,7 +295,7 @@ const precisionInfo = computed(() => sides.value.map((side, index) => {
     const base = side.note || (noFeatures ? '该年该范围没有返回要素' : '该年返回的要素均无可用边界几何')
     return { ...meta, key: 'empty', label: noFeatures ? '无数据' : '无几何', note: withCounts(base) }
   }
-  if (state === 'partial_unavailable') return { ...meta, key: 'partial_unavailable', label: '局部不可用', note: withCounts(side.note || '当前版本仅声明有限局部覆盖，不宣称覆盖全国') }
+  if (state === 'partial_unavailable') return { ...meta, key: 'partial_unavailable', label: '局部不可用', note: withCounts(side.note || '局部范围原始精度：当前未覆盖全国范围，不宣称全国或完整') }
   if (state === 'failed') return { ...meta, key: 'failed', label: '地图暂时未能加载', note: withCounts(COMPARE_LOAD_FAILED_HINT) }
   if (state === 'unavailable') return { ...meta, key: 'unavailable', label: '地图暂时未能加载', note: withCounts(COMPARE_LOAD_FAILED_HINT) }
   if (state === 'native') return { ...meta, key: 'native', label: '', note: counts.text }
@@ -220,6 +326,26 @@ function visibleProjectedBox() {
   const top = vy + (vh - visibleH) / 2
   return { minX: left, minY: top, maxX: left + visibleW, maxY: top + visibleH }
 }
+// 底图沿用同一 viewBox 与 xMidYMid meet 容器适配：按真实可见投影范围传给
+// AtlasBasemap，避免 Compare 容器与 viewBox 比例不一致时底图偏移或拉伸。
+const basemapView = computed(() => {
+  const viewportWidth = Number(mapSize.value?.width) || 0
+  const viewportHeight = Number(mapSize.value?.height) || 0
+  if (!(viewportWidth > 0 && viewportHeight > 0)) return null
+  const box = visibleProjectedBox()
+  if (!box) return null
+  const width = box.maxX - box.minX
+  const height = box.maxY - box.minY
+  if (!(width > 0 && height > 0)) return null
+  return {
+    cx: (box.minX + box.maxX) / 2,
+    cy: (box.minY + box.maxY) / 2,
+    width,
+    height,
+    viewportWidth,
+    viewportHeight
+  }
+})
 function projectLonLatBBox(bbox) {
   if (!Array.isArray(bbox) || bbox.length !== 4) return null
   const [minLon, minLat, maxLon, maxLat] = bbox.map(Number)
@@ -334,6 +460,7 @@ function resolveDenseViewportScope(options = {}) {
 }
 // 十段线共享参考层：独立于业务数据，使用与区划要素完全相同的投影与 viewBox，
 // 仅在全国范围适配视野时纳入包围盒，避免小区视图被拉远。
+const showMaritime = computed(() => province.value === 'all')
 const maritimePathList = maritimePaths(project)
 const maritimeBounds = (() => {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
@@ -370,6 +497,94 @@ function countGeometry(features) {
 function featureIdOf(feature) {
   return String(feature?.featureId ?? feature?.properties?.featureId ?? '')
 }
+const LEVEL_ARIA = { province: '省级', prefecture: '地级', county: '县级' }
+
+function shapeAriaLabel(shape, sideIndex) {
+  const props = shape?.feature?.properties || {}
+  const name = String(props.name || '未命名').trim()
+  const code = String(props.code || '').trim()
+  const sideYear = sideIndex === 1 ? to.value : year.value
+  const levelName = LEVEL_ARIA[props.level] || LEVEL_ARIA[level.value] || ''
+  return [
+    `${sideYear} 年${sideIndex === 1 ? '右侧' : '左侧'}`,
+    name,
+    levelName,
+    code ? `代码 ${code}` : ''
+  ].filter(Boolean).join('，')
+}
+
+function isShapeSelected(feature, sideIndex) {
+  if (!selected.value || selected.value.side !== sideIndex) return false
+  return selected.value.feature === feature || featureIdOf(selected.value.feature) === featureIdOf(feature)
+}
+
+function onShapeKeydown(event, feature, sideIndex) {
+  if (event.defaultPrevented) return
+  if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
+    event.preventDefault()
+    event.stopPropagation()
+    selectFeature(feature, sideIndex)
+    return
+  }
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    return
+  }
+  const navKeys = ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End']
+  if (!navKeys.includes(event.key)) return
+  const layer = event.currentTarget?.closest?.('svg.map-layer')
+  if (!layer) return
+  const paths = [...layer.querySelectorAll(':scope > path[role="button"]')]
+  if (!paths.length) return
+  const current = paths.indexOf(event.currentTarget)
+  const base = current < 0 ? 0 : current
+  let next = base
+  if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (base + 1) % paths.length
+  else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (base - 1 + paths.length) % paths.length
+  else if (event.key === 'Home') next = 0
+  else if (event.key === 'End') next = paths.length - 1
+  event.preventDefault()
+  event.stopPropagation()
+  paths[next]?.focus()
+}
+
+function selectedDetailKey() {
+  const current = selected.value
+  if (!current) return ''
+  const props = current.feature?.properties || {}
+  return `${current.side}|${featureIdOf(current.feature)}|${props.code || ''}|${props.name || ''}`
+}
+
+// 可见详情焦点转移：选中要素后区域信息变为可见时，将焦点移入详情区域；
+// 选择被清除时若焦点仍在详情内，恢复到原触发元素或地图容器。
+watch(() => selectedDetailKey(), async (key, previous) => {
+  if (typeof document === 'undefined') return
+  if (!key) {
+    if (!previous) return
+    const panel = detailPanel.value
+    const active = document.activeElement
+    if (panel && active && (active === panel || panel.contains(active))) {
+      const target = detailReturnFocus
+      detailReturnFocus = null
+      await nextTick()
+      if (typeof document === 'undefined') return
+      if (target?.isConnected && typeof target.focus === 'function') target.focus()
+      else mapElement.value?.focus?.({ preventScroll: true })
+    } else {
+      detailReturnFocus = null
+    }
+    return
+  }
+  if (key === previous) return
+  const active = document.activeElement
+  detailReturnFocus = active && active !== document.body ? active : null
+  await nextTick()
+  if (typeof document === 'undefined' || selectedDetailKey() !== key) return
+  const panel = detailPanel.value
+  if (!panel) return
+  if (!panel.contains(document.activeElement)) panel.focus()
+})
 // 仅名录成员与已审叠加报告都只按接口真实返回解析；不猜测、不把概览算进原图。
 function normalizeCatalogueOnlyIds(value, features) {
   if (!Array.isArray(value) || !Array.isArray(features)) return []
@@ -620,10 +835,146 @@ const counterpart = computed(() => {
   const matches = data.value[1 - selected.value.side].filter(f => String(f.properties?.code || '') === code)
   return matches.length === 1 ? matches[0] : null
 })
-const selectedProps = computed(() => selected.value?.feature?.properties || {})
+const COMPARE_LEVEL_LABELS = Object.freeze({ province: '省级', prefecture: '地级', county: '县级' })
+function comparePublicProperties(properties) {
+  const picked = pickPublicProperties(properties)
+  if (Object.prototype.hasOwnProperty.call(picked, 'level') && picked.level != null) {
+    const key = String(picked.level).trim()
+    if (Object.prototype.hasOwnProperty.call(COMPARE_LEVEL_LABELS, key)) picked.level = COMPARE_LEVEL_LABELS[key]
+  }
+  return picked
+}
+function blankPublicProperties() {
+  const out = {}
+  for (const field of PUBLIC_FEATURE_FIELDS) out[field] = null
+  return out
+}
+const counterpartProps = computed(() => counterpart.value
+  ? comparePublicProperties(counterpart.value.properties)
+  : blankPublicProperties())
+const selectedProps = computed(() => comparePublicProperties(selected.value?.feature?.properties))
 const selectedYear = computed(() => selected.value?.side === 1 ? to.value : year.value)
+const counterpartSideYear = computed(() => selected.value?.side === 1 ? year.value : to.value)
+const selectedPropsYear = computed(() => selectedProps.value.year ?? selectedYear.value)
+const counterpartPropsYear = computed(() => counterpartProps.value.year ?? counterpartSideYear.value)
+const counterpartPropsLabel = computed(() => counterpart.value
+  ? `${counterpartPropsYear.value} 年公开属性`
+  : '另一年份公开属性（未匹配，留空）')
 const selectedFeatureId = computed(() => String(selectedProps.value.featureId ?? ''))
-const fullYearDownloadUrl = computed(() => `/api/download?${new URLSearchParams({ year: String(selected.value ? selectedYear.value : year.value) })}`)
+const fullYearTargetYear = computed(() => {
+  const raw = selected.value ? selectedYear.value : year.value
+  if (raw === null || raw === undefined || raw === '') return null
+  const parsed = Number(raw)
+  return Number.isInteger(parsed) ? parsed : null
+})
+function normalizeAvailabilityYears(raw) {
+  const seen = new Set()
+  for (const value of Array.isArray(raw) ? raw : []) {
+    const parsed = Number(value)
+    if (Number.isInteger(parsed) && parsed >= 1949 && parsed <= 2026) seen.add(parsed)
+  }
+  return [...seen].sort((a, b) => a - b)
+}
+function availabilityPrecision(payload, headerPrecision) {
+  const value = (raw) => typeof raw === 'string' && raw.trim().toLowerCase() === 'native'
+  const rows = Array.isArray(payload && payload.files) ? payload.files : []
+  return value(payload && payload.precision) || value(headerPrecision) || rows.some((row) => value(row && row.precision))
+}
+function validAvailabilityRow(raw, year) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false
+  if (!Number.isSafeInteger(raw.bytes) || raw.bytes <= 0) return false
+  const rawUrl = typeof raw.url === 'string' ? raw.url.trim() : ''
+  if (!rawUrl.startsWith('/api/download?')) return false
+  try {
+    const parsed = new URL(rawUrl, 'https://example.invalid')
+    if (parsed.origin !== 'https://example.invalid' || parsed.pathname !== '/api/download' || parsed.hash) return false
+    if (parsed.searchParams.get('year') !== String(year)) return false
+  } catch {
+    return false
+  }
+  return true
+}
+function formatAvailabilityRanges(years) {
+  const sorted = normalizeAvailabilityYears(years)
+  if (!sorted.length) return ''
+  const ranges = []
+  let start = sorted[0]
+  let prev = sorted[0]
+  for (let index = 1; index <= sorted.length; index += 1) {
+    const current = sorted[index]
+    if (current === prev + 1) { prev = current; continue }
+    ranges.push(start === prev ? String(start) : `${start}–${prev}`)
+    start = current
+    prev = current
+  }
+  return ranges.join('、')
+}
+async function loadDownloadAvailability() {
+  const id = ++downloadRequestId
+  downloadController?.abort()
+  const controller = new AbortController()
+  downloadController = controller
+  downloadState.value = 'loading'
+  downloadYears.value = []
+  downloadError.value = ''
+  try {
+    const response = await fetch('/api/files', {
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+      signal: controller.signal
+    })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const payload = await response.json()
+    if (!payload || !Array.isArray(payload.files)) throw new Error('文件清单格式不正确')
+    let scopeYears = null
+    if (payload.scope !== undefined) {
+      if (!payload.scope || !Array.isArray(payload.scope.availableYears)) throw new Error('下载范围格式不正确')
+      scopeYears = normalizeAvailabilityYears(payload.scope.availableYears)
+    }
+    const headerPrecision = response.headers && typeof response.headers.get === 'function'
+      ? response.headers.get('X-CTAmap-Precision')
+      : ''
+    if (!availabilityPrecision(payload, headerPrecision)) throw new Error('下载清单未标注原始精度')
+    const rows = new Set()
+    for (const raw of payload.files) {
+      const rowYear = Number(raw && raw.year)
+      if (!Number.isInteger(rowYear) || rowYear < 1949 || rowYear > 2026) continue
+      if (validAvailabilityRow(raw, rowYear)) rows.add(rowYear)
+    }
+    const rowYears = [...rows].sort((a, b) => a - b)
+    const available = scopeYears !== null ? scopeYears.filter((value) => rows.has(value)) : rowYears
+    if (disposed || id !== downloadRequestId) return
+    downloadYears.value = available
+    downloadState.value = 'ready'
+  } catch (error) {
+    if (disposed || id !== downloadRequestId || isAborted(error, controller.signal)) return
+    downloadError.value = '下载范围暂不可用，请稍后重试'
+    downloadYears.value = []
+    downloadState.value = 'error'
+  }
+}
+const fullYearDownloadAvailable = computed(() => {
+  const target = fullYearTargetYear.value
+  return downloadState.value === 'ready'
+    && Number.isInteger(target)
+    && downloadYears.value.includes(target)
+})
+const fullYearDownloadUrl = computed(() => {
+  if (!fullYearDownloadAvailable.value) return ''
+  return `/api/download?${new URLSearchParams({ year: String(fullYearTargetYear.value) })}`
+})
+const fullYearDownloadStatusText = computed(() => {
+  if (downloadState.value === 'loading') return '正在读取可下载年份…'
+  if (downloadState.value === 'error') return downloadError.value || '下载范围暂不可用，请稍后重试。'
+  if (fullYearDownloadAvailable.value) return ''
+  if (downloadState.value !== 'ready') return '下载范围尚未确认，请稍后重试。'
+  const target = fullYearTargetYear.value
+  if (downloadYears.value.length) {
+    if (target === null) return `当前可下载全年数据：${formatAvailabilityRanges(downloadYears.value)}；请先选择年份。`
+    return `当前可下载全年数据：${formatAvailabilityRanges(downloadYears.value)}；${target} 年暂未开放下载。`
+  }
+  return '当前暂无可下载的全年数据。'
+})
 const changesUrl = computed(() => {
   const name = String(selectedProps.value.name || '').trim()
   return name ? `/changes/?${new URLSearchParams({ q: name })}` : null
@@ -659,7 +1010,7 @@ function isStaleVersionError(error) {
 }
 function versionFailureNote(error) {
   const missing = error?.code === 'missing_root_version' || /缺少.*rootVersion/.test(String(error?.message || ''))
-  return missing ? '原始精度数据缺少根版本标记，请重新加载' : '原始精度数据版本已变更，请重新加载'
+  return missing ? '地图数据暂时不可用，请重新加载' : '地图数据已更新，请重新加载'
 }
 // 公用依赖 atlas/api.js 唯一约定：prepareNativeFeatures(signal) 校验并返回 { rootVersion, ... } 元数据。
 async function prepareNativeRoot(signal) {
@@ -734,16 +1085,14 @@ async function requestFeatures(sideYear, signal, rootVersion = '', scopeSnapshot
     reviewedOverlay: result?.reviewedOverlay && typeof result.reviewedOverlay === 'object' ? result.reviewedOverlay : null,
     historicalReference: Boolean(result?.historicalReference),
     precisionNote: result?.precisionNote == null ? '' : String(result.precisionNote),
-    warnings: Array.isArray(result?.warnings) ? result.warnings.map((item) => String(item)) : [],
+    warnings: publicCompareWarnings(result?.warnings),
     ...nativeContractMeta(result),
     requestedProvince: provinceParam,
     requestedScope: { year: sideYear, level: levelValue, province: provinceParam },
     raw: result
   }
   if (result?.rejected) {
-    const rejectionNote = Array.isArray(result?.warnings) && result.warnings[0]
-      ? String(result.warnings[0])
-      : '原始精度请求参数无效，已拒绝'
+    const rejectionNote = publicCompareWarnings(result?.warnings)[0] || '当前数据请求未能完成'
     logCompareFailure('原始精度请求被拒绝', { year: sideYear, level: levelValue, province: provinceValue, rejectionNote })
     const tooLarge = isOversizedText(rejectionNote)
     return { ...meta, features: [], unavailableNote: tooLarge ? rejectionNote : COMPARE_LOAD_FAILED_HINT, unavailableKind: tooLarge ? 'too_large' : 'unavailable' }
@@ -766,29 +1115,21 @@ function nativeContractMeta(result) {
     overlay: result?.overlay && typeof result.overlay === 'object' && !Array.isArray(result.overlay) ? result.overlay : null
   }
 }
-function partialCoverageNote(meta, requestedProvince) {
-  const scope = meta.scope || (meta.coverage && meta.coverage.mode) || 'partial'
-  const coverage = meta.coverage || {}
-  const bits = []
-  if (Array.isArray(coverage.years) && coverage.years.length) bits.push(`年份=${coverage.years.join(',')}`)
-  if (Array.isArray(coverage.levels) && coverage.levels.length) bits.push(`层级=${coverage.levels.join(',')}`)
-  if (Array.isArray(coverage.provinces) && coverage.provinces.length) bits.push(`省份=${coverage.provinces.join(',')}`)
-  const preview = meta.previewOnly === true || /preview/i.test(String(scope))
-  const scopeText = `${scope}${bits.length ? `（${bits.join('；')}）` : ''}${preview ? '（预览）' : ''}`
-  const requested = requestedProvince ? `；请求=${requestedProvince}` : ''
-  return `仅声明范围可用：${scopeText}（不宣称全国）${requested}`
+function partialCoverageNote() {
+  // 局部范围只显示面向读者的简洁说明，不暴露内部范围串或请求参数，也不宣称全国或完整。
+  return '局部范围原始精度：仅覆盖当前开放范围，不宣称全国或完整'
 }
 function nativeContractState(meta, requestedProvince, requestedScope = null) {
-  if (!meta.rootVersion) return { ok: false, state: 'unavailable', note: '接口未返回完整覆盖标记（缺少 rootVersion）' }
-  if (typeof meta.fullCoverage !== 'boolean') return { ok: false, state: 'unavailable', note: '接口未返回完整覆盖标记' }
+  if (!meta.rootVersion) return { ok: false, state: 'unavailable', note: CONTRACT_INVALID_NOTE }
+  if (typeof meta.fullCoverage !== 'boolean') return { ok: false, state: 'unavailable', note: CONTRACT_INVALID_NOTE }
   if (meta.fullCoverage === true) {
-    if (meta.partial === true) return { ok: false, state: 'unavailable', note: '接口覆盖标记矛盾（fullCoverage=true 且 partial=true）' }
+    if (meta.partial === true) return { ok: false, state: 'unavailable', note: CONTRACT_CONFLICT_NOTE }
     return { ok: true, state: 'native', note: '' }
   }
-  if (meta.partial !== true) return { ok: false, state: 'unavailable', note: '接口未返回完整覆盖标记' }
+  if (meta.partial !== true) return { ok: false, state: 'unavailable', note: CONTRACT_INVALID_NOTE }
   const coverage = meta.coverage
   if (!coverage || coverage.complete === true || coverage.fullCoverage === true || coverage.notNationwide === false) {
-    return { ok: false, state: 'unavailable', note: '接口未返回完整覆盖标记（局部范围无有效 coverage）' }
+    return { ok: false, state: 'unavailable', note: CONTRACT_INVALID_NOTE }
   }
   if (String(requestedProvince) === 'all') {
     const scope = requestedScope || {}
@@ -798,7 +1139,7 @@ function nativeContractState(meta, requestedProvince, requestedScope = null) {
     const declaredComplete = Number.isInteger(scopeYear) && typeof atlasApi.nativeAllowsCompleteScopeAll === 'function' &&
       atlasApi.nativeAllowsCompleteScopeAll(meta, scopeYear, scopeLevel, scopeProvince)
     if (!declaredComplete) {
-      return { ok: false, state: 'partial_unavailable', note: '局部覆盖（全国范围未覆盖）：当前版本仅声明有限局部覆盖，不宣称覆盖全国' }
+      return { ok: false, state: 'partial_unavailable', note: '局部范围原始精度：当前未覆盖全国范围，不宣称全国或完整' }
     }
   }
   return { ok: true, state: 'partial', note: partialCoverageNote(meta, requestedProvince) }
@@ -822,7 +1163,7 @@ function classifySideState(features, precision, useNative, meta = {}) {
     reviewedOverlay: normalizeReviewedOverlay(meta.reviewedOverlay),
     historicalReference: Boolean(meta.historicalReference),
     precisionNote: meta.precisionNote == null ? '' : String(meta.precisionNote),
-    warnings: Array.isArray(meta.warnings) ? meta.warnings.map((item) => String(item)) : [],
+    warnings: publicCompareWarnings(meta.warnings),
     nullGeometryCount: nullGeometryCount(features),
     rootVersion: typeof meta.rootVersion === 'string' ? meta.rootVersion.trim() : '',
     scope: meta.scope == null ? '' : String(meta.scope),
@@ -860,7 +1201,7 @@ function classifySideState(features, precision, useNative, meta = {}) {
   if (precision === 'native') {
     if (contractState.state === 'partial') {
       const notes = [contractState.note, meta.partialNote, meta.precisionNote, ...(base.warnings || [])].filter(Boolean)
-      return { ...base, precision: 'partial', note: notes.join('；') || '仅声明范围可用（不宣称全国）', hasGeometry: true }
+      return { ...base, precision: 'partial', note: notes.join('；') || '局部范围原始精度：仅覆盖当前开放范围，不宣称全国或完整', hasGeometry: true }
     }
     return { ...base, precision: 'native', note: '', hasGeometry: true }
   }
@@ -919,14 +1260,14 @@ async function fetchNativeProvinceBatch(sideYear, levelValue, codes, signal, sid
         if (signal?.aborted) throw denseBatchAbortError()
         verifyResponseRootVersion(result, rootVersion)
         if (!nativeScopeMatches(result, { year: sideYear, level: levelValue, province: code }, rootVersion)) {
-          throw new Error('原始精度数据校验未通过（年度/层级/省码/精度）')
+          throw new Error('地图数据校验未通过，请重新加载')
         }
         if (!result.features.length) {
           if (sideCatalogCodes && !sideCatalogCodes.has(code)) {
             results.push({ code, result })
             continue
           }
-          throw new Error('原始精度数据校验未通过：原始精度数据为空')
+          throw new Error('当前范围没有可显示的原始精度数据')
         }
         results.push({ code, result })
       } catch (error) {
@@ -960,22 +1301,21 @@ function mergeDenseBatchResults(batch) {
       if (contractState.ok) {
         if (!contract) contract = meta
         else if (contract.rootVersion !== meta.rootVersion || contract.scope !== meta.scope || contract.fullCoverage !== meta.fullCoverage || contract.partial !== meta.partial || contract.previewOnly !== meta.previewOnly) {
-          throw new Error('原始精度数据校验未通过（根版本/覆盖合同不一致）')
+          throw new Error('地图数据校验未通过，请重新加载')
         }
       }
     }
     for (const feature of Array.isArray(result?.features) ? result.features : []) {
       const id = featureIdOf(feature)
-      if (!id) throw new Error('原始精度数据缺少要素标识')
-      if (byId.has(id)) throw new Error('原始精度数据要素标识重复')
+      if (!id) throw new Error('地图数据校验未通过，请重新加载')
+      if (byId.has(id)) throw new Error('地图数据校验未通过，请重新加载')
       byId.set(id, feature)
     }
     for (const id of Array.isArray(result?.catalogueOnlyIds) ? result.catalogueOnlyIds : []) {
       if (typeof id === 'string' && id.trim()) catalogue.add(id.trim())
     }
-    for (const warning of Array.isArray(result?.warnings) ? result.warnings : []) {
-      const text = String(warning || '').trim()
-      if (text && !warnings.includes(text)) warnings.push(text)
+    for (const warning of publicCompareWarnings(result?.warnings)) {
+      if (warning && !warnings.includes(warning)) warnings.push(warning)
     }
     if (!reviewedOverlay && result?.reviewedOverlay && typeof result.reviewedOverlay === 'object') reviewedOverlay = result.reviewedOverlay
     if (!precisionNote && result?.precisionNote) precisionNote = String(result.precisionNote)
@@ -1160,9 +1500,7 @@ async function loadFocusedNative(sideIndex) {
     if (province.value !== 'all' || level.value !== levelValue || (sideIndex === 1 ? to.value : year.value) !== sideYear) return
     verifyResponseRootVersion(result, sideRootVersion)
     if (result?.rejected) {
-      const rejectionNote = Array.isArray(result?.warnings) && result.warnings[0]
-        ? String(result.warnings[0])
-        : '原始精度请求被拒绝'
+      const rejectionNote = publicCompareWarnings(result?.warnings)[0] || '当前数据请求未能完成'
       logCompareFailure('聚焦原始精度请求被拒绝', { sideIndex, sideYear, featureId, rejectionNote })
       setFocusFailureState(sideIndex, { precision: 'failed', note: COMPARE_LOAD_FAILED_HINT })
       return
@@ -1191,7 +1529,7 @@ async function loadFocusedNative(sideIndex) {
       reviewedOverlay: overlay,
       historicalReference: existing.historicalReference || Boolean(result?.historicalReference),
       precisionNote: result?.precisionNote == null || result.precisionNote === '' ? existing.precisionNote : String(result.precisionNote),
-      warnings: Array.isArray(result?.warnings) ? result.warnings.map((item) => String(item)) : existing.warnings,
+      warnings: publicCompareWarnings(result?.warnings),
       focusNote: ''
     }
     // 只承认接口确实返回的 native 精度；非 native 不冒充原图。
@@ -1237,11 +1575,15 @@ async function loadFocusedNative(sideIndex) {
 }
 async function loadReviews(id, signal, years = [year.value, to.value]) {
   if (typeof atlasApi.fetchReviews !== 'function') return
-  const results = await Promise.allSettled(years.map((value) => atlasApi.fetchReviews(value, signal)))
+  const uniqueYears = [...new Set(years.map((value) => Number(value)))]
+  const results = await Promise.allSettled(uniqueYears.map((value) => atlasApi.fetchReviews(value, signal)))
   if (id !== requestNumber || signal.aborted) return
-  receivedReviews.value = results.map((result) =>
-    result.status === 'fulfilled' && Array.isArray(result.value) ? result.value : []
-  )
+  const byYear = new Map()
+  uniqueYears.forEach((value, index) => {
+    const result = results[index]
+    byYear.set(value, result?.status === 'fulfilled' && Array.isArray(result.value) ? result.value : [])
+  })
+  receivedReviews.value = years.map((value) => byYear.get(Number(value)) || [])
 }
 function applySideResult(sideIndex, features, state) {
   const nextData = [data.value[0], data.value[1]]
@@ -1258,7 +1600,7 @@ function failedSideState(error, fallback) {
   return {
     precision: partialUnavailable ? 'partial_unavailable' : (oversized ? 'too_large' : 'failed'),
     note: partialUnavailable
-      ? '局部覆盖（全国范围未覆盖）：当前版本仅声明有限局部覆盖，不宣称覆盖全国'
+      ? '局部范围原始精度：当前未覆盖全国范围，不宣称全国或完整'
       : (oversized
         ? '原始精度范围过大，请选择省份后重试'
         : COMPARE_LOAD_FAILED_HINT),
@@ -1526,16 +1868,24 @@ function scheduleDenseViewportReload() {
 watch([view, mapSize], scheduleDenseViewportReload)
 onMounted(() => {
   window.addEventListener('ctamap:url-change', onUrlChange)
+  window.addEventListener('offline', onWindowOffline)
+  window.addEventListener('online', onWindowOnline)
   resizeObserver = new ResizeObserver(entries => {
     const rect = entries[0]?.contentRect
     if (rect) mapSize.value = { width: rect.width, height: rect.height }
   })
   if (mapElement.value) resizeObserver.observe(mapElement.value)
   initYearAvailability()
+  loadDownloadAvailability()
 })
 onBeforeUnmount(() => {
   disposed = true
+  window.removeEventListener('offline', onWindowOffline)
+  window.removeEventListener('online', onWindowOnline)
   yearLookupController?.abort()
+  downloadRequestId += 1
+  downloadController?.abort()
+  downloadController = null
   ++requestNumber
   controller?.abort()
   focusToken++
@@ -1566,12 +1916,16 @@ onBeforeUnmount(() => {
       <p v-else-if="yearLookup === 'loading'" class="year-scope-note" role="status" data-testid="compare-year-scope-note">{{ yearAvailabilityNotice }}</p>
       <p v-else-if="yearAvailabilityNotice" class="year-scope-note" role="status" data-testid="compare-year-scope-note">{{ yearAvailabilityNotice }}</p>
       <div class="map-heading"><div><span class="live-dot"></span><strong>{{ provinceName }}</strong><span class="subheading">{{ label }}边界 · {{ singleYearView ? '单一年份' : '同视野对照' }}</span></div><span class="hint">{{ singleYearView ? '当前仅提供一年数据' : '拖动平移 · 滚轮缩放' }}</span></div>
-      <div ref="mapElement" class="map" @pointerdown="startPan" @pointermove="movePan" @pointerup="endPan" @pointercancel="endPan" @wheel.prevent="zoom($event.deltaY < 0 ? 0.8 : 1.25)">
+      <div ref="mapElement" class="map" :class="{ 'has-basemap': basemapActive }" role="group" aria-label="行政区划双年对照地图，可拖拽平移、滚轮缩放，Tab 聚焦地图要素后按 Enter 或空格查看区域信息" aria-describedby="compare-map-instructions" tabindex="-1" @pointerdown="startPan" @pointermove="movePan" @pointerup="endPan" @pointercancel="endPan" @wheel.prevent="zoom($event.deltaY < 0 ? 0.8 : 1.25)">
+        <p id="compare-map-instructions" class="map-sr">使用 Tab 进入地图要素，方向键在同年要素间切换，Enter 或空格查看所选区域信息；分割滑块可用方向键或 Home、End 调整。</p>
         <div class="map-grid"></div>
+        <svg v-if="basemapActive && basemapSource && basemapComponent && basemapView" class="basemap-layer" :viewBox="view.join(' ')" preserveAspectRatio="xMidYMid meet" aria-hidden="true" pointer-events="none">
+          <component :is="basemapComponent" :source="basemapSource" :opacity="basemapOpacity" :cx="basemapView.cx" :cy="basemapView.cy" :width="basemapView.width" :height="basemapView.height" :viewport-width="basemapView.viewportWidth" :viewport-height="basemapView.viewportHeight" @tile-error="onBasemapError" />
+        </svg>
         <template v-for="index in sideIndexes" :key="index">
-          <svg class="map-layer" :class="{ 'right-layer': index === 1 }" :style="singleYearView ? null : (index === 0 ? { clipPath: `inset(0 ${100 - split}% 0 0)` } : { clipPath: `inset(0 0 0 ${split}%)` })" :viewBox="view.join(' ')" preserveAspectRatio="xMidYMid meet" :aria-label="`${index ? to : year} 年地图`">
-            <path v-for="shape in shapes[index]" :key="shape.key" :d="shape.path" :class="{ active: selected?.feature === shape.feature }" fill-rule="evenodd" vector-effect="non-scaling-stroke" @click.stop="selectFeature(shape.feature, index)"><title>{{ shape.feature.properties?.name || '未命名' }} {{ shape.feature.properties?.code || '' }}</title></path>
-            <g class="maritime-layer" aria-hidden="true"><path v-for="(segPath, segIndex) in maritimePathList" :key="`maritime-${segIndex}`" :d="segPath" /></g>
+          <svg class="map-layer" role="group" :class="{ 'right-layer': index === 1 }" :style="singleYearView ? null : (index === 0 ? { clipPath: `inset(0 ${100 - split}% 0 0)` } : { clipPath: `inset(0 0 0 ${split}%)` })" :viewBox="view.join(' ')" preserveAspectRatio="xMidYMid meet" :aria-label="`${index ? to : year} 年地图`">
+            <path v-for="shape in shapes[index]" :key="shape.key" :d="shape.path" :class="{ active: selected?.feature === shape.feature }" fill-rule="evenodd" vector-effect="non-scaling-stroke" role="button" tabindex="0" :aria-label="shapeAriaLabel(shape, index)" :aria-pressed="isShapeSelected(shape.feature, index) ? 'true' : 'false'" @keydown="onShapeKeydown($event, shape.feature, index)" @click.stop="selectFeature(shape.feature, index)"><title>{{ shape.feature.properties?.name || '未命名' }} {{ shape.feature.properties?.code || '' }}</title></path>
+            <g v-if="showMaritime" class="maritime-layer" aria-hidden="true"><path v-for="(segPath, segIndex) in maritimePathList" :key="`maritime-${segIndex}`" :d="segPath" /></g>
           </svg>
         </template>
         <div v-for="index in sideIndexes" :key="`labels-${index}`" class="label-layer" :style="singleYearView ? null : (index === 0 ? { clipPath: `inset(0 ${100 - split}% 0 0)` } : { clipPath: `inset(0 0 0 ${split}%)` })" aria-hidden="true">
@@ -1581,13 +1935,45 @@ onBeforeUnmount(() => {
         <div v-if="!singleYearView" class="divider" :style="{ left: `${split}%` }" aria-hidden="true"><span>‹ ›</span></div>
         <div v-if="!singleYearView" class="split-input" role="slider" tabindex="0" aria-label="调整左右年份分割位置" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="split" :aria-valuetext="`左侧占 ${split}%`" :style="{ left: `${split}%` }" @pointerdown.stop.prevent="startSplit" @pointermove.stop="event => { if (event.buttons) moveSplit(event) }" @pointerup.stop @keydown="splitKey"></div>
         <div class="map-tools" @pointerdown.stop><button type="button" aria-label="放大地图" @click="zoom(0.7)">+</button><button type="button" aria-label="缩小地图" @click="zoom(1.4)">−</button><button class="fit-button" type="button" @click="fit">全图</button></div>
+        <div class="basemap" data-testid="compare-basemap-control" :data-source-id="basemapSourceId" @pointerdown.stop @pointermove.stop @pointerup.stop @pointercancel.stop @dblclick.stop @wheel.stop @keydown.stop>
+          <button type="button" class="basemap__toggle" :class="{ 'is-open': basemapOpen, 'is-active': basemapActive }" :aria-expanded="basemapOpen" aria-controls="compare-basemap-panel" aria-label="底图" title="底图" @click="basemapOpen = !basemapOpen">
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.2 14 5.4 8 8.6 2 5.4 8 2.2Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" /><path d="m2.4 8.1 5.6 3 5.6-3M2.4 10.7l5.6 3 5.6-3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            <span>底图</span>
+            <i v-if="basemapActive" class="basemap__dot" aria-hidden="true"></i>
+          </button>
+          <div v-if="basemapOpen" id="compare-basemap-panel" class="basemap__panel" role="group" aria-label="底图设置">
+            <div class="basemap__body" role="group" aria-label="底图">
+              <label class="basemap__row basemap__check" title="开启或关闭地图底图">
+                <input v-model="basemapEnabled" type="checkbox" :disabled="basemapLoading" aria-label="启用底图" />
+                <span>启用底图</span>
+              </label>
+              <label class="basemap__row">
+                <span>图源</span>
+                <select v-model="basemapSourceId" aria-label="底图图源" :title="basemapSource?.label || ''">
+                  <option v-if="!basemapSources.length" value="" disabled>{{ basemapLoading ? '正在加载底图…' : '勾选后加载图源' }}</option>
+                  <option v-for="source in basemapSources" :key="source.id" :value="source.id">{{ source.label }}</option>
+                </select>
+              </label>
+              <label class="basemap__row basemap__range">
+                <span>不透明度 {{ Math.round(basemapOpacity * 100) }}%</span>
+                <input v-model.number="basemapOpacity" type="range" min="0" max="1" step="0.05" aria-label="底图不透明度" />
+              </label>
+              <small class="basemap__note">底图仅作地理参考，不代表历史界线。</small>
+              <small v-if="basemapError || basemapLoadError" class="basemap__error" role="status">{{ basemapLoadError || basemapError }}</small>
+            </div>
+          </div>
+          <p v-if="basemapActive && basemapSource?.attribution" class="basemap__credit basemap__attribution" :title="basemapSource.attribution">
+            <a v-if="basemapSource?.attributionUrl" :href="basemapSource.attributionUrl" target="_blank" rel="noopener noreferrer" @pointerdown.stop>{{ basemapSource.attribution }}</a>
+            <template v-else>{{ basemapSource.attribution }}</template>
+          </p>
+          <p v-if="(basemapError || basemapLoadError) && !basemapOpen" class="basemap__credit basemap__error basemap__error--inline" role="status">{{ basemapLoadError || basemapError }}</p>
+        </div>
         <div v-if="yearLookup !== 'ok'" class="map-status" role="status">{{ yearGateText }}</div>
         <div v-else-if="allSidesLoading" class="map-status" role="status">{{ mapLoadingText }}</div>
         <div v-else-if="!loading && !shapes[0].length && !shapes[1].length" class="map-status">{{ mapEmptyText }}</div>
         <div class="map-caption">{{ provinceCaption }} <span>/</span> {{ label }} <span>/</span> {{ singleYearView ? year : `${year} — ${to}` }}</div>
         <div v-if="!singleYearView" class="guide-tip" aria-hidden="true">拖动手柄切换两年边界</div>
       </div>
-      <p class="maritime-note">十段线为现代参考示意，独立于年度数据，不代表任何历史年度行政边界。</p>
       <p v-if="showLaiwuNote" class="case-note"><strong>案例说明</strong>2018 年莱芜市在地级层单列，2019 年并入济南市。</p>
       <div v-if="errors.length" class="error" role="alert">{{ COMPARE_LOAD_FAILED_TITLE }}，请<button type="button" @click="load(false)">重试</button></div>
       <div class="precision-strip" aria-live="polite">
@@ -1605,23 +1991,75 @@ onBeforeUnmount(() => {
       <div class="map-footer"><span><b></b> 点击区域查看信息</span><span>以年度数据为准</span></div>
     </section>
 
-    <section class="details">
-      <div class="detail-heading"><span class="control-number">02</span><div><h2>区域信息</h2><p>点击地图区域查看记录。</p></div></div>
-      <div v-if="selected" class="detail-content">
-        <div class="selected-name"><span>{{ selected.side === 0 ? year : to }} 年 · {{ label }}</span><strong>{{ selectedProps.name || '未提供名称' }}</strong><code>{{ selectedProps.code || '未提供代码' }}</code></div>
-        <div class="comparison"><template v-if="singleYearView"><span>单一年份</span><strong>当前仅提供 {{ year }} 年数据</strong><p>未提供其他年份，不进行跨年同代码匹配。</p></template><template v-else><span>另一年份的同代码记录</span><strong v-if="counterpart">{{ counterpart.properties?.name || '未提供名称' }} <code>{{ counterpart.properties?.code }}</code></strong><strong v-else>未找到唯一的同代码记录</strong><p>仅按代码匹配，不代表沿革或范围一致。</p></template></div>
-        <div class="actions"><a v-if="changesUrl" class="change-link" :href="changesUrl">查看变更 ↗</a><a :href="targetUrl('/atlas')">查看年度地图 ↗</a><a :href="targetUrl('/edit')">提交修订 ↗</a><RegionExport v-if="selectedFeatureId" :selected-only="true" :year="selectedYear" :level="level" :province="province" :feature-id="selectedFeatureId" /><a v-else :href="fullYearDownloadUrl">下载全年数据 ↗</a></div>
+    <section class="details" aria-labelledby="compare-detail-heading">
+      <div class="detail-heading"><span class="control-number">02</span><div><h2 id="compare-detail-heading">区域信息</h2><p>点击地图区域查看记录。</p></div></div>
+      <div v-if="selected" ref="detailPanel" class="detail-panel" role="region" aria-label="所选区域信息" tabindex="-1">
+        <div class="detail-content">
+          <div class="selected-name"><span>{{ selectedPropsYear }} 年 · {{ label }}</span><strong>{{ selectedProps.name || '未提供名称' }}</strong><code>{{ selectedProps.code || '未提供代码' }}</code></div>
+          <div class="comparison"><template v-if="singleYearView"><span>单一年份</span><strong>当前仅提供 {{ year }} 年数据</strong><p>未提供其他年份，不进行跨年同代码匹配。</p></template><template v-else><span>另一年份的同代码记录</span><strong v-if="counterpart">{{ counterpartProps.name || '未提供名称' }} <code>{{ counterpartProps.code }}</code></strong><strong v-else>未找到唯一的同代码记录</strong><p>仅按代码匹配，不代表沿革或范围一致。</p></template></div>
+          <div class="actions"><a v-if="changesUrl" class="change-link" :href="changesUrl">查看变更 ↗</a><a :href="targetUrl('/atlas')">查看年度地图 ↗</a><a :href="targetUrl('/edit')">提交修订 ↗</a><RegionExport v-if="selectedFeatureId" :selected-only="true" :year="selectedYear" :level="level" :province="province" :feature-id="selectedFeatureId" /><a v-else-if="fullYearDownloadAvailable" class="full-year-download" data-testid="compare-full-year-download" :href="fullYearDownloadUrl">下载全年数据 ↗</a><span v-else class="full-year-download-note" data-testid="compare-full-year-download-note">{{ fullYearDownloadStatusText }}<button v-if="downloadState === 'error'" type="button" class="download-retry" @click="loadDownloadAvailability">重试</button></span></div>
+        </div>
+        <div class="detail-properties">
+          <div class="detail-property-card" data-testid="compare-selected-properties">
+            <PublicPropertyList
+              :properties="selectedProps"
+              :label="`${selectedPropsYear} 年公开属性`"
+            />
+          </div>
+          <div class="detail-property-card" :class="{ 'detail-property-card--unmatched': !counterpart }" data-testid="compare-counterpart-properties" :data-matched="counterpart ? 'true' : 'false'">
+            <PublicPropertyList
+              :properties="counterpartProps"
+              :label="counterpartPropsLabel"
+            />
+          </div>
+        </div>
       </div>
-      <div v-else class="empty-detail"><span>↖</span><p>点击地图上的区域<br><small>查看名称、代码及相关入口</small><br><a :href="fullYearDownloadUrl">下载全年数据 ↗</a></p></div>
-      <p class="caution">提示：年份间名称、代码及要素数量可能不同，差异需结合权威资料核实。每侧边界精度以地图上标注为准：原始精度保留采集坐标且未二次抽稀（仅完整覆盖根可标为原始精度，局部根须标明声明范围，不宣称全国），局部表示仅所选区或可见省为原图，暂时未能加载表示原图未返回或该范围暂未返回（不使用概览替代），无几何表示该年接口未返回可用边界。历史及参考几何仅供研究参考，不代表官方测绘成果。</p>
+      <div v-else class="empty-detail"><span>↖</span><p>点击地图上的区域<br><small>查看名称、代码及相关入口</small><br><a v-if="fullYearDownloadAvailable" class="full-year-download" data-testid="compare-full-year-download" :href="fullYearDownloadUrl">下载全年数据 ↗</a><span v-else class="full-year-download-note" data-testid="compare-full-year-download-note">{{ fullYearDownloadStatusText }}<button v-if="downloadState === 'error'" type="button" class="download-retry" @click="loadDownloadAvailability">重试</button></span></p></div>
+      <p class="caution">提示：年份间名称、代码及要素数量可能不同，差异需结合权威资料核实。边界精度以地图标注为准：原始精度保留采集坐标，局部范围仅覆盖当前开放范围，不宣称全国或完整；暂时未能加载或无几何时不使用概览替代。历史及参考几何仅供研究参考，不代表官方测绘成果。</p>
     </section>
   </div>
 </template>
 
 <style scoped>
 .compare-page{max-width:1440px;margin:0 auto;padding:44px 32px 80px;color:#142f40}.intro{display:flex;justify-content:space-between;align-items:end;gap:30px;margin-bottom:30px}.eyebrow{font-size:11px;letter-spacing:.18em;color:#087f78;font-weight:700;margin-bottom:12px}.intro h1{font-size:clamp(32px,4vw,48px);letter-spacing:.02em}.intro h1 span{color:#087f78}.intro p{color:#667c85;margin-top:9px;font-size:15px}.intro-note{max-width:315px;border-left:2px solid #087f78;padding-left:16px;color:#647983;font-size:13px;line-height:1.7}.intro-note span{display:block;color:#142f40;font-weight:700;margin-bottom:3px}.workspace,.details{background:#fff;border:1px solid #e4e8e4;box-shadow:0 12px 35px rgba(20,47,64,.06)}.controls{display:flex;align-items:end;gap:14px;padding:20px 24px;border-bottom:1px solid #e8eeeb;flex-wrap:wrap}.control-title,.detail-heading{display:flex;align-items:center;gap:12px;margin-right:auto}.control-number{display:grid;place-items:center;width:32px;height:32px;border:1px solid #b6d5d0;border-radius:50%;color:#087f78;font-size:11px;font-weight:700;flex:none}.control-title strong,.control-title small{display:block}.control-title strong{font-size:14px}.control-title small{color:#889a9f;font-size:11px}.controls label{display:grid;gap:4px;font-size:11px;font-weight:700;color:#768a91}.controls select{min-width:116px;max-width:220px;border:1px solid #d9e3df;border-radius:var(--radius-control);background:#fafcfb;color:#142f40;padding:9px 28px 9px 10px;font:inherit;font-size:13px;cursor:pointer}.arrow{color:#9fb0b2;padding-bottom:8px}.map-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:15px 24px;font-size:14px}.map-heading>div{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.live-dot,.map-footer b{width:7px;height:7px;background:#087f78;border-radius:50%;display:inline-block}.subheading,.hint{color:#8a9a9e;font-size:12px}.map{height:clamp(390px,56vw,650px);position:relative;overflow:hidden;background:#eaf1ef;touch-action:none;cursor:grab}.map:active{cursor:grabbing}.map-grid{position:absolute;inset:0;background-image:linear-gradient(#d7e6e2 1px,transparent 1px),linear-gradient(90deg,#d7e6e2 1px,transparent 1px);background-size:52px 52px;opacity:.55}.map-layer{position:absolute;inset:0;width:100%;height:100%;max-width:none}.map-layer path{fill:#b1ccc4;stroke:#faf9f5;stroke-width:1.1;cursor:pointer;transition:fill .15s}.map-layer.right-layer path{fill:#83b5a9}.map-layer path:hover,.map-layer path.active{fill:#087f78;stroke:#fff;stroke-width:1.7}.year-tag{position:absolute;top:18px;z-index:2;background:rgba(255,255,255,.92);padding:8px 12px;font-weight:700;font-size:14px;box-shadow:0 2px 10px #142f4012;pointer-events:none}.year-tag i{display:inline-block;width:7px;height:7px;background:#a5c7bd;border-radius:50%;margin-right:7px}.right-tag i{background:#087f78}.year-tag small{font-size:11px;color:#849794;font-weight:400;margin-left:5px}.left-tag{left:18px}.right-tag{right:18px}.divider{position:absolute;top:0;bottom:0;width:2px;background:white;z-index:3;transform:translateX(-50%);pointer-events:none;box-shadow:0 0 5px #142f4040}.divider span{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:#087f78;border:3px solid #fff;color:#fff;font-size:18px;white-space:nowrap;box-shadow:0 2px 8px #142f4044}.split-input{position:absolute;top:0;height:100%;width:38px;z-index:4;transform:translateX(-50%);opacity:0;cursor:ew-resize;writing-mode:vertical-lr;direction:ltr;touch-action:none}.split-input:focus-visible{opacity:.25;outline:2px solid var(--teal);outline-offset:2px}.map-tools{position:absolute;right:18px;bottom:45px;z-index:5;display:grid;box-shadow:0 2px 10px #142f4020}.map-tools button{width:38px;height:36px;border:0;border-bottom:1px solid #e5edeb;background:white;color:#142f40;font-size:21px;cursor:pointer}.map-tools .fit-button{font-size:11px}.map-caption{position:absolute;bottom:16px;left:18px;color:#607d79;font-size:10px;letter-spacing:.08em;pointer-events:none}.map-caption span{padding:0 4px;color:#a4b7b1}.map-status{position:absolute;inset:0;display:grid;place-items:center;background:#eaf1efbd;color:#345a58;z-index:6;font-size:14px;pointer-events:none}.error{padding:12px 24px;background:#fff6ed;color:#854b2b;font-size:13px}.error button{border:0;background:none;text-decoration:underline;color:inherit;cursor:pointer}.map-footer{display:flex;justify-content:space-between;gap:12px;padding:12px 24px;color:#849692;font-size:11px}.map-footer b{margin-right:5px}.details{margin-top:20px;padding:24px}.detail-heading h2{font-size:18px}.detail-heading p{font-size:12px;color:#8a9a9e}.detail-content{display:grid;grid-template-columns:1fr 1.3fr auto;gap:28px;align-items:center;margin:24px 0}.selected-name span,.comparison>span{display:block;font-size:11px;color:#879a9d;margin-bottom:5px}.selected-name strong{font-family:var(--font-serif);font-size:23px;display:block}.selected-name code,.comparison code{font-size:12px;color:#087f78}.comparison{border-left:1px solid #e4ebe7;padding-left:24px}.comparison strong{font-size:14px}.comparison p{font-size:12px;color:#839397;margin-top:4px}.actions{display:flex;flex-wrap:wrap;gap:8px}.actions a{border:1px solid #d9e7e2;padding:8px 12px;font-size:12px;color:#087f78}.actions a:first-child{background:#087f78;color:white;border-color:#087f78}.empty-detail{display:flex;align-items:center;gap:16px;margin:22px 0;color:#607a80;font-size:14px}.empty-detail>span{display:grid;place-items:center;width:46px;height:46px;background:#eff6f3;color:#087f78;font-size:22px}.empty-detail small{color:#97a7a8}.caution{border-top:1px solid #edf1ee;padding-top:15px;font-size:12px;color:#839397;line-height:1.7}
-.label-layer{position:absolute;inset:0;pointer-events:none;overflow:hidden}.map-label{position:absolute;transform:translate(-50%,-50%);color:#142f40;font-size:13px;font-weight:700;white-space:nowrap;line-height:1.2;text-shadow:-1px -1px 2px #faf9f5,1px -1px 2px #faf9f5,-1px 1px 2px #faf9f5,1px 1px 2px #faf9f5,0 0 5px #faf9f5}.case-note{padding:10px 24px;background:#f1f7f4;color:#385d5b;font-size:13px}.case-note strong{color:#087f78;margin-right:12px}.compare-page{padding-top:24px}.year-scope-note{margin:0;padding:10px 24px;background:#f1f7f4;color:#385d5b;font-size:12px;border-bottom:1px solid #e8eeeb}.year-scope-note.is-error{background:#fff6ed;color:#854b2b}.year-retry{border:0;background:none;color:inherit;text-decoration:underline;cursor:pointer;font:inherit;padding:0}.swap-button:disabled{opacity:.55;cursor:not-allowed}.intro{margin-bottom:16px}.eyebrow{margin-bottom:6px}.intro h1{font-size:clamp(30px,3vw,40px)}.intro p{margin-top:4px}.controls{padding-top:12px;padding-bottom:12px}.map-heading{padding-top:9px;padding-bottom:9px}.swap-button{margin-left:auto;padding:9px 11px;border:1px solid #c9dfd8;border-radius:var(--radius-control);background:#fff;color:#087f78;font:inherit;font-size:12px;cursor:pointer}.swap-button:hover{background:#eff7f4}.guide-tip{position:absolute;top:54px;left:50%;transform:translateX(-50%);z-index:2;padding:6px 12px;border:1px solid #ffffffb3;border-radius:var(--radius-pill);background:#142f40d9;color:white;font-size:12px;white-space:nowrap;pointer-events:none;box-shadow:0 3px 10px #142f4026}.actions .change-link{background:#087f78;border-color:#087f78;color:white;font-weight:700}
+.label-layer{position:absolute;inset:0;pointer-events:none;overflow:hidden}.map-label{position:absolute;transform:translate(-50%,-50%);color:#142f40;font-size:13px;font-weight:700;white-space:nowrap;line-height:1.2;text-shadow:-1px -1px 2px #faf9f5,1px -1px 2px #faf9f5,-1px 1px 2px #faf9f5,1px 1px 2px #faf9f5,0 0 5px #faf9f5}.case-note{padding:10px 24px;background:#f1f7f4;color:#385d5b;font-size:13px}.case-note strong{color:#087f78;margin-right:12px}.compare-page{padding-top:24px}.year-scope-note{margin:0;padding:10px 24px;background:#f1f7f4;color:#385d5b;font-size:12px;border-bottom:1px solid #e8eeeb}.year-scope-note.is-error{background:#fff6ed;color:#854b2b}.year-retry{border:0;background:none;color:inherit;text-decoration:underline;cursor:pointer;font:inherit;padding:0}.swap-button:disabled{opacity:.55;cursor:not-allowed}.intro{margin-bottom:16px}.eyebrow{margin-bottom:6px}.intro h1{font-size:clamp(30px,3vw,40px)}.intro p{margin-top:4px}.controls{padding-top:12px;padding-bottom:12px}.map-heading{padding-top:9px;padding-bottom:9px}.swap-button{margin-left:auto;padding:9px 11px;border:1px solid #c9dfd8;border-radius:var(--radius-control);background:#fff;color:#087f78;font:inherit;font-size:12px;cursor:pointer}.swap-button:hover{background:#eff7f4}.guide-tip{position:absolute;top:54px;left:50%;transform:translateX(-50%);z-index:2;padding:6px 12px;border:1px solid #ffffffb3;border-radius:var(--radius-pill);background:#142f40d9;color:white;font-size:12px;white-space:nowrap;pointer-events:none;box-shadow:0 3px 10px #142f4026}.actions .change-link{background:#087f78;border-color:#087f78;color:white;font-weight:700}.full-year-download-note{display:inline-block;padding:8px 10px;font-size:12px;color:#7a8f94;line-height:1.4}.download-retry{border:0;background:none;color:inherit;text-decoration:underline;cursor:pointer;font:inherit;padding:0;margin-left:4px}
 .precision-chip{display:inline-block;margin-left:8px;padding:2px 6px;border:1px solid #b6d5d0;border-radius:var(--radius-pill);font-size:10px;font-style:normal;font-weight:700;color:#0b6f68;background:#f1f8f6;letter-spacing:.02em}.precision-chip[data-precision="native"]{background:#087f78;color:#fff;border-color:#087f78}.precision-chip[data-precision="failed"],.precision-chip[data-precision="unavailable"],.precision-chip[data-precision="too_large"],.precision-chip[data-precision="empty"],.precision-chip[data-precision="partial_unavailable"]{background:#fff3ec;color:#a4522a;border-color:#e6c3ab}.precision-chip[data-precision="partial"]{background:#eef4ff;color:#385a8a;border-color:#bccfe8}.map-layer .maritime-layer path,.map-layer.right-layer .maritime-layer path{fill:none;stroke:#000;stroke-width:1.2;stroke-linecap:round;stroke-linejoin:round;pointer-events:none;cursor:default;vector-effect:non-scaling-stroke;transition:none}.precision-strip{display:flex;flex-wrap:wrap;gap:8px 18px;padding:10px 24px;border-top:1px solid #edf1ee;color:#587075;font-size:11px}.precision-line{display:inline-flex;align-items:baseline;gap:6px;flex-wrap:wrap}.precision-line b{color:#2a4a50;font-weight:700}.precision-line small{color:#8a9a9e}.precision-line[data-precision="failed"] span,.precision-line[data-precision="unavailable"] span,.precision-line[data-precision="too_large"] span,.precision-line[data-precision="partial_unavailable"] span{color:#a4522a}.precision-line[data-precision="native"] span{color:#087f78;font-weight:700}.count-chip{display:inline-block;padding:1px 6px;border:1px solid #dbe6e2;border-radius:var(--radius-pill);background:#f6faf8;font-size:10px;color:#41605d;font-weight:600}.count-chip--catalogue{border-color:#e6c3ab;background:#fff3ec;color:#a4522a}.count-chip--null{border-color:#d7d9e8;background:#f3f4fb;color:#4b5378}.focus-note{color:#a4522a}.review-note{margin-left:auto;color:#385d5b;font-size:11px}.maritime-note{padding:8px 24px;color:#6c8286;font-size:11px;border-top:1px solid #edf1ee}
 @media(max-width:800px){.compare-page{padding:20px 16px 55px}.intro-note{display:none}.controls{padding:16px;gap:10px}.control-title{width:100%;margin-bottom:5px}.controls label{flex:1 1 115px}.controls select{width:100%;max-width:none}.arrow{display:none}.map-heading{padding:13px 16px}.hint{display:none}.map{height:480px}.map-footer{padding:10px 16px}.detail-content{grid-template-columns:1fr 1fr}.actions{grid-column:1/-1}.details{padding:20px 16px}.swap-button{flex:1 1 100%;justify-content:center}.guide-tip{display:none}}
 @media(max-width:480px){.map{height:400px}.year-tag{top:12px;padding:6px 8px}.left-tag{left:10px}.right-tag{right:10px}.map-footer span:last-child{display:none}.detail-content{grid-template-columns:1fr;gap:16px}.comparison{border-left:0;border-top:1px solid #e4ebe7;padding:14px 0 0}.actions{grid-column:auto}}
+.detail-properties{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;max-width:920px;margin:0 0 24px}.detail-property-card{min-width:0}.detail-property-card--unmatched{opacity:.85}
+@media(max-width:800px){.detail-properties{grid-template-columns:1fr}}
+.map-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.map-layer path:focus-visible{outline:none;stroke:#05635e;stroke-width:2.4}
+.map:focus-visible{outline:2px solid var(--teal);outline-offset:-2px}
+.detail-panel:focus-visible{outline:2px solid var(--teal);outline-offset:4px}
+.detail-content:focus-visible{outline:2px solid var(--teal);outline-offset:4px}
+.basemap-layer{position:absolute;inset:0;width:100%;height:100%;max-width:none;pointer-events:none}
+.map.has-basemap .map-layer > path{fill-opacity:.42;transition:fill .15s,fill-opacity .15s}
+.map.has-basemap .map-layer > path:hover,.map.has-basemap .map-layer > path.active{fill-opacity:.78}
+.basemap{position:absolute;left:18px;top:58px;z-index:7;display:flex;flex-direction:column;align-items:flex-start;gap:6px;max-width:min(268px,calc(100% - 36px));pointer-events:none;font-family:var(--font-sans);cursor:default}
+.basemap > *{pointer-events:auto}
+.basemap__toggle{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 10px;border:1px solid rgba(207,199,182,.8);border-radius:var(--radius-control);background:rgba(250,249,245,.9);backdrop-filter:blur(8px);color:#3c5766;font:inherit;font-size:12px;cursor:pointer;touch-action:manipulation;transition:background-color .15s ease,color .15s ease,border-color .15s ease}
+.basemap__toggle svg{width:15px;height:15px;flex:none}
+.basemap__toggle:hover,.basemap__toggle.is-open{color:#05635e;border-color:rgba(8,127,120,.45);background:rgba(240,250,247,.96)}
+.basemap__toggle.is-active{color:#05635e}
+.basemap__toggle:focus-visible,.basemap__panel select:focus-visible,.basemap__panel input:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+.basemap__dot{width:6px;height:6px;border-radius:50%;background:#087f78;flex:none}
+.basemap__panel{box-sizing:border-box;width:min(256px,calc(100vw - 36px));max-width:100%;max-height:min(52vh,260px);overflow:auto;display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid rgba(207,199,182,.85);border-radius:var(--radius-card);background:rgba(250,249,245,.96);backdrop-filter:blur(10px) saturate(130%);box-shadow:0 6px 20px rgba(20,47,64,.14);color:#142f40;font-size:12px;line-height:1.35;cursor:default}
+.basemap__body{display:flex;flex-direction:column;gap:8px;min-width:0}
+.basemap__row{display:flex;align-items:center;gap:8px;min-height:28px}
+.basemap__row > span{flex:none;color:#3c5766}
+.basemap__check{gap:7px;cursor:pointer}
+.basemap__check input{width:18px;height:18px;margin:0;accent-color:#087f78;cursor:pointer}
+.basemap__panel select{flex:1;min-width:0;height:32px;padding:0 6px;border:1px solid #d7ded9;border-radius:6px;background:#fff;color:#142f40;font:inherit;font-size:12px;cursor:pointer}
+.basemap__range{flex-wrap:wrap;row-gap:4px}
+.basemap__range > span{width:100%}
+.basemap__range input[type='range']{flex:1;min-width:100px;height:26px;margin:0;accent-color:#087f78;cursor:pointer;touch-action:manipulation}
+.basemap__attribution,.basemap__credit,.basemap__note,.basemap__error{display:block;font-size:10.5px;line-height:1.4;overflow-wrap:anywhere}
+.basemap__attribution{color:#3c5766}
+.basemap__credit{margin:0;max-width:100%;padding:2px 5px;border-radius:4px;background:rgba(250,249,245,.82);color:#3c5766;font-size:10px;pointer-events:auto;backdrop-filter:blur(4px)}
+.basemap__attribution a,.basemap__credit a{color:inherit;text-decoration:underline;text-decoration-color:rgba(8,127,120,.5);text-underline-offset:2px;pointer-events:auto;cursor:pointer}
+.basemap__attribution a:hover,.basemap__credit a:hover{color:#05635e;text-decoration-color:#05635e}
+.basemap__note{color:#73858c}
+.basemap__error{color:#854b2b}
+@media(max-width:800px){.basemap{left:10px;top:48px;max-width:calc(100% - 20px)}.basemap__panel{width:min(224px,calc(100vw - 20px));max-height:min(40vh,220px)}}
 </style>

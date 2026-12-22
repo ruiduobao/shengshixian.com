@@ -439,7 +439,11 @@ class CatalogTestCase(unittest.TestCase):
         self.assertEqual(len(files), 78)
         self.assertEqual([item["year"] for item in files], list(range(1949, 2027)))
         for item in files:
-            self.assertEqual(set(item), {"year", "bytes", "version", "url", "formats"})
+            self.assertEqual(
+                set(item),
+                {"year", "bytes", "version", "url", "formats", "source", "precision"},
+            )
+            self.assertEqual(item["precision"], "native")
             year = item["year"]
             if 1995 <= year <= 1999:
                 self.assertEqual(item["version"], "R2")
@@ -447,6 +451,7 @@ class CatalogTestCase(unittest.TestCase):
             else:
                 self.assertEqual(item["version"], "R1")
                 expected_path = catalog.R1_GPKG_DIR / f"T{year}.gpkg"
+            self.assertEqual(item["source"], item["version"])
             self.assertEqual(item["bytes"], expected_path.stat().st_size)
             self.assertEqual(item["url"], f"/api/download?year={year}")
 
@@ -549,7 +554,12 @@ class CatalogTestCase(unittest.TestCase):
                     (file_item["version"], file_item["bytes"]),
                     ("R2", corrected.stat().st_size),
                 )
-                self.assertEqual(set(file_item), {"year", "bytes", "version", "url", "formats"})
+                self.assertEqual(
+                    set(file_item),
+                    {"year", "bytes", "version", "url", "formats", "source", "precision"},
+                )
+                self.assertEqual(file_item["precision"], "native")
+                self.assertEqual(file_item["source"], "R2-corrected")
                 h = _FakeHandler()
                 catalog.handle(h, "/api/download", {"year": str(year)})
                 self.assertEqual(h.wfile.getvalue(), corrected.read_bytes())
@@ -1110,7 +1120,12 @@ class ConfiguredIslandIntegrationTest(unittest.TestCase):
         files = {item["year"]: item for item in files_payload["files"]}
         item = files[year]
         self.assertEqual(item["version"], version)
-        self.assertEqual(set(item), {"year", "bytes", "version", "url", "formats"})
+        self.assertEqual(
+            set(item),
+            {"year", "bytes", "version", "url", "formats", "source", "precision"},
+        )
+        self.assertEqual(item["precision"], "native")
+        self.assertEqual(item["source"], f"{version}-corrected")
         self.assertEqual(item["bytes"], corrected.stat().st_size)
         self.assertEqual(item["url"], f"/api/download?year={year}")
         other = next((y for y in files if y not in years), None)
@@ -1372,6 +1387,220 @@ class AnnualArchiveTests(unittest.TestCase):
              patch.object(catalog, "_annual_archive", side_effect=ImportError("missing builder")):
             catalog.handle(handler, "/api/download", {"year": "2000", "format": "shp"})
         self.assertEqual(handler.status, 503)
+
+
+class FilesManifestCacheTests(unittest.TestCase):
+    def test_files_entry_cache_preserves_response_bytes_and_invalidates(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "source.gpkg"
+            source.write_bytes(b"source-v1")
+            converter = root / "annual_formats.py"
+            converter.write_bytes(b"converter")
+
+            original_build = catalog._build_files_entry
+            calls = {"build": 0}
+
+            def counted_build(*args, **kwargs):
+                calls["build"] += 1
+                return original_build(*args, **kwargs)
+
+            env = {"CTAMAP_ISLAND_DIR": str(root / "disabled-overlay")}
+            with patch.dict(os.environ, env), \
+                 patch.object(catalog, "YEARS", (2026,)), \
+                 patch.object(catalog, "_delivery", return_value=(source, "R1", None)), \
+                 patch.object(catalog, "_ARCHIVE_ROOT", root / "cache"), \
+                 patch.object(catalog, "_CONVERTER_PATH", converter), \
+                 patch.object(catalog, "LAYERS_MANIFEST_PATH", str(root / "missing-layers.json")), \
+                 patch.object(catalog, "LAYERS_OBJECTS_ROOT", str(root / "objects")), \
+                 patch.object(catalog, "LAYERS_VERIFICATION_RECORD_PATH", ""), \
+                 patch.object(catalog, "_build_files_entry", side_effect=counted_build):
+                first = _FakeHandler()
+                catalog.handle(first, "/api/files", {})
+                self.assertEqual(first.status, 200)
+                self.assertEqual(calls["build"], 1)
+                self.assertEqual(
+                    json.loads(first.wfile.getvalue()),
+                    {
+                        "precision": "native",
+                        "files": [{
+                            "year": 2026,
+                            "bytes": len(b"source-v1"),
+                            "version": "R1",
+                            "source": "R1",
+                            "precision": "native",
+                            "url": "/api/download?year=2026",
+                            "formats": {},
+                        }],
+                    },
+                )
+                first_bytes = first.wfile.getvalue()
+
+                second = _FakeHandler()
+                catalog.handle(second, "/api/files", {})
+                self.assertEqual(second.status, 200)
+                self.assertEqual(second.wfile.getvalue(), first_bytes)
+                self.assertEqual(calls["build"], 1)
+
+                # 单年入口命中同一条目，响应字节与全清单一致。
+                one = _FakeHandler()
+                catalog.handle(one, "/api/files", {"year": "2026"})
+                self.assertEqual(one.status, 200)
+                self.assertEqual(one.wfile.getvalue(), first_bytes)
+                self.assertEqual(calls["build"], 1)
+
+                # 源件替换后失效并生成新字节/大小，不返回旧条目。
+                source.write_bytes(b"source-v2-longer")
+                changed = _FakeHandler()
+                catalog.handle(changed, "/api/files", {})
+                self.assertEqual(changed.status, 200)
+                self.assertEqual(calls["build"], 2)
+                self.assertNotEqual(changed.wfile.getvalue(), first_bytes)
+                self.assertEqual(
+                    json.loads(changed.wfile.getvalue())["files"][0]["bytes"],
+                    len(b"source-v2-longer"),
+                )
+
+                # 新出现的离线大小索引必须立即可见，随后变更也会失效。
+                index = root / "cache" / "size-index" / (
+                    catalog._size_index_key(source, 2026, "kml") + ".json"
+                )
+                index.parent.mkdir(parents=True)
+                index.write_text('{"size": 123}', encoding="utf-8")
+                indexed = _FakeHandler()
+                catalog.handle(indexed, "/api/files", {})
+                self.assertEqual(indexed.status, 200)
+                self.assertEqual(calls["build"], 3)
+                self.assertEqual(
+                    json.loads(indexed.wfile.getvalue())["files"][0]["formats"],
+                    {"kml": {"size": 123}},
+                )
+
+                index.write_text('{"size": 4567}', encoding="utf-8")
+                reindexed = _FakeHandler()
+                catalog.handle(reindexed, "/api/files", {})
+                self.assertEqual(reindexed.status, 200)
+                self.assertEqual(calls["build"], 4)
+                self.assertEqual(
+                    json.loads(reindexed.wfile.getvalue())["files"][0]["formats"],
+                    {"kml": {"size": 4567}},
+                )
+
+    def test_files_entry_cache_tracks_layer_manifest_and_objects(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "source.gpkg"
+            source.write_bytes(b"source")
+            converter = root / "annual_formats.py"
+            converter.write_bytes(b"converter")
+            objects_root = root / "objects"
+            payloads = {
+                "gpkg": b"layer-gpkg",
+                "shp": b"layer-shp",
+                "kml": b"layer-kml",
+                "geojson": b"layer-geojson",
+            }
+            objects = {}
+            for fmt, data in payloads.items():
+                key = catalog._expected_layer_object_key("province", 2026, fmt, "province-v1")
+                path = objects_root / key
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+                objects[fmt] = {"key": key, "bytes": len(data), "sha256": "a" * 64}
+            manifest_path = root / "layers-manifest.json"
+
+            def write_manifest(version):
+                manifest_path.write_text(
+                    json.dumps(
+                        {
+                            "schemaVersion": 2,
+                            "version": version,
+                            "years": {
+                                "2026": {
+                                    "layers": {
+                                        "province": {
+                                            "objects": objects,
+                                            "sourceSha256": "b" * 64,
+                                            "materialVersion": "province-v1",
+                                            "label": "省级",
+                                            "geometryType": "MultiPolygon",
+                                            "sourceVersion": "R1",
+                                        }
+                                    }
+                                }
+                            },
+                        },
+                        ensure_ascii=False,
+                    ),
+                    encoding="utf-8",
+                )
+
+            write_manifest("layer-native-v1")
+            original_build = catalog._build_files_entry
+            calls = {"build": 0}
+
+            def counted_build(*args, **kwargs):
+                calls["build"] += 1
+                return original_build(*args, **kwargs)
+
+            env = {"CTAMAP_ISLAND_DIR": str(root / "disabled-overlay")}
+            with patch.dict(os.environ, env), \
+                 patch.object(catalog, "YEARS", (2026,)), \
+                 patch.object(catalog, "_delivery", return_value=(source, "R1", None)), \
+                 patch.object(catalog, "_ARCHIVE_ROOT", root / "cache"), \
+                 patch.object(catalog, "_CONVERTER_PATH", converter), \
+                 patch.object(catalog, "LAYERS_MANIFEST_PATH", str(manifest_path)), \
+                 patch.object(catalog, "LAYERS_OBJECTS_ROOT", str(objects_root)), \
+                 patch.object(catalog, "LAYERS_VERIFICATION_RECORD_PATH", ""), \
+                 patch.object(catalog, "_build_files_entry", side_effect=counted_build):
+                first = _FakeHandler()
+                catalog.handle(first, "/api/files", {})
+                self.assertEqual(first.status, 200)
+                self.assertEqual(calls["build"], 1)
+                first_bytes = first.wfile.getvalue()
+                layer = json.loads(first_bytes)["files"][0]["layers"]["province"]
+                self.assertEqual(layer["version"], "layer-native-v1")
+                self.assertEqual(layer["bytes"], len(payloads["gpkg"]))
+                self.assertEqual(
+                    {fmt: meta["size"] for fmt, meta in layer["formats"].items()},
+                    {fmt: len(data) for fmt, data in payloads.items()},
+                )
+
+                second = _FakeHandler()
+                catalog.handle(second, "/api/files", {})
+                self.assertEqual(second.status, 200)
+                self.assertEqual(second.wfile.getvalue(), first_bytes)
+                self.assertEqual(calls["build"], 1)
+
+                # 图层清单内容变化 -> 旧条目失效，新版本号出现在响应中。
+                write_manifest("layer-native-v2-changed")
+                manifest_changed = _FakeHandler()
+                catalog.handle(manifest_changed, "/api/files", {})
+                self.assertEqual(manifest_changed.status, 200)
+                self.assertEqual(calls["build"], 2)
+                layer = json.loads(manifest_changed.wfile.getvalue())["files"][0]["layers"]["province"]
+                self.assertEqual(layer["version"], "layer-native-v2-changed")
+
+                # 图层对象大小变化（与清单不一致）必须重建并 503，不得命中旧 200。
+                kml_key = objects["kml"]["key"]
+                (objects_root / kml_key).write_bytes(b"layer-kml-more-bytes")
+                broken = _FakeHandler()
+                catalog.handle(broken, "/api/files", {})
+                self.assertEqual(broken.status, 503)
+                self.assertEqual(calls["build"], 3)
+
+    def test_layers_manifest_cache_returns_cached_object_and_invalidates(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "layers-manifest.json"
+            path.write_text('{"schemaVersion":2,"years":{}}', encoding="utf-8")
+            with patch.object(catalog, "LAYERS_MANIFEST_PATH", str(path)):
+                first = catalog._layers_manifest()
+                second = catalog._layers_manifest()
+                self.assertIs(first, second)
+                path.write_text('{"schemaVersion":2,"years":{},"extra":1}', encoding="utf-8")
+                third = catalog._layers_manifest()
+                self.assertIsNot(first, third)
+                self.assertEqual(third.get("extra"), 1)
 
 
 if __name__ == "__main__":

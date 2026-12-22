@@ -1,7 +1,10 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import ChangeMap from '../components/ChangeMap.vue'
+import EventProvenance from '../components/EventProvenance.vue'
+import PublicPropertyList from '../components/PublicPropertyList.vue'
 import RevisionTimeline from '../components/RevisionTimeline.vue'
+import { pickPublicProperties, PUBLIC_FEATURE_FIELDS } from '../atlas/publicProperties.js'
 
 const props = defineProps({
   embedded: { type: Boolean, default: false },
@@ -10,6 +13,33 @@ const props = defineProps({
   mapProvince: { type: String, default: '' }
 })
 const emit = defineEmits(['locate'])
+
+// 仅本地构建、回环地址和本地测试服务均显式开启时显示；普通构建不会请求清单。
+const LOCAL_RESEARCH_ERRATA_BUILD = import.meta.env.VITE_LOCAL_RESEARCH_ERRATA === '1'
+const LOCAL_RESEARCH_ERRATA_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]'])
+const localResearchErrataLink = ref('')
+let localResearchErrataController = null
+let localResearchErrataMounted = true
+
+async function checkLocalResearchErrata() {
+  if (!LOCAL_RESEARCH_ERRATA_BUILD || typeof window === 'undefined' ||
+      window.location.protocol !== 'http:' || !LOCAL_RESEARCH_ERRATA_HOSTS.has(window.location.hostname)) return
+  localResearchErrataController = new AbortController()
+  try {
+    const response = await fetch('/research-errata/manifest.json', {
+      cache: 'no-store', credentials: 'omit', signal: localResearchErrataController.signal
+    })
+    if (!response.ok || response.headers.get('X-Local-Test-Mode') !== 'on') return
+    const manifest = await response.json()
+    if (localResearchErrataMounted && manifest && manifest.mode === 'local-test' &&
+        manifest.local_test_only === true && manifest.loopback_only === true &&
+        manifest.publish_allowed === false && manifest.entry_route === '/research-errata/') {
+      localResearchErrataLink.value = '/research-errata/'
+    }
+  } catch {
+    // 未启用、不可用或卸载均保持关闭。
+  }
+}
 
 const PAGE_SIZE = 8
 const LEVELS = ['province', 'prefecture', 'county']
@@ -60,17 +90,10 @@ function readQuery() {
 
 function normalizeObject(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
-  return {
-    ...raw,
-    featureId: textOf(raw.featureId),
-    code: textOf(raw.code),
-    name: textOf(raw.name),
-    level: textOf(raw.level),
-    provinceCode: textOf(raw.provinceCode),
-    provinceName: textOf(raw.provinceName),
-    year: textOf(raw.year),
-    kind: textOf(raw.kind)
-  }
+  const picked = pickPublicProperties(raw)
+  const object = {}
+  for (const field of PUBLIC_FEATURE_FIELDS) object[field] = textOf(picked[field])
+  return object
 }
 
 function normalizeItem(raw) {
@@ -78,7 +101,6 @@ function normalizeItem(raw) {
   const id = textOf(raw.id)
   if (!id) return null
   return {
-    ...raw,
     id,
     year: textOf(raw.year),
     title: textOf(raw.title),
@@ -490,14 +512,7 @@ const sideCards = computed(() => {
     const located = Boolean(object && validLocator(object))
     const indexName = event[side.indexName]
     const indexCode = event[side.indexCode]
-    const meta = []
-    if (object) {
-      if (object.year) meta.push({ label: '年份', value: `${object.year} 年` })
-      const level = levelLabel(object.level)
-      if (level) meta.push({ label: '层级', value: level })
-      const province = [object.provinceName, object.provinceCode].filter(Boolean).join(' · ')
-      if (province) meta.push({ label: '省份', value: province })
-    }
+    const properties = object ? pickPublicProperties(object) : {}
     let notice = ''
     if (!object) {
       notice = indexName || indexCode
@@ -520,7 +535,7 @@ const sideCards = computed(() => {
         ? (object.name || indexName || '未提供名称')
         : '未定位对象',
       displayCode: object ? (object.code || indexCode || '') : '',
-      meta,
+      properties,
       notice,
       indexNote: !object && (indexName || indexCode)
         ? [indexName, indexCode].filter(Boolean).join(' · ')
@@ -558,22 +573,6 @@ const compareNote = computed(() => {
     return '前后年份的省份或层级不同，请分别查看各年的地图。'
   }
   return ''
-})
-
-const sourceParts = computed(() => {
-  const source = selected.value?.source || ''
-  if (!source) return []
-  const parts = []
-  const pattern = /https?:\/\/[^\s，。；、）】"'<>]+/g
-  let lastIndex = 0
-  let match
-  while ((match = pattern.exec(source))) {
-    if (match.index > lastIndex) parts.push({ text: source.slice(lastIndex, match.index) })
-    parts.push({ text: match[0], href: match[0] })
-    lastIndex = match.index + match[0].length
-  }
-  if (lastIndex < source.length) parts.push({ text: source.slice(lastIndex) })
-  return parts
 })
 
 const copyLabel = computed(() => {
@@ -1070,12 +1069,15 @@ watch(() => props.active, (isActive, wasActive) => {
 })
 
 onMounted(() => {
+  checkLocalResearchErrata()
   if (props.embedded) window.addEventListener('popstate', onPopState)
   if (mode.value === 'diffs') loadDiff()
   else loadHistory()
 })
 
 onBeforeUnmount(() => {
+  localResearchErrataMounted = false
+  localResearchErrataController?.abort()
   window.removeEventListener('popstate', onPopState)
   historySequence += 1
   diffSequence += 1
@@ -1090,6 +1092,15 @@ onBeforeUnmount(() => {
     <header v-if="!embedded" class="page-header">
       <h1>区划变更</h1>
     </header>
+
+    <div v-if="localResearchErrataLink" class="local-research-errata" role="note">
+      <span class="local-research-errata-scope">本地测试模式 · 仅本机回环 · 独立于公开事件索引</span>
+      <a
+        class="local-research-errata-link"
+        :href="localResearchErrataLink"
+        aria-label="研究勘误（本地测试独立入口，不计入公开事件索引）"
+      >研究勘误</a>
+    </div>
 
     <div class="mode-tabs" role="tablist" aria-label="查看内容">
       <button
@@ -1387,11 +1398,7 @@ onBeforeUnmount(() => {
                   部分历史线索尚待核对，请以原始公文为准。
                 </p>
 
-                <section class="source-box" :aria-label="isDiffMode ? '差异说明' : '公文依据'">
-                  <span class="section-kicker">{{ isDiffMode ? '差异说明' : '公文依据' }}</span>
-                  <p v-if="sourceParts.length"><template v-for="(part, index) in sourceParts" :key="index"><a v-if="part.href" :href="part.href" target="_blank" rel="noopener noreferrer">{{ part.text }}</a><template v-else>{{ part.text }}</template></template></p>
-                  <p v-else class="muted">{{ isDiffMode ? '未提供差异说明。' : '未提供公文依据。' }}</p>
-                </section>
+                <EventProvenance :event="selected" :view="isDiffMode ? 'diffs' : 'history'" />
 
                 <div class="map-wrap">
                   <ChangeMap :event="selected" v-on="embedded ? { locate: forwardLocate } : {}" />
@@ -1424,18 +1431,13 @@ onBeforeUnmount(() => {
                         </span>
                       </div>
 
-                      <dl v-if="card.meta.length" class="object-meta">
-                        <template v-for="row in card.meta" :key="row.label">
-                          <dt>{{ row.label }}</dt>
-                          <dd>{{ row.value }}</dd>
-                        </template>
-                      </dl>
-
-                      <details v-if="card.object?.featureId || card.displayCode" class="object-details">
-                        <summary>代码与定位信息</summary>
-                        <div v-if="card.displayCode">代码：<code>{{ card.displayCode }}</code></div>
-                        <div v-if="card.object?.featureId">要素 ID：<code>{{ card.object.featureId }}</code></div>
-                      </details>
+                      <PublicPropertyList
+                        v-if="card.object"
+                        class="object-properties"
+                        :properties="card.properties"
+                        label="公开属性"
+                        :show-heading="false"
+                      />
 
                       <p v-if="!card.located" class="object-notice">
                         {{ card.notice }}
@@ -1511,6 +1513,45 @@ onBeforeUnmount(() => {
   margin: 0 auto;
   padding: 32px 32px 80px;
   color: var(--ink);
+}
+
+.local-research-errata {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px dashed var(--teal);
+  border-radius: 8px;
+  background: #f2fbf9;
+  color: var(--ink-muted);
+  font-size: 12.5px;
+}
+
+.local-research-errata-scope {
+  overflow-wrap: anywhere;
+}
+
+.local-research-errata-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--teal-deep);
+  color: #fff;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.local-research-errata-link:hover {
+  text-decoration: underline;
+}
+
+.local-research-errata-link:focus-visible {
+  outline: 2px solid var(--teal-deep);
+  outline-offset: 2px;
 }
 
 .page-header {
@@ -2177,15 +2218,6 @@ onBeforeUnmount(() => {
   text-align: right;
 }
 
-.source-box {
-  margin-top: 14px;
-  padding: 13px 16px;
-  border: 1px solid #e3ebe4;
-  border-left: 3px solid var(--teal);
-  border-radius: 8px;
-  background: #f8faf7;
-}
-
 .section-kicker {
   display: block;
   margin-bottom: 4px;
@@ -2193,25 +2225,6 @@ onBeforeUnmount(() => {
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.14em;
-}
-
-.source-box p {
-  color: var(--ink-soft);
-  font-size: 13px;
-  line-height: 1.75;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-
-.source-box p.muted {
-  color: var(--ink-muted);
-}
-
-.source-box a {
-  color: var(--teal-deep);
-  text-decoration: underline;
-  text-decoration-color: #a8d0c8;
-  text-underline-offset: 2px;
 }
 
 .map-wrap {
@@ -2328,6 +2341,12 @@ onBeforeUnmount(() => {
   color: var(--teal-deep);
   font-family: var(--font-mono);
   font-size: 11px;
+}
+
+.object-properties {
+  margin-top: 11px;
+  padding-top: 10px;
+  border-top: 1px dashed #e6ece6;
 }
 
 .object-meta {

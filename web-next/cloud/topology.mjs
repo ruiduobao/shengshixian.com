@@ -586,7 +586,6 @@ export async function handleTopology(request, env, loadBase) {
       return json({
         ...applied.collection,
         reviewedOverlay: applied.report,
-        overlayRevision: applied.overlayRevision,
       });
     }
     if (!env.DB || typeof env.DB.prepare !== 'function') fail(503, '拓扑数据库暂不可用');

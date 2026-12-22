@@ -210,6 +210,8 @@ const assetFiles = {
   '/changes/diffs/1950.json': '{"year":1950,"changes":[]}',
   '/changes/diffs/2026.json': '{"year":2026,"changes":[]}',
   '/changes/diffs/1949.json': '{"year":1949,"changes":[]}',
+  '/relations/index.json': '{"schema":"ctamap.public-parent-relation-index.v2","years":{}}',
+  '/relations/by-year/2026/110000.json': '{"schema":"ctamap.public-parent-relation.compact.v1"}',
   [['', 'home', 'readme.txt'].join('/')]: 'home',
   '/crowd/index.html': '<!doctype html><title>众包工作台</title>',
   '/pages/d35ae5/index.html': '<!doctype html><title>数据下载</title>',
@@ -436,6 +438,23 @@ test('new site routes use env.ASSETS, legacy aliases preserve query, unknown pat
   res = await call(env, '/assets/app.js');
   assert.equal(res.status, 200);
 
+  // Public parent relations are allowlisted static assets; missing/invalid
+  // paths stay 404 and never fall back to the homepage or legacy mirror.
+  res = await call(env, '/relations/index.json');
+  assert.equal(res.status, 200);
+  assert.equal((await json(res)).schema, 'ctamap.public-parent-relation-index.v2');
+  assert.equal(res.headers.get('x-ctamap-site'), 'next');
+  res = await call(env, '/relations/by-year/2026/110000.json', { method: 'HEAD' });
+  assert.equal(res.status, 200);
+  res = await call(env, '/relations/by-year/2026/110000.json');
+  assert.equal(res.status, 200);
+  assert.equal((await json(res)).schema, 'ctamap.public-parent-relation.compact.v1');
+  for (const path of ['/relations', '/relations/', '/relations/index.json/',
+    '/relations/by-year/2026/999999.json', '/relations/by-year/2026/110000.JSON']) {
+    res = await call(env, path);
+    assert.equal(res.status, 404, path);
+  }
+
   // Simulated Cloudflare Pages ASSETS returns 308 for /index.html and
   // /dir/index.html. SPA entry points must still return 200 at their own URL
   // with no redirect, because the worker fetches the root directory asset.
@@ -452,11 +471,16 @@ test('new site routes use env.ASSETS, legacy aliases preserve query, unknown pat
   assert.ok(assets.calls.some((call) => call.path === '/years/'));
   assert.ok(assets.calls.some((call) => call.path === '/years/2026/'));
 
-  // Unknown paths must not SPA-fallback to the homepage.
+  // Unknown paths must not SPA-fallback to the homepage and return a styled, linked 404 page.
   for (const path of ['/__ctamap_compat_missing__/', '/archives/', '/nope', '/some/deep/path']) {
     res = await call(env, path);
     assert.equal(res.status, 404, path);
-    assert.equal((await res.text()).includes('id="app"'), false, path);
+    const html404 = await res.text();
+    assert.equal(html404.includes('id="app"'), false, path);
+    assert.match(html404, /<meta name="robots" content="noindex,nofollow">/);
+    assert.match(html404, /<meta name="viewport"/);
+    assert.match(html404, /<a href="\/">返回首页<\/a>/);
+    assert.equal(res.headers.get('x-robots-tag'), 'noindex, nofollow');
   }
   for (const path of ['/server/secret', '/legacy/index.html', '/dist/index.html', '/.env', '/src/main.js']) {
     assets.reset();
@@ -1104,14 +1128,20 @@ test('progressive native stream route keeps ETag/304/cancel contract', async () 
   const cold = await call(fx.env, path);
   assert.equal(cold.status, 200);
   const revision = cold.headers.get('x-ctamap-immutable-revision');
-  assert.ok(revision && revision.endsWith('.rev:0'));
+  const rootVersion = cold.headers.get('x-ctamap-root-version');
+  assert.match(rootVersion || '', /^[0-9a-f]{64}$/);
+  assert.ok(revision && new RegExp(`^${rootVersion}\\.[0-9a-f]{64}$`).test(revision));
+  assert.equal(revision.includes('2026'), false, 'opaque revision must not expose scope/pins');
   assert.equal(cold.headers.get('etag'), `"${revision}"`);
-  assert.match(cold.headers.get('x-ctamap-root-version') || '', /^[0-9a-f]{64}$/);
   const text = await cold.text();
   assert.match(text, /"catalogueOnlyIds":\["p-110000"\].*"features":\[\n/s);
   const parsed = JSON.parse(text);
   assert.equal(parsed.features.length, 2);
   assert.deepEqual(parsed.catalogueOnlyIds, ['p-110000']);
+  for (const key of ['rootIndexSha256', 'manifestSha256', 'fullScopeRegistrySha256', 'baselineDependency']) {
+    assert.equal(Object.prototype.hasOwnProperty.call(parsed, key), false, `public body leaked ${key}`);
+    assert.equal(text.includes(`"${key}"`), false, `public body leaked ${key}`);
+  }
 
   fx.data.reset();
   const warm = await call(fx.env, path, { headers: { 'If-None-Match': `"${revision}"` } });

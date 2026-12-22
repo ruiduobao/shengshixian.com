@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { fetchSession } from '../review/api.js'
+import { sanitizePublicMessage } from '../publicErrors.js'
 
 const props = defineProps({
   year: { type: [String, Number], required: true },
@@ -103,11 +104,21 @@ async function submit() {
     try { data = await response.json() } catch { /* 登录页或非 JSON 错误 */ }
     if (response.status === 409) {
       conflict.value = true
-      conflictDetail.value = typeof data?.error === 'string' && data.error ? data.error : '相关地区已被其他提案更新。'
+      const rawConflict = typeof data?.error === 'string' && data.error
+        && !/\/api\/|HTTP\s*\d|version|scope/i.test(data.error)
+        ? data.error
+        : ''
+      conflictDetail.value = sanitizePublicMessage(rawConflict, '相关地区已被其他提案更新。')
       return
     }
     if (response.status === 401 || response.status === 403) throw new Error('登录已过期或无提交权限，请重新登录后重试；当前草稿已保留。')
-    if (!response.ok) throw new Error(typeof data?.error === 'string' ? data.error : `提交失败（HTTP ${response.status}），请重试。`)
+    if (!response.ok) {
+      const rawError = typeof data?.error === 'string' && data.error
+        && !/\/api\/|HTTP\s*\d|version|scope/i.test(data.error)
+        ? data.error
+        : ''
+      throw new Error(sanitizePublicMessage(rawError, '提交失败，请稍后重试。'))
+    }
     if (!data || data.id == null || data.status !== 'pending') throw new Error('提交响应格式不正确，请先确认提交记录，避免重复提交。')
     success.value = `提案 #${data.id} 已提交，等待复核。审核通过前不影响正式数据。`
     emit('submitted', data)

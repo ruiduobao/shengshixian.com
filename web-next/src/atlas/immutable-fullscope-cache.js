@@ -19,6 +19,8 @@
  *     no /api/features fallback, no private/editor API, no business queue.
  */
 
+import { sanitizePublicMessage } from '../publicErrors.js'
+
 const SCHEMA = 'ctamap-native-immutable-fullscope-v2';
 const CACHE_NAME = `ctamap-native-immutable-fullscope:${SCHEMA}`;
 const URL_PREFIX = '/__ctamap_immutable_fullscope/';
@@ -116,6 +118,12 @@ function headerOf(headers, name) {
 function validRevision(value, rootVersion) {
   if (typeof value !== 'string' || value.length < 16 || value.length > 4096) return false;
   if (!value.startsWith(`${rootVersion}.`)) return false;
+  const rest = value.slice(rootVersion.length + 1);
+  // New opaque revision: "<rootVersion>.<64-hex digest>". The digest binds the
+  // internal root/year pins and the review watermark without exposing either.
+  if (/^[0-9a-f]{64}$/.test(rest)) return true;
+  // Legacy pinned revision accepted for already-cached entries and older
+  // servers: "<rootVersion>.<pins...>.rev:<digits>".
   return /\.rev:[0-9]+$/.test(value);
 }
 
@@ -494,8 +502,8 @@ export async function requestNativeImmutable(opts, signal) {
       let errBody = null;
       try { errBody = JSON.parse(bodyText); } catch { errBody = null; }
       if (cache) await deleteCached(cache, keyUrl);
-      const message = errBody && typeof errBody.error === 'string' && errBody.error
-        ? errBody.error : `数据请求失败（HTTP ${response.status}）`;
+      const rawError = errBody && typeof errBody.error === 'string' ? errBody.error : '';
+      const message = sanitizePublicMessage(rawError, `数据请求失败（HTTP ${response.status}）`);
       throw makeError(message, response.status,
         errBody && typeof errBody.code === 'string' ? errBody.code : undefined);
     }

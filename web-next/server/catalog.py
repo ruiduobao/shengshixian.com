@@ -85,6 +85,15 @@ _CATALOG_CACHE = {"key": None, "value": None}
 _OVERLAY_LOCK = threading.Lock()
 _OVERLAY_CACHE = {}
 
+# 可重建的派生元数据缓存：图层清单按文件身份缓存解析结果；/api/files 单年
+# 条目按全部输入身份（源文件、清单、对象文件、尺寸索引、转换器摘要等）缓存。
+# 键使用路径+完整 stat 身份，任一输入变化即失效；不缓存任何下载对象本身。
+_LAYERS_MANIFEST_LOCK = threading.Lock()
+_LAYERS_MANIFEST_CACHE = {"stamp": None, "data": None}
+_FILES_ENTRY_LOCK = threading.Lock()
+_FILES_ENTRY_CACHE = collections.OrderedDict()
+_FILES_ENTRY_CACHE_LIMIT = 512
+
 
 def _q(query, name):
     """从单值 query 字典取值；兼容 parse_qs 产生的单元素列表。"""
@@ -213,6 +222,25 @@ def _file_token(path):
     except OSError:
         return None
     return (str(Path(path).resolve()), stat.st_mtime_ns, stat.st_size)
+
+
+def _cache_file_token(path):
+    """缓存键用的文件身份；比 _file_token 多含 dev/ino/ctime，变化更易感知。"""
+    if path is None:
+        return None
+    try:
+        resolved = Path(path).resolve()
+        stat = resolved.stat()
+    except OSError:
+        return None
+    return (
+        str(resolved),
+        getattr(stat, "st_dev", 0),
+        getattr(stat, "st_ino", 0),
+        stat.st_size,
+        stat.st_mtime_ns,
+        getattr(stat, "st_ctime_ns", 0),
+    )
 
 
 def _overlay_fingerprint(
@@ -673,10 +701,10 @@ def _converter_environment():
             zlib.ZLIB_RUNTIME_VERSION, tuple(versions))
 
 
-def _size_index_key(source, year, fmt):
+def _size_index_key(source, year, fmt, converter=None):
     # DBF 写入日期和地理库、压缩库版本可能影响生成的字节。
     context = (_converter_environment(), datetime.date.today().isoformat() if fmt == "shp" else None)
-    return hashlib.sha256(repr((_archive_key(source, year, fmt), context)).encode("utf-8")).hexdigest()
+    return hashlib.sha256(repr((_archive_key(source, year, fmt, converter), context)).encode("utf-8")).hexdigest()
 
 
 def _valid_cached_archive(archive):
@@ -715,9 +743,9 @@ def _known_archive_size(source, year, fmt):
     return None
 
 
-def _files_archive_size(source, year, fmt):
+def _files_archive_size(source, year, fmt, converter=None):
     """文件列表使用实测索引，或仅检查 ZIP 目录；不记录完整校验结果。"""
-    index = _ARCHIVE_ROOT / "size-index" / (_size_index_key(source, year, fmt) + ".json")
+    index = _ARCHIVE_ROOT / "size-index" / (_size_index_key(source, year, fmt, converter) + ".json")
     size = None
     try:
         record = json.loads(index.read_text(encoding="utf-8"))
@@ -725,7 +753,7 @@ def _files_archive_size(source, year, fmt):
             size = record["size"]
     except (OSError, ValueError, KeyError, TypeError):
         pass
-    archive = _ARCHIVE_ROOT / (_archive_key(source, year, fmt) + ".zip")
+    archive = _ARCHIVE_ROOT / (_archive_key(source, year, fmt, converter) + ".zip")
     token = _file_token(archive)
     if token is None:
         return size
@@ -1018,10 +1046,29 @@ def _verify_preview_path(path, expected_sha, expected_bytes=None, registry_key=N
 
 
 def _layers_manifest():
-    """读取可选图层清单（schemaVersion 2）；缺失时返回空清单（旧整年兼容）。"""
+    """读取可选图层清单（schemaVersion 2）；缺失时返回空清单（旧整年兼容）。
+
+    按路径与文件身份缓存解析/校验后的只读结果，避免 /api/files 对 78 年
+    重复解析同一清单；文件变化后自动失效。调用方不得修改返回对象。
+    """
     path = Path(LAYERS_MANIFEST_PATH)
-    if not path.is_file():
-        return {"schemaVersion": 2, "years": {}}
+    token = _cache_file_token(path)
+    if token is not None:
+        try:
+            if not path.is_file():
+                token = None
+        except OSError:
+            token = None
+    stamp = (str(path), token)
+    with _LAYERS_MANIFEST_LOCK:
+        if _LAYERS_MANIFEST_CACHE["stamp"] == stamp:
+            return _LAYERS_MANIFEST_CACHE["data"]
+    if token is None:
+        data = {"schemaVersion": 2, "years": {}}
+        with _LAYERS_MANIFEST_LOCK:
+            _LAYERS_MANIFEST_CACHE["stamp"] = stamp
+            _LAYERS_MANIFEST_CACHE["data"] = data
+        return data
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -1056,6 +1103,9 @@ def _layers_manifest():
             name = entry.get("previewName")
             if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", name):
                 raise ValueError("研究预览名称无效")
+    with _LAYERS_MANIFEST_LOCK:
+        _LAYERS_MANIFEST_CACHE["stamp"] = stamp
+        _LAYERS_MANIFEST_CACHE["data"] = data
     return data
 
 
@@ -1453,6 +1503,32 @@ def _serve_whole_download(handler, year, fmt, plan):
                 pass
 
 
+def _whole_object_has_trusted_identity(path, expected_sha, expected_bytes, registry_key=None):
+    """Listing-only proof check: reuse existing trusted full-byte cache/registration.
+
+    Never hashes object bytes during listing. Missing proof returns False
+    (unverified -> format omitted); malformed/mismatched trust data fails closed.
+    """
+    try:
+        with path.open("rb") as handle:
+            st = os.fstat(handle.fileno())
+    except OSError:
+        return False
+    if not path.is_file():
+        return False
+    if st.st_size != expected_bytes:
+        raise ValueError("whole 对象大小与清单不一致")
+    identity = _stat_identity(st)
+    path_key = str(Path(path).resolve())
+    cached = _preview_cache_get(path_key, identity)
+    if cached is not None:
+        if cached != expected_sha:
+            raise ValueError("研究预览对象摘要不匹配")
+        return True
+    registered = _registered_verification_identity(registry_key, expected_sha, st.st_size)
+    return registered is not None and registered == identity
+
+
 def _whole_public_entry(year):
     """Optional /api/files same-year whole metadata for a valid complete
     four-layer registration; old years without whole keep their old payload."""
@@ -1471,9 +1547,16 @@ def _whole_public_entry(year):
             continue
         if actual != meta["bytes"]:
             raise ValueError("whole 对象大小与清单不一致")
-        _verify_preview_path(
+        if not _whole_object_has_trusted_identity(
             meta["path"], meta["sha256"], meta["bytes"], registry_key=meta["key"]
-        )
+        ):
+            if _verification_record_configured():
+                continue
+            # No registration record configured: retain original whole-package
+            # behavior (verify real bytes once and populate the trusted cache).
+            _verify_preview_path(
+                meta["path"], meta["sha256"], meta["bytes"], registry_key=meta["key"]
+            )
         formats[fmt] = {
             "size": meta["bytes"],
             "sha256": meta["sha256"],
@@ -1579,19 +1662,165 @@ def _handle_download(handler, query):
                 pass
 
 
-def _files_entry(year):
-    """构建单一年度的 /api/files 条目；无可下载文件时返回 None。
+def _manifest_files_entry(year, layers, whole):
+    """由已批准图层/四层整包清单构建条目（不依赖旧版 R1/R2 GPKG 目录）。
 
-    字段与旧的 78 年完整清单逐项一致（同一构建代码），仅按年裁剪范围；
-    异常交给调用方映射为 503，与旧行为一致。
+    仅使用清单声明的版本、来源、大小与摘要；不读取对象内容、不输出本机路径。
     """
-    path, version, overlay = _delivery(year)
-    if path is None:
+    if not whole:
         return None
+    gpkg = whole.get("formats", {}).get("gpkg")
+    if not isinstance(gpkg, dict):
+        return None
+    bytes_value = gpkg.get("size")
+    if not isinstance(bytes_value, int) or isinstance(bytes_value, bool) or bytes_value <= 0:
+        return None
+    formats = {}
+    for fmt, meta in whole.get("formats", {}).items():
+        if fmt == "gpkg" or not isinstance(meta, dict):
+            continue
+        size = meta.get("size")
+        if isinstance(size, int) and not isinstance(size, bool) and size > 0:
+            entry = {"size": size}
+            if isinstance(meta.get("sha256"), str) and meta["sha256"]:
+                entry["sha256"] = meta["sha256"]
+            formats[fmt] = entry
+    item = {
+        "year": year,
+        "bytes": bytes_value,
+        "version": whole.get("version") or "layer-native-v1",
+        "source": whole.get("source") or whole.get("version") or "",
+        "precision": NATIVE_PRECISION,
+        "url": f"/api/download?year={year}",
+        "formats": formats,
+    }
+    if whole.get("previewOnly"):
+        item["previewOnly"] = True
+        if isinstance(whole.get("previewName"), str) and whole["previewName"]:
+            item["previewName"] = whole["previewName"]
+    if layers:
+        item["layers"] = layers
+    item["whole"] = whole
+    return item
+
+
+def _files_layer_object_tokens(year_entry):
+    """收集该年清单引用的图层/整包对象文件身份，供清单条目缓存失效判断。"""
+    if not isinstance(year_entry, dict):
+        return ()
+    tokens = []
+    root_holder = []
+
+    def add_meta(meta):
+        if not isinstance(meta, dict):
+            tokens.append(("meta-invalid", repr(meta)))
+            return
+        key = meta.get("key")
+        if not isinstance(key, str):
+            tokens.append(("key-invalid", repr(key)))
+            return
+        try:
+            if not root_holder:
+                root_holder.append(_layer_objects_root())
+            object_path = _layer_object_path(root_holder[0], key)
+        except (OSError, ValueError):
+            tokens.append(("key-invalid", key))
+            return
+        token = _cache_file_token(object_path)
+        preview = None
+        try:
+            resolved = object_path.resolve()
+            st = resolved.stat()
+            preview = _preview_cache_get(str(resolved), _stat_identity(st))
+        except OSError:
+            pass
+        tokens.append((key, token, preview))
+
+    layers = year_entry.get("layers")
+    if isinstance(layers, dict):
+        for code in sorted(layers):
+            raw_layer = layers[code]
+            objects = raw_layer.get("objects") if isinstance(raw_layer, dict) else None
+            if isinstance(objects, dict):
+                for fmt in sorted(objects):
+                    add_meta(objects[fmt])
+            else:
+                tokens.append(("layer-invalid", code, repr(raw_layer)))
+    elif "layers" in year_entry:
+        tokens.append(("layers-invalid", repr(layers)))
+    whole = year_entry.get("whole")
+    if isinstance(whole, dict):
+        formats = whole.get("formats")
+        if isinstance(formats, dict):
+            for fmt in sorted(formats):
+                add_meta(formats[fmt])
+        else:
+            tokens.append(("whole-formats-invalid", repr(formats)))
+    elif whole is not None:
+        tokens.append(("whole-invalid", repr(whole)))
+    return tuple(tokens)
+
+
+def _files_archive_tokens(path, year, converter):
+    """收集该年大小索引/已缓存 ZIP 的身份；索引或 ZIP 变化会重建条目。"""
+    if path is None:
+        return ()
+    tokens = []
+    for fmt in ("kml", "shp", "geojson"):
+        try:
+            size_key = _size_index_key(path, year, fmt, converter)
+            archive_key = _archive_key(path, year, fmt, converter)
+        except (OSError, ValueError):
+            tokens.append((fmt, "key-unavailable"))
+            continue
+        index = _ARCHIVE_ROOT / "size-index" / (size_key + ".json")
+        archive = _ARCHIVE_ROOT / (archive_key + ".zip")
+        tokens.append((
+            fmt,
+            size_key,
+            archive_key,
+            _cache_file_token(index),
+            _cache_file_token(archive),
+        ))
+    return tuple(tokens)
+
+
+def _files_entry_cache_key(year, delivery, converter):
+    path, version, overlay = delivery
+    manifest = _layers_manifest()
+    years = manifest.get("years", {}) if isinstance(manifest, dict) else {}
+    manifest_year = years.get(str(year)) if isinstance(years, dict) else None
+    verification_path = LAYERS_VERIFICATION_RECORD_PATH
+    raw = repr((
+        "ctamap-files-entry-v1",
+        year,
+        _cache_file_token(path),
+        version,
+        overlay is not None,
+        str(LAYERS_MANIFEST_PATH),
+        _cache_file_token(LAYERS_MANIFEST_PATH),
+        str(LAYERS_OBJECTS_ROOT),
+        str(verification_path),
+        _cache_file_token(verification_path)
+        if str(verification_path or "").strip() else None,
+        str(_ARCHIVE_ROOT),
+        converter,
+        _converter_environment(),
+        _files_layer_object_tokens(manifest_year),
+        _files_archive_tokens(path, year, converter),
+    )).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _build_files_entry(year, path, version, overlay, converter=None):
+    if path is None:
+        layers = _layer_entries_for_year(year)
+        whole = _whole_public_entry(year)
+        return _manifest_files_entry(year, layers, whole)
     size = path.stat().st_size
     formats = {}
     for fmt in ("kml", "shp", "geojson"):
-        known = _files_archive_size(path, year, fmt)
+        known = _files_archive_size(path, year, fmt, converter)
         if known is not None:
             formats[fmt] = {"size": known}
     item = {
@@ -1610,6 +1839,45 @@ def _files_entry(year):
     whole = _whole_public_entry(year)
     if whole:
         item["whole"] = whole
+    return item
+
+
+def _files_entry(year):
+    """构建单一年度的 /api/files 条目；无可下载文件时返回 None。
+
+    旧版 R1/R2 GPKG 存在时保持原字段与行为；不存在时若已配置批准图层/整包
+    清单则按清单元数据返回（版本/来源均取清单声明，不猜测、不暴露路径）。
+    """
+    path, version, overlay = _delivery(year)
+    return _build_files_entry(year, path, version, overlay)
+
+
+def _files_entry_cached(year, context=None):
+    """缓存单年清单条目；命中时跳过图层清单/索引/整包校验等重建工作。
+
+    仍先解析 delivery，确保源件/修正件变化或错误状态不会命中旧条目。
+    """
+    delivery = _delivery(year)
+    path, version, overlay = delivery
+    converter = context.get("converter") if isinstance(context, dict) else None
+    if converter is None and path is not None:
+        converter = _converter_fingerprint()
+        if isinstance(context, dict):
+            context["converter"] = converter
+    key = _files_entry_cache_key(year, delivery, converter)
+    cache_key = (year, key)
+    with _FILES_ENTRY_LOCK:
+        item = _FILES_ENTRY_CACHE.get(cache_key)
+        if item is not None:
+            _FILES_ENTRY_CACHE.move_to_end(cache_key)
+            return item
+    item = _build_files_entry(year, path, version, overlay, converter)
+    if item is not None:
+        with _FILES_ENTRY_LOCK:
+            _FILES_ENTRY_CACHE[cache_key] = item
+            _FILES_ENTRY_CACHE.move_to_end(cache_key)
+            while len(_FILES_ENTRY_CACHE) > _FILES_ENTRY_CACHE_LIMIT:
+                _FILES_ENTRY_CACHE.popitem(last=False)
     return item
 
 
@@ -1632,9 +1900,10 @@ def _handle_files(handler, query=None):
             return
         wanted_years = (year,)
     files = []
+    context = {}
     for year in wanted_years:
         try:
-            item = _files_entry(year)
+            item = _files_entry_cached(year, context)
         except (OSError, ValueError, sqlite3.Error, RuntimeError):
             _send_json(handler, 503, {"error": "下载文件或岛屿修正数据暂不可用"})
             return

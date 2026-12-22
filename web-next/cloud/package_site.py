@@ -13,6 +13,16 @@ Layout of the assembled site
 * ``dist/`` (the new Vite site) is overlaid on top, so the new homepage
   (``index.html``), its assets and its routes replace old files with the same
   names.  Local ``dist/years/`` is *never* copied.
+* Public parent-relation data is optional and external: an explicit
+  ``--relations-root`` (or ``CTAMAP_RELATIONS_ROOT``) containing ``index.json``
+  and ``by-year/YYYY/XXXXXX.json`` is validated (schema, sourceVersionId,
+  bytes/SHA pins, no extra files) and copied to ``relations/``.  When a root is
+  configured a matching ``sourceVersionId`` pin is REQUIRED (explicit
+  ``--relations-source-version-id`` / ``CTAMAP_RELATIONS_SOURCE_VERSION_ID`` /
+  ``runtime/paths.json`` key); optional ``--relations-index-sha256`` pins the
+  exact index bytes.  Implicit ``public/relations``, ``dist/relations`` or
+  ``legacy/relations`` trees are never mounted; when no root is configured the
+  site is packaged without ``/relations/`` assets.
 * Yearly pages are copied from an explicitly supplied ``--public-pages``
   directory that was built separately from public data.  All years
   1949..2026 must be present there.
@@ -32,6 +42,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -42,9 +53,15 @@ import sys
 import tempfile
 import time
 import urllib.parse
+from html.parser import HTMLParser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+import relations_reader  # noqa: E402
+
+RELATIONS_INDEX_SCHEMA = relations_reader.INDEX_SCHEMA
 RUNTIME = ROOT / "runtime"
 OUTPUT = RUNTIME / "cloud-pages"
 LEGACY = ROOT / "legacy"
@@ -65,8 +82,17 @@ YEARS = tuple(range(1949, 2027))
 # Homepage is handled by dist/index.html.  These are the eight named SPA
 # pages; together with the homepage they are the new-site routes.  The
 # changes route also keeps any dist/changes/index.json intact.
-SPA_ROUTES = ("atlas", "download", "edit", "guide", "review", "compare", "changes", "login", "clues")
+SPA_ROUTES = ("atlas", "download", "edit", "guide", "review", "admin", "compare", "changes", "login", "clues")
 SITE_ORIGIN = "https://www.shengshixian.com"
+
+# Published annual figure pins; if dist ships the asset or a page references
+# it, the bytes must match this pin instead of a silently replaced image.
+PINNED_PUBLIC_FIGURES = {
+    "img/years/1999/annual-1999-macau-820000-prefecture.png": {
+        "bytes": 320145,
+        "sha256": "1b9ad3c411187dbbdf657d5bceb93d6c19656bea11c412037ebe4ad9f1389e33",
+    },
+}
 
 TWIKOO_MARKER = b"<!-- ctamap-legacy-twikoo-loader -->"
 TWIKOO_TAG = (
@@ -206,6 +232,315 @@ def _copy_tree(src: Path, dst: Path, *, skip_top_dirs=(), skip_top_files=()):
     return copied
 
 
+ANNUAL_MEDIA_SCHEMA = "ctamap.annual_media.v1"
+ANNUAL_MEDIA_MANIFEST_NAME = "media.json"
+ANNUAL_MEDIA_PUBLIC_LICENSE_STATUSES = frozenset({"public-license-verified", "approved-public"})
+_ANNUAL_MEDIA_SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+_ANNUAL_MEDIA_PATH_RE = re.compile(r"^assets/[A-Za-z0-9][A-Za-z0-9._/-]*$")
+_ANNUAL_MEDIA_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp"})
+_ANNUAL_MEDIA_FORBIDDEN_TOKENS = ("legacy", "pages/", "pics", "public-simplified")
+_ANNUAL_LEGACY_FIXED_IMG_RE = re.compile(r"^/img/years/[0-9]{4}/[A-Za-z0-9][A-Za-z0-9._/-]*$")
+
+
+class _AnnualMediaHTMLParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.figures = []
+        self.all_imgs = []
+        self._current = None
+
+    def handle_starttag(self, tag, attrs):
+        tag = tag.lower()
+        attrd = {str(key).lower(): ("" if value is None else value) for key, value in attrs}
+        if tag == "figure":
+            self._current = {"attrs": attrd, "imgs": []}
+            self.figures.append(self._current)
+        elif tag == "img":
+            self.all_imgs.append(attrd)
+            if self._current is not None:
+                self._current["imgs"].append(attrd)
+            else:
+                self.figures.append({"attrs": {}, "imgs": [attrd], "orphan": True})
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag.lower() == "figure":
+            self.handle_endtag(tag)
+
+    def handle_endtag(self, tag):
+        if tag.lower() == "figure":
+            self._current = None
+
+
+def _annual_sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _annual_require_sha(value, label: str) -> str:
+    if not isinstance(value, str) or not _ANNUAL_MEDIA_SHA_RE.fullmatch(value):
+        raise PackageError(f"{label} 必须是 64 位小写 sha256")
+    return value
+
+
+def _annual_require_int(value, label: str, *, minimum: int = 0) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+        raise PackageError(f"{label} 必须是 >= {minimum} 的整数")
+    return value
+
+
+def _annual_require_text(value, label: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise PackageError(f"{label} 必须是非空字符串")
+    return value.strip()
+
+
+def _annual_require_rel(value, label: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise PackageError(f"{label} 必须是非空相对路径")
+    text = value.strip()
+    if "\\" in text or text.startswith("/") or re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", text):
+        raise PackageError(f"{label} 必须是 assets/ 下的站内相对路径")
+    if not _ANNUAL_MEDIA_PATH_RE.fullmatch(text):
+        raise PackageError(f"{label} 必须匹配 assets/<文件名>")
+    if any(part in ("", ".", "..") for part in text.split("/")):
+        raise PackageError(f"{label} 不得含穿越或空路径段")
+    if any(token in text.lower() for token in _ANNUAL_MEDIA_FORBIDDEN_TOKENS):
+        raise PackageError(f"{label} 不得来自旧归档/旧图库：{text}")
+    if Path(text).suffix.lower() not in _ANNUAL_MEDIA_SUFFIXES:
+        raise PackageError(f"{label} 仅支持 png/jpg/jpeg/webp 图件：{text}")
+    return text
+
+
+def _annual_legacy_fixed_image_for_year(attrs: dict, year: int) -> bool:
+    """Existing built-in /img/years/YYYY/ figures stay outside media.json."""
+    src = (attrs.get("src") or "").strip()
+    prefix = f"/img/years/{year}/"
+    if not src.startswith(prefix):
+        return False
+    if not _ANNUAL_LEGACY_FIXED_IMG_RE.fullmatch(src):
+        return False
+    if any(part in ("", ".", "..") for part in src.lstrip("/").split("/")):
+        return False
+    return Path(src).suffix.lower() in _ANNUAL_MEDIA_SUFFIXES
+
+
+def _load_public_media_manifest(years_root: Path, year: int):
+    manifest_path = years_root / str(year) / ANNUAL_MEDIA_MANIFEST_NAME
+    if _is_link(manifest_path):
+        raise PackageError(f"{year} 年度媒体清单不是常规文件")
+    if not manifest_path.exists():
+        return None
+    if not manifest_path.is_file():
+        raise PackageError(f"{year} 年度媒体清单不是常规文件")
+    try:
+        raw = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as exc:
+        raise PackageError(f"{year} 年度媒体清单无法读取或不是有效 JSON") from exc
+    if not isinstance(raw, dict):
+        raise PackageError(f"{year} 年度媒体清单必须是 JSON 对象")
+    if raw.get("schema") != ANNUAL_MEDIA_SCHEMA:
+        raise PackageError(f"{year} 年度媒体清单 schema 必须为 {ANNUAL_MEDIA_SCHEMA}")
+    if raw.get("year") not in (year, str(year)):
+        raise PackageError(f"{year} 年度媒体清单年份不匹配")
+    top_release_ready = raw.get("release_ready", False)
+    if not isinstance(top_release_ready, bool):
+        raise PackageError(f"{year} 年度媒体清单 release_ready 必须是布尔值")
+    items = raw.get("figures", [])
+    if not isinstance(items, list):
+        raise PackageError(f"{year} 年度媒体清单 figures 必须是数组")
+    figures = []
+    seen_paths = set()
+    seen_roles = set()
+    for index, item in enumerate(items):
+        label = f"{year} media.figures[{index}]"
+        if not isinstance(item, dict):
+            raise PackageError(f"{label} 必须是对象")
+        if "year" in item and item.get("year") not in (year, str(year)):
+            raise PackageError(f"{label} year 与页面年份不匹配")
+        rel_path = _annual_require_rel(item.get("path"), f"{label}.path")
+        if rel_path in seen_paths:
+            raise PackageError(f"{label} 图件路径重复：{rel_path}")
+        seen_paths.add(rel_path)
+        role = _annual_require_text(item.get("figure_role"), f"{label}.figure_role")
+        if role in seen_roles:
+            raise PackageError(f"{label} figure_role 重复：{role}")
+        seen_roles.add(role)
+        source_year = _annual_require_int(item.get("source_year"), f"{label}.source_year", minimum=1)
+        width = _annual_require_int(item.get("width"), f"{label}.width", minimum=1)
+        height = _annual_require_int(item.get("height"), f"{label}.height", minimum=1)
+        if width > 100000 or height > 100000:
+            raise PackageError(f"{label} 图件尺寸超出上限")
+        alt = _annual_require_text(item.get("alt"), f"{label}.alt")
+        caption = _annual_require_text(item.get("caption"), f"{label}.caption")
+        comparison_kind = _annual_require_text(item.get("comparison_kind"), f"{label}.comparison_kind")
+        license_status = item.get("license_status")
+        if license_status not in ANNUAL_MEDIA_PUBLIC_LICENSE_STATUSES:
+            raise PackageError(
+                f"{label} 配图许可未公开清权（{license_status!r}）；"
+                "license_unconfirmed/internal-only-* 不得进入公网打包"
+            )
+        license_text = _annual_require_text(item.get("license"), f"{label}.license")
+        evidence_sha = _annual_require_sha(item.get("evidence_sha256"), f"{label}.evidence_sha256")
+        dataset_sha = _annual_require_sha(item.get("dataset_sha256"), f"{label}.dataset_sha256")
+        dataset_file = _annual_require_text(item.get("dataset_file"), f"{label}.dataset_file")
+        release_ready = item.get("release_ready", top_release_ready)
+        if not isinstance(release_ready, bool):
+            raise PackageError(f"{label}.release_ready 必须是布尔值")
+
+        year_dir = (years_root / str(year)).resolve()
+        asset_path = (years_root / str(year) / Path(*rel_path.split("/"))).resolve()
+        try:
+            asset_path.relative_to(year_dir)
+        except ValueError as exc:
+            raise PackageError(f"{label} 图件路径越出 years/{year}") from exc
+        if _is_link(asset_path) or not asset_path.is_file():
+            raise PackageError(f"{label} 图件文件缺失或不是常规文件：{rel_path}")
+        data = asset_path.read_bytes()
+        declared_bytes = _annual_require_int(item.get("bytes"), f"{label}.bytes", minimum=0)
+        if len(data) != declared_bytes:
+            raise PackageError(f"{label} 图件字节数与清单不一致：{rel_path}")
+        image_sha = _annual_require_sha(item.get("sha256"), f"{label}.sha256")
+        if _annual_sha256_bytes(data) != image_sha:
+            raise PackageError(f"{label} 图件实际 SHA256 与清单不一致：{rel_path}")
+        source_sha = _annual_require_sha(item.get("source_sha256"), f"{label}.source_sha256")
+        if source_sha != image_sha:
+            raise PackageError(f"{label} source_sha256 必须等于实际图件 sha256")
+        if "source_image_sha256" in item:
+            source_image_sha = _annual_require_sha(
+                item.get("source_image_sha256"), f"{label}.source_image_sha256"
+            )
+            if source_image_sha != image_sha:
+                raise PackageError(f"{label} source_image_sha256 必须等于实际图件 sha256")
+        if dataset_sha == image_sha:
+            raise PackageError(f"{label} 同源数据 SHA 与图像 SHA 必须属于不同值类")
+        figures.append(
+            {
+                "path": rel_path,
+                "bytes": declared_bytes,
+                "sha256": image_sha,
+                "source_sha256": image_sha,
+                "source_image_sha256": image_sha,
+                "dataset_file": dataset_file,
+                "dataset_sha256": dataset_sha,
+                "source_year": source_year,
+                "comparison_kind": comparison_kind,
+                "figure_role": role,
+                "width": width,
+                "height": height,
+                "alt": alt,
+                "caption": caption,
+                "license": license_text,
+                "license_status": license_status,
+                "evidence_sha256": evidence_sha,
+                "evidence_label": item.get("evidence_label", "") if isinstance(item.get("evidence_label"), str) else "",
+                "release_ready": release_ready,
+            }
+        )
+
+    assets_dir = years_root / str(year) / "assets"
+    declared_paths = {figure["path"] for figure in figures}
+    actual_paths = set()
+    if assets_dir.exists():
+        if _is_link(assets_dir) or not assets_dir.is_dir():
+            raise PackageError(f"{year} 年度图件目录不是常规目录")
+        for current, dirs, files in os.walk(assets_dir, topdown=True, followlinks=False):
+            base = Path(current)
+            for name in list(dirs):
+                if _is_link(base / name):
+                    raise PackageError(f"{year} 年度图件目录不得含链接")
+            for name in files:
+                file_path = base / name
+                if _is_link(file_path) or not file_path.is_file():
+                    raise PackageError(f"{year} 年度图件必须是常规文件")
+                rel = (file_path.relative_to(years_root / str(year))).as_posix()
+                actual_paths.add(rel)
+    extra = sorted(actual_paths - declared_paths)
+    if extra:
+        raise PackageError(f"{year} 年度图件目录含未在媒体清单声明的文件：{extra[0]}")
+    missing = sorted(declared_paths - actual_paths)
+    if missing:
+        raise PackageError(f"{year} 年度媒体清单声明的图件缺失：{missing[0]}")
+    return figures
+
+
+def _validate_public_media_year(years_root: Path, year: int, page_text: str) -> int:
+    parser = _AnnualMediaHTMLParser()
+    parser.feed(page_text)
+    parser.close()
+    figures = _load_public_media_manifest(years_root, year)
+    managed_figures = []
+    managed_img_count = 0
+    for node in parser.figures:
+        imgs = node.get("imgs") or []
+        if not imgs:
+            managed_figures.append(node)
+            continue
+        legacy_flags = [_annual_legacy_fixed_image_for_year(img, year) for img in imgs]
+        if all(legacy_flags):
+            continue
+        if any(legacy_flags):
+            raise PackageError(f"{year} 页面图件混合固定图与年度媒体清单图")
+        managed_figures.append(node)
+        managed_img_count += len(imgs)
+
+    assets_dir = years_root / str(year) / "assets"
+    if figures is None:
+        if _is_link(assets_dir) or assets_dir.exists():
+            raise PackageError(f"{year} 存在年度图件资产但缺少 years/{year}/{ANNUAL_MEDIA_MANIFEST_NAME} 年度媒体清单")
+        if managed_figures or managed_img_count:
+            raise PackageError(f"{year} 页面含图片但缺少 years/{year}/{ANNUAL_MEDIA_MANIFEST_NAME} 年度媒体清单")
+        return 0
+    if not figures:
+        if managed_figures or managed_img_count:
+            raise PackageError(f"{year} 页面含未在媒体清单声明的图片")
+        return 0
+    if len(managed_figures) != len(figures) or managed_img_count != len(figures):
+        raise PackageError(f"{year} 页面 figure 数量与年度媒体清单不一致")
+    for index, (node, figure) in enumerate(zip(managed_figures, figures)):
+        attrs = node.get("attrs") or {}
+        if "data-source-sha256" in attrs:
+            raise PackageError(f"{year} 页面含歧义属性 data-source-sha256")
+        expected = {
+            "data-page-year": str(year),
+            "data-source-year": str(figure["source_year"]),
+            "data-comparison-kind": figure["comparison_kind"],
+            "data-figure-role": figure["figure_role"],
+            "data-image-sha256": figure["sha256"],
+            "data-source-image-sha256": figure["source_image_sha256"],
+            "data-dataset-sha256": figure["dataset_sha256"],
+            "data-dataset-file": figure["dataset_file"],
+            "data-evidence-sha256": figure["evidence_sha256"],
+            "data-license-status": figure["license_status"],
+            "data-release-ready": "true" if figure["release_ready"] else "false",
+        }
+        for key, expected_value in expected.items():
+            if attrs.get(key) != expected_value:
+                raise PackageError(
+                    f"{year} 第 {index + 1} 张图件页面属性 {key} 与媒体清单不一致"
+                )
+        if attrs.get("data-license-status") not in ANNUAL_MEDIA_PUBLIC_LICENSE_STATUSES:
+            raise PackageError(f"{year} 第 {index + 1} 张图件许可未公开清权")
+        imgs = node.get("imgs") or []
+        if len(imgs) != 1:
+            raise PackageError(f"{year} 第 {index + 1} 张图件必须且只能有 1 个 img")
+        img_attrs = imgs[0]
+        if "data-source-sha256" in img_attrs:
+            raise PackageError(f"{year} 页面含歧义属性 data-source-sha256")
+        src = (img_attrs.get("src") or "").strip()
+        if not src or src.startswith(("data:", "http://", "https://", "/")) or ".." in src or "\\" in src:
+            raise PackageError(f"{year} 第 {index + 1} 张图件含不允许的图片地址")
+        normalized_src = src[2:] if src.startswith("./") else src
+        if normalized_src != figure["path"]:
+            raise PackageError(f"{year} 第 {index + 1} 张图件 img src 与媒体清单不一致")
+        if (img_attrs.get("alt") or "") != figure["alt"]:
+            raise PackageError(f"{year} 第 {index + 1} 张图件 img alt 与媒体清单不一致")
+        if img_attrs.get("width") != str(figure["width"]):
+            raise PackageError(f"{year} 第 {index + 1} 张图件 img width 与媒体清单不一致")
+        if img_attrs.get("height") != str(figure["height"]):
+            raise PackageError(f"{year} 第 {index + 1} 张图件 img height 与媒体清单不一致")
+    return len(figures)
+
+
 def _locate_years_root(public_pages: Path):
     """Accept <dir>/years/YYYY/index.html or <dir>/YYYY/index.html."""
     if (public_pages / "years").is_dir():
@@ -265,6 +600,34 @@ def _validate_public_years(public_pages: Path):
         more = "" if len(missing) <= 8 else f" (+{len(missing) - 8} more)"
         raise PackageError(f"public pages missing year index.html: {shown}{more}")
 
+    for year in YEARS:
+        try:
+            page_text = sources[year].read_bytes().decode("utf-8", errors="replace")
+        except OSError as exc:
+            raise PackageError(f"public annual page is unreadable: {year}") from exc
+        _validate_public_media_year(years_root, year, page_text)
+
+    index_path = years_root / "index.html"
+    try:
+        index_info = index_path.lstat()
+    except FileNotFoundError:
+        index_info = None
+    except OSError as exc:
+        raise PackageError("public years index.html could not be inspected") from exc
+    if index_info is not None:
+        if _is_link(index_path) or not stat.S_ISREG(index_info.st_mode):
+            raise PackageError("public years index.html is not a regular file")
+        if index_info.st_size <= 0:
+            raise PackageError("public years index.html is empty")
+        if index_info.st_size > MAX_TEXT_SCAN_BYTES:
+            raise PackageError("public years index.html exceeds scan size limit")
+        try:
+            index_text = index_path.read_bytes().decode("utf-8", errors="replace")
+        except OSError as exc:
+            raise PackageError("public years index.html is unreadable") from exc
+        if INTERNAL_YEAR_PAGE_MARKER.search(index_text):
+            raise PackageError("public years index.html contains an internal maintenance marker")
+
     sitemap = None
     candidates = [pub_root / "sitemap-years.xml"]
     if years_root != pub_root:
@@ -276,6 +639,35 @@ def _validate_public_years(public_pages: Path):
             sitemap = candidate
             break
     return years_root, pub_root, sources, sitemap
+
+
+def _verify_pinned_public_figures(dist_path: Path, year_sources: dict):
+    """Reject missing/tampered published annual figures referenced by year pages."""
+    for rel, pin in sorted(PINNED_PUBLIC_FIGURES.items()):
+        asset = dist_path / rel
+        referenced = False
+        needle = ("/" + rel).encode("utf-8")
+        for year in sorted(year_sources):
+            try:
+                page_bytes = year_sources[year].read_bytes()
+            except OSError as exc:
+                raise PackageError(f"public year page is unreadable: {year}") from exc
+            if needle in page_bytes:
+                referenced = True
+                break
+        if not referenced and not asset.exists():
+            continue
+        if _is_link(asset) or not asset.is_file():
+            raise PackageError(f"pinned public figure is not a regular file: {rel}")
+        info = asset.lstat()
+        if info.st_size != pin["bytes"]:
+            raise PackageError(f"pinned public figure bytes mismatch: {rel}")
+        try:
+            digest = hashlib.sha256(asset.read_bytes()).hexdigest()
+        except OSError as exc:
+            raise PackageError(f"pinned public figure is unreadable: {rel}") from exc
+        if digest != pin["sha256"]:
+            raise PackageError(f"pinned public figure SHA mismatch: {rel}")
 
 
 def _validate_redirect_map(compat: Path):
@@ -362,36 +754,72 @@ def _add_seo_wrapper(target: Path):
     if not match:
         raise PackageError("cannot wrap worker default export for page metadata")
     original = match.group(1)
-    wrapper = '''
-const ctamapSeoTitles = {
-  "": "CTAmap · 中国时序行政区划地图集",
-  atlas: "地图与变更 · CTAmap", download: "数据下载 · CTAmap",
-  edit: "协作修订 · CTAmap", guide: "文档 · CTAmap",
-  compare: "双年对照 · CTAmap", changes: "地图与变更 · CTAmap",
-  review: "修订审核 · CTAmap", login: "登录 · CTAmap", clues: "提供线索 · CTAmap"
+    wrapper = r'''
+const ctamapSeoOrigin = 'https://www.shengshixian.com';
+const ctamapEscapeAttr = (value) => String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+const ctamapSeoPages = {
+  "": { title: "CTAmap · 中国时序行政区划地图集", description: "CTAmap · 中国时序行政区划地图集。1949 年以来逐年县级行政区划数据、地图与文档。", public: true },
+  atlas: { title: "地图与变更 · CTAmap", description: "查看全国逐年行政区划地图：按年份、省市县层级缩放检索，叠加查看历史边界、协作修订与数据说明。", public: true },
+  download: { title: "数据下载 · CTAmap", description: "按年份、图层和格式下载已核验开放的行政区划数据；下载范围以页面当前清单为准。", public: true },
+  edit: { title: "协作修订 · CTAmap", description: "协作修正行政区划边界与属性：选择地区、修改内容并填写依据，提交审核后进入修订队列。", public: true },
+  guide: { title: "文档 · CTAmap", description: "CTAmap 数据目录、使用说明、引用与许可信息；了解各年度数据范围与正确使用方式。", public: true },
+  compare: { title: "双年对照 · CTAmap", description: "同一视野并排比较两年行政区划边界：选择年份、省份和层级，拖动分割线查看差异。", public: true },
+  changes: { title: "地图与变更 · CTAmap", description: "查看全国逐年行政区划变更记录与年度差异：按年份、层级和筛选条件检索，核对变更前后信息与依据。", public: true },
+  review: { title: "修订审核 · CTAmap", description: "审核协作提交的行政区划修订建议。", public: false },
+  admin: { title: "管理后台 · CTAmap", description: "CTAmap 管理后台。", public: false },
+  login: { title: "登录 · CTAmap", description: "使用邮箱验证码或 GitHub 登录 CTAmap 账户。", public: false },
+  clues: { title: "提供线索 · CTAmap", description: "提交行政区划线索、补充资料或公开留言，并查看本人提交记录。", public: false }
 };
-const ctamapPrivatePages = new Set(['review', 'login', 'clues']);
+const ctamapPrivatePages = new Set(['review', 'admin', 'login', 'clues']);
+const ctamapRemovableMeta = [
+  'link[rel="canonical"]', 'meta[name="description"]', 'meta[name="robots"]',
+  'meta[property="og:type"]', 'meta[property="og:site_name"]', 'meta[property="og:locale"]',
+  'meta[property="og:title"]', 'meta[property="og:description"]', 'meta[property="og:url"]',
+  'meta[name="twitter:card"]', 'meta[name="twitter:title"]', 'meta[name="twitter:description"]'
+];
 const ctamapSeoWorker = {
   async fetch(request, env, ctx) {
     const response = await ORIGINAL.fetch(request, env, ctx);
     const url = new URL(request.url);
     let path;
     try { path = decodeURIComponent(url.pathname); } catch { return response; }
-    const match = /^\\/(?:(atlas|download|edit|guide|compare|changes|review|login|clues)(?:\\/+index\\.htm)?\\/*|index\\.htm)?$/.exec(path);
+    const match = /^\/(?:(atlas|download|edit|guide|compare|changes|review|admin|login|clues)(?:\/+index\.htm)?\/*|index\.htm)?$/i.exec(path);
     if (!match || !response.ok || !['GET', 'HEAD'].includes(request.method)) return response;
-    const page = match[1] || '';
+    const page = (match[1] || '').toLowerCase();
+    const config = ctamapSeoPages[page] || ctamapSeoPages[""];
+    const privatePage = ctamapPrivatePages.has(page) || !config.public;
     const headers = new Headers(response.headers);
-    if (ctamapPrivatePages.has(page)) headers.set('X-Robots-Tag', 'noindex, nofollow');
+    if (privatePage) headers.set('X-Robots-Tag', 'noindex, nofollow');
     const result = new Response(response.body, {status: response.status, statusText: response.statusText, headers});
-    if (request.method === 'HEAD' || !/\\btext\\/html\\b/i.test(headers.get('content-type') || '')) return result;
-    const canonical = page ? `https://www.shengshixian.com/${page}/` : 'https://www.shengshixian.com/';
-    const metadata = ctamapPrivatePages.has(page)
+    if (request.method === 'HEAD' || !/\btext\/html\b/i.test(headers.get('content-type') || '')) return result;
+    const canonical = page ? `${ctamapSeoOrigin}/${page}/` : `${ctamapSeoOrigin}/`;
+    const metadata = privatePage
       ? '<meta name="robots" content="noindex,nofollow">'
-      : `<link rel="canonical" href="${canonical}">`;
-    return new HTMLRewriter()
-      .on('title', {element(el) { el.setInnerContent(ctamapSeoTitles[page]); }})
-      .on('link[rel="canonical"]', {element(el) { el.remove(); }})
-      .on('meta[name="robots"]', {element(el) { if (ctamapPrivatePages.has(page)) el.remove(); }})
+      : [
+          `<link rel="canonical" href="${canonical}">`,
+          '<meta name="robots" content="index,follow">',
+          '<meta property="og:type" content="website">',
+          '<meta property="og:site_name" content="CTAmap · 中国时序行政区划地图集">',
+          '<meta property="og:locale" content="zh_CN">',
+          `<meta property="og:title" content="${ctamapEscapeAttr(config.title)}">`,
+          `<meta property="og:description" content="${ctamapEscapeAttr(config.description)}">`,
+          `<meta property="og:url" content="${canonical}">`,
+          '<meta name="twitter:card" content="summary">',
+          `<meta name="twitter:title" content="${ctamapEscapeAttr(config.title)}">`,
+          `<meta name="twitter:description" content="${ctamapEscapeAttr(config.description)}">`
+        ].join('');
+    const descriptionMeta = privatePage
+      ? ''
+      : `<meta name="description" content="${ctamapEscapeAttr(config.description)}">`;
+    const rewriter = new HTMLRewriter()
+      .on('title', {element(el) { el.setInnerContent(config.title); }});
+    for (const selector of ctamapRemovableMeta) {
+      rewriter.on(selector, {element(el) { el.remove(); }});
+    }
+    if (descriptionMeta) {
+      rewriter.on('head', {element(el) { el.append(descriptionMeta, {html: true}); }});
+    }
+    return rewriter
       .on('head', {element(el) { el.append(metadata, {html: true}); }})
       .transform(result);
   }
@@ -607,7 +1035,8 @@ def _overlaps(a: Path, b: Path) -> bool:
 
 
 def build(public_pages, *, output=None, legacy=None, dist=None, compat=None,
-          worker=None, twikoo_source=None, root=None):
+          worker=None, twikoo_source=None, root=None, relations_root=None,
+          relations_source_version=None, relations_index_sha256=None):
     """Assemble and verify the publish directory, returning a summary dict."""
     root_path = Path(root).resolve() if root is not None else ROOT
     runtime = root_path / "runtime"
@@ -620,6 +1049,16 @@ def build(public_pages, *, output=None, legacy=None, dist=None, compat=None,
         twikoo_source if twikoo_source is not None else "tools/legacy-theme/twikoo.js", root_path
     )
     public_path = _resolve_path(public_pages, root_path)
+    try:
+        relations_config = relations_reader.resolve_config(
+            root_path,
+            root=relations_root,
+            source_version=relations_source_version,
+            index_sha256=relations_index_sha256,
+        )
+    except relations_reader.RelationsDataError as exc:
+        raise PackageError(str(exc)) from exc
+    relations_path = relations_config.root if relations_config is not None else None
 
     # Destination policy: new/empty directory strictly inside runtime/, never
     # overlapping an input tree.
@@ -632,10 +1071,13 @@ def build(public_pages, *, output=None, legacy=None, dist=None, compat=None,
             raise PackageError("output path exists and is not a directory")
         if any(output_path.iterdir()):
             raise PackageError("output directory must be new or empty")
-    for label, source in (
+    overlap_sources = [
         ("legacy", legacy_path), ("dist", dist_path), ("compat", compat_path),
         ("worker", worker_path), ("public-pages", public_path),
-    ):
+    ]
+    if relations_path is not None:
+        overlap_sources.append(("relations-root", relations_path))
+    for label, source in overlap_sources:
         if _overlaps(output_path, source):
             raise PackageError(f"output directory must be separate from {label}")
 
@@ -653,7 +1095,10 @@ def build(public_pages, *, output=None, legacy=None, dist=None, compat=None,
             raise PackageError(f'missing changes/{name}')
         if source.exists() and source.read_bytes() != payload.read_bytes():
             raise PackageError(f'stale changes/{name}')
-        records = json.loads(payload.read_bytes())
+        try:
+            records = json.loads(payload.read_bytes())
+        except ValueError as exc:
+            raise PackageError(f'invalid changes/{name}') from exc
         if not isinstance(records, list) or (name == 'index.json' and not records):
             raise PackageError(f'invalid changes/{name}')
     # Never allow the local annual pages (dist/years) to be passed as public.
@@ -670,28 +1115,57 @@ def build(public_pages, *, output=None, legacy=None, dist=None, compat=None,
         raise PackageError("dist/index.html is missing; build the new site first")
 
     years_root, pub_root, year_sources, public_sitemap = _validate_public_years(public_path)
+    _verify_pinned_public_figures(dist_path, year_sources)
     redirect_rules = _validate_redirect_map(compat_path)
 
+    # Explicit optional relation data: validate schema/version/pins before staging.
+    relations_info = None
+    if relations_config is not None:
+        try:
+            relations_info = relations_reader.validate_relations_tree(
+                relations_config.root,
+                expected_version=relations_config.source_version,
+                expected_index_sha256=relations_config.index_sha256,
+            )
+        except relations_reader.RelationsDataError as exc:
+            raise PackageError(str(exc)) from exc
+
     # Validate trees early (links/conflicts) before writing anything.
-    legacy_rels = {rel for rel, _p, _i in _walk_source(legacy_path)}
+    # Implicit relations trees are never mounted; only relations_path may supply
+    # /relations/ assets, so stale public/dist/legacy copies cannot leak in.
+    legacy_rels = {
+        rel for rel, _p, _i in _walk_source(legacy_path, skip_top_dirs=("relations",))
+    }
     dist_rels = {
         rel for rel, _p, _i in _walk_source(
-            dist_path, skip_top_dirs=("years",), skip_top_files=("sitemap-years.xml",)
+            dist_path, skip_top_dirs=("years", "relations"),
+            skip_top_files=("sitemap-years.xml",),
         )
     }
     # Public tree is walked once to reject links before writing anything.
-    _ = {rel for rel, _p, _i in _walk_source(years_root)}
+    public_tree_rels = {rel for rel, _p, _i in _walk_source(years_root)}
 
     runtime.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=".cloud-pages-staging-", dir=str(runtime)))
     try:
         # 1. Old legacy mirror (Twikoo loader already present in its HTML).
-        _copy_tree(legacy_path, staging)
+        _copy_tree(legacy_path, staging, skip_top_dirs=("relations",))
         legacy_html_rels = {rel for rel in legacy_rels if rel.lower().endswith((".html", ".htm"))}
 
-        # 2. New Vite site overlay; local dist/years and dist sitemap are skipped.
-        _copy_tree(dist_path, staging, skip_top_dirs=("years",), skip_top_files=("sitemap-years.xml",))
+        # 2. New Vite site overlay; local dist/years, dist/relations and sitemap are skipped.
+        _copy_tree(
+            dist_path, staging, skip_top_dirs=("years", "relations"),
+            skip_top_files=("sitemap-years.xml",),
+        )
         overlaid = set(dist_rels)
+
+        # 2b. Optional explicit public parent-relation static assets.
+        relations_rels = set()
+        if relations_info is not None:
+            for rel in sorted(relations_info["rels"]):
+                _copy_file(relations_path / rel, staging / "relations" / rel)
+                relations_rels.add(f"relations/{rel}")
+            overlaid.update(relations_rels)
 
         # 3. Public annual pages only.
         for rel, path, _info in _walk_source(years_root):
@@ -753,12 +1227,30 @@ def build(public_pages, *, output=None, legacy=None, dist=None, compat=None,
                 raise PackageError(f"assembled site is missing a dist file: {rel}")
             if (staging / rel).read_bytes() != (dist_path / rel).read_bytes():
                 raise PackageError(f"assembled dist file was modified: {rel}")
+        for rel in sorted(relations_rels):
+            if not (staging / rel).is_file():
+                raise PackageError(f"assembled site is missing a relations file: {rel}")
+            source_rel = rel[len("relations/"):]
+            if (staging / rel).read_bytes() != (relations_path / source_rel).read_bytes():
+                raise PackageError(f"assembled relations file was modified: {rel}")
+        for rel in sorted(public_tree_rels):
+            source_rel = Path(*rel.split("/"))
+            staged_file = staging / "years" / source_rel
+            if not staged_file.is_file() or staged_file.read_bytes() != (years_root / source_rel).read_bytes():
+                raise PackageError(f"assembled public file does not match --public-pages: {rel}")
         for year in YEARS:
             rel = f"years/{year}/index.html"
             if (staging / rel).read_bytes() != year_sources[year].read_bytes():
                 raise PackageError(f"assembled year page does not match --public-pages: {year}")
             if rel in legacy_rels:  # pragma: no cover - legacy has no /years
                 raise PackageError("legacy unexpectedly contains annual pages")
+        years_index_src = years_root / "index.html"
+        if years_index_src.is_file():
+            years_index_rel = "years/index.html"
+            if not (staging / years_index_rel).is_file():
+                raise PackageError("assembled site is missing years/index.html")
+            if (staging / years_index_rel).read_bytes() != years_index_src.read_bytes():
+                raise PackageError("assembled years index does not match --public-pages")
         for rel in surviving_legacy_html:
             target = staging / rel
             if target.is_file() and TWIKOO_MARKER not in target.read_bytes():
@@ -803,6 +1295,10 @@ def build(public_pages, *, output=None, legacy=None, dist=None, compat=None,
         "workerBytes": worker_bytes,
         "redirects": len(redirect_rules),
         "legacyFiles": len(legacy_rels),
+        "relationsFiles": (relations_info or {}).get("files", 0),
+        "relationsBytes": (relations_info or {}).get("bytes", 0),
+        "relationsSourceVersionId": (relations_info or {}).get("sourceVersionId"),
+        "relationsIndexSha256": (relations_info or {}).get("indexSha256"),
         "publicYears": len(year_sources),
         "routes": ("/",) + tuple(f"/{route}/" for route in SPA_ROUTES),
         "twikooInjected": injected,
@@ -820,16 +1316,33 @@ def main(argv=None, *, root=None):
         "--output", default=None,
         help="new/empty output directory inside runtime/ (default: runtime/cloud-pages)",
     )
+    parser.add_argument(
+        "--relations-root", default=None,
+        help="explicit public parent-relation data root (index.json + by-year/); "
+             "omitted means no /relations/ assets are packaged",
+    )
+    parser.add_argument(
+        "--relations-source-version-id", default=None,
+        help="required when a relations root is configured: expected index sourceVersionId (64 hex)",
+    )
+    parser.add_argument(
+        "--relations-index-sha256", default=None,
+        help="optional expected relations/index.json sha256 pin (64 hex)",
+    )
     args = parser.parse_args(argv)
     try:
-        summary = build(args.public_pages, output=args.output, root=root)
+        summary = build(args.public_pages, output=args.output, root=root,
+                        relations_root=args.relations_root,
+                        relations_source_version=args.relations_source_version_id,
+                        relations_index_sha256=args.relations_index_sha256)
     except (PackageError, OSError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
     print(
         f"packaged {summary['files']} files ({summary['bytes']} bytes) -> {summary['output']}; "
         f"_worker.js {summary['workerBytes']} bytes; redirects {summary['redirects']}; "
-        f"public years {summary['publicYears']}; twikoo injected {summary['twikooInjected']}"
+        f"public years {summary['publicYears']}; relations {summary['relationsFiles']}; "
+        f"index {summary['relationsIndexSha256'] or '-'}; twikoo injected {summary['twikooInjected']}"
     )
     return 0
 

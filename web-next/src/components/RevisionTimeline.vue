@@ -1,5 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import RevisionSource from './RevisionSource.vue'
+import { summarizeRevisionProvenance } from '../atlas/revisionSource.js'
 
 const props = defineProps({
   year: { type: [Number, String], default: null }
@@ -249,7 +251,8 @@ function normalizeItem(raw, index) {
   const level = normalizeLevel(raw.level)
   const levelText = level ? LEVEL_LABELS[level] : textOf(raw.level, 16)
   const province = textOf(raw.province, 40)
-  const source = textOf(raw.source, 320)
+  const sourceInfo = summarizeRevisionProvenance(raw, { view: 'history' })
+  const source = textOf(sourceInfo.source.segments.map((part) => part.text).join(' '), 320)
   const createdAt = textOf(raw.createdAt, 40)
   const reviewedAt = textOf(raw.reviewedAt, 40)
   const createdAtLabel = formatDateTime(createdAt)
@@ -793,7 +796,7 @@ onBeforeUnmount(() => {
                 <footer class="rt-card__foot">
                   <div class="rt-basis" :class="{ 'is-empty': !item.source }">
                     <span class="rt-basis__label">依据</span>
-                    <span class="rt-basis__value">{{ item.source || '未注明依据' }}</span>
+                    <span class="rt-basis__value"><RevisionSource :review="item" view="history" /></span>
                   </div>
                   <div v-if="item.secondaryDate" class="rt-dates">
                     <span>{{ item.secondaryDate }}</span>

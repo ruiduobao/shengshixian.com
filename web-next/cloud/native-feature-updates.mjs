@@ -17,6 +17,7 @@ import { validatePublicationMetadata } from './native-publication-binding.mjs';
 export const UPDATE_SCHEMA = 'ctamap-native-feature-updates-v1';
 export const UPDATE_MANIFEST_SCHEMA = 'ctamap-native-feature-update-manifest-v1';
 export const PATCH_SCHEMA = 'ctamap-native-feature-patch-v1';
+export const PATCH_SCHEMA_V2 = 'ctamap-native-feature-patch-v2';
 export const UPDATE_PREFIX = 'native-features/updates/';
 export const PATCH_PREFIX = 'native-features/patches/';
 
@@ -35,6 +36,18 @@ const LEVELS = Object.freeze(['province', 'prefecture', 'county']);
 const PUBLIC_FIELDS = Object.freeze([
   'featureId', 'code', 'name', 'level', 'provinceCode', 'provinceName', 'year', 'kind',
 ]);
+const V2_PATCH_TOP_KEYS = Object.freeze([
+  'schema', 'sourceTable', 'year', 'level', 'featureId', 'baseVersion',
+  'sourceFid', 'baseFeatureSha256', 'from', 'to',
+]);
+const V2_SIDE_KEYS = Object.freeze([
+  'provinceCode', 'bbox', 'featureSha256', 'geometrySha256', 'geometryBytes',
+  'geometryEncoding', 'geometryPrecision', 'geometryCrs',
+]);
+const V2_TO_KEYS = Object.freeze([...V2_SIDE_KEYS, 'feature']);
+const GEOMETRY_ENCODING = 'geojson';
+const GEOMETRY_PRECISION = 'native';
+const GEOMETRY_CRS = 'EPSG:4326';
 const SOURCE_TABLE_RE = /^T([0-9]{4})_(province|prefecture|county)$/;
 const MANIFEST_KEY_RE = /^native-features\/updates\/manifests\/([0-9]{4})\/(province|prefecture|county)\/([0-9a-f]{64})\.json$/;
 const PATCH_KEY_RE = /^native-features\/patches\/([0-9]{4})\/(province|prefecture|county)\/([0-9a-f]{64})\.json$/;
@@ -742,9 +755,158 @@ export async function loadScopeUpdates(options = {}) {
   };
 }
 
+function hasExactKeys(value, keys) {
+  if (!isObject(value)) return false;
+  const actual = Object.keys(value);
+  if (actual.length !== keys.length) return false;
+  return keys.every((key) => hasOwn(value, key));
+}
+
+function validGeometryMetaNumber(value) {
+  return Number.isSafeInteger(value) && value >= 1 && value <= UPDATE_LIMITS.maxPatchBytes;
+}
+
+function scanV2Geometry(geometry, label, fail) {
+  if (geometry === null) return null;
+  const bbox = scanGeometry(geometry, label, fail);
+  function checkRing(ring) {
+    if (!Array.isArray(ring) || ring.length < 4) raise(fail, 503, 'corrupt', `${label}几何环无效`);
+    const first = ring[0];
+    const last = ring[ring.length - 1];
+    if (first.length < 2 || last.length < 2
+      || first[0] !== last[0] || first[1] !== last[1]) {
+      raise(fail, 503, 'corrupt', `${label}几何环未闭合`);
+    }
+  }
+  function checkPolygon(polygon) {
+    if (!Array.isArray(polygon) || polygon.length === 0) {
+      raise(fail, 503, 'corrupt', `${label}几何多边形无效`);
+    }
+    for (const ring of polygon) checkRing(ring);
+  }
+  if (geometry.type === 'Polygon') {
+    checkPolygon(geometry.coordinates);
+  } else {
+    for (const polygon of geometry.coordinates) checkPolygon(polygon);
+  }
+  return bbox;
+}
+
+async function geometryDigest(geometry, fail, label) {
+  const bytes = new TextEncoder().encode(stableStringify(geometry));
+  return { sha256: await sha256Hex(bytes, fail), bytes: bytes.byteLength };
+}
+
+function validateV2SideMeta(side, label, fail, { requireFeature = false } = {}) {
+  if (!hasExactKeys(side, requireFeature ? V2_TO_KEYS : V2_SIDE_KEYS)) {
+    raise(fail, 503, 'corrupt', `${label}字段不符合 v2 白名单`);
+  }
+  const provinceCode = normalizeProvinceCode(side.provinceCode, `${label}.provinceCode`, fail);
+  const bbox = normalizeBBox(side.bbox, `${label}.bbox`, fail);
+  if (!validSha(side.featureSha256) || !validSha(side.geometrySha256)
+    || !validGeometryMetaNumber(side.geometryBytes)) {
+    raise(fail, 503, 'corrupt', `${label}摘要/字节字段无效`);
+  }
+  if (side.geometryEncoding !== GEOMETRY_ENCODING
+    || side.geometryPrecision !== GEOMETRY_PRECISION
+    || side.geometryCrs !== GEOMETRY_CRS) {
+    raise(fail, 503, 'corrupt', `${label}几何编码/精度/坐标系无效`);
+  }
+  return { provinceCode, bbox, featureSha256: side.featureSha256, geometrySha256: side.geometrySha256,
+    geometryBytes: side.geometryBytes };
+}
+
+async function validatePatchV2(raw, expected, fail) {
+  if (!hasExactKeys(raw, V2_PATCH_TOP_KEYS)) {
+    raise(fail, 503, 'corrupt', '原生要素 v2 补丁字段不符合白名单');
+  }
+  if (!validSha(raw.baseVersion)) raise(fail, 503, 'corrupt', '原生要素 v2 补丁 baseVersion 无效');
+  if (expected.baseVersion && raw.baseVersion !== expected.baseVersion) {
+    raise(fail, 503, 'corrupt', '原生要素 v2 补丁 baseVersion 不匹配');
+  }
+  const sourceFid = normalizeSourceFid(raw.sourceFid, '原生要素补丁 sourceFid', fail);
+  if (raw.from !== null && !validSha(raw.baseFeatureSha256)) {
+    raise(fail, 503, 'corrupt', '原生要素补丁 baseFeatureSha256 无效');
+  }
+  if (raw.from === null && raw.baseFeatureSha256 !== null) {
+    raise(fail, 503, 'corrupt', '原生要素补丁新增项不得携带 baseFeatureSha256');
+  }
+  if (raw.from === null && raw.to === null) {
+    raise(fail, 503, 'corrupt', '原生要素补丁没有变更内容');
+  }
+  if (raw.from === null) {
+    if (sourceFid.base !== null) raise(fail, 503, 'corrupt', '原生要素补丁源行 fid 与 from 不一致');
+  } else if (!Number.isSafeInteger(sourceFid.base)) {
+    raise(fail, 503, 'corrupt', '原生要素补丁源行 fid 无效');
+  }
+  if (raw.to === null) {
+    if (sourceFid.next !== null) raise(fail, 503, 'corrupt', '原生要素补丁源行 fid 与 to 不一致');
+  } else if (!Number.isSafeInteger(sourceFid.next)) {
+    raise(fail, 503, 'corrupt', '原生要素补丁源行 fid 无效');
+  }
+
+  let from = null;
+  if (raw.from !== null) {
+    const meta = validateV2SideMeta(raw.from, '原生要素补丁 from', fail);
+    if (meta.featureSha256 !== raw.baseFeatureSha256) {
+      raise(fail, 503, 'corrupt', '原生要素补丁 from.featureSha256 与 baseFeatureSha256 不一致');
+    }
+    if (meta.bbox === null && meta.geometrySha256 !== '74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b'
+      || meta.bbox === null && meta.geometryBytes !== 4) {
+      raise(fail, 503, 'corrupt', '原生要素补丁 from.bbox 与几何摘要不一致');
+    }
+    from = { ...meta };
+  }
+
+  let to = null;
+  let feature = null;
+  if (raw.to !== null) {
+    const meta = validateV2SideMeta(raw.to, '原生要素补丁 to', fail, { requireFeature: true });
+    if (meta.provinceCode === null) raise(fail, 503, 'corrupt', '原生要素补丁 to.provinceCode 无效');
+    feature = validatePublicFeature(raw.to.feature, '原生要素补丁要素', fail);
+    if (feature.properties.featureId !== expected.featureId
+      || feature.properties.level !== expected.level
+      || Number(feature.properties.year) !== expected.year
+      || feature.properties.provinceCode !== meta.provinceCode) {
+      raise(fail, 503, 'corrupt', '原生要素补丁要素身份与元数据不一致');
+    }
+    const computed = scanV2Geometry(feature.geometry, '原生要素补丁要素', fail);
+    if (!sameBBox(meta.bbox, computed)) {
+      raise(fail, 503, 'corrupt', '原生要素补丁 to.bbox 与几何不一致');
+    }
+    const gd = await geometryDigest(feature.geometry, fail, '原生要素补丁要素几何');
+    if (gd.sha256 !== meta.geometrySha256 || gd.bytes !== meta.geometryBytes) {
+      raise(fail, 503, 'corrupt', '原生要素补丁 to.geometrySha256/geometryBytes 校验失败');
+    }
+    const computedFeature = await featureSha256(feature, fail);
+    if (computedFeature !== meta.featureSha256) {
+      raise(fail, 503, 'corrupt', '原生要素补丁 to.featureSha256 校验失败');
+    }
+    to = { ...meta, feature };
+  }
+  return {
+    schema: raw.schema,
+    sourceTable: raw.sourceTable,
+    level: raw.level,
+    year: raw.year,
+    featureId: raw.featureId,
+    sourceFid,
+    baseFeatureSha256: raw.baseFeatureSha256,
+    baseVersion: raw.baseVersion,
+    from,
+    to,
+    feature,
+    catalogueOnly: false,
+    review: null,
+  };
+}
+
 function validatePatchIdentity(raw, expected, fail) {
   if (!isObject(raw)) raise(fail, 503, 'corrupt', '原生要素补丁无效');
-  if (raw.schema !== PATCH_SCHEMA) raise(fail, 503, 'corrupt', '原生要素补丁 schema 无效');
+  const allowV2 = expected.allowPatchV2 === true;
+  if (raw.schema !== PATCH_SCHEMA && !(allowV2 && raw.schema === PATCH_SCHEMA_V2)) {
+    raise(fail, 503, 'corrupt', '原生要素补丁 schema 无效');
+  }
   if (!Number.isSafeInteger(raw.year) || raw.year !== expected.year) {
     raise(fail, 503, 'corrupt', '原生要素补丁年份无效');
   }
@@ -760,6 +922,7 @@ function validatePatchIdentity(raw, expected, fail) {
 
 async function validatePatch(raw, expected, fail) {
   validatePatchIdentity(raw, expected, fail);
+  if (raw.schema === PATCH_SCHEMA_V2) return await validatePatchV2(raw, expected, fail);
   const sourceFid = normalizeSourceFid(raw.sourceFid, '原生要素补丁 sourceFid', fail);
   if (!hasOwn(raw, 'baseFeatureSha256')) {
     raise(fail, 503, 'corrupt', '原生要素补丁缺少 baseFeatureSha256');
@@ -877,12 +1040,15 @@ export async function loadPatchObject(options = {}) {
     raise(fail, 503, 'corrupt', '原生要素补丁摘要校验失败');
   }
   const raw = parseJsonBytes(bytes, '原生要素补丁', fail);
-  const patch = await validatePatch(raw, {
+  const expectedPatch = {
     year,
     level,
     featureId: entry.featureId,
     sourceTable: entry.sourceTable,
-  }, fail);
+  };
+  if (validSha(options.baseVersion)) expectedPatch.baseVersion = options.baseVersion;
+  if (options.allowPatchV2 === true) expectedPatch.allowPatchV2 = true;
+  const patch = await validatePatch(raw, expectedPatch, fail);
   const fromProvince = patch.from ? patch.from.provinceCode : null;
   const toProvince = patch.to ? patch.to.provinceCode : null;
   if (hasOwn(entry, 'fromProvince') && entry.fromProvince !== fromProvince) {
@@ -943,6 +1109,8 @@ export async function loadScopePatches(options = {}) {
       entry,
       year: scopeUpdates.year,
       level: scopeUpdates.level,
+      baseVersion: scopeUpdates.base && scopeUpdates.base.baseVersion,
+      allowPatchV2: options.allowPatchV2 === true,
       fail,
       limits,
     }));
@@ -1043,6 +1211,7 @@ export default {
   UPDATE_SCHEMA,
   UPDATE_MANIFEST_SCHEMA,
   PATCH_SCHEMA,
+  PATCH_SCHEMA_V2,
   UPDATE_LIMITS,
   loadActivation,
   loadScopeUpdates,

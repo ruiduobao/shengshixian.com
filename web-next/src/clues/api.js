@@ -19,6 +19,7 @@
  * 响应经白名单归一化，不向页面透传未约定的内部字段。
  */
 
+import { fetchSessionText } from '../shared/sessionFetch.js'
 import {
   MAX_FILE_BYTES,
   buildFormData,
@@ -137,19 +138,28 @@ function networkError(message) {
 }
 
 /** 读取登录会话；只映射 user.id / user.name 与 providers 布尔值。 */
-export async function fetchAuthSession({ fetchImpl, signal } = {}) {
-  const doFetch = resolveFetch(fetchImpl)
+export async function fetchAuthSession({ fetchImpl, signal, force = false } = {}) {
   let response
   try {
-    response = await doFetch('/api/auth/session', {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      credentials: 'same-origin',
-      cache: 'no-store',
-      signal
-    })
+    if (typeof fetchImpl === 'function') {
+      const doFetch = resolveFetch(fetchImpl)
+      response = await doFetch('/api/auth/session', {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal
+      })
+    } else {
+      const raw = await fetchSessionText('/api/auth/session', { signal, force })
+      response = {
+        status: raw.status,
+        ok: raw.ok,
+        async text() { return raw.text }
+      }
+    }
   } catch (error) {
-    if (isAbortError(error)) throw error
+    if (isAbortError(error) || error?.aborted) throw error
     throw networkError('无法连接登录服务，请检查网络后重试。')
   }
   if (!response) throw new ClueApiError('登录服务未返回响应，请稍后重试。', { kind: 'invalid' })

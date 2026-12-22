@@ -1,8 +1,17 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import RegionExport from '../components/RegionExport.vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import RegionExport from '../components/RegionExportLazy.vue'
+import AtlasEventLinks from '../components/AtlasEventLinks.vue'
 import MapCanvas from '../atlas/MapCanvas.vue'
-import Changes from './Changes.vue'
+// Changes.vue 仅在面板首次打开时动态加载；保留既有 changesMounted/changesOpen 行为，
+// 且不把变更面板代码放入 Atlas 首屏包（无 defineAsyncComponent 的测试 vm 环境回退占位名）。
+const Changes = typeof defineAsyncComponent === 'function'
+  ? defineAsyncComponent(() => import('./Changes.vue'))
+  : 'Changes'
+// 单位分类摘要组件按需加载：汇总数据随组件 chunk 加载，不进入 Atlas 首屏包。
+const UnitCountSummary = typeof defineAsyncComponent === 'function'
+  ? defineAsyncComponent(() => import('../components/UnitCountSummary.vue'))
+  : { name: 'UnitCountSummary' }
 import {
   FALLBACK_YEARS,
   fetchCatalog,
@@ -14,15 +23,30 @@ import {
   nativeAllowsCompleteScopeAll,
   nativeAvailableYears,
   prepareNativeFeatures,
+  prepareNativeMetaAndCounts,
   qualityNotices
 } from '../atlas/api.js'
 import { buildScene, project } from '../atlas/geo.js'
+import {
+  PUBLIC_FEATURE_FIELDS,
+  PUBLIC_FEATURE_LABELS,
+  formatPublicValue,
+  pickPublicProperties
+} from '../atlas/publicProperties.js'
 import {
   geometryGate,
   isGeometryProposal,
   looksLikeGeometry,
   proposalFeatureId
 } from '../atlas/revisions.js'
+import {
+  drillLevelLabel,
+  drillReturnTarget,
+  nextDrillLevel,
+  normalizeDrillLevel,
+  resolveDrillFeatures
+} from '../atlas/drilldown.js'
+import { createParentRelationLoader } from '../atlas/parentRelations.js'
 
 const LEVELS = [
   { key: 'province', label: '省级', short: '省' },
@@ -34,6 +58,33 @@ const LOAD_FAILED_TITLE = '地图暂时未能加载，请重试'
 const LOAD_FAILED_TEXT = '底图与十段线仍可查看。'
 const LOAD_FAILED_HINT = '请重试，底图与十段线仍可查看'
 const CATALOG_LOAD_FAILED_TEXT = '地图目录暂时未能加载，请重试，底图与十段线仍可查看'
+const PARTIAL_COVERAGE_NOTE = '当前仅提供部分范围的数据，未覆盖全国'
+const CONTRACT_INVALID_NOTE = '当前数据信息不完整，暂时无法加载'
+const CONTRACT_CONFLICT_NOTE = '当前数据信息不一致，暂时无法加载'
+
+function publicFailureText(error, fallback = '数据加载失败，请稍后重试。') {
+  const raw = String(error?.message || '').trim()
+  if (!raw) return fallback
+  const internal = /\/api\/|rootVersion|scope|coverage|fullCoverage|partial|featureId|HTTP\s*\d|stack|TypeError|ReferenceError|SyntaxError|JSON/i.test(raw)
+  if (!internal && /无法连接数据服务|请求超时|暂不可用|暂时未能加载/.test(raw)) return raw
+  return fallback
+}
+
+function publicWarnings(list) {
+  if (!Array.isArray(list)) return []
+  const out = []
+  for (const item of list) {
+    const text = String(item || '').trim()
+    if (!text) continue
+    let friendly = ''
+    if (/未认定为原始精度/.test(text)) friendly = '当前结果未确认为原始精度。'
+    else if (/reviewedOverlay|catalogueOnlyIds|格式无效/.test(text)) friendly = '部分附加信息格式异常，已忽略。'
+    else if (/\/api\/|rootVersion|scope|coverage|fullCoverage|precision=|featureId|\bpartial\b/i.test(text)) continue
+    else friendly = text
+    if (friendly && !out.includes(friendly)) out.push(friendly)
+  }
+  return out
+}
 // 区划变更旧入口（/changes/ 分享链接格式）的 view 参数取值归一
 const CHANGES_VIEW_KEYS = { history: 'history', diff: 'diff', diffs: 'diff', reviews: 'reviews' }
 // 变更工作台专用参数：收起面板时从地址清除
@@ -101,6 +152,12 @@ function readQuery() {
   const rawProvince = query.get('province') || ''
   const feature = (query.get('featureId') || '').trim().slice(0, 160)
   const rawView = (query.get('view') || '').trim().toLowerCase()
+  const rawDrillLevel = (query.get('drillLevel') || '').trim().toLowerCase()
+  const drillLevel = normalizeDrillLevel(rawDrillLevel)
+  const drillFeatureId = (query.get('drillId') || '').trim().slice(0, 160)
+  const rawDrillCode = (query.get('drillCode') || '').trim()
+  const drillCode = /^\d{6}$/.test(rawDrillCode) ? rawDrillCode : ''
+  const rawDrillTrail = (query.get('drillTrail') || '').trim()
   return {
     year: yearValue,
     mapYear: mapYearValue,
@@ -108,12 +165,72 @@ function readQuery() {
     province: normProvince(rawProvince),
     featureId: feature,
     changesView: CHANGES_VIEW_KEYS[rawView] || '',
-    changesId: (query.get('id') || '').trim().slice(0, 120)
+    changesId: (query.get('id') || '').trim().slice(0, 120),
+    drillLevel,
+    drillFeatureId,
+    drillCode,
+    drillTrail: rawDrillTrail
+  }
+}
+
+function parseDrillTrail(raw) {
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed.map((entry) => {
+      if (!entry || typeof entry !== 'object') return null
+      const level = normalizeDrillLevel(entry.level)
+      const featureId = String(entry.featureId || '').trim().slice(0, 160)
+      const code = String(entry.code || '').trim()
+      const provinceCode = String(entry.provinceCode || '').trim()
+      if (!level || !/^\d{6}$/.test(provinceCode)) return null
+      if (level === 'prefecture' && !featureId) return null
+      return { level, featureId, code, provinceCode, name: String(entry.name || '').slice(0, 120), year: null }
+    }).filter(Boolean)
+  } catch {
+    return []
+  }
+}
+
+function buildDrillParentFromQuery(query) {
+  const parentLevel = normalizeDrillLevel(query && query.drillLevel)
+  if (!parentLevel) return null
+  if (String(query.level || '') !== nextDrillLevel(parentLevel)) return null
+  const provinceParam = String(query.province || '').trim()
+  if (!/^\d{6}$/.test(provinceParam)) return null
+  const featureId = String(query.drillFeatureId || '').trim().slice(0, 160)
+  // 省级返回路径只需要真实省码；地级下钻仍必须有同年真实 featureId。
+  if (!featureId && !(parentLevel === 'province' && /^\d{6}$/.test(String(query.drillCode || provinceParam)))) return null
+  const code = query.drillCode || (parentLevel === 'province' ? provinceParam : '')
+  return {
+    level: parentLevel,
+    featureId,
+    code,
+    provinceCode: provinceParam,
+    name: '',
+    year: null
   }
 }
 
 const initialQuery = readQuery()
 const initialProvince = initialQuery.province || (initialQuery.level === 'province' ? '' : 'all')
+function initialDrillStack() {
+  const trail = parseDrillTrail(initialQuery.drillTrail)
+  if (trail.length) return trail
+  const parent = buildDrillParentFromQuery({
+    drillLevel: initialQuery.drillLevel,
+    drillFeatureId: initialQuery.drillFeatureId,
+    drillCode: initialQuery.drillCode,
+    level: initialQuery.level,
+    province: initialQuery.province
+  })
+  return parent ? [parent] : []
+}
+function initialDrillParent() {
+  const stack = initialDrillStack()
+  return stack[stack.length - 1] || null
+}
 
 const mapRef = ref(null)
 const searchInput = ref(null)
@@ -121,6 +238,8 @@ const searchWrap = ref(null)
 const notesDialog = ref(null)
 const notesClose = ref(null)
 let notesReturnFocus = null
+const detailPanel = ref(null)
+let detailReturnFocus = null
 
 const years = ref([])
 const yearsWarning = ref('')
@@ -132,6 +251,23 @@ const province = ref(initialProvince)
 const lastProvince = ref(initialProvince)
 const featureId = ref(initialQuery.featureId)
 const hoverId = ref('')
+// 双击下钻父属：{ level:'province'|'prefecture', featureId, code, provinceCode, name, year }
+// drillStack 保存返回路径祖先，drillParent 始终为栈顶；县级返回地级后仍保留省级返回入口。
+const drillStack = ref(initialDrillStack())
+const drillParent = ref(drillStack.value[drillStack.value.length - 1] || null)
+const drillParentFeature = ref(null)
+const drillParentError = ref('')
+const drillParentLoading = ref(false)
+let drillParentSeq = 0
+let drillParentCtrl = null
+// 同年轻量公开父属关系（compact.v1；仅下钻时按年+省懒加载，按 rootVersion 隔离）
+const parentRelationLoader = createParentRelationLoader()
+const drillRelation = ref(null)
+const drillRelationScope = ref('')
+const drillRelationProvince = ref('')
+const drillRelationLoading = ref(false)
+let drillRelationSeq = 0
+let drillRelationCtrl = null
 
 // 区划变更面板：默认收起；/changes 路径或 ?view=…|?id= 旧入口默认打开
 const changesOpen = ref(Boolean(initialQuery.changesView || initialQuery.changesId || isChangesPath()))
@@ -139,6 +275,8 @@ const changesMounted = ref(changesOpen.value)
 const changesView = ref(initialQuery.changesView || 'history')
 
 let hasBooted = false
+// 真实 boot meta rootVersion：同批 native 请求必须显式钉住该根，避免依赖可变全局绑定。
+let bootNativeRootVersion = ''
 let pendingFeatureId = initialQuery.featureId || ''
 let pendingFocus = Boolean(initialQuery.featureId)
 
@@ -186,6 +324,10 @@ const searchRemoteResults = ref([])
 const searchRemoteQuery = ref('')
 const searchRemoteYear = ref(null)
 const searchRemoteLoading = ref(false)
+const searchRemoteError = ref('')
+const searchRemoteErrorQuery = ref('')
+const searchRemoteErrorYear = ref(null)
+const searchRemoteRetry = ref(0)
 let searchRemoteSeq = 0
 let searchRemoteCtrl = null
 let searchRemoteTimer = null
@@ -211,6 +353,11 @@ let supplementActiveKey = ''
 let supplementDoneKeys = new Set()
 let reviewCtrl = null
 let yearsCtrl = null
+let reviewDeferTimer = null
+let reviewDeferToken = 0
+let pendingAuxLoads = null
+let preloadedNativeCounts = null
+let firstGeometryNotified = false
 let inflightKey = ''
 let playTimer = null
 let playTimerResolve = null
@@ -224,6 +371,16 @@ const NATIVE_BATCH_CONCURRENCY = 2
 const NATIVE_BATCH_MAX_PROVINCES = 4
 const NATIVE_PROVINCE_CACHE_MAX = 8
 const nativeProvinceCache = new Map()
+// 根切换（增量几何补丁激活）会改变 rootVersion：批量 native 省缓存键带 rootVersion，
+// 切根时清空旧根条目，避免同一年同层同省复用旧几何。
+function syncNativeProvinceCacheRoot(root) {
+  const next = typeof root === 'string' ? root.trim() : ''
+  if (!next) return ''
+  for (const key of [...nativeProvinceCache.keys()]) {
+    if (!key.startsWith(`${next}|`)) nativeProvinceCache.delete(key)
+  }
+  return next
+}
 // 稳定请求目标键：scopeKey + 可见省集合；区分在途/已提交，防止迟到响应与旧帧残留
 let nationalDenseTargetKey = ''
 let featuresTargetKey = ''
@@ -244,9 +401,41 @@ const catalogMatchesYear = computed(() => Boolean(catalog.value && Number(catalo
 const catalogInherited = computed(() => catalogMatchesYear.value && Boolean(catalog.value?.inherited))
 const catalogSourceYear = computed(() => (catalogMatchesYear.value ? catalog.value?.sourceYear : null))
 const selectedId = computed(() => featureId.value)
+const expectedDrillCountyScope = computed(() => (
+  drillParent.value && drillParent.value.level === 'prefecture'
+    ? `${year.value}|county|${province.value}`
+    : ''
+))
+const drillResolution = computed(() => resolveDrillFeatures(features.value, {
+  level: level.value,
+  year: year.value,
+  drillParent: drillParent.value,
+  parentFeature: drillParentFeature.value,
+  relationDoc: drillParent.value && drillParent.value.level === 'prefecture' ? drillRelation.value : null,
+  provinceCode: province.value,
+  relationProvinceCode: drillRelationProvince.value,
+  complete: !featuresLoading.value,
+  loading: featuresLoading.value,
+  loadedScopeValid: drillParent.value && drillParent.value.level === 'prefecture'
+    ? (featuresKey.value === expectedDrillCountyScope.value && !featuresLoading.value)
+    : true
+}))
+const visibleFeatures = computed(() => drillResolution.value.features)
+const drillNotice = computed(() => drillResolution.value.notice || drillParentError.value || '')
+const drillActive = computed(() => Boolean(drillParent.value))
+const drillParentName = computed(() => {
+  const parent = drillParent.value
+  if (!parent) return ''
+  if (parent.name) return parent.name
+  if (parent.level === 'province') return provinceDisplayName(parent.code || parent.provinceCode)
+  return String(drillParentFeature.value?.name || parent.code || '')
+})
+const drillBackTarget = computed(() => drillReturnTarget(drillParent.value, {
+  provinceName: provinceDisplayName(province.value)
+}))
 const selected = computed(() => {
   if (!featureId.value) return null
-  return features.value.find((item) => item.featureId === featureId.value) || null
+  return visibleFeatures.value.find((item) => item.featureId === featureId.value) || null
 })
 // 省级单省应保留所选六位省码；只有明确为全国（all/空）时才按 all 处理
 const activeProvince = computed(() => {
@@ -307,19 +496,26 @@ const precisionInfo = computed(() => {
       label: partial ? '局部原始精度' : '原始精度',
       note: [partial ? nativeContractNote.value : '', partial && precisionMessage.value ? precisionMessage.value : '', nativeNoteText()].filter(Boolean).join('；'),
       title: partial
-        ? '仅声明范围可用（不宣称全国）的原始坐标；保留采集坐标未简化，其余范围未加载'
-        : '当前显示接口返回的原始坐标；部分早年历史几何属于参考重建，不等同测绘真值'
+        ? '当前仅显示已声明范围内的原始坐标；保留采集坐标未简化，其余范围未加载'
+        : '当前显示原始坐标；部分早年历史几何属于参考重建，不等同测绘真值'
     }
   }
   if (precision.value === 'unavailable') {
     const partialAll = nativeContractStateName.value === 'partial_unavailable'
+    const rangeTooLarge = !partialAll && isNationwideDenseRangeLimit(precisionMessage.value)
     return {
-      key: partialAll ? 'partial_unavailable' : 'unavailable',
-      label: partialAll ? '局部原始精度' : '原始精度暂时未能加载',
-      note: loading ? '原始精度加载中…' : (precisionMessage.value || (partialAll ? '当前版本仅声明有限局部覆盖，不宣称覆盖全国' : LOAD_FAILED_HINT)),
+      key: partialAll ? 'partial_unavailable' : (rangeTooLarge ? 'too_large' : 'unavailable'),
+      label: partialAll ? '局部原始精度' : (rangeTooLarge ? '范围过大' : '原始精度暂时未能加载'),
+      note: loading
+        ? '原始精度加载中…'
+        : (precisionMessage.value || (partialAll
+          ? PARTIAL_COVERAGE_NOTE
+          : (rangeTooLarge ? '全国地级/县级原始精度范围过大，请选择省份或放大到可见省后查看' : LOAD_FAILED_HINT))),
       title: partialAll
-        ? '局部覆盖（全国范围未覆盖）：当前版本仅声明有限局部覆盖，不宣称覆盖全国'
-        : (precisionMessage.value || `原始精度暂时未能加载，${LOAD_FAILED_HINT}`)
+        ? `${PARTIAL_COVERAGE_NOTE}；请改用可用年份、层级或省份`
+        : (rangeTooLarge
+          ? (precisionMessage.value || '全国地级/县级原始精度范围过大，请选择省份或放大到可见省后查看')
+          : (precisionMessage.value || `原始精度暂时未能加载，${LOAD_FAILED_HINT}`))
     }
   }
   if (precision.value === 'mixed') {
@@ -427,8 +623,8 @@ function levelButtonTitle(key) {
   const item = LEVELS.find((entry) => entry.key === key)
   const label = item ? item.label : key
   const count = levelCount(key)
-  if (count == null) return `${label}：原始精度记录统计未就绪`
-  return `${label}：原始精度记录 ${count} 条（含 00 载体；仅名录单列为其中子集）`
+  if (count == null) return `${label}：统计加载中`
+  return `${label}：记录 ${count} 条`
 }
 
 async function loadNativeLevelCounts(y, signal) {
@@ -439,6 +635,15 @@ async function loadNativeLevelCounts(y, signal) {
     nativeCountsLoading.value = false
     return null
   }
+  // Atlas boot may already have obtained validated counts together with the
+  // scoped root meta in one request; consume that snapshot instead of re-fetching.
+  if (preloadedNativeCounts && Number(preloadedNativeCounts.year) === Number(y)) {
+    const counts = preloadedNativeCounts
+    preloadedNativeCounts = null
+    nativeLevelCounts.value = counts
+    nativeCountsLoading.value = false
+    return counts
+  }
   nativeCountsLoading.value = true
   try {
     const counts = await fetchNativeLevelCounts(y, signal)
@@ -447,8 +652,8 @@ async function loadNativeLevelCounts(y, signal) {
     return counts
   } catch (error) {
     if (seq !== nativeCountsSeq || isAbortError(error)) return null
-    logLoadFailure('原始记录统计加载失败', error)
-    nativeCountsError.value = '原始记录统计暂不可用'
+    logLoadFailure('记录统计加载失败', error)
+    nativeCountsError.value = '统计暂不可用，请稍后重试'
     return null
   } finally {
     if (seq === nativeCountsSeq) nativeCountsLoading.value = false
@@ -462,10 +667,14 @@ const scenePrecision = computed(() => (precision.value === 'native' || precision
 // 仅名录要素（边界待核）默认不参与绘制；需用户明确开启“原始参考”才按真实数据查看
 const sceneFeatures = computed(() => {
   const hidden = catalogueOnlyIds.value
-  if (showCatalogueReference.value || !hidden.size) return features.value
-  return features.value.filter((feature) => !hidden.has(feature.featureId))
+  if (showCatalogueReference.value || !hidden.size) return visibleFeatures.value
+  return visibleFeatures.value.filter((feature) => !hidden.has(feature.featureId))
 })
-const scene = computed(() => buildScene(sceneFeatures.value, { precision: scenePrecision.value }))
+const scene = computed(() => buildScene(sceneFeatures.value, {
+  precision: scenePrecision.value,
+  // 把已提交 rootVersion 纳入几何缓存键，避免同引用/同 scope 重载时复用旧根 path/bbox。
+  geometryVersion: typeof nativeContract.value?.rootVersion === 'string' ? nativeContract.value.rootVersion : ''
+}))
 // 目录/原始精度不可用时仍保留可用的全国（或已选省）底图范围（投影坐标），
 // 让真实底图瓦片与打包十段线保持可见/可操作；有真实要素时始终使用 scene.bbox。
 const FALLBACK_NATIONAL_LONLAT = [73, 18, 135, 54]
@@ -481,6 +690,35 @@ function projectedLonLatBBox(west, south, east, north) {
   if (!xs.length || !ys.length) return null
   return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]
 }
+function featureProjectedBBox(feature) {
+  const geometry = feature && feature.geometry
+  if (!geometry || typeof geometry !== 'object') return null
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  const visit = (node) => {
+    if (!Array.isArray(node)) return
+    if (node.length >= 2 && typeof node[0] === 'number' && typeof node[1] === 'number') {
+      const [x, y] = project(node[0], node[1])
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return
+      if (x < minX) minX = x
+      if (x > maxX) maxX = x
+      if (y < minY) minY = y
+      if (y > maxY) maxY = y
+      return
+    }
+    for (const child of node) visit(child)
+  }
+  visit(geometry.coordinates)
+  if (![minX, minY, maxX, maxY].every(Number.isFinite) || maxX <= minX || maxY <= minY) return null
+  return [minX, minY, maxX, maxY]
+}
+const drillFrameBBox = computed(() => {
+  if (drillResolution.value.binding !== 'unbound') return null
+  const frameFeature = drillResolution.value.frameFeature || drillParentFeature.value
+  return frameFeature ? featureProjectedBBox(frameFeature) : null
+})
 const fallbackMapBBox = computed(() => {
   const entries = Array.isArray(catalog.value?.levels?.province) ? catalog.value.levels.province : []
   const active = activeProvince.value
@@ -503,7 +741,9 @@ const fallbackMapBBox = computed(() => {
   return projectedLonLatBBox(...FALLBACK_NATIONAL_LONLAT)
 })
 // 正常加载/健康状态保持原有 MapCanvas 输入（scene.bbox）；仅在加载结束且确实失败/不可用时兜底。
+// 无法唯一绑定的地级->县级下钻：items 保留省内县区，bbox 框定所选地级范围。
 const mapBBox = computed(() => {
+  if (drillFrameBBox.value) return drillFrameBBox.value
   if (scene.value.bbox) return scene.value.bbox
   if (loading.value) return null
   if (catalogError.value || featuresError.value || precision.value === 'unavailable') return fallbackMapBBox.value
@@ -512,7 +752,7 @@ const mapBBox = computed(() => {
 const items = computed(() => scene.value.items)
 const selectedIsCatalogueOnly = computed(() => Boolean(featureId.value) && catalogueOnlyIds.value.has(featureId.value))
 const catalogueOnlyCount = computed(() => catalogueOnlyIds.value.size)
-const noGeometryCount = computed(() => features.value.filter((feature) => !feature || !feature.geometry).length)
+const noGeometryCount = computed(() => visibleFeatures.value.filter((feature) => !feature || !feature.geometry).length)
 const drawnCount = computed(() => items.value.length)
 
 const yearIndex = computed(() => {
@@ -568,13 +808,45 @@ const emptyState = computed(() => {
     const text = catalogError.value && !precisionMessage.value.includes(catalogError.value)
       ? `${precisionMessage.value}；目录：${catalogError.value}`
       : precisionMessage.value
-    return { kind: 'empty', title: '当前范围原始精度未加载', text, canRetry: true }
+    if (isNationwideDenseRangeLimit(precisionMessage.value)) {
+      return { kind: 'too_large', title: '原始精度范围过大', text, canRetry: false }
+    }
+    if (nativeContractStateName.value === 'partial_unavailable') {
+      return { kind: 'restricted', title: '当前范围原始精度未加载', text, canRetry: false }
+    }
+    return { kind: 'unavailable', title: '当前范围原始精度未加载', text, canRetry: true }
   }
   // 仅在没有可绘制要素时用 emptyState 呈现目录失败；native 成功时目录错误只留 rail 提示，不遮挡地图。
   if (catalogError.value && !features.value.length) {
     return { kind: 'error', title: LOAD_FAILED_TITLE, text: LOAD_FAILED_TEXT, canRetry: true }
   }
-  if (!features.value.length) {
+  if (!features.value.length && precision.value === 'mixed') {
+    const text = [precisionMessage.value || '仅部分范围已加载原始精度', catalogError.value].filter(Boolean).join('；')
+    return { kind: 'partial', title: '当前范围原始精度未完整加载', text, canRetry: true }
+  }
+  if (!visibleFeatures.value.length) {
+    if (drillParent.value) {
+      if (drillParentError.value) {
+        return { kind: 'error', title: '所选上级边界加载失败', text: drillParentError.value, canRetry: true }
+      }
+      if (drillResolution.value.binding === 'year_mismatch') {
+        return { kind: 'empty', title: '下钻父级年份不一致', text: '请返回上一级或切换年份查看。', canRetry: false }
+      }
+      if (drillResolution.value.binding === 'no_lower_level') {
+        return {
+          kind: 'empty',
+          title: `${year.value || ''} 年所选地级无下辖县级单位`,
+          text: drillResolution.value.notice || '所选地级在当年没有下辖县级单位。',
+          canRetry: false
+        }
+      }
+      return {
+        kind: 'empty',
+        title: `${year.value || ''} 年所选${drillLevelLabel(drillParent.value.level)}暂无${levelLabel.value}数据`,
+        text: drillResolution.value.notice || '当前所选上级在此年份没有可见下级单位，可返回上一级或切换年份查看。',
+        canRetry: false
+      }
+    }
     const scopeText = province.value === 'all' ? '全国' : `${provinceName.value}（${province.value}）`
     return {
       kind: 'empty',
@@ -586,6 +858,100 @@ const emptyState = computed(() => {
     }
   }
   return null
+})
+
+const currentScopeLabel = computed(() => {
+  const lv = levelLabel.value
+  const parent = drillParent.value
+  if (parent) {
+    const parentName = drillParentName.value || String(parent.code || '')
+    if (parent.level === 'prefecture') {
+      const provName = provinceDisplayName(parent.provinceCode || province.value)
+      return `${provName} · ${parentName}（${lv}）`
+    }
+    return `${parentName || provinceDisplayName(parent.code || parent.provinceCode)}（${lv}）`
+  }
+  const active = activeProvince.value
+  if (active !== 'all') return `${provinceDisplayName(active)}（${lv}）`
+  const contract = nativeContract.value
+  const partial = precision.value !== 'native'
+    || nativeContractStateName.value === 'partial'
+    || nativeContractStateName.value === 'partial_unavailable'
+    || !contract
+    || contract.fullCoverage !== true
+    || contract.partial === true
+  return partial ? `部分范围 · 已加载${lv}（非全国）` : `全国（${lv}）`
+})
+// 范围摘要仅在对应范围数据完整时给数值：完整单省/完整全国用共享汇总，
+// 下钻须完成绑定且当前范围要素与合同一致；局部/错误/未知与真实空分开，绝不把不完整行当全国总数。
+const unitSummaryState = computed(() => {
+  if (loading.value || featuresLoading.value || drillParentLoading.value || drillRelationLoading.value) {
+    return { mode: 'loading' }
+  }
+  if (featuresError.value) {
+    return { mode: 'error', text: '统计暂不可用' }
+  }
+  if (drillParent.value && drillParentError.value) {
+    return { mode: 'error', text: '所选上级暂不可用' }
+  }
+  if (precision.value === 'unavailable') {
+    return { mode: 'error', text: '统计暂不可用' }
+  }
+  const partialState = precision.value === 'mixed'
+    || nativeContractStateName.value === 'partial_unavailable'
+  const parent = drillParent.value
+  if (parent) {
+    const completeScope = precision.value === 'native'
+      && featuresKey.value === currentScope().key
+      && Boolean(nativeContract.value)
+      && nativeContractStateName.value !== 'partial_unavailable'
+      && !(nativeContract.value.fullCoverage === true && nativeContract.value.partial === true)
+    if (partialState || !completeScope) {
+      return { mode: 'partial', text: '局部范围，暂不显示总数' }
+    }
+    const binding = drillResolution.value.binding
+    if (binding === 'no_lower_level') {
+      return { mode: 'empty', text: '该层暂无下级单位' }
+    }
+    if (binding === 'resolved') {
+      if (!visibleFeatures.value.length) {
+        return { mode: 'empty', text: '该层暂无单位' }
+      }
+      return { mode: 'local', features: visibleFeatures.value }
+    }
+    return { mode: 'partial', text: '下钻范围待确认，暂不显示总数' }
+  }
+  if (precision.value === 'loading') {
+    return { mode: 'loading' }
+  }
+  const emptyKind = emptyState.value?.kind || ''
+  if (emptyKind === 'error') {
+    return { mode: 'error', text: '统计暂不可用' }
+  }
+  if (!features.value.length) {
+    if (emptyKind === 'empty' && precision.value === 'native' && featuresKey.value === currentScope().key) {
+      return { mode: 'empty', text: '该层暂无单位' }
+    }
+    return { mode: 'partial', text: '局部范围，暂不显示总数' }
+  }
+  if (partialState || precision.value !== 'native' || featuresKey.value !== currentScope().key) {
+    return { mode: 'partial', text: '局部范围，暂不显示总数' }
+  }
+  if (!nativeContract.value) {
+    return { mode: 'partial', text: '当前范围信息不完整' }
+  }
+  const active = activeProvince.value
+  if (active === 'all') {
+    const contract = nativeContract.value
+    if (contract.fullCoverage !== true || contract.partial === true || nativeContractStateName.value !== 'native') {
+      return { mode: 'partial', text: '部分覆盖，暂不显示全国总数' }
+    }
+    return { mode: 'shared', scope: 'all' }
+  }
+  if (!/^\d{6}$/.test(String(active || ''))) {
+    return { mode: 'partial', text: '当前范围信息不完整' }
+  }
+  return { mode: 'shared', scope: active }
 })
 
 const notes = computed(() => {
@@ -603,7 +969,7 @@ const notes = computed(() => {
     list.push({
       key: 'early',
       label: '参考数据',
-      text: '1949–1979 年为早期分级参考数据，仅供研究参考；R1 仅作溯源标识。'
+      text: '1949–1979 年为早期分级参考数据，仅供研究参考。'
     })
   }
   if (y === 1959) {
@@ -617,7 +983,7 @@ const notes = computed(() => {
     list.push({
       key: 'r1',
       label: '已知局限',
-      text: '沿用早期溯源批次 R1 成果，存在已知局限，请谨慎使用。'
+      text: '沿用早期参考成果，存在已知局限，请谨慎使用。'
     })
   }
   list.push({
@@ -686,48 +1052,52 @@ function nativeContractMeta(result) {
   }
 }
 
-function partialCoverageNote(meta, requestedProvince) {
-  const scope = meta.scope || (meta.coverage && meta.coverage.mode) || 'partial'
+function partialCoverageNote(meta) {
   const coverage = meta.coverage || {}
   const bits = []
-  if (Array.isArray(coverage.years) && coverage.years.length) bits.push('年份=' + coverage.years.join(','))
-  if (Array.isArray(coverage.levels) && coverage.levels.length) bits.push('层级=' + coverage.levels.join(','))
-  if (Array.isArray(coverage.provinces) && coverage.provinces.length) bits.push('省份=' + coverage.provinces.join(','))
-  const preview = meta.previewOnly === true || /preview/i.test(String(scope))
-  const scopeText = scope + (bits.length ? '（' + bits.join('；') + '）' : '') + (preview ? '（预览）' : '')
-  const requested = requestedProvince ? '；请求=' + requestedProvince : ''
-  return '仅声明范围可用：' + scopeText + '（不宣称全国）' + requested
+  if (Array.isArray(coverage.years) && coverage.years.length) bits.push('年份：' + coverage.years.join('、'))
+  if (Array.isArray(coverage.levels) && coverage.levels.length) bits.push('层级：' + coverage.levels.map((item) => LEVEL_LABEL[item] || '其他层级').join('、'))
+  if (Array.isArray(coverage.provinces) && coverage.provinces.length) bits.push('省份：' + coverage.provinces.map((code) => provinceDisplayName(code)).join('、'))
+  const preview = meta.previewOnly === true
+  const detail = bits.length ? '（' + bits.join('；') + '）' : ''
+  return '当前仅提供部分范围的数据' + detail + (preview ? '，尚在预览' : '') + '，不宣称覆盖全国。'
 }
 
 function nativeContractState(meta, requestedProvince, requestedYear = null, requestedLevel = null) {
-  if (!meta.rootVersion) return { ok: false, state: 'unavailable', note: '接口未返回完整覆盖标记（缺少 rootVersion）' }
-  if (typeof meta.fullCoverage !== 'boolean') return { ok: false, state: 'unavailable', note: '接口未返回完整覆盖标记' }
+  if (!meta.rootVersion) return { ok: false, state: 'unavailable', note: CONTRACT_INVALID_NOTE }
+  if (typeof meta.fullCoverage !== 'boolean') return { ok: false, state: 'unavailable', note: CONTRACT_INVALID_NOTE }
   if (meta.fullCoverage === true) {
-    if (meta.partial === true) return { ok: false, state: 'unavailable', note: '接口覆盖标记矛盾（fullCoverage=true 且 partial=true）' }
+    if (meta.partial === true) return { ok: false, state: 'unavailable', note: CONTRACT_CONFLICT_NOTE }
     return { ok: true, state: 'native', note: '' }
   }
-  if (meta.partial !== true) return { ok: false, state: 'unavailable', note: '接口未返回完整覆盖标记' }
+  if (meta.partial !== true) return { ok: false, state: 'unavailable', note: CONTRACT_INVALID_NOTE }
   const coverage = meta.coverage
   if (!coverage || coverage.complete === true || coverage.fullCoverage === true || coverage.notNationwide === false) {
-    return { ok: false, state: 'unavailable', note: '接口未返回完整覆盖标记（局部范围无有效 coverage）' }
+    return { ok: false, state: 'unavailable', note: CONTRACT_INVALID_NOTE }
   }
   if (String(requestedProvince) === 'all') {
     if (nativeAllowsCompleteScopeAll(meta, requestedYear, requestedLevel, 'all')) {
-      return { ok: true, state: 'partial', note: partialCoverageNote(meta, requestedProvince) }
+      return { ok: true, state: 'partial', note: partialCoverageNote(meta) }
     }
-    return { ok: false, state: 'partial_unavailable', note: '局部覆盖（全国范围未覆盖）：当前版本仅声明有限局部覆盖，不宣称覆盖全国' }
+    return { ok: false, state: 'partial_unavailable', note: PARTIAL_COVERAGE_NOTE }
   }
-  return { ok: true, state: 'partial', note: partialCoverageNote(meta, requestedProvince) }
+  return { ok: true, state: 'partial', note: partialCoverageNote(meta) }
 }
 
 function isPartialNationwideError(error) {
   const status = Number(error?.status ?? error?.response?.status ?? 0)
   const code = String(error?.code ?? error?.payload?.code ?? error?.response?.code ?? '')
   const message = String(error?.message || '')
-  return status === 409 || code === 'partial_coverage_nationwide_unavailable' || /partial_coverage_nationwide_unavailable|当前根仅声明有限局部覆盖|当前版本仅声明有限局部覆盖|局部覆盖（全国(?:不可用|范围未覆盖)）/.test(message)
+  return status === 409 || code === 'partial_coverage_nationwide_unavailable' || /partial_coverage_nationwide_unavailable|当前根仅声明有限局部覆盖|当前版本仅声明有限局部覆盖|当前仅提供部分范围的数据|局部覆盖（全国(?:不可用|范围未覆盖)）/.test(message)
 }
 
-// 精确核对原图结果：precision 必须明确为 native，且年度/层级/省码/featureId/重复冲突均与请求一致
+// 全国地级/县级“范围过大”是范围限制状态，不是成功空范围或网络/合同失败。
+function isNationwideDenseRangeLimit(value) {
+  return /全国地级\/县级原始精度范围过大|请选择省份或放大到可见省后查看/.test(String(value || ''))
+}
+
+// 精确核对原图结果：precision 必须明确为 native，且年度/层级/省码/featureId/重复冲突均与请求一致。
+// 合法空范围（无 targetId 且 features=[]）通过合同/范围核对后属于成功结果；单要素仍需恰好 1 个命中。
 function scopeMatchesNativeResult(result, scope, targetId = '') {
   if (!result || typeof result !== 'object') return false
   if (normalizePrecision(result.precision) !== 'native') return false
@@ -736,7 +1106,6 @@ function scopeMatchesNativeResult(result, scope, targetId = '') {
   if (String(result.level) !== String(scope.level)) return false
   if (String(result.province) !== String(scope.province)) return false
   const list = Array.isArray(result.features) ? result.features : []
-  if (!list.length) return false
   const ids = new Set()
   for (const feature of list) {
     const id = feature && feature.featureId != null ? String(feature.featureId) : ''
@@ -928,43 +1297,189 @@ function nativeBatchAbortError() {
   return error
 }
 
-// 按可见省/选区批量请求同年 native；并发受限、组件级 LRU 缓存、AbortSignal 取消
+async function fetchNativeBatchMetaRoot(signal) {
+  if (typeof prepareNativeFeatures !== 'function') return ''
+  const meta = await prepareNativeFeatures(signal)
+  return typeof meta?.rootVersion === 'string' ? meta.rootVersion.trim() : ''
+}
+
+function nativeBatchStaleRootError(message = '原始精度数据校验未通过（同批根版本不一致）') {
+  const error = new Error(message)
+  error.staleRootVersion = true
+  return error
+}
+
+// 按可见省/选区批量请求同年 native；并发受限、组件级 LRU 缓存、AbortSignal 取消。
+// 根切换处理：先用服务端 meta 验证当前根，再统一提交同一根的 results/缓存，不按响应顺序猜根。
 async function fetchNativeProvinceBatch(yearValue, levelValue, codes, signal) {
   const results = []
   const failed = []
   let cursor = 0
+  let batchRoot = typeof nativeContract.value?.rootVersion === 'string' ? nativeContract.value.rootVersion.trim() : ''
+  if (!batchRoot) {
+    batchRoot = typeof bootNativeRootVersion === 'string' ? bootNativeRootVersion.trim() : ''
+  }
+  const requestedHasCache = codes.some((code) => {
+    const suffix = `|${yearValue}|${levelValue}|${code}`
+    for (const key of nativeProvinceCache.keys()) {
+      if (key.endsWith(suffix)) return true
+    }
+    return false
+  })
+  let cacheAllowed = true
+  if (!batchRoot || requestedHasCache) {
+    // 全旧缓存命中或尚无已知根时，先向服务端确认当前根；不可仅凭旧缓存/响应顺序猜根。
+    let metaRoot = ''
+    let metaError = null
+    try {
+      metaRoot = await fetchNativeBatchMetaRoot(signal)
+    } catch (error) {
+      if (isAbortError(error) || signal?.aborted) throw error
+      metaError = error
+    }
+    if (!metaRoot) {
+      // 元数据缺根/校验失败：fail closed，不接受任何旧缓存结果，并清掉未核组件缓存。
+      nativeProvinceCache.clear()
+      const error = metaError || new Error('原精度要素根元数据无效：缺少 rootVersion')
+      if (!error.code) error.code = 'missing_root_version'
+      for (const code of codes) failed.push({ code, error })
+      failed.sort((a, b) => codes.indexOf(a.code) - codes.indexOf(b.code))
+      return { results: [], failed }
+    }
+    bootNativeRootVersion = metaRoot
+    if (!batchRoot || metaRoot !== batchRoot) {
+      batchRoot = syncNativeProvinceCacheRoot(metaRoot) || metaRoot
+    } else {
+      syncNativeProvinceCacheRoot(batchRoot)
+    }
+  } else if (batchRoot) {
+    syncNativeProvinceCacheRoot(batchRoot)
+  }
+  const outcomes = []
+  let verificationTask = null
+  async function verifyCandidateRoot(candidateRoot) {
+    if (!candidateRoot) return false
+    if (candidateRoot === batchRoot) return true
+    if (!verificationTask) {
+      verificationTask = (async () => {
+        let metaRoot = ''
+        try {
+          metaRoot = await fetchNativeBatchMetaRoot(signal)
+        } catch (error) {
+          if (isAbortError(error) || signal?.aborted) throw error
+          metaRoot = ''
+        }
+        if (metaRoot) {
+          bootNativeRootVersion = metaRoot
+          if (metaRoot !== batchRoot) {
+            batchRoot = syncNativeProvinceCacheRoot(metaRoot) || metaRoot
+          }
+        }
+        return batchRoot
+      })()
+      try {
+        await verificationTask
+      } finally {
+        verificationTask = null
+      }
+    } else {
+      await verificationTask
+    }
+    return candidateRoot === batchRoot
+  }
   async function worker() {
     while (cursor < codes.length) {
       const code = codes[cursor++]
       if (signal?.aborted) throw nativeBatchAbortError()
-      const cacheKey = `${yearValue}|${levelValue}|${code}`
-      const cached = nativeProvinceCache.get(cacheKey)
-      if (cached) {
-        results.push({ code, result: cached })
-        continue
+      const requestRoot = batchRoot
+      if (cacheAllowed && requestRoot) {
+        const cached = nativeProvinceCache.get(`${requestRoot}|${yearValue}|${levelValue}|${code}`)
+        if (cached) {
+          const cachedRoot = typeof cached?.rootVersion === 'string' ? cached.rootVersion.trim() : ''
+          outcomes.push({ code, result: cached, resultRoot: cachedRoot })
+          continue
+        }
       }
-      try {
-        const result = await fetchNativeFeatures({ year: yearValue, level: levelValue, province: code }, signal)
+      let tries = 0
+      while (true) {
         if (signal?.aborted) throw nativeBatchAbortError()
-        if (!scopeMatchesNativeResult(result, { year: yearValue, level: levelValue, province: code })) {
-          const cs = nativeContractState(nativeContractMeta(result), code)
-          throw new Error('原始精度数据校验未通过（' + (cs.ok ? '年度/层级/省码/标识或重复冲突' : cs.note) + '）')
+        const attemptRoot = batchRoot
+        try {
+          const request = { year: yearValue, level: levelValue, province: code }
+          // 真实 boot meta/当前已核根显式传入，和 api.js 的显式 rootVersion 合同一致。
+          if (attemptRoot) request.rootVersion = attemptRoot
+          const result = await fetchNativeFeatures(request, signal)
+          if (signal?.aborted) throw nativeBatchAbortError()
+          const resultRoot = typeof result?.rootVersion === 'string' ? result.rootVersion.trim() : ''
+          if (!resultRoot) {
+            const error = new Error('原始精度数据校验未通过（缺少 rootVersion）')
+            error.missingRootVersion = true
+            failed.push({ code, error })
+            break
+          }
+          if (resultRoot !== batchRoot) {
+            // 根变化必须先用服务端 meta 验证，绝不按响应到达顺序切换 batchRoot。
+            const verified = await verifyCandidateRoot(resultRoot)
+            if (!verified) {
+              failed.push({ code, error: nativeBatchStaleRootError() })
+              break
+            }
+          }
+          if (!scopeMatchesNativeResult(result, { year: yearValue, level: levelValue, province: code })) {
+            const cs = nativeContractState(nativeContractMeta(result), code)
+            throw new Error('原始精度数据校验未通过（' + (cs.ok ? '年度/层级/省码/标识或重复冲突' : cs.note) + '）')
+          }
+          outcomes.push({ code, result, resultRoot })
+          break
+        } catch (error) {
+          if (isAbortError(error) || signal?.aborted) throw error
+          const errorCode = String(error?.code || '')
+          if (tries === 0 && (errorCode === 'stale_root_version' || errorCode === 'missing_root_version')) {
+            // 真实 api.js 对显式钉住的旧根响应会抛 stale_root_version；先用 meta 刷新服务端
+            // 根并清旧缓存，再仅重试一次，仍不按响应顺序猜根。
+            let metaRoot = ''
+            try {
+              metaRoot = await fetchNativeBatchMetaRoot(signal)
+            } catch (refreshError) {
+              if (isAbortError(refreshError) || signal?.aborted) throw refreshError
+              metaRoot = ''
+            }
+            if (metaRoot) {
+              bootNativeRootVersion = metaRoot
+              if (metaRoot !== batchRoot) {
+                batchRoot = syncNativeProvinceCacheRoot(metaRoot) || metaRoot
+              }
+            }
+            if (batchRoot && batchRoot !== attemptRoot) {
+              tries += 1
+              continue
+            }
+          }
+          failed.push({ code, error })
+          break
         }
-        nativeProvinceCache.set(cacheKey, result)
-        while (nativeProvinceCache.size > NATIVE_PROVINCE_CACHE_MAX) {
-          const oldest = nativeProvinceCache.keys().next().value
-          nativeProvinceCache.delete(oldest)
-        }
-        results.push({ code, result })
-      } catch (error) {
-        if (isAbortError(error) || signal?.aborted) throw error
-        failed.push({ code, error })
       }
     }
   }
   const concurrency = Math.max(1, Math.min(NATIVE_BATCH_CONCURRENCY, codes.length))
   await Promise.all(Array.from({ length: concurrency }, () => worker()))
+  // 所有响应验证为同一最终根后再统一提交 results/缓存；旧根缓存命中绝不混入。
+  const commitRoot = batchRoot
+  if (commitRoot) syncNativeProvinceCacheRoot(commitRoot)
+  for (const outcome of outcomes) {
+    if (!commitRoot || outcome.resultRoot !== commitRoot) {
+      failed.push({ code: outcome.code, error: nativeBatchStaleRootError('原始精度数据校验未通过（根版本不一致）') })
+      continue
+    }
+    nativeProvinceCache.set(`${commitRoot}|${yearValue}|${levelValue}|${outcome.code}`, outcome.result)
+    results.push({ code: outcome.code, result: outcome.result })
+  }
+  while (nativeProvinceCache.size > NATIVE_PROVINCE_CACHE_MAX) {
+    const oldest = nativeProvinceCache.keys().next().value
+    nativeProvinceCache.delete(oldest)
+  }
   results.sort((a, b) => codes.indexOf(a.code) - codes.indexOf(b.code))
+  failed.sort((a, b) => codes.indexOf(a.code) - codes.indexOf(b.code))
   return { results, failed }
 }
 
@@ -1037,6 +1552,7 @@ async function loadNationalDenseNative(yearValue, levelValue, codes, signal) {
   if (!codes.length) {
     return {
       kind: 'national-dense',
+      scopeLimited: true,
       features: [],
       precision: 'unavailable',
       precisionMessage: `全国地级/县级原始精度范围过大，请选择省份或放大到可见省后查看；已加载范围：无；未加载：${formatProvinceRange(catalogProvinceCodes)}`,
@@ -1075,7 +1591,7 @@ async function loadNationalDenseNative(yearValue, levelValue, codes, signal) {
     features: merged.features,
     precision: fullyLoaded ? 'native' : 'partial',
     precisionMessage: `已加载范围：${formatProvinceRange(loadedCodes)}，未加载：${formatProvinceRange(unloadedCodes)}${failedNote}`,
-    nativeNote: merged.warnings.join('；'),
+    nativeNote: publicWarnings(merged.warnings).join('；'),
     catalogueOnlyIds: merged.catalogueOnlyIds,
     reviewedOverlay: merged.reviewedOverlay,
     loadedCodes,
@@ -1093,7 +1609,19 @@ async function loadNationalDenseNative(yearValue, levelValue, codes, signal) {
 
 function mergeNativeFeatures(result, { kind = 'feature', targetFeatureId = '' } = {}) {
   let list = Array.isArray(result?.features) ? result.features : []
-  if (!list.length) throw new Error('原始精度数据为空')
+  if (!list.length) {
+    // 无目标 featureId 的合法空范围是成功结果：不改动几何；若当前范围本无要素，
+    // 保留 native 精度状态让 emptyState 呈现“暂无数据”，而不是误报为空/失败。
+    if (targetFeatureId) throw new Error('原始精度数据为空')
+    const scope = currentScope()
+    const nationalDense = scope.province === 'all' && scope.level !== 'province'
+    if (!features.value.length && !nationalDense) {
+      precision.value = 'native'
+      precisionMessage.value = ''
+      precisionPartialKind.value = ''
+    }
+    return
+  }
   if (kind === 'feature' && targetFeatureId) {
     // 单区补载必须能关联到所选区划，避免把不匹配的要素错误归并
     const requested = list.find((feature) => feature.featureId === targetFeatureId)
@@ -1194,7 +1722,7 @@ function requestSupplement({ provinceCode, featureId: targetFeatureId = '', kind
       nativeContractRequested.value = pv
       nativeContractStateName.value = resultContract.state
       nativeContractNote.value = resultContract.note || ''
-      nativeNote.value = Array.isArray(result.warnings) ? result.warnings.join('；') : ''
+      nativeNote.value = publicWarnings(result.warnings).join('；')
       reviewedOverlay.value = result.reviewedOverlay && typeof result.reviewedOverlay === 'object'
         ? result.reviewedOverlay
         : null
@@ -1230,7 +1758,7 @@ function requestSupplement({ provinceCode, featureId: targetFeatureId = '', kind
       logLoadFailure('原始精度补充加载失败', error)
       const contractAll = isPartialNationwideError(error) || error?.contractState === 'partial_unavailable'
       if (contractAll) {
-        markUnavailable('局部覆盖（全国范围未覆盖）：当前版本仅声明有限局部覆盖，不宣称覆盖全国', 'partial_unavailable')
+        markUnavailable(PARTIAL_COVERAGE_NOTE, 'partial_unavailable')
       } else {
         markUnavailable(LOAD_FAILED_HINT)
       }
@@ -1372,7 +1900,7 @@ function resolvePendingSelection() {
   const shouldFocus = pendingFocus
   pendingFeatureId = ''
   pendingFocus = false
-  const match = features.value.find((item) => item.featureId === wanted)
+  const match = visibleFeatures.value.find((item) => item.featureId === wanted)
   if (match) {
     featureId.value = wanted
     rememberProvinceSelection(match)
@@ -1399,7 +1927,7 @@ function resolvePendingSelection() {
   if (Boolean(scope.year) && featuresKey.value === scope.key && scope.level !== 'province' && pv === 'all') {
     locatingFeatureId = wanted
     precision.value = 'unavailable'
-    precisionMessage.value = '未指定省份，无法按 featureId 定位；请选择省份或通过快速查找重新选择该要素'
+    precisionMessage.value = '未指定省份，无法定位所选地区；请选择省份或通过快速查找重新选择该要素'
     return
   }
   if (featureId.value === wanted) featureId.value = ''
@@ -1413,16 +1941,44 @@ async function loadReviews(y) {
   reviewsError.value = ''
   try {
     const list = await fetchReviews(y, reviewCtrl.signal)
-    if (seq !== reviewSeq) return
+    if (seq !== reviewSeq || unmounted) return
     reviews.value = list
     if (!list.length) showRevisions.value = false
   } catch (error) {
-    if (isAbortError(error) || seq !== reviewSeq) return
-    reviewsError.value = error?.message || '协作修订数据暂不可用'
+    if (isAbortError(error) || seq !== reviewSeq || unmounted) return
+    reviewsError.value = publicFailureText(error, '协作修订数据暂不可用')
     showRevisions.value = false
   } finally {
     if (seq === reviewSeq) reviewsLoading.value = false
   }
+}
+
+function notifyFirstGeometry() {
+  if (firstGeometryNotified || unmounted) return
+  firstGeometryNotified = true
+  if (typeof window !== 'undefined' && typeof CustomEvent === 'function' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent('ctamap:first-geometry'))
+  }
+}
+
+function notifyAuxReady(y) {
+  const fn = pendingAuxLoads
+  if (!fn) return
+  if (unmounted || Number(year.value) !== Number(y)) return
+  pendingAuxLoads = null
+  fn()
+}
+
+function scheduleDeferredReviews(y) {
+  if (unmounted) return
+  const target = Number(y)
+  const token = ++reviewDeferToken
+  if (reviewDeferTimer) clearTimeout(reviewDeferTimer)
+  reviewDeferTimer = setTimeout(() => {
+    reviewDeferTimer = null
+    if (unmounted || token !== reviewDeferToken || Number(year.value) !== target) return
+    loadReviews(target)
+  }, 60)
 }
 
 function cancelFeatureLoad() {
@@ -1523,9 +2079,13 @@ async function loadFeatures({ force = false } = {}) {
           nativeContractRequested.value = pv
           nativeContractStateName.value = partialContract.state
           nativeContractNote.value = partialContract.note || ''
-          nativeNote.value = Array.isArray(partial.warnings) ? partial.warnings.join('；') : ''
+          nativeNote.value = publicWarnings(partial.warnings).join('；')
           nativeFeatureIds.value = new Set(partial.features.map((item) => item.featureId))
           features.value = partial.features
+          if (partial.features.length) {
+            notifyFirstGeometry()
+            notifyAuxReady(y)
+          }
         }
       : null
     loader = fetchNativeFeatures(
@@ -1537,6 +2097,14 @@ async function loadFeatures({ force = false } = {}) {
   }
 
   try {
+    // 地级->县级下钻：在提交县区要素前先核对同年真实父级与公开父属关系，
+    // 渐进加载/关系未就绪期间不按代码前缀猜测，也不误筛掉省内真实县。
+    if (drillParent.value && drillParent.value.level === 'prefecture' && lv === 'county') {
+      await ensureDrillParentFeature(y)
+      if (seq !== featureSeq) return
+      await ensureDrillRelation(y, pv)
+      if (seq !== featureSeq) return
+    }
     const result = await loader
     if (seq !== featureSeq) return
     // 目标键保护：在途期间可见省集合/范围已变化时，迟到结果不得提交
@@ -1570,7 +2138,14 @@ async function loadFeatures({ force = false } = {}) {
       && catalogueOnlyIds.value.size > 0
       && (!catalogueReferenceRoot || catalogueReferenceRoot === contractMeta.rootVersion)
     if (nationalDenseResult) {
-      if (resultContract.ok && (result.precision === 'partial' || result.precision === 'native')) {
+      if (result.scopeLimited) {
+        precision.value = 'unavailable'
+        precisionPartialKind.value = ''
+        nativeContractStateName.value = ''
+        nativeContractNote.value = ''
+        precisionMessage.value = result.precisionMessage || '全国地级/县级原始精度范围过大，请选择省份或放大到可见省后查看'
+        nativeNote.value = ''
+      } else if (resultContract.ok && (result.precision === 'partial' || result.precision === 'native')) {
         nativeFeatureIds.value = new Set(features.value.map((item) => item.featureId))
         nativeContract.value = contractMeta
         nativeContractRequested.value = ''
@@ -1599,7 +2174,7 @@ async function loadFeatures({ force = false } = {}) {
       precision.value = 'native'
       precisionMessage.value = ''
       precisionPartialKind.value = ''
-      nativeNote.value = Array.isArray(result?.warnings) ? result.warnings.join('；') : ''
+      nativeNote.value = publicWarnings(result?.warnings).join('；')
     } else if (directNative) {
       if (!resultContract.ok) logLoadFailure('原始精度覆盖合同校验未通过', { resultContract, contractMeta })
       else logLoadFailure('原始精度响应未通过校验', { rawPrecision, scope: { year: y, level: lv, province: pv } })
@@ -1614,10 +2189,13 @@ async function loadFeatures({ force = false } = {}) {
       precisionMessage.value = '当前范围未加载原始精度，不使用概览替代'
       precisionPartialKind.value = ''
     }
-    if (hoverId.value && !features.value.some((item) => item.featureId === hoverId.value)) {
+    if (hoverId.value && !visibleFeatures.value.some((item) => item.featureId === hoverId.value)) {
       hoverId.value = ''
     }
-    const scope = `${lv}|${pv}`
+    const drillScope = drillParent.value
+      ? `|drill:${drillParent.value.level}:${drillParent.value.featureId}:${drillParent.value.year ?? ''}`
+      : ''
+    const scope = `${lv}|${pv}${drillScope}`
     if (!nationalDense && scope !== lastFitScope) {
       lastFitScope = scope
       fitToken += 1
@@ -1633,7 +2211,7 @@ async function loadFeatures({ force = false } = {}) {
     if (
       featureId.value &&
       locatingFeatureId !== featureId.value &&
-      !features.value.some((item) => item.featureId === featureId.value) &&
+      !visibleFeatures.value.some((item) => item.featureId === featureId.value) &&
       !nationalDense
     ) {
       featureId.value = ''
@@ -1647,6 +2225,8 @@ async function loadFeatures({ force = false } = {}) {
         maybeUpgradeNative('viewport')
       }
     }
+    if (features.value.length) notifyFirstGeometry()
+    notifyAuxReady(y)
     syncUrl()
   } catch (error) {
     if (isAbortError(error) || seq !== featureSeq) return
@@ -1661,17 +2241,18 @@ async function loadFeatures({ force = false } = {}) {
     const partialAll = isPartialNationwideError(error)
     const unavailable = !partialAll && isUnavailableNativeError(error)
     // 仅明确 unavailable/404 视为当前数据不可用；corrupt 与其它真实错误原样保留为加载失败
-    featuresError.value = unavailable ? '' : (error?.message || '要素加载失败')
+    featuresError.value = (unavailable || partialAll) ? '' : publicFailureText(error, LOAD_FAILED_TITLE)
     precision.value = 'unavailable'
     if (partialAll) {
       nativeContractStateName.value = 'partial_unavailable'
-      precisionMessage.value = '局部覆盖（全国范围未覆盖）：当前版本仅声明有限局部覆盖，不宣称覆盖全国'
+      precisionMessage.value = PARTIAL_COVERAGE_NOTE
     } else if (unavailable) {
       nativeContractStateName.value = ''
       precisionMessage.value = LOAD_FAILED_HINT
     } else {
       precisionMessage.value = LOAD_FAILED_HINT
     }
+    notifyAuxReady(y)
     stopPlay()
   } finally {
     if (seq === featureSeq) featuresLoading.value = false
@@ -1694,9 +2275,32 @@ async function runLoadCatalog(y, { forceFeatures = false } = {}) {
   // 等待期间只显示顶部轻量进度条，不清空地图，避免播放闪烁/白屏。
   cancelFeatureLoad()
   featuresError.value = ''
-  // 与目录共用同一次取消/版本绑定；计数加载失败不影响地图与目录，但绝不回退旧目录计数。
-  loadNativeLevelCounts(y, catalogCtrl.signal)
-  loadReviews(y)
+  if (reviewDeferTimer) {
+    clearTimeout(reviewDeferTimer)
+    reviewDeferTimer = null
+  }
+  reviewDeferToken += 1
+  reviewCtrl?.abort()
+  reviewSeq += 1
+  reviewsLoading.value = false
+  reviewsError.value = ''
+  const earlyYear = year.value
+  const earlyLevel = level.value
+  const earlyProvince = province.value
+  const initialPv = earlyLevel === 'province'
+    ? (/^\d{6}$/.test(String(earlyProvince || '')) ? String(earlyProvince) : 'all')
+    : earlyProvince
+  // 全国地级/县级（province=all）依赖目录 bbox 决定可见省批量；其余 scope 可立即
+  // 并行请求几何，不必等目录返回后再进入 loadFeatures。
+  const needsCatalogForFeatures = earlyLevel !== 'province' && initialPv === 'all'
+  // 计数与协作修订都不是首个合法几何的前置条件：等首个有效几何出现后再生效，
+  // 避免与目录/几何的首屏请求争抢连接；旧目录/年份仍按信号与序号丢弃。
+  pendingAuxLoads = () => {
+    if (unmounted) return
+    loadNativeLevelCounts(y, catalogCtrl.signal)
+    scheduleDeferredReviews(y)
+  }
+  const earlyFeatures = needsCatalogForFeatures ? null : loadFeatures({ force: forceFeatures })
   try {
     const data = await fetchCatalog(y, catalogCtrl.signal)
     if (seq !== catalogSeq) return
@@ -1704,7 +2308,12 @@ async function runLoadCatalog(y, { forceFeatures = false } = {}) {
     catalog.value = data
     repairProvince()
     syncUrl()
-    await loadFeatures({ force: forceFeatures })
+    if (earlyFeatures) {
+      await earlyFeatures
+      if (seq !== catalogSeq) return
+    }
+    const scopeChanged = year.value !== earlyYear || level.value !== earlyLevel || province.value !== earlyProvince
+    if (!earlyFeatures || scopeChanged) await loadFeatures({ force: forceFeatures })
   } catch (error) {
     if (isAbortError(error) || seq !== catalogSeq) return
     logLoadFailure('地图目录加载失败', error)
@@ -1717,13 +2326,19 @@ async function runLoadCatalog(y, { forceFeatures = false } = {}) {
       resetNativeState()
     }
     // 目录不可用时仍尝试当前范围可独立加载的原始精度（单省/全国省级；失败则明确不可用）
-    await loadFeatures({ force: true }).catch(() => {})
+    if (earlyFeatures) {
+      await earlyFeatures.catch(() => {})
+      if (seq !== catalogSeq) return
+    }
+    const scopeChanged = year.value !== earlyYear || level.value !== earlyLevel || province.value !== earlyProvince
+    if (!earlyFeatures || scopeChanged) await loadFeatures({ force: true }).catch(() => {})
     if (seq !== catalogSeq) return
     if (!features.value.length && precision.value === 'unavailable' && !precisionMessage.value) {
       precisionMessage.value = catalogError.value
     }
     stopPlay()
   } finally {
+    if (seq === catalogSeq && !unmounted) notifyAuxReady(y)
     if (seq === catalogSeq) catalogLoading.value = false
   }
 }
@@ -1731,13 +2346,50 @@ async function runLoadCatalog(y, { forceFeatures = false } = {}) {
 async function boot() {
   if (unmounted) return
   yearsCtrl = new AbortController()
+  const requested = initialQuery.mapYear || initialQuery.year || null
+  const explicit = Number.isInteger(requested) && requested >= 1949 && requested <= 2026 ? requested : null
+  const supportsCombinedMeta = typeof prepareNativeMetaAndCounts === 'function'
+  // Optimistic scoped meta year: explicit URL year when present, otherwise the
+  // modern latest-year default. The scoped response carries the same root
+  // contract + counts; if that year is absent (phase root), fall back to the
+  // legacy unscoped root meta below so contract/root pin semantics are intact.
+  const optimisticYear = explicit || FALLBACK_YEARS[FALLBACK_YEARS.length - 1]
   let list
   let nativeMeta = null
-  const [yearsResult, metaResult] = await Promise.allSettled([
+  let preloadedCounts = null
+  const [yearsResult, initialMetaResult] = await Promise.allSettled([
     fetchYears(yearsCtrl.signal),
-    prepareNativeFeatures(yearsCtrl.signal)
+    supportsCombinedMeta
+      ? prepareNativeMetaAndCounts(optimisticYear, yearsCtrl.signal)
+      : prepareNativeFeatures(yearsCtrl.signal)
   ])
+  let metaResult = initialMetaResult
   if (unmounted) return
+  if (supportsCombinedMeta && metaResult.status === 'rejected' && !isAbortError(metaResult.reason)) {
+    const error = metaResult.reason
+    const status = Number(error?.status)
+    const yearMissing = status === 404 || status === 400 || status === 409 || error?.code === 'not_found'
+    const proxyYear = explicit || (yearsResult.status === 'fulfilled' && yearsResult.value.length
+      ? yearsResult.value[yearsResult.value.length - 1]
+      : null)
+    let retried = false
+    if (yearMissing && proxyYear && proxyYear !== optimisticYear && !unmounted) {
+      // Phase roots may not cover the modern default year; retry the scoped
+      // meta+counts request once with the year list's actual latest year.
+      const retry = await Promise.allSettled([prepareNativeMetaAndCounts(proxyYear, yearsCtrl.signal)])
+      if (unmounted) return
+      if (retry[0].status === 'fulfilled') {
+        metaResult = retry[0]
+        retried = true
+      }
+    }
+    if (!retried) {
+      // Keep legacy root preparation/contract on optimistic-year miss or errors.
+      const fallbackMeta = await Promise.allSettled([prepareNativeFeatures(yearsCtrl.signal)])
+      if (unmounted) return
+      metaResult = fallbackMeta[0]
+    }
+  }
   if (yearsResult.status === 'fulfilled') {
     list = yearsResult.value
   } else {
@@ -1748,7 +2400,17 @@ async function boot() {
     yearsWarning.value = '年份列表暂时未能加载，已使用默认范围 1949–2026。'
   }
   if (unmounted) return
-  if (metaResult.status === 'fulfilled') nativeMeta = metaResult.value
+  if (metaResult.status === 'fulfilled') {
+    const value = metaResult.value
+    if (supportsCombinedMeta && value && value.meta) {
+      nativeMeta = value.meta
+      preloadedCounts = value.counts || null
+    } else {
+      nativeMeta = value
+    }
+    const metaRoot = typeof nativeMeta?.rootVersion === 'string' ? nativeMeta.rootVersion.trim() : ''
+    if (metaRoot) bootNativeRootVersion = metaRoot
+  }
   const nativeYears = nativeAvailableYears(nativeMeta)
   if (nativeYears.length) {
     list = nativeYears
@@ -1757,12 +2419,18 @@ async function boot() {
   years.value = list
   // 地图年优先取 mapYear（有变更上下文时 year 为事件年），否则 year；
   // 未明确选择年份时，若 phase meta 只声明实际可用年份，默认查该年份（1999）。
-  const requested = initialQuery.mapYear || initialQuery.year || null
-  const explicit = Number.isInteger(requested) && requested >= 1949 && requested <= 2026 ? requested : null
   const fallback = nativeYears.length ? nativeYears[nativeYears.length - 1] : list[list.length - 1]
   const chosen = explicit || fallback
+  if (
+    preloadedCounts &&
+    Number(preloadedCounts.year) === Number(chosen) &&
+    (!nativeMeta?.rootVersion || String(preloadedCounts.rootVersion || '') === String(nativeMeta.rootVersion || ''))
+  ) {
+    preloadedNativeCounts = preloadedCounts
+  }
   year.value = chosen
   scrubYear.value = chosen
+  if (drillParent.value) drillParent.value = { ...drillParent.value, year: Number(chosen) }
   booted.value = true
   hasBooted = true
   syncUrl()
@@ -1794,6 +2462,22 @@ function syncUrl() {
   else params.delete('province')
   if (featureId.value) params.set('featureId', featureId.value)
   else params.delete('featureId')
+  const drill = drillParent.value
+  const drillHasIdentity = Boolean(drill && drill.level
+    && (drill.featureId || (drill.level === 'province' && /^\d{6}$/.test(String(drill.code || '')))))
+  if (drillHasIdentity) {
+    params.set('drillLevel', drill.level)
+    if (drill.featureId) params.set('drillId', drill.featureId)
+    else params.delete('drillId')
+    if (/^\d{6}$/.test(String(drill.code || ''))) params.set('drillCode', String(drill.code))
+    else params.delete('drillCode')
+  } else {
+    params.delete('drillLevel')
+    params.delete('drillId')
+    params.delete('drillCode')
+  }
+  if (drillStack.value.length) params.set('drillTrail', JSON.stringify(drillStack.value))
+  else params.delete('drillTrail')
   const inChangesContext = params.has('view') || params.has('id')
   const yearText = String(year.value)
   if (inChangesContext) {
@@ -1820,6 +2504,8 @@ function setYear(value, { fromUrl = false, fromPlay = false } = {}) {
     scrubYear.value = next
     return
   }
+  // 切年清理旧父属与下钻状态，绝不复用上一年父级边界/关系过滤。
+  clearDrill()
   year.value = next
   scrubYear.value = next
   featureId.value = ''
@@ -1840,6 +2526,7 @@ function setLevel(value) {
   stopPlay()
   const next = normLevel(value)
   if (next === level.value) return
+  clearDrill()
   level.value = next
   featureId.value = ''
   pendingFeatureId = ''
@@ -1872,6 +2559,7 @@ function setProvince(code) {
   stopPlay()
   const next = String(code || '')
   if (!(next === 'all' || /^\d{6}$/.test(next)) || next === province.value) return
+  clearDrill()
   province.value = next
   lastProvince.value = next
   featureId.value = ''
@@ -1890,7 +2578,7 @@ function selectFeature(id, { focus = false } = {}) {
     clearSelection()
     return
   }
-  const feature = features.value.find((item) => item.featureId === next)
+  const feature = visibleFeatures.value.find((item) => item.featureId === next)
   if (!feature) return
   featureId.value = next
   pendingFeatureId = ''
@@ -1906,6 +2594,267 @@ function clearSelection() {
   featureId.value = ''
   pendingFeatureId = ''
   syncUrl()
+}
+
+/* ---------- 双击下钻（省 -> 地级；地级 -> 县级） ---------- */
+
+function currentRelationRoot() {
+  const root = nativeContract.value && typeof nativeContract.value.rootVersion === 'string'
+    ? nativeContract.value.rootVersion.trim()
+    : ''
+  return root || (typeof bootNativeRootVersion === 'string' ? bootNativeRootVersion.trim() : '')
+}
+
+function resetDrillRelation() {
+  drillRelationSeq += 1
+  if (drillRelationCtrl) {
+    const controller = drillRelationCtrl
+    drillRelationCtrl = null
+    controller.abort()
+  }
+  drillRelation.value = null
+  drillRelationScope.value = ''
+  drillRelationProvince.value = ''
+  drillRelationLoading.value = false
+}
+
+function clearDrill() {
+  drillParentSeq += 1
+  if (drillParentCtrl) {
+    const controller = drillParentCtrl
+    drillParentCtrl = null
+    controller.abort()
+  }
+  resetDrillRelation()
+  drillStack.value = []
+  drillParent.value = null
+  drillParentFeature.value = null
+  drillParentError.value = ''
+  drillParentLoading.value = false
+}
+
+function adoptDrillParent(parent, targetYear) {
+  if (!parent || !parent.level) {
+    clearDrill()
+    return
+  }
+  const next = { ...parent, year: Number(targetYear) }
+  const cached = drillParentFeature.value
+  const keepCached = Boolean(
+    cached && String(cached.featureId) === String(next.featureId)
+      && (cached.year == null || Number(cached.year) === Number(targetYear))
+  )
+  const previous = drillParent.value
+  resetDrillRelation()
+  if (!keepCached) {
+    drillParentSeq += 1
+    if (drillParentCtrl) {
+      const controller = drillParentCtrl
+      drillParentCtrl = null
+      controller.abort()
+    }
+    drillParentFeature.value = null
+  } else if (!next.name && cached.name) {
+    next.name = cached.name
+  }
+  if (!next.name && previous && String(previous.featureId) === String(next.featureId)) {
+    next.name = previous.name || ''
+  }
+  drillStack.value = [next]
+  drillParent.value = next
+  drillParentError.value = ''
+}
+
+async function ensureDrillParentFeature(targetYear) {
+  const parent = drillParent.value
+  if (!parent || parent.level !== 'prefecture') return true
+  const y = Number(targetYear)
+  const existing = drillParentFeature.value
+  if (existing && String(existing.featureId) === String(parent.featureId)
+    && (existing.year == null || Number(existing.year) === y)) {
+    return true
+  }
+  const prov = String(parent.provinceCode || province.value || '').trim()
+  if (!/^\d{6}$/.test(prov) || !parent.featureId) {
+    drillParentError.value = '父级边界范围无效，请返回上一级重试'
+    drillParentFeature.value = null
+    return false
+  }
+  const token = ++drillParentSeq
+  if (drillParentCtrl) drillParentCtrl.abort()
+  const controller = new AbortController()
+  drillParentCtrl = controller
+  drillParentError.value = ''
+  drillParentLoading.value = true
+  try {
+    const result = await fetchNativeFeatures({
+      year: y,
+      level: 'prefecture',
+      province: prov,
+      featureId: parent.featureId
+    }, controller.signal)
+    if (token !== drillParentSeq || controller.signal.aborted) return false
+    if (normalizePrecision(result?.precision) !== 'native') throw new Error('父级边界精度标识无效')
+    if (Number(result.year) !== y || String(result.level) !== 'prefecture'
+      || String(result.province) !== prov) throw new Error('父级边界范围不匹配')
+    if (!Array.isArray(result.features) || result.features.length !== 1) throw new Error('父级边界返回数量无效')
+    const feature = result.features[0]
+    if (!feature || String(feature.featureId) !== String(parent.featureId)
+      || (feature.level && String(feature.level) !== 'prefecture')
+      || (feature.year != null && Number(feature.year) !== y)) {
+      throw new Error('父级边界身份不匹配')
+    }
+    drillParentFeature.value = feature
+    if (drillParent.value && String(drillParent.value.featureId) === String(parent.featureId)) {
+      drillParent.value = {
+        ...drillParent.value,
+        name: drillParent.value.name || feature.name || '',
+        code: drillParent.value.code || feature.code || ''
+      }
+      syncUrl()
+    }
+    return true
+  } catch (error) {
+    if (isAbortError(error) || token !== drillParentSeq || controller.signal.aborted) return false
+    drillParentError.value = '父级边界加载失败，请返回上一级重试'
+    drillParentFeature.value = null
+    return false
+  } finally {
+    if (drillParentCtrl === controller) drillParentCtrl = null
+    if (token === drillParentSeq) drillParentLoading.value = false
+  }
+}
+
+async function ensureDrillRelation(targetYear, provinceCode) {
+  const parent = drillParent.value
+  if (!parent || parent.level !== 'prefecture') return true
+  const y = Number(targetYear)
+  const prov = String(provinceCode || parent.provinceCode || province.value || '').trim()
+  if (!/^\d{6}$/.test(prov)) {
+    resetDrillRelation()
+    return false
+  }
+  const root = currentRelationRoot()
+  const scopeKey = `${y}|${prov}|${root}`
+  const current = drillRelation.value
+  if (current && Number(current.year) === y && drillRelationScope.value === scopeKey
+    && drillRelationProvince.value === prov) return true
+  const token = ++drillRelationSeq
+  if (drillRelationCtrl) drillRelationCtrl.abort()
+  const controller = new AbortController()
+  drillRelationCtrl = controller
+  // 切年/换省/切根先清空旧映射，失败也不复用 stale 关系。
+  drillRelation.value = null
+  drillRelationScope.value = ''
+  drillRelationProvince.value = ''
+  drillRelationLoading.value = true
+  try {
+    const doc = await parentRelationLoader.load(y, prov, { signal: controller.signal, rootVersion: root })
+    if (token !== drillRelationSeq || controller.signal.aborted) return false
+    drillRelation.value = doc || null
+    drillRelationScope.value = doc ? scopeKey : ''
+    drillRelationProvince.value = doc ? prov : ''
+    return Boolean(doc)
+  } catch (error) {
+    if (isAbortError(error) || token !== drillRelationSeq || controller.signal.aborted) return false
+    drillRelation.value = null
+    drillRelationScope.value = ''
+    drillRelationProvince.value = ''
+    return false
+  } finally {
+    if (drillRelationCtrl === controller) drillRelationCtrl = null
+    if (token === drillRelationSeq) drillRelationLoading.value = false
+  }
+}
+
+function onMapDrill(id) {
+  const next = id == null ? '' : String(id)
+  if (!next) return
+  const feature = visibleFeatures.value.find((item) => item.featureId === next)
+  if (!feature) return
+  const currentLevel = String(level.value || '')
+  if (feature.level && String(feature.level) !== currentLevel) return
+  const targetLevel = nextDrillLevel(currentLevel)
+  if (!targetLevel) {
+    selectFeature(next)
+    return
+  }
+  const yearValue = Number(year.value)
+  if (!Number.isInteger(yearValue)) return
+  let parent = null
+  if (currentLevel === 'province') {
+    const code = /^\d{6}$/.test(String(feature.code || '')) ? String(feature.code) : ''
+    if (!code) return
+    parent = {
+      level: 'province',
+      featureId: feature.featureId,
+      code,
+      provinceCode: code,
+      name: feature.name || provinceDisplayName(code),
+      year: yearValue
+    }
+  } else if (currentLevel === 'prefecture') {
+    const explicitProvince = /^\d{6}$/.test(String(feature.provinceCode || '')) ? String(feature.provinceCode) : ''
+    const scopeProvince = /^\d{6}$/.test(String(province.value || '')) ? String(province.value) : ''
+    const code = explicitProvince || scopeProvince
+    if (!code) return
+    parent = {
+      level: 'prefecture',
+      featureId: feature.featureId,
+      code: String(feature.code || ''),
+      provinceCode: code,
+      name: feature.name || '',
+      year: yearValue
+    }
+  }
+  if (!parent) return
+  stopPlay()
+  drillParentSeq += 1
+  if (drillParentCtrl) {
+    const controller = drillParentCtrl
+    drillParentCtrl = null
+    controller.abort()
+  }
+  resetDrillRelation()
+  const nextStack = currentLevel === 'province'
+    ? [parent]
+    : (drillStack.value.length && drillStack.value[drillStack.value.length - 1]?.level === 'province'
+      ? [...drillStack.value, parent]
+      : [parent])
+  drillStack.value = nextStack
+  drillParent.value = parent
+  drillParentFeature.value = feature
+  drillParentError.value = ''
+  level.value = targetLevel
+  province.value = parent.provinceCode
+  lastProvince.value = parent.provinceCode
+  featureId.value = ''
+  pendingFeatureId = ''
+  hoverId.value = ''
+  searchQuery.value = ''
+  searchOpen.value = false
+  syncUrl()
+  if (year.value) loadFeatures()
+}
+
+function backFromDrill() {
+  if (!drillParent.value || !drillStack.value.length) return
+  stopPlay()
+  const nextStack = drillStack.value.slice(0, -1)
+  const targetParent = nextStack[nextStack.length - 1] || null
+  clearDrill()
+  drillStack.value = nextStack
+  drillParent.value = targetParent ? { ...targetParent, year: Number(year.value) } : null
+  level.value = targetParent ? nextDrillLevel(targetParent.level) : 'province'
+  province.value = targetParent ? targetParent.provinceCode : 'all'
+  lastProvince.value = province.value
+  featureId.value = ''
+  pendingFeatureId = ''
+  hoverId.value = ''
+  searchQuery.value = ''
+  searchOpen.value = false
+  syncUrl()
+  if (year.value) loadFeatures()
 }
 
 /* ---------- 区划变更面板 ---------- */
@@ -1981,6 +2930,7 @@ function locateFromChanges(payload) {
   const nextFeature = String(payload.featureId ?? '').trim().slice(0, 160)
   if (!nextFeature) return
   stopPlay()
+  clearDrill()
   const nextYear = Number(payload.year)
   const nextLevel = normLevel(payload.level)
   const nextProvinceRaw = String(payload.provinceCode ?? '').trim()
@@ -2071,6 +3021,23 @@ function onPopState() {
   pendingFeatureId = query.featureId
   pendingFocus = Boolean(query.featureId)
   hoverId.value = ''
+  const priorDrillKey = drillParent.value
+    ? `${drillParent.value.level}|${drillParent.value.featureId}|${drillParent.value.year ?? ''}`
+    : ''
+  const queryStack = parseDrillTrail(query.drillTrail)
+  const parentFromQuery = buildDrillParentFromQuery(query)
+  if (queryStack.length) {
+    drillStack.value = queryStack.map((entry) => ({ ...entry, year: Number(nextYear) }))
+    drillParent.value = drillStack.value[drillStack.value.length - 1] || null
+    resetDrillRelation()
+  } else if (parentFromQuery) {
+    adoptDrillParent(parentFromQuery, nextYear)
+  } else {
+    clearDrill()
+  }
+  const nextDrillKey = drillParent.value
+    ? `${drillParent.value.level}|${drillParent.value.featureId}|${drillParent.value.year ?? ''}`
+    : ''
   if (yearChanged || !catalog.value) {
     loadCatalog(nextYear)
     return
@@ -2080,7 +3047,7 @@ function onPopState() {
     ? (/^\d{6}$/.test(String(province.value || '')) ? String(province.value) : 'all')
     : province.value
   const key = `${nextYear}|${level.value}|${scopeProvince}`
-  if (key !== featuresKey.value) {
+  if (key !== featuresKey.value || priorDrillKey !== nextDrillKey) {
     loadFeatures({ force: true })
   } else {
     resolvePendingSelection()
@@ -2103,6 +3070,38 @@ watch(showNotes, (open) => {
     })
   }
 }, { flush: 'sync' })
+
+// 可见详情焦点转移：详情抽屉出现或切换到新要素时，把键盘焦点移入详情面板；
+// 面板隐藏（关闭/切换变更面板）且焦点仍在面板内时，恢复到原触发元素或地图画布。
+const detailVisible = computed(() => Boolean(selected.value) && !changesOpen.value)
+watch([detailVisible, () => featureId.value], async ([visible, id], previous) => {
+  if (!visible) {
+    if (previous?.[0] && typeof document !== 'undefined' && detailPanel.value) {
+      const panel = detailPanel.value
+      const active = document.activeElement
+      if (active && (active === panel || panel.contains(active))) {
+        const target = detailReturnFocus
+        detailReturnFocus = null
+        await nextTick()
+        if (typeof document === 'undefined') return
+        if (target?.isConnected && typeof target.focus === 'function') target.focus()
+        else mapRef.value?.focusCanvas?.()
+      } else {
+        detailReturnFocus = null
+      }
+    }
+    return
+  }
+  if (typeof document === 'undefined') return
+  const active = document.activeElement
+  detailReturnFocus = active && active !== document.body ? active : null
+  await nextTick()
+  if (typeof document === 'undefined') return
+  if (!detailVisible.value || featureId.value !== id) return
+  const panel = detailPanel.value
+  if (!panel) return
+  if (!panel.contains(document.activeElement)) panel.focus({ preventScroll: true })
+})
 
 function onNotesKeydown(event) {
   if (event.key !== 'Tab') return
@@ -2144,7 +3143,7 @@ const searchResults = computed(() => {
   if (!query) return []
   const lower = query.toLowerCase()
   const scored = []
-  for (const item of features.value) {
+  for (const item of visibleFeatures.value) {
     const name = item.name || ''
     const code = item.code || ''
     let score = -1
@@ -2182,12 +3181,36 @@ watch(searchQuery, () => {
 })
 
 // 全局同年检索：同视口/未加载省均可查（复用既有 /api/search；新查询取消过期请求）
-watch([searchQuery, year], ([query, selectedYear]) => {
+const searchRemoteSettled = computed(() => {
+  const query = searchQuery.value.trim()
+  return Boolean(query) && searchRemoteQuery.value === query &&
+    Number(searchRemoteYear.value) === Number(year.value)
+})
+
+const searchRemoteErrorVisible = computed(() => {
+  const query = searchQuery.value.trim()
+  return Boolean(searchRemoteError.value) && Boolean(query) &&
+    searchRemoteErrorQuery.value === query &&
+    Number(searchRemoteErrorYear.value) === Number(year.value)
+})
+
+const searchPending = computed(() => {
+  if (!searchQuery.value.trim()) return false
+  if (loading.value) return true
+  if (searchRemoteErrorVisible.value) return false
+  if (searchRemoteSettled.value) return false
+  return true
+})
+
+watch([searchQuery, year, searchRemoteRetry], ([query, selectedYear]) => {
   const term = String(query || '').trim()
   searchRemoteSeq += 1
   const seq = searchRemoteSeq
   if (searchRemoteCtrl) { searchRemoteCtrl.abort(); searchRemoteCtrl = null }
   if (searchRemoteTimer) { clearTimeout(searchRemoteTimer); searchRemoteTimer = null }
+  searchRemoteError.value = ''
+  searchRemoteErrorQuery.value = ''
+  searchRemoteErrorYear.value = null
   if (!term || !selectedYear) {
     searchRemoteResults.value = []
     searchRemoteQuery.value = ''
@@ -2200,6 +3223,14 @@ watch([searchQuery, year], ([query, selectedYear]) => {
     searchRemoteTimer = null
     const controller = new AbortController()
     searchRemoteCtrl = controller
+    const fail = (message) => {
+      searchRemoteResults.value = []
+      searchRemoteQuery.value = ''
+      searchRemoteYear.value = null
+      searchRemoteError.value = message
+      searchRemoteErrorQuery.value = term
+      searchRemoteErrorYear.value = Number(selectedYear)
+    }
     try {
       const params = new URLSearchParams({ year: String(selectedYear), q: term })
       const response = await fetch(`/api/search?${params}`, {
@@ -2209,14 +3240,23 @@ watch([searchQuery, year], ([query, selectedYear]) => {
         cache: 'no-store'
       })
       if (seq !== searchRemoteSeq || controller.signal.aborted) return
-      const data = response.ok ? await response.json() : null
-      if (seq !== searchRemoteSeq) return
-      searchRemoteResults.value = Array.isArray(data?.results) ? data.results : []
+      if (!response.ok) {
+        fail(response.status === 503 ? '查找服务暂时不可用，请稍后重试。' : '查找暂时不可用，请稍后重试。')
+        return
+      }
+      let data = null
+      try { data = await response.json() } catch { data = null }
+      if (seq !== searchRemoteSeq || controller.signal.aborted) return
+      if (!data || !Array.isArray(data.results)) {
+        fail('查找暂时不可用，请稍后重试。')
+        return
+      }
+      searchRemoteResults.value = data.results
       searchRemoteQuery.value = term
       searchRemoteYear.value = Number(selectedYear)
     } catch (error) {
       if (seq !== searchRemoteSeq || isAbortError(error)) return
-      searchRemoteResults.value = []
+      fail('查找暂时不可用，请稍后重试。')
     } finally {
       if (seq === searchRemoteSeq) {
         searchRemoteLoading.value = false
@@ -2225,6 +3265,10 @@ watch([searchQuery, year], ([query, selectedYear]) => {
     }
   }, 160)
 })
+
+function retrySearch() {
+  searchRemoteRetry.value += 1
+}
 
 function onSearchInput() {
   searchOpen.value = true
@@ -2271,6 +3315,9 @@ function onSearchKeydown(event) {
 function selectSearchResult(item) {
   if (!item) return
   stopPlay()
+  if (drillParent.value && !visibleFeatures.value.some((feature) => feature.featureId === item.featureId)) {
+    clearDrill()
+  }
   const rosterOnly = catalogueOnlyIds.value.has(item.featureId) || isRosterOnlyItem(item)
   const shouldFocus = !rosterOnly
   const itemProvince = provinceCodeOfFeature(item)
@@ -2408,9 +3455,9 @@ function startPrefetch(nextYear) {
     }
   }, PREFETCH_TIMEOUT)
   const requests = [
-    fetchCatalog(nextYear, controller.signal),
-    fetchReviews(nextYear, controller.signal)
+    fetchCatalog(nextYear, controller.signal)
   ]
+  if (showRevisions.value) requests.push(fetchReviews(nextYear, controller.signal))
   if (canFetchFeatures) {
     if (lv === 'province' || pv !== 'all') {
       requests.push(fetchNativeFeatures({ year: nextYear, level: lv, province: pv }, controller.signal))
@@ -2571,7 +3618,10 @@ const revisionScene = computed(() => {
     synthetic.push({ featureId: `revision-${id}`, code: '', name: '', level: '', geometry })
   }
   if (!synthetic.length) return { items: [], bbox: null, pointCount: 0 }
-  return buildScene(synthetic, { precision: scenePrecision.value })
+  return buildScene(synthetic, {
+    precision: scenePrecision.value,
+    geometryVersion: typeof nativeContract.value?.rootVersion === 'string' ? nativeContract.value.rootVersion : ''
+  })
 })
 
 const attributeRevisedIds = computed(() => {
@@ -2605,6 +3655,7 @@ const nameOverrides = computed(() => {
 /* ---------- 详情 ---------- */
 
 const FIELD_ALIASES = {
+  featureId: ['featureId', 'feature_id', '要素标识'],
   name: ['name', '名称'],
   code: ['code', '代码', '行政区划代码'],
   kind: ['kind', '类别', '类型'],
@@ -2686,46 +3737,25 @@ const geometryStatus = computed(() => geometryReviews.value.map((review) => ({
 const baseRows = computed(() => {
   const feature = selected.value
   if (!feature) return []
-  const props = feature.properties || {}
-  const rows = [
-    { key: 'code', label: '代码', value: feature.code || '—', field: 'code' },
-    { key: 'level', label: '层级', value: LEVEL_LABEL[feature.level] || feature.level || '—', field: 'level' },
-    {
-      key: 'province',
-      label: '所属省级',
-      value: feature.level === 'province'
-        ? '—'
-        : `${feature.provinceName || '—'}${feature.provinceCode ? `（${feature.provinceCode}）` : ''}`,
-      field: ''
-    },
-    { key: 'kind', label: '类别', value: feature.kind || '—', field: 'kind' },
-    { key: 'year', label: '数据年份', value: `${feature.year} 年`, field: 'year' }
-  ]
-  const skip = new Set(['featureId', 'code', 'name', 'level', 'provinceCode', 'provinceName', 'year', 'kind'])
-  let extra = 0
-  for (const key of Object.keys(props)) {
-    if (skip.has(key) || extra >= 6) continue
-    const value = props[key]
-    if (value == null || typeof value === 'object') continue
-    const text = String(value).trim()
-    if (!text) continue
-    rows.push({
-      key: `extra-${key}`,
-      label: key,
-      value: text.length > 80 ? `${text.slice(0, 80)}…` : text,
-      field: key
-    })
-    extra++
-  }
-  return rows
+  const props = pickPublicProperties(feature.properties || {})
+  return PUBLIC_FEATURE_FIELDS.map((field) => {
+    const raw = Object.prototype.hasOwnProperty.call(props, field) ? props[field] : (feature[field] ?? null)
+    let value = formatPublicValue(raw)
+    if (field === 'level') value = raw == null || raw === '' ? '—' : (LEVEL_LABEL[String(raw)] || String(raw))
+    else if (field === 'year') value = raw == null || raw === '' ? '—' : `${raw} 年`
+    return {
+      key: field,
+      label: PUBLIC_FEATURE_LABELS[field] || field,
+      value,
+      field
+    }
+  })
 })
 
 function revisionMatchesRow(review, row) {
   if (!review || review.isGeometry) return false
   const field = String(review.field || '').trim()
   if (!field) return false
-  if (row.key === 'province') return FIELD_ALIASES.provinceName.concat(FIELD_ALIASES.provinceCode).includes(field)
-  if (row.key === 'level') return FIELD_ALIASES.level.includes(field)
   if (row.field) return FIELD_ALIASES[row.field]?.includes(field) || field === row.field
   return false
 }
@@ -2744,11 +3774,14 @@ const detailRows = computed(() => {
       }
     }
     if (!match) return { ...row, revised: false, original: null }
+    let revisedValue = formatValue(match.newValue)
+    if (row.field === 'level') revisedValue = LEVEL_LABEL[String(match.newValue)] || revisedValue
+    else if (row.field === 'year' && match.newValue != null && String(match.newValue).trim() !== '') revisedValue = `${match.newValue} 年`
     return {
       ...row,
       revised: true,
       original: row.value,
-      value: formatValue(match.newValue)
+      value: revisedValue
     }
   })
 })
@@ -2817,9 +3850,9 @@ const compareHref = computed(() => {
     const feature = selected.value
     if (feature && /^\d{6}$/.test(feature.code)) prov = feature.code
     else if (/^\d{6}$/.test(province.value)) prov = province.value
-    else prov = '370000'
+    else prov = 'all'
   } else {
-    prov = province.value === 'all' ? 'all' : (/^\d{6}$/.test(province.value) ? province.value : '370000')
+    prov = province.value === 'all' ? 'all' : (/^\d{6}$/.test(province.value) ? province.value : 'all')
   }
   params.set('province', prov)
   return `/compare/?${params.toString()}`
@@ -2865,6 +3898,12 @@ watch(
     if (!next || !previous || next === previous || !booted.value) return
     // 根切换：旧根计数立即清空，按当前年份/新绑定根重新取 scoped meta；
     // 旧根在途响应由 API 的 version/epoch 校验丢弃，不跨根显示。
+    // 父属关系同样按 rootVersion 隔离：清空缓存与旧映射，禁止复用 stale 关系。
+    parentRelationLoader.clearCache()
+    resetDrillRelation()
+    if (drillParent.value && drillParent.value.level === 'prefecture' && level.value === 'county') {
+      loadFeatures({ force: true })
+    }
     loadNativeLevelCounts(year.value, catalogCtrl?.signal)
   }
 )
@@ -2892,6 +3931,16 @@ onBeforeUnmount(() => {
   nativeCountsSeq += 1
   featureCtrl?.abort()
   reviewCtrl?.abort()
+  pendingAuxLoads = null
+  preloadedNativeCounts = null
+  if (reviewDeferTimer) {
+    clearTimeout(reviewDeferTimer)
+    reviewDeferTimer = null
+  }
+  reviewDeferToken += 1
+  // 卸载后不保留任何已提交几何/键，迟到响应由各 seq 守卫丢弃。
+  features.value = []
+  featuresKey.value = ''
   cancelSupplement()
   stopPlay()
   if (scrubTimer) clearTimeout(scrubTimer)
@@ -2925,15 +3974,30 @@ onBeforeUnmount(() => {
             <span v-if="levelCount(item.key) != null" class="seg__count">{{ levelCount(item.key) }}</span>
           </button>
         </div>
-        <div class="rail__counts" role="note" aria-live="polite">
-          <template v-if="nativeCountsInfo">
-            <p><b>基底统计</b>数字为当前年份原始精度记录数（含 00 载体；仅名录单独列出，为记录总数中的子集）。</p>
-            <p><b>00 载体</b>（名称通常为“不统计”的载体）：{{ carrierCountText }}；<b>仅名录</b>：{{ catalogueOnlyText }}。</p>
-            <p><b>实际绘图</b>当前范围实绘 {{ drawnCount }} 条（按已加载的可绘制要素几何，含 00 载体几何；仅名录默认隐藏，开启“仅名录原始参考”后按原样绘制）。</p>
-          </template>
-          <p v-else-if="nativeCountsLoading || catalogLoading" class="rail__counts-state">原始记录统计读取中…</p>
-          <p v-else class="rail__counts-state">{{ nativeCountsError || '原始记录统计暂不可用；不显示旧目录计数。' }}</p>
-        </div>
+      </div>
+
+      <div class="rail__summary" data-testid="atlas-scope-summary" role="note" aria-live="polite">
+        <p class="rail__summary-scope">{{ currentScopeLabel }}</p>
+        <UnitCountSummary
+          v-if="unitSummaryState.mode === 'shared'"
+          :year="year"
+          :level="level"
+          :scope="unitSummaryState.scope"
+          :features="features"
+          shared
+          compact
+        />
+        <UnitCountSummary
+          v-else-if="unitSummaryState.mode === 'local'"
+          :year="year"
+          :level="level"
+          :features="unitSummaryState.features"
+          :loading="loading || featuresLoading"
+          :error="featuresError || ''"
+          compact
+        />
+        <p v-else-if="unitSummaryState.mode === 'loading'" class="rail__summary-state rail__summary-state--loading">当前范围统计读取中…</p>
+        <p v-else class="rail__summary-state" :class="`rail__summary-state--${unitSummaryState.mode}`">{{ unitSummaryState.text }}</p>
       </div>
 
       <div v-if="level !== 'province' || activeProvince !== 'all'" class="rail__group rail__group--province">
@@ -2953,6 +4017,12 @@ onBeforeUnmount(() => {
           </select>
         </div>
       </div>
+
+      <div v-if="drillParent && drillBackTarget" class="drill-rail" role="navigation" aria-label="下钻返回路径">
+        <span class="drill-rail__scope">{{ drillLevelLabel(drillParent.level) }}：{{ drillParentName }}</span>
+        <button type="button" class="drill-rail__back" @click="backFromDrill">← {{ drillBackTarget.label }}</button>
+      </div>
+      <p v-if="drillNotice && !loading && !drillRelationLoading && !drillParentLoading" class="drill-rail__notice" role="status">{{ drillNotice }}</p>
 
       <div class="rail__group rail__group--search">
         <label class="rail__label" for="atlas-search">检索</label>
@@ -2995,8 +4065,12 @@ onBeforeUnmount(() => {
             class="search__panel"
             role="listbox"
           >
-            <p v-if="loading" class="search__empty">加载中…</p>
-            <p v-else-if="!searchResults.length" class="search__empty">无匹配结果</p>
+            <div v-if="searchRemoteErrorVisible" class="search__error" role="alert" data-testid="atlas-search-error">
+              <span>{{ searchRemoteError }}</span>
+              <button type="button" class="search__retry" @mousedown.prevent @click="retrySearch">重试</button>
+            </div>
+            <p v-if="searchPending && !searchResults.length" class="search__empty" role="status" data-testid="atlas-search-loading">加载中…</p>
+            <p v-else-if="!searchResults.length && !searchRemoteErrorVisible" class="search__empty" data-testid="atlas-search-empty">无匹配结果</p>
             <button
               v-for="(item, index) in searchResults"
               :key="item.featureId"
@@ -3028,8 +4102,10 @@ onBeforeUnmount(() => {
         <a class="rail__link" :href="compareHref" :title="`与 ${compareToYear} 年双年对比`" :aria-label="`与 ${compareToYear} 年双年对比`">双年对比</a>
       </div>
 
-      <div class="rail__legend" aria-hidden="true">
+      <div class="rail__legend" role="group" aria-label="图例">
         <span class="legend__item"><i class="legend__swatch legend__swatch--original"></i>原始几何</span>
+        <span class="legend__item"><i class="legend__swatch legend__swatch--boundary"></i>边界</span>
+        <span class="legend__item"><i class="legend__swatch legend__swatch--maritime"></i>十段线（参考）</span>
         <span v-if="revisionsActive" class="legend__item"><i class="legend__swatch legend__swatch--local"></i>协作修订</span>
       </div>
 
@@ -3052,7 +4128,7 @@ onBeforeUnmount(() => {
     </aside>
 
     <!-- 地图舞台 -->
-    <div class="stage" :class="{ 'has-detail': Boolean(selected) && !changesOpen, 'has-changes': changesOpen }">
+    <div class="stage" :class="{ 'has-detail': Boolean(selected) && !changesOpen, 'has-changes': changesOpen, 'has-drill': drillActive }">
       <MapCanvas
         ref="mapRef"
         :items="items"
@@ -3066,11 +4142,10 @@ onBeforeUnmount(() => {
         :revised-ids="attributeRevisedIds"
         :name-overrides="nameOverrides"
         @select="selectFeature"
+        @drill="onMapDrill"
         @hover="hoverId = $event"
         @viewport-change="onViewportChange"
       />
-
-      <p class="maritime-note" role="note" aria-label="十段线为现代参考示意，不代表任何历史年度行政边界">十段线为现代参考示意，独立于年度数据，不代表任何历史年度行政边界。</p>
 
       <div v-if="loading || nativeLoading" class="stage__progress" aria-hidden="true"><i></i></div>
 
@@ -3080,7 +4155,7 @@ onBeforeUnmount(() => {
           <span class="stage__year-unit">年 · {{ levelLabel }}</span>
           <span class="stage__year-sub">
             <template v-if="loading">加载中…</template>
-            <template v-else>{{ features.length }} 个单元</template>
+            <template v-else>{{ visibleFeatures.length }} 个单元</template>
           </span>
           <span v-if="catalogInherited" class="tag tag--amber">继承自 {{ catalogSourceYear ?? '—' }} 年</span>
           <span
@@ -3252,7 +4327,7 @@ onBeforeUnmount(() => {
               <b>协作修订</b>加载中…
             </p>
             <p class="info__note">
-              <b>精度说明</b>“原始精度”表示当前使用接口返回的原始坐标，部分早年历史几何属于参考重建，不等同测绘真值。本页不使用概览简化数据替代：全国地级、县级按可见省或选区加载原始坐标，无法取得时提示“暂时未能加载”或“范围过大”。
+              <b>精度说明</b>“原始精度”表示当前显示原始坐标，部分早年历史几何属于参考重建，不等同测绘真值。本页不使用概览简化数据替代：全国地级、县级按可见省或选区加载原始坐标，无法取得时提示“暂时未能加载”或“范围过大”。
             </p>
             <div class="info__keys" aria-hidden="true">
               <span><kbd>/</kbd> 检索</span>
@@ -3315,7 +4390,7 @@ onBeforeUnmount(() => {
 
       <!-- 要素详情抽屉：变更面板展开时不渲染，避免挤压主图与工具 -->
       <Transition name="drawer">
-        <aside v-if="selected && !changesOpen" class="detail" aria-label="区划详情">
+        <aside v-if="selected && !changesOpen" ref="detailPanel" class="detail" aria-label="区划详情" tabindex="-1">
           <header class="detail__head">
             <span class="detail__crumb">{{ levelLabel }} <i>/</i> {{ year }} 年</span>
             <button type="button" class="detail__close" aria-label="关闭详情" @click="clearSelection">×</button>
@@ -3327,19 +4402,11 @@ onBeforeUnmount(() => {
               <span v-if="nameRevision" class="tag tag--amber">协作修订</span>
             </div>
             <p v-if="nameRevision" class="detail__orig-name">原始名称：{{ baseName }}</p>
-            <button
-              v-if="displayName"
-              type="button"
-              class="detail__changes"
-              :title="`在地图旁查看 ${displayName} 历年变更`"
-              @click="openChangesFromDetail"
-            >
-              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path d="M2.5 4.5h8M2.5 8h6M2.5 11.5h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
-                <path d="M10.5 7.5v4m0 0-1.7-1.7m1.7 1.7 1.7-1.7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-              <span>查历年变更</span>
-            </button>
+            <AtlasEventLinks
+              :feature="selected"
+              :display-name="displayName"
+              @name-search="openChangesFromDetail"
+            />
             <p class="detail__sub">
               <code>{{ selected.code || selected.featureId }}</code>
               <span v-if="selected.kind" class="detail__kind">{{ selected.kind }}</span>
@@ -3391,7 +4458,7 @@ onBeforeUnmount(() => {
                 <h3 class="revisions__title">几何修订 <small>协作修订</small></h3>
                 <div v-for="item in geometryStatus" :key="item.id" class="rev">
                   <p class="rev__field">
-                    <span>geometry</span>
+                    <span>{{ fieldLabel('geometry') }}</span>
                     <em class="tag" :class="item.ok ? 'tag--amber' : 'tag--warn'">{{ item.ok ? '已校验并叠加' : '未叠加' }}</em>
                   </p>
                   <p v-if="item.ok" class="rev__line">
@@ -3408,7 +4475,6 @@ onBeforeUnmount(() => {
                 <article v-for="review in attributeReviews" :key="review.id" class="rev">
                   <p class="rev__field">
                     <span>{{ fieldLabel(review.field) }}</span>
-                    <code>{{ review.field }}</code>
                   </p>
                   <p class="rev__line">
                     <span class="rev__old">{{ formatValue(review.oldValue) }}</span>
@@ -3733,6 +4799,32 @@ onBeforeUnmount(() => {
   color: var(--ink-muted, #6b7f8a);
 }
 
+.search__error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 8px;
+  font-size: 12px;
+  color: #8a3329;
+}
+
+.search__retry {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-xs, 4px);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.search__retry:hover {
+  background: rgba(138, 51, 41, 0.08);
+}
+
 .search__item {
   display: flex;
   align-items: baseline;
@@ -3824,8 +4916,22 @@ onBeforeUnmount(() => {
 }
 
 .legend__swatch--original {
-  background: #e7e0d1;
-  border: 1px solid #cfc7b6;
+  background: #e9e3d5;
+  border: 1px solid #8c826d;
+}
+
+.legend__swatch--boundary {
+  height: 0;
+  border: 0;
+  border-top: 1.5px solid #8c826d;
+  border-radius: 0;
+}
+
+.legend__swatch--maritime {
+  height: 0;
+  border: 0;
+  border-top: 1.5px dashed #000;
+  border-radius: 0;
 }
 
 .legend__swatch--local {
@@ -3962,6 +5068,11 @@ onBeforeUnmount(() => {
 .stage.has-detail .timeline,
 .stage.has-detail .toast {
   right: calc(var(--detail-offset) + var(--changes-offset) + 16px);
+}
+
+/* 详情打开后右侧工具会横向移入年份卡区域，改为垂直错开。 */
+.stage.has-detail .tools {
+  top: 88px;
 }
 
 .stage.has-detail .info {
@@ -5615,6 +6726,75 @@ onBeforeUnmount(() => {
     bottom: 100px;
     max-width: none;
   }
+}
+
+/* 下钻返回路径放在侧栏，避免与年份卡、工具栏、时间轴争用地图空间。 */
+/* 下钻返回路径放在侧栏，避免与年份卡、工具栏、时间轴争用地图空间。 */
+.drill-rail {
+  display: grid;
+  gap: 6px;
+  padding: 9px 10px;
+  border: 1px solid var(--line, #e3ded2);
+  border-radius: var(--radius-control, 6px);
+  background: rgba(250, 249, 245, 0.78);
+}
+.drill-rail__scope {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--ink-soft, #3c5766);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.drill-rail__back {
+  justify-self: start;
+  padding: 5px 9px;
+  border: 1px solid var(--teal, #087f78);
+  border-radius: var(--radius-control, 6px);
+  background: var(--teal, #087f78);
+  color: #fff;
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.drill-rail__back:hover { background: var(--teal-deep, #05635e); }
+.drill-rail__notice {
+  margin: -8px 0 0;
+  padding: 7px 9px;
+  border: 1px solid #e6c3ab;
+  border-radius: var(--radius-control, 6px);
+  background: #fff6ed;
+  color: #854b2b;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+/* 当前范围摘要：只在完整范围给数值；窄屏独占一行并允许任意换行，避免侧栏/移动端溢出 */
+.rail__summary {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  border: 1px solid var(--line, #e3ded2);
+  border-radius: var(--radius-control, 6px);
+  background: rgba(250, 249, 245, 0.78);
+  color: var(--ink-soft, #3c5766);
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.rail__summary p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.rail__summary-scope { font-weight: 600; color: var(--ink, #142f40); }
+.rail__summary-state { color: var(--ink-muted, #6b7f8a); }
+.rail__summary-state--error { color: #a33a2b; }
+.rail__summary :deep(.unit-summary) { min-width: 0; max-width: 100%; padding: 0; border: 0; background: transparent; font-size: inherit; }
+.rail__summary :deep(.unit-summary__categories) { min-width: 0; gap: 2px 8px; }
+.rail__summary :deep(.unit-summary__categories li) { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 860px) {
+  .rail__summary { flex: 1 1 100%; width: 100%; padding: 5px 8px; }
+  .rail__summary-scope { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rail__summary :deep(.unit-summary__categories) { gap: 2px 6px; }
 }
 
 </style>
