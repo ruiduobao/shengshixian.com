@@ -1,0 +1,4605 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "CTAmap 公开数据 API",
+    "version": "1.1.0",
+    "summary": "中国时序行政区划地图集（1949–2026）开放只读、免登录留言/贡献提交与受保护审核接口。",
+    "description": "CTAmap 公开数据服务的只读端点、免登录留言/贡献提交端点，以及受保护审核端点。默认 server 为同源相对地址 `/`：请以你实际访问的部署 origin 为准，不要在预览/自建部署照抄规范域。调用前先探测 `{origin}/api` 是否返回 JSON，并确认 `{origin}/api/openapi.json` 已发布；规范域可能维护中，测试域可能仍为旧版，不要假定同一套 API。所有公开读端点无需鉴权、不设 UA/来源门槛，任何爬虫、AI 或 Agent 均可直接读取；坐标系为 WGS84（EPSG:4326）。公开只读端点返回 Access-Control-Allow-Origin: *（跨域预检 204），含 /api/download 与 /api/topology（二者仍为 no-store、无共享缓存）；带 Cookie/Authorization 的请求不返回 ACAO。公开检索、下载和机器文档端点支持 HEAD。公开站点不提供账号登录、OAuth 或注册；留言与贡献提交免登录，但每次提交必须提供顶层 username（1–60 字符）与 email（≤254 字符）。username 会作为公开留言 author 公开展示；email 仅用于必要时的回复联系，始终私密，绝不出现在任何公开响应、列表、URL、草稿或日志。贡献提案只会进入 pending 人工审阅队列，绝不自动修改正式公开数据；公开状态 pending/triaged/adopted/rejected，triaged 表示已审阅但未发布。POST /api/v1/contributions 的 receipt.id 只用于 GET /api/v1/contributions/{id}；受保护审核面的 item.id 必须先从 GET /api/v1/review-queue 的 items[].id 取得，不要猜测标识前缀。编辑投稿也可按原样返回的 ID 查询最小回执。受保护审核（/api/v1/review-queue 及受保护后台）需要服务端独立配置的专用 Authorization: Bearer 凭据，公开 API 不签发；缺少、无效或角色不符的凭据返回 403 review_auth_required（先于 DB 绑定检查），凭据有效但审核存储未绑定可返回 503 review_unavailable；人工终审，approved 不等于已发布。接口存在不等于当前部署已绑定 D1(DB)、R2(DATA/ANNUAL_DOWNLOADS/CLUE_FILES) 或 ASSETS 等业务依赖：未配置依赖时有效读取/访客写入可返回 503（如 intake_unavailable、review_unavailable、unavailable）；无效内容可在绑定访问前返回 400；审核 Agent 凭据缺失、无效或角色不符返回 403 review_auth_required。访客写入仅在部署配置 DB 时接受。不得因错误响应自动携带 Cookie、Bearer 令牌、身份或凭据重试其他主机（规范域、测试域、镜像等）；只对当前 origin 按契约处理。数据范围一律以实时接口返回为准。本项目未对外承诺速率上限。公开文档与示例不含任何密钥。",
+    "contact": {
+      "name": "CTAmap 项目组",
+      "url": "https://www.shengshixian.com/ai/"
+    },
+    "license": {
+      "name": "见项目引用与许可说明",
+      "url": "https://www.shengshixian.com/guide/"
+    }
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "同源根相对地址（按调用方当前部署 origin 解析；规范域仅用于识别，不作为调用目标）"
+    }
+  ],
+  "tags": [
+    {
+      "name": "catalog",
+      "description": "年份与目录元数据"
+    },
+    {
+      "name": "features",
+      "description": "原生精度要素（GeoJSON）"
+    },
+    {
+      "name": "download",
+      "description": "年度数据下载"
+    },
+    {
+      "name": "published",
+      "description": "外部发布目录（Zenodo）"
+    },
+    {
+      "name": "community",
+      "description": "公开留言、免登录留言/线索提交与已采纳修订"
+    },
+    {
+      "name": "contributions",
+      "description": "免登录贡献提案（username+email 必填；只进 pending 队列）"
+    },
+    {
+      "name": "discovery",
+      "description": "机器可读索引、schema 与 OpenAPI"
+    },
+    {
+      "name": "static-data",
+      "description": "稳定公开静态 JSON"
+    },
+    {
+      "name": "regions",
+      "description": "行政区划查询（代码、层级、名称、JSON/GeoJSON/CSV）"
+    },
+    {
+      "name": "events",
+      "description": "已公开区划变更事件查询"
+    },
+    {
+      "name": "review",
+      "description": "受保护的审核与建议接口（需服务端专用授权；非公开只读面）"
+    }
+  ],
+  "paths": {
+    "/api/years": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "可用图层年份列表",
+        "description": "返回当前已发布地图图层的年份集合，按升序排列。数量随实时发布变化，不要假设固定 78 年。",
+        "operationId": "getYears",
+        "responses": {
+          "200": {
+            "description": "年份列表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YearsResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/catalog": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "某年份的省级目录",
+        "description": "返回某年份按层级组织的省级范围目录（每省要素数与 WGS84 外包框）。内部构建元数据（如 revision）不会出现在公开响应中。",
+        "operationId": "getCatalog",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/YearRequired"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "年度目录",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Catalog"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/search": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "按编码或名称检索要素",
+        "description": "在指定年份的公开检索索引中查询。code 精确匹配或 name 子串匹配；结果按精确编码优先排序。建议始终显式传入 year：省略 year 时服务端优先使用全历史检索索引，若该索引暂不可用则返回 503，不保证固定回退到某一年。最多返回 50 条，仅含 8 个公开字段。",
+        "operationId": "searchFeatures",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "description": "搜索关键词（1–64 个字符）。",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "year",
+            "in": "query",
+            "required": false,
+            "description": "限定年份；建议始终显式传入。省略时服务端优先使用全历史检索索引，若该索引暂不可用则返回 503，不保证固定回退到某一年。",
+            "schema": {
+              "type": "integer",
+              "minimum": 1949,
+              "maximum": 2026
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "检索结果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/native-features": {
+      "get": {
+        "tags": [
+          "features"
+        ],
+        "summary": "原生精度要素（GeoJSON FeatureCollection）",
+        "description": "返回指定年份、层级、省份的原生精度要素集合。坐标 WGS84/EPSG:4326。province 为 six-digit 省级代码，或 province 层级的 all。可选用 featureId 取单要素，或用 version 指定更新版本（64 位小写十六进制）。响应带 rootVersion 与 coverage 等契约字段；局部覆盖根在未证明全国覆盖时会拒绝 province=all（409）。响应体积过大时返回 413，请缩小范围。",
+        "operationId": "getNativeFeatures",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/YearRequired"
+          },
+          {
+            "$ref": "#/components/parameters/LevelRequired"
+          },
+          {
+            "$ref": "#/components/parameters/ProvinceRequired"
+          },
+          {
+            "name": "featureId",
+            "in": "query",
+            "required": false,
+            "description": "只取单个要素（1–256 个字符）。单要素读取不走共享边缘缓存。",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "description": "指定更新版本（64 位小写十六进制），一般无需手动指定。",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "要素集合",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeatureCollection"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "未修改（当客户端 If-None-Match 命中不可变修订时）"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/features": {
+      "get": {
+        "tags": [
+          "features"
+        ],
+        "summary": "原生精度要素（/api/native-features 的兼容别名）",
+        "description": "与 /api/native-features 完全等价，仅为兼容旧调用保留。新接入请优先使用 /api/native-features。",
+        "operationId": "getFeaturesAlias",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/YearRequired"
+          },
+          {
+            "$ref": "#/components/parameters/LevelRequired"
+          },
+          {
+            "$ref": "#/components/parameters/ProvinceRequired"
+          },
+          {
+            "name": "featureId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "要素集合",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeatureCollection"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/native-features-meta": {
+      "get": {
+        "tags": [
+          "features"
+        ],
+        "summary": "要素元数据与范围外包框",
+        "description": "不带 year/level 时返回契约与数据范围元信息（ok:true、rootVersion、scope、coverage 等）。只提供 year 或只提供 level 均返回 400 invalid_request（须同时提供或都不提供）。带 year 与 level 时额外返回 bboxScopes（各省级 WGS84 外包框）以及 levelCounts / catalogueOnly / scope000000 计数。不宣称全国覆盖；仅列出契约允许且索引中实际存在的范围。",
+        "operationId": "getNativeFeaturesMeta",
+        "parameters": [
+          {
+            "name": "year",
+            "in": "query",
+            "required": false,
+            "description": "与 level 同时提供时才会返回 bboxScopes 等范围数据。",
+            "schema": {
+              "type": "integer",
+              "minimum": 1949,
+              "maximum": 2026
+            }
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "province",
+                "prefecture",
+                "county"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "元数据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeMeta"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/map-catalog": {
+      "get": {
+        "tags": [
+          "published"
+        ],
+        "summary": "外部发布地图目录（Zenodo 层链接）",
+        "description": "返回已核验对外发布的图层元数据（年份、层级、格式、文件名、下载 URL、体积、校验和）。可按 year、level 过滤。此接口只读取发布目录状态，不暴露本机发布状态。",
+        "operationId": "getMapCatalog",
+        "parameters": [
+          {
+            "name": "year",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1949,
+              "maximum": 2026
+            }
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "province",
+                "prefecture",
+                "county"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "发布目录",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MapCatalog"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/files": {
+      "get": {
+        "tags": [
+          "download"
+        ],
+        "summary": "可下载年份与格式清单",
+        "description": "返回实际已发布下载的年份清单与每格式体积。重要：此清单只反映已发布下载年份，可能远少于地图年份（近期为 1960 与 1999，以本接口实时返回为准），请勿假设全量 78 年均可下载。可用 ?year= 取单年视图。",
+        "operationId": "getFiles",
+        "parameters": [
+          {
+            "name": "year",
+            "in": "query",
+            "required": false,
+            "description": "只返回该年份条目（可选）。",
+            "schema": {
+              "type": "integer",
+              "minimum": 1949,
+              "maximum": 2026
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "下载清单",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/download": {
+      "get": {
+        "tags": [
+          "download"
+        ],
+        "summary": "下载年度整包或指定图层",
+        "description": "流式下载指定年份的原生年度数据。format 缺省为 gpkg；shp/kml/geojson 为 ZIP 包。layer 可选，用于下载单图层；显式 layer 缺失时不回退整年包。支持 Range 断点续传（强 ETag = 索引 SHA-256，先用 If-Range 判定版本再解析 Range）。",
+        "operationId": "downloadAnnual",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/YearRequired"
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "gpkg",
+                "shp",
+                "kml",
+                "geojson"
+              ],
+              "default": "gpkg"
+            }
+          },
+          {
+            "name": "layer",
+            "in": "query",
+            "required": false,
+            "description": "单图层代码。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "maritime",
+                "county",
+                "prefecture",
+                "province"
+              ]
+            }
+          },
+          {
+            "name": "Range",
+            "in": "header",
+            "required": false,
+            "description": "单区间字节范围，如 bytes=0-1023。不支持多区间。",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Range",
+            "in": "header",
+            "required": false,
+            "description": "仅当与当前对象 ETag（\"<sha256>\"）一致时才应用 Range。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "文件流",
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "attachment; filename=CTAmap_YYYY[_layer]_<version>.gpkg|.zip"
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "强 ETag，内容 SHA-256。"
+              },
+              "Accept-Ranges": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-CTAmap-Version": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-CTAmap-Precision": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/geopackage+sqlite3": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "部分内容（Range 命中）",
+            "headers": {
+              "Content-Range": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/geopackage+sqlite3": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "416": {
+            "$ref": "#/components/responses/RangeNotSatisfiable"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      },
+      "head": {
+        "tags": [
+          "download"
+        ],
+        "summary": "下载元数据（HEAD）",
+        "description": "只读取对象头，不传输文件体。",
+        "operationId": "headAnnual",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/YearRequired"
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "gpkg",
+                "shp",
+                "kml",
+                "geojson"
+              ],
+              "default": "gpkg"
+            }
+          },
+          {
+            "name": "layer",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "maritime",
+                "county",
+                "prefecture",
+                "province"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "元数据"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/clues/public": {
+      "get": {
+        "tags": [
+          "community"
+        ],
+        "summary": "公开留言（仅已采纳）",
+        "description": "匿名只读取 public_clues 中 status=accepted 的公开留言。支持分页；threads=1 时按顶层线程分页并递归返回已采纳子回复。author 为公开用户名；email 永不返回；匿名响应 sourceUrl 恒为 null。",
+        "operationId": "listPublicClues",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PageLimit"
+          },
+          {
+            "$ref": "#/components/parameters/PageOffset"
+          },
+          {
+            "name": "threads",
+            "in": "query",
+            "required": false,
+            "description": "设为 1 时按顶层线程分页。",
+            "schema": {
+              "type": "integer",
+              "enum": [
+                1
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "公开留言页",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CluesPublic"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "community"
+        ],
+        "summary": "匿名提交公开留言（username/email 必填，JSON）",
+        "description": "免登录、免账号。顶层 username（1–60 字符）与 email（≤254 字符）必填；username 作为公开 author 显示，email 仅用于必要时回复联系，永不进入公开响应/列表/URL/日志，且不承诺即时发信。username 不得含控制字符、不得为邮箱形式、不得冒充官方/管理员（如 官方、管理员、CTAmap、admin、root 等）。POST 仅接受同源请求：浏览器自动携带同源 Origin；非浏览器客户端必须显式发送 与部署配置一致的 Origin，且不要带跨站 Sec-Fetch-Site。成功 201 {sourceKey}；失败为 {error}。",
+        "operationId": "createPublicClueMessage",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "description": "与当前部署配置的同源地址一致，缺失或不符返回 403。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClueMessageRequest"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/ClueMessageRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "已创建的公开留言标识",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "sourceKey"
+                  ],
+                  "properties": {
+                    "sourceKey": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "description": "请求来源不符（Origin/Referer/Sec-Fetch-Site 非同源）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "description": "Content-Type 不是 application/json 或 multipart/form-data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/reviews": {
+      "get": {
+        "tags": [
+          "community"
+        ],
+        "summary": "已采纳的属性修订（公开视图）",
+        "description": "仅 status=accepted 为匿名可读，返回已采纳的属性修订列表。其他 status 属于受保护审核面（不公开细节，需专用授权）。",
+        "operationId": "listAcceptedReviews",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "accepted"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已采纳修订列表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/topology": {
+      "get": {
+        "tags": [
+          "features"
+        ],
+        "summary": "含已采纳拓扑修订的要素集合（只读）",
+        "description": "返回某范围的要素集合，并叠加已采纳的拓扑修订（响应含 reviewedOverlay 报告）。year、level、province 必填且唯一；province 在 province 层级必须为 all，其余层级为六位代码。写入/审阅类 POST 属于受保护面，不在此公开文档中。",
+        "operationId": "getTopologyCollection",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/YearRequired"
+          },
+          {
+            "$ref": "#/components/parameters/LevelRequired"
+          },
+          {
+            "$ref": "#/components/parameters/ProvinceRequired"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "要素集合（含 reviewedOverlay）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeatureCollection"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "features"
+        ],
+        "summary": "拓扑提案（免登录；ops+versions；只进 pending 队列，不直接生效）",
+        "description": "免登录拓扑提案。顶层必填 username（1–60）与 email（≤254）；另需 year/level/province、selectedId、非空 ops 数组、versions 对象（featureId→非负安全整数）、reason（≤1000）、source（≤200）。服务端载入该 scope 的已验证原生基线并回放 ops：未知或非法 id、版本非安全整数或已过期、before 快照与基线不一致、几何未闭合都会返回 409；序列化后超过 1,900,000 字节返回 413；空 ops/非对象 versions 等返回 400。成功仅 201 {id,status:\"pending\"}，进入隔离审阅队列；绝不写 published 数据，需受保护人工终审 + 真实发布后才可能生效。同源：Origin/Referer 若存在必须等于部署 origin，跨站 Sec-Fetch-Site 拒绝；env PUBLIC_ORIGIN 未配置时 503。返回 id 为编辑投稿 id（q-<uuid>），可用 GET /api/v1/contributions/{q-<uuid>} 取最小状态回执。 投稿使用地级或县级六位省级范围。先从同范围 GET /api/topology 读取 properties.version。",
+        "operationId": "createTopologyProposal",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TopologySubmissionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "已进入 pending 审阅队列",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopologySubmissionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "description": "请求来源不符或跨站来源",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本/要素/邻接不匹配或基线已变化",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "description": "Content-Type 不是 application/json",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api": {
+      "get": {
+        "tags": [
+          "discovery"
+        ],
+        "summary": "API 索引（机器可读总览）",
+        "description": "返回公开端点、schema 与文档链接的机器可读索引（与 /api/index.json 同份，服务端自动补全 openapi 与 schemaIndex）。docs、llmsTxt、openapi、schemaIndex 为同源根相对路径，按当前部署 origin 解析；canonicalOrigin/testOrigin 仅作识别。索引列出端点不代表当前部署已绑定业务库：未配置依赖时有效读取/写入可 503，无效内容可 400，审核凭据不符为 403 review_auth_required。",
+        "operationId": "getApiIndex",
+        "responses": {
+          "200": {
+            "description": "API 索引",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiIndex"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/openapi.json": {
+      "get": {
+        "tags": [
+          "discovery"
+        ],
+        "summary": "本 OpenAPI 文档",
+        "operationId": "getOpenApi",
+        "responses": {
+          "200": {
+            "description": "OpenAPI 3.1 文档",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/schemas/v1/index.json": {
+      "get": {
+        "tags": [
+          "discovery"
+        ],
+        "summary": "JSON Schema 索引",
+        "description": "返回 public/api/schemas/v1 下的 JSON Schema（2020-12）清单。每个条目同时给出稳定规范标识 $id（https://www.shengshixian.com/...，仅用于识别）与可直接从当前部署 origin fetch 的同源根相对 url（/api/schemas/v1/<file>）；不要用规范域替换当前 origin 或跨主机发送身份。",
+        "operationId": "getSchemaIndex",
+        "responses": {
+          "200": {
+            "description": "schema 清单",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/contributions": {
+      "post": {
+        "tags": [
+          "contributions"
+        ],
+        "summary": "提交贡献提案（免登录；username/email 必填；只进 pending 队列）",
+        "description": "向人工审阅队列提交一条属性修订提案。无需登录；顶层 username（1–60 字符）与 email（≤254 字符）必填（校验规则同匿名留言；username 不得冒充官方/管理员或为邮箱形式）；旧的自由文本 contact 字段已停用，传非空值返回 400 invalid_contact。提案只会生成 pending 状态，永不自动修改正式公开数据。可带 Idempotency-Key 头：相同键且内容相同重放 200（idempotentReplay:true）；相同键不同内容 409 idempotency_conflict；相同内容重复提交 409 duplicate（带 existingId）。evidence 必填 1–10 条，每条含 title 与 http(s) url（不得含凭据、片段、token/签名参数）；reason/evidence 中不得写入提交人邮箱。请求体 ≤64KB；Content-Type 必须为 application/json。 匿名贡献使用 POST 返回的 receipt.id。编辑投稿使用 POST /api/proposals 的 proposal.id 或 POST /api/topology 的 id，原样查询。审核详情和建议使用授权队列 items[].id。分页使用 nextCursor。",
+        "operationId": "createContribution",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "可选幂等键；同一键重复提交返回 200 而非新建。",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContributionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "已创建待审提案",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContributionResponse"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "幂等重放：返回已存在的提案",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContributionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "409": {
+            "description": "duplicate（相同内容重复提交）或 idempotency_conflict（同一幂等键提交不同内容）；响应带 existingId（可能为 null）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "duplicate",
+                        "idempotency_conflict"
+                      ]
+                    },
+                    "existingId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "description": "Content-Type 不是 application/json",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "contributions"
+        ],
+        "summary": "按状态列出贡献提案（公开回执）",
+        "description": "按状态列出贡献提案（只读、免登录，仅返回公开回执字段；永不返回 email/username、证据原文、幂等键或审阅者信息）。status 取 pending（默认）|triaged|adopted|rejected；仅支持 status、limit、cursor 参数，其它查询参数返回 400 invalid_query。limit 1–50 默认 20；cursor 取上一页 nextCursor（分页标记），无 offset。响应 {status, limit, items, nextCursor}。pending 之外：triaged 表示已审阅但未发布；adopted 仅在真实发布后出现；rejected 表示未采纳。",
+        "operationId": "listContributions",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "triaged",
+                "adopted",
+                "rejected"
+              ],
+              "default": "pending"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "每页条数（1–50，默认 20）。",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "从上一页复制 nextCursor。",
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,15}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "提案公开回执列表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "status",
+                    "limit",
+                    "items"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "pending",
+                        "triaged",
+                        "adopted",
+                        "rejected"
+                      ]
+                    },
+                    "limit": {
+                      "type": "integer"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ContributionResponse"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "下一页 cursor；无更多时为 null。"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/contributions/{id}": {
+      "get": {
+        "tags": [
+          "contributions"
+        ],
+        "summary": "读取单条贡献提案",
+        "operationId": "getContribution",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "提案详情",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ContributionResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/EditorReceipt"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "description": "匿名贡献使用 POST 返回的 receipt.id。编辑投稿使用 POST /api/proposals 的 proposal.id 或 POST /api/topology 的 id，原样查询。审核详情和建议使用授权队列 items[].id。分页使用 nextCursor。 编辑回执仅公开 id、status、kind、version、createdAt、updatedAt。"
+      }
+    },
+    "/changes/index.json": {
+      "get": {
+        "tags": [
+          "static-data"
+        ],
+        "summary": "区划变更总索引（静态）",
+        "description": "稳定的静态 JSON（非 /api 路由，由静态资源提供）。数组，每项含 id, year, title, type, province, name, code, level, source, beforeName, beforeCode, afterName, afterCode, before, after。before/after 为公开检索记录或 null。",
+        "operationId": "getChangesIndex",
+        "responses": {
+          "200": {
+            "description": "变更事件数组",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/changes/diffs/{year}.json": {
+      "get": {
+        "tags": [
+          "static-data"
+        ],
+        "summary": "逐年邻年快照差异（静态，1950–2026）",
+        "description": "稳定的静态 JSON，描述相邻年度快照的差异（新增/消失/名称/编码/几何），是对照而非行政事件认定。1949 无差异文件（404）。",
+        "operationId": "getChangesDiff",
+        "parameters": [
+          {
+            "name": "year",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1950,
+              "maximum": 2026
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "差异数组",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/regions": {
+      "get": {
+        "tags": [
+          "regions"
+        ],
+        "summary": "行政区划查询（某年/层级/省范围；JSON、GeoJSON、CSV）",
+        "description": "回答某年、某层级、某省范围内有哪些已发布行政区划单位及其公开属性/原始坐标几何。每次请求必须固定一个 (year, level, province) 范围；直接读取已发布原生根，不合成几何、不补面。code 仅按当年度记录的六位字面代码精确匹配（不从现代码派生历史码，不由名称反推代码）；q 为对 name 的大小写不敏感子串（也接受完整 featureId 精确匹配），属于文本检索而非身份解析。同一 (year, level, province) 内一个代码可能对应多条记录（覆盖载体或历史重复），全部逐条返回，行内 duplicateCode=true，响应 duplicateCodes 列出（最多 20 条，duplicateCodeListingComplete 标明是否完整）；仅名录成员保留轮廓或 null，定位限制见 positioningStatus。没有自动别名表；历史名/今名请用 /api/v1/events?name=（精确匹配）或按年份检索。format=json（默认）返回 regions[] 无几何；format=geojson 返回 FeatureCollection，原始坐标逐字保留；format=csv 返回 UTF-8 BOM CSV（列：featureId,code,name,level,provinceCode,provinceName,year,kind,catalogueOnly,geometryAvailable,duplicateCode；分页头同样带 Next-Cursor/Link）。结果按 (code, featureId) 稳定排序；cursor 为上一页 page.nextCursor，绑定查询条件与 rootVersion，查询或数据版本变化后返回 400 invalid_request。下载可用性不在本接口断言（capability.availability=unverified），请以 /api/files 实时返回为准。 catalogueOnly=true（公开名录成员）即使 geometryAvailable=true 也不得据此定位或当作真实边界；行内 positioningStatus/positioningForbidden/positioningAuthorized（恒 false），封套 positioning 统计（含 forbiddenIds 最多 20）。CSV 列同为 14 列含 positioning* 三列。positioningStatus 为四态：source-geometry、catalogue-only、display-only、unavailable（positioning.states 同序）；判定优先级 catalogue-only > 缺图 unavailable > display-only > source-geometry。display-only 标记覆盖同版 1980–1989、1997 年已核实的 212 个地级辅助面；未标记的轮廓仍需结合当年来源核实；仅同年同级同 featureId 精确匹配时生效，几何可读但不得作真实区划定位或边界（positioningForbidden=true、positioningAuthorized=false）。封套 positioning.counts 是对象，含 source-geometry、catalogue-only、display-only、unavailable 四键；positioning.displayOnlyCount 与 positioning.counts 同级（不在 counts 内，数值等于 positioning.counts['display-only']）；positioning.noGeometryCount 等于 positioning.counts['unavailable']，是 unavailable 状态计数而非原始 geometry:null 行数（1954 江苏县级 114 行：11 条 catalogue-only 含 2 条无几何，故 positioning.counts['unavailable']=0、positioning.noGeometryCount=0）。",
+        "operationId": "getRegions",
+        "parameters": [
+          {
+            "name": "year",
+            "in": "query",
+            "required": true,
+            "description": "必填，四位年份 1949–2026；year=YYYY 表示 YYYY-01-01（YYYY−1 年末）状态，1949 为观察例外。",
+            "schema": {
+              "type": "integer",
+              "minimum": 1949,
+              "maximum": 2026
+            }
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "province",
+                "prefecture",
+                "county"
+              ]
+            }
+          },
+          {
+            "name": "province",
+            "in": "query",
+            "required": true,
+            "description": "六位省级代码；仅 level=province 时可用 all。",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{6}$|^all$"
+            }
+          },
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "description": "六位数字行政区划代码；按该年度记录字面值精确匹配。",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{6}$"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "名称子串（大小写不敏感，1–64 字符）或完整 featureId 精确匹配。",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "featureId",
+            "in": "query",
+            "required": false,
+            "description": "精确 featureId（不含斜杠、反斜杠与空白，≤256 字符）。",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "description": "json（默认，无几何）| geojson（原始坐标）| csv（UTF-8 BOM）。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "json",
+                "geojson",
+                "csv"
+              ],
+              "default": "json"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "每页条数 1–100，默认 20。",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "上一页返回的 page.nextCursor，原样回传；绑定查询条件与 rootVersion。",
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "json/geojson 响应（application/json）或 csv 响应（text/csv；带 Content-Disposition 附件）。分页状态同时由 X-CTAmap-Page-*、X-CTAmap-Next-Cursor 与 Link rel=\"next\" 头给出。完整字段见 /api/schemas/v1/regions.schema.json。",
+            "headers": {
+              "X-CTAmap-Root-Version": {
+                "description": "已发布原生根版本（cursor 绑定该版本）",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-CTAmap-Precision": {
+                "schema": {
+                  "type": "string",
+                  "const": "native"
+                }
+              },
+              "X-CTAmap-Regions-Schema": {
+                "schema": {
+                  "type": "string",
+                  "const": "ctamap.regions.response.v1"
+                }
+              },
+              "X-CTAmap-Data-Scope": {
+                "description": "已发布根的 scope 标识",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-CTAmap-Page-Limit": {
+                "description": "本页 limit",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-CTAmap-Page-Returned": {
+                "description": "本页返回条数",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-CTAmap-Page-Matched": {
+                "description": "范围内匹配总数",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-CTAmap-Page-Complete": {
+                "description": "true 表示已到末页；false 表示还有下一页（单页非全量）",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "true",
+                    "false"
+                  ]
+                }
+              },
+              "X-CTAmap-Next-Cursor": {
+                "description": "下一页游标（仅 complete=false 时存在；CSV/JSON/GeoJSON 均有）",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Link": {
+                "description": "仅在还有下一页时返回：</api/v1/regions?...&cursor=...>; rel=\"next\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegionsResponse"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_request（参数缺失/非法/重复/未知，或 cursor 无效/查询不匹配/版本过期；regions 的游标错误统一映射为 400 invalid_request）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "description": "partial_coverage_nationwide_unavailable：局部覆盖根不支持该 nationwide 范围",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/events": {
+      "get": {
+        "tags": [
+          "events"
+        ],
+        "summary": "已公开区划变更事件查询（按地区/代码/名称/featureId/年份）",
+        "description": "回答某地区在某段时间发生过哪些已公开区划变更。仅 GET；成功响应 ok:true、schema:ctamap.region-events.response.v1，含 events、page、coverage、resultNotice，空结果时附 absence。至少提供一个区域/时间选择器：code、name、featureId、province、year、fromYear 或 toYear；level/type/limit 不能单独作为选择器。code 为六位数字，仅匹配公开记录字面代码（主题 code、before/after 声明值或已绑定侧）；name 为精确匹配（当前名、beforeName、afterName 及已绑定快照名），不做子串/模糊；province 为六位省级代码或省级名称（精确）。before 属于 year-1 快照、after 属于 year 快照；未唯一绑定的一侧为 null（identityBinding 标明），不做名称/代码相似度推断。year 是变更生效后的首个年度快照，when.calendarDate 恒为 null。year 与 fromYear/toYear 不能同时使用；fromYear/toYear 为闭区间。limit 1–100 默认 20；cursor 取上一页 page.nextCursor，绑定规范化查询条件与索引/源内容摘要；查询变更或索引修订后旧 cursor 返回 400 invalid_cursor。coverage.mode 为 indexed 或 degraded（后者仅对公开 changes/index.json 做有界扫描）；空结果不等于没有发生区划调整（absence.provenNoAdministrativeChange=false）；无任何可用事件源时返回 503 event_index_unavailable，不会以空 200 冒充。",
+        "operationId": "listRegionEvents",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "description": "六位数字代码；仅字面值精确匹配（不派生/不前缀）。",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{6}$"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "description": "精确名称（当前名/历史名/已绑定快照名）；不做子串或模糊匹配。",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "featureId",
+            "in": "query",
+            "required": false,
+            "description": "精确 featureId（仅匹配已绑定 before/after 侧）。",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "province",
+            "in": "query",
+            "required": false,
+            "description": "六位省级代码或省级名称（精确）。",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "required": false,
+            "description": "收窄层级；不能作为唯一选择器。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "province",
+                "prefecture",
+                "county"
+              ]
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "description": "事件类型字面值；不能作为唯一选择器。",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "year",
+            "in": "query",
+            "required": false,
+            "description": "事件年份 1949–2026；不能与 fromYear/toYear 同用。",
+            "schema": {
+              "type": "integer",
+              "minimum": 1949,
+              "maximum": 2026
+            }
+          },
+          {
+            "name": "fromYear",
+            "in": "query",
+            "required": false,
+            "description": "起始年份（闭区间，≤toYear）。",
+            "schema": {
+              "type": "integer",
+              "minimum": 1949,
+              "maximum": 2026
+            }
+          },
+          {
+            "name": "toYear",
+            "in": "query",
+            "required": false,
+            "description": "结束年份（闭区间）。",
+            "schema": {
+              "type": "integer",
+              "minimum": 1949,
+              "maximum": 2026
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "每页条数 1–100，默认 20。",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "上一页 page.nextCursor，原样回传；绑定查询与索引内容摘要。",
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "事件页与覆盖说明。完整字段见 /api/schemas/v1/events.schema.json。",
+            "headers": {
+              "X-CTAmap-Event-Mode": {
+                "description": "indexed 或 degraded",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "indexed",
+                    "degraded"
+                  ]
+                }
+              },
+              "X-CTAmap-Event-Index-Version": {
+                "description": "事件索引版本或 degraded 标记",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_query（参数问题）或 invalid_cursor（游标无效/不匹配/版本过期）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "503": {
+            "description": "event_index_unavailable / event_index_corrupt / event_index_unreadable；不会返回空 events 冒充无事件",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/clues": {
+      "post": {
+        "tags": [
+          "community"
+        ],
+        "summary": "匿名提交私密线索（multipart；username/email/description 必填）",
+        "description": "免登录、免账号的私密线索提交。multipart/form-data 顶层必填 username（1–60 字符）、email（≤254 字符）、description（1–20000 字符）；可选 source、year、level、province、featureId、name 以及单个 file（≤16 MiB，支持 ZIP/7z/RAR/GeoJSON/JSON/GPKG/PDF/PNG/JPEG）。如需申请公开投影，可附 publicRelease=1 与 publicBody（必填）/publicAuthor/publicTime/publicSource；公开投影仍需审核后才可能发布。联系方式仅用于必要时回复联系，永不进入公开列表/公开响应/URL/日志；私密线索与附件没有公开 URL。POST 仅接受同源请求：非浏览器客户端请显式发送 与部署配置一致的 Origin，且不要带跨站 Sec-Fetch-Site。成功 201 {id}；失败为 {error}。",
+        "operationId": "createPrivateClue",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "description": "与当前部署配置的同源地址一致，缺失或不符返回 403。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/ClueSubmission"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "已创建的私密线索编号（不回显联系方式或附件路径）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "integer"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "description": "请求来源不符（同源校验失败）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "description": "Content-Type 不是 multipart/form-data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/review-queue": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "审核队列列表（受保护：仅审核 Agent 专用授权）",
+        "description": "需要服务端独立配置的审核 Agent 专用 Authorization: Bearer 凭据；公开 API 不签发、不提供任何绕过方式；缺少、无效或角色不符的专用凭据返回 403 review_auth_required（先于 DB 绑定检查）。此接口面向受保护的机器复核：只读队列与条目、追加建议，不能做决定。返回条目绝不含提交人 email/username、审阅者信息或管理员路径。status 取 pending（默认）|advised|approved|rejected|all；kind 取 attribute|geometry|topology|message；仅支持 status、kind、limit、cursor 参数。limit 1–50 默认 20；cursor 取上一页 nextCursor；响应 {items, nextCursor}。 详情与建议使用此列表返回的 items[].id。",
+        "operationId": "listReviewQueue",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "advised",
+                "approved",
+                "rejected",
+                "all"
+              ],
+              "default": "pending"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "attribute",
+                "geometry",
+                "topology",
+                "message"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "1–50，默认 20。",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "上一页 nextCursor。",
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "审核队列页（不含联系方式）。完整字段见 /api/schemas/v1/review-queue.schema.json。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewQueueList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/ReviewAuthForbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "503": {
+            "description": "review_unavailable：审核存储未绑定或暂不可用（凭据校验通过后才检查 DB）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/review-queue/{id}": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "审核条目详情与已有建议（受保护）",
+        "description": "需要审核 Agent 专用 Bearer 凭据（缺失、无效或角色不符返回 403 review_auth_required）。返回 {item, advices} 与历史建议；不含提交人联系方式；不含人工决定历史（人工终审另经受保护后台）。",
+        "operationId": "getReviewQueueItem",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "条目与建议",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewQueueDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/ReviewAuthForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "description": "review_unavailable：审核存储未绑定或暂不可用（凭据校验通过后才检查 DB）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/review-queue/{id}/advice": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "追加机器复核建议（受保护，人工终审）",
+        "description": "需要审核 Agent 专用 Bearer 凭据（缺失、无效或角色不符返回 403 review_auth_required）。提交 {advice:\"support\"|\"oppose\"|\"insufficient\", confidence:0..1, rationale:1–4000, evidence?:[...]}；可带 X-Agent-Label 头标识审核 Agent。建议只追加到不可变历史，首次建议将 pending 置为 advised，决策版本保持不变；已结束审核的条目返回 409 state_conflict。rationale/evidence 中不得包含提交人邮箱。Agent 不能做决定（Agent 凭据访问 decision 路由返回 403 advice_only；其他受保护管理路由返回 403 admin_route_conflict/admin_only）。成功 201 {advice, item}。",
+        "operationId": "appendReviewAdvice",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "X-Agent-Label",
+            "in": "header",
+            "required": false,
+            "description": "可选审核 Agent 标签（≤200 字符）。",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewAdviceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "已追加建议",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewAdviceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/ReviewAuthForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "state_conflict：条目已结束审核，不能追加建议",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Content-Type 不是 application/json",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "review_unavailable：审核存储未绑定或暂不可用（凭据校验通过后才检查 DB）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/proposals": {
+      "post": {
+        "tags": [
+          "contributions"
+        ],
+        "summary": "编辑提案：属性或几何（免登录；username/email 必填；只进 pending 队列）",
+        "description": "编辑器/外部 Agent 的属性或几何提案。免登录，但顶层 username（1–60）与 email（≤254）必填并仅私有保存。键集合封闭：只接受 year,level,province,featureId,field,newValue,reason,source,username,email，其它键返回 400。field=name（≤120 字符）/code（≤64，A-Za-z0-9_-）/note（≤2000，多行）/geometry（newValue 为 Polygon/MultiPolygon 的 JSON 字符串，环须闭合、≤10 万点、仅 type/coordinates）。目标 featureId 必须存在于该 scope（否则 404）；source ≤200 作为单条证据标题。同源：Origin 若存在必须等于部署 origin，跨站 Sec-Fetch-Site 拒绝；未配置 PUBLIC_ORIGIN 时 503。全部写入只进隔离的 pending 队列，绝不改正式数据（geometryVerified=false）。返回的 proposal.id 是编辑投稿 id（q-<uuid>），有别于匿名 v1 回执 id；可用 GET /api/v1/contributions/{q-<uuid>} 取最小状态回执。",
+        "operationId": "createEditorProposal",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposalEditorRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "已进入 pending 审阅队列的编辑提案",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalEditorResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "description": "请求来源不符或跨站来源",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "目标要素不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "基线冲突、重复内容或幂等键冲突。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "description": "Content-Type 不是 application/json",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "contributions"
+        ],
+        "summary": "提案查询（公开仅已采纳快照/目标过滤；其他需受保护授权）",
+        "description": "免登录的公开读取仅限已采纳历史（/api/reviews?status=accepted 与 /api/proposals?year&featureId 的 accepted 快照）；需要按 owner/其他状态列表时属于受保护面，需要专用授权。返回公开字段不含联系方式、内部基线或审阅细节。",
+        "operationId": "listProposals",
+        "parameters": [
+          {
+            "name": "year",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1949,
+              "maximum": 2026
+            }
+          },
+          {
+            "name": "featureId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已采纳公开快照（>0）或空数组（无过滤参数时返回空以不复述全量）。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "proposals": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": true
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "YearRequired": {
+        "name": "year",
+        "in": "query",
+        "required": true,
+        "description": "图层年份，YYYY（1949–2026）。图层 year=YYYY 表示 YYYY-01-01（即 YYYY−1 年末）状态；1949 为观察例外。",
+        "schema": {
+          "type": "integer",
+          "minimum": 1949,
+          "maximum": 2026
+        }
+      },
+      "LevelRequired": {
+        "name": "level",
+        "in": "query",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "enum": [
+            "province",
+            "prefecture",
+            "county"
+          ]
+        }
+      },
+      "ProvinceRequired": {
+        "name": "province",
+        "in": "query",
+        "required": true,
+        "description": "六位省级代码；province 层级可取 all。",
+        "schema": {
+          "type": "string",
+          "pattern": "^[0-9]{6}$|^(all)$"
+        }
+      },
+      "PageLimit": {
+        "name": "limit",
+        "in": "query",
+        "required": false,
+        "description": "每页条数（1–100，默认 20）。",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 20
+        }
+      },
+      "PageOffset": {
+        "name": "offset",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "参数无效",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unauthenticated": {
+        "description": "需要受保护授权或账户会话（401；仅用于仍按会话/账户鉴权的受保护读取。审核 Agent 专用 /api/v1/review-queue* 缺失/无效/角色不符凭据为 403 review_auth_required，不使用本响应）",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "无权访问（凭据不适用于该角色/路由，或来源校验失败）",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "未找到接口或数据",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "MethodNotAllowed": {
+        "description": "方法不允许",
+        "headers": {
+          "Allow": {
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "状态冲突或重复（重复提交 / 局部覆盖全国不可用）",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "TooLarge": {
+        "description": "请求或响应范围过大",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "RangeNotSatisfiable": {
+        "description": "Range 超出文件范围",
+        "headers": {
+          "Content-Range": {
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "ServiceUnavailable": {
+        "description": "服务暂不可用（可重试）",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "ReviewAuthForbidden": {
+        "description": "缺少、无效或角色不符的审核 Agent 专用 Bearer 凭据（403 review_auth_required）。该判定先于 DB 绑定检查；凭据有效但审核存储未绑定可返回 503 review_unavailable。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "固定中文提示，请勿程序解析。"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "invalid_request",
+              "unauthenticated",
+              "forbidden",
+              "not_found",
+              "not_built",
+              "method_not_allowed",
+              "conflict",
+              "partial_coverage_nationwide_unavailable",
+              "too_large",
+              "uri_too_long",
+              "unsupported_media_type",
+              "range_not_satisfiable",
+              "rate_limited",
+              "unavailable",
+              "corrupt",
+              "history_index_unavailable",
+              "duplicate",
+              "invalid_schema",
+              "invalid_target",
+              "invalid_field",
+              "invalid_value",
+              "invalid_evidence",
+              "invalid_agent",
+              "invalid_contact",
+              "invalid_status",
+              "invalid_limit",
+              "invalid_query",
+              "invalid_idempotency_key",
+              "payload_too_large",
+              "review_conflict",
+              "invalid_cursor",
+              "invalid_username",
+              "invalid_email",
+              "invalid_input",
+              "invalid_kind",
+              "invalid_origin",
+              "invalid_decision",
+              "invalid_version",
+              "invalid_advice",
+              "invalid_confidence",
+              "idempotency_conflict",
+              "state_conflict",
+              "version_conflict",
+              "transition_conflict",
+              "self_review_forbidden",
+              "review_auth_required",
+              "advice_only",
+              "admin_only",
+              "event_index_unavailable",
+              "event_index_corrupt",
+              "event_index_degraded_too_large",
+              "event_index_unreadable",
+              "review_unavailable",
+              "intake_unavailable"
+            ]
+          },
+          "retryable": {
+            "type": "boolean"
+          },
+          "precision": {
+            "type": "string"
+          },
+          "rootVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "YearsResponse": {
+        "type": "object",
+        "required": [
+          "years"
+        ],
+        "properties": {
+          "years": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1949,
+              "maximum": 2026
+            }
+          }
+        }
+      },
+      "ScopeEntry": {
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^[0-9]{6}$"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "bbox": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "array",
+                "minItems": 4,
+                "maxItems": 4,
+                "items": {
+                  "type": "number"
+                }
+              }
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "Catalog": {
+        "type": "object",
+        "required": [
+          "year",
+          "levels"
+        ],
+        "properties": {
+          "year": {
+            "type": "integer",
+            "minimum": 1949,
+            "maximum": 2026
+          },
+          "sourceYear": {
+            "type": "integer",
+            "minimum": 1949,
+            "maximum": 2026
+          },
+          "inherited": {
+            "type": "boolean"
+          },
+          "levels": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/ScopeEntry"
+              }
+            }
+          },
+          "units": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScopeEntry"
+            }
+          }
+        },
+        "additionalProperties": true
+      },
+      "SearchRecord": {
+        "type": "object",
+        "properties": {
+          "featureId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "level": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "province",
+              "prefecture",
+              "county",
+              null
+            ]
+          },
+          "provinceCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provinceName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "year": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "SearchResponse": {
+        "type": "object",
+        "required": [
+          "results"
+        ],
+        "properties": {
+          "results": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/SearchRecord"
+            }
+          }
+        }
+      },
+      "FeatureProperties": {
+        "type": "object",
+        "required": [
+          "featureId",
+          "name",
+          "level",
+          "provinceCode",
+          "provinceName",
+          "year"
+        ],
+        "properties": {
+          "featureId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "province",
+              "prefecture",
+              "county"
+            ]
+          },
+          "provinceCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provinceName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "year": {
+            "type": "integer",
+            "minimum": 1949,
+            "maximum": 2026
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "Geometry": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "description": "GeoJSON Polygon 或 MultiPolygon（WGS84/EPSG:4326），或 null（空几何按原样保留）。",
+        "additionalProperties": true
+      },
+      "Feature": {
+        "type": "object",
+        "required": [
+          "type",
+          "properties"
+        ],
+        "properties": {
+          "type": {
+            "const": "Feature"
+          },
+          "properties": {
+            "$ref": "#/components/schemas/FeatureProperties"
+          },
+          "geometry": {
+            "$ref": "#/components/schemas/Geometry"
+          }
+        },
+        "additionalProperties": true
+      },
+      "Coverage": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "fullCoverage": {
+            "type": "boolean"
+          },
+          "notNationwide": {
+            "type": "boolean"
+          },
+          "years": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "levels": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "province",
+                "prefecture",
+                "county"
+              ]
+            }
+          },
+          "provinces": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scopeIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "completeScopeIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "unsupported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": true
+      },
+      "Overlay": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "notNationwide": {
+            "type": "boolean"
+          },
+          "fullDomainExcluded": {
+            "type": "boolean"
+          },
+          "years": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "levels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "compositionPlanSchema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "contentVersion": {
+            "type": [
+              "number",
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "FeatureCollection": {
+        "type": "object",
+        "required": [
+          "type",
+          "features"
+        ],
+        "properties": {
+          "type": {
+            "const": "FeatureCollection"
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Feature"
+            }
+          },
+          "precision": {
+            "type": "string",
+            "enum": [
+              "native",
+              "overview"
+            ]
+          },
+          "rootVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "catalogueOnlyIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scope": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fullCoverage": {
+            "type": "boolean"
+          },
+          "partial": {
+            "type": "boolean"
+          },
+          "previewOnly": {
+            "type": "boolean"
+          },
+          "nationwideForYear": {
+            "type": "boolean"
+          },
+          "reviewedOverlay": {
+            "oneOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "applied": {
+                    "type": "boolean"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "count": {
+                    "type": "integer"
+                  },
+                  "scopeCount": {
+                    "type": "integer"
+                  }
+                },
+                "additionalProperties": true
+              }
+            ]
+          },
+          "reviewedOverlayFeatures": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "coverage": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Coverage"
+              }
+            ]
+          },
+          "overlay": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Overlay"
+              }
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "NativeMeta": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "rootVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scope": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fullCoverage": {
+            "type": "boolean"
+          },
+          "partial": {
+            "type": "boolean"
+          },
+          "previewOnly": {
+            "type": "boolean"
+          },
+          "nationwideForYear": {
+            "type": "boolean"
+          },
+          "coverage": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Coverage"
+              }
+            ]
+          },
+          "overlay": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Overlay"
+              }
+            ]
+          },
+          "bboxScopes": {
+            "type": "object",
+            "description": "仅当同时提供 year 与 level 时出现。",
+            "properties": {
+              "year": {
+                "type": "integer"
+              },
+              "level": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "complete",
+                  "partial",
+                  "no-bbox"
+                ]
+              },
+              "provinces": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "pattern": "^[0-9]{6}$"
+                    },
+                    "bbox": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "array",
+                          "minItems": 4,
+                          "maxItems": 4,
+                          "items": {
+                            "type": "number"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              }
+            },
+            "additionalProperties": true
+          },
+          "levelCounts": {
+            "type": "object",
+            "properties": {
+              "year": {
+                "type": "integer"
+              },
+              "province": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "prefecture": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "county": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "total": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": true
+          },
+          "catalogueOnly": {
+            "type": "object",
+            "properties": {
+              "province": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "prefecture": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "county": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "total": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": true
+          },
+          "scope000000": {
+            "type": "object",
+            "properties": {
+              "province": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "prefecture": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "county": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "total": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": true
+          },
+          "error": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      },
+      "MapCatalog": {
+        "type": "object",
+        "required": [
+          "schema",
+          "record_id",
+          "doi",
+          "layers"
+        ],
+        "properties": {
+          "schema": {
+            "const": "ctamap.map-catalog.v1"
+          },
+          "record_id": {
+            "type": "integer"
+          },
+          "doi": {
+            "type": "string",
+            "format": "uri"
+          },
+          "source_sha256": {
+            "type": "string"
+          },
+          "layers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "year",
+                "level",
+                "format",
+                "filename",
+                "url",
+                "bytes"
+              ],
+              "properties": {
+                "year": {
+                  "type": "integer",
+                  "minimum": 1949,
+                  "maximum": 2026
+                },
+                "level": {
+                  "type": "string",
+                  "enum": [
+                    "province",
+                    "prefecture",
+                    "county"
+                  ]
+                },
+                "format": {
+                  "type": "string",
+                  "enum": [
+                    "gpkg"
+                  ]
+                },
+                "filename": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string",
+                  "format": "uri"
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "record_md5": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": true
+            }
+          }
+        },
+        "additionalProperties": true
+      },
+      "FilesResponse": {
+        "type": "object",
+        "required": [
+          "files",
+          "precision"
+        ],
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "year",
+                "bytes",
+                "version",
+                "url",
+                "formats"
+              ],
+              "properties": {
+                "year": {
+                  "type": "integer",
+                  "minimum": 1949,
+                  "maximum": 2026
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "version": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "formats": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": true
+                  }
+                },
+                "layers": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              },
+              "additionalProperties": true
+            }
+          },
+          "precision": {
+            "type": "string",
+            "enum": [
+              "native"
+            ]
+          },
+          "scope": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "complete": {
+                "type": "boolean"
+              },
+              "availableYears": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "yearCount": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": true
+      },
+      "CluesPublic": {
+        "type": "object",
+        "required": [
+          "items",
+          "nextOffset"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "sourceKey": {
+                  "type": "string"
+                },
+                "body": {
+                  "type": "string"
+                },
+                "author": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "time": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "source": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "sourceUrl": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "parentSourceKey": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "nextOffset": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      },
+      "ReviewsResponse": {
+        "type": "object",
+        "required": [
+          "proposals"
+        ],
+        "properties": {
+          "proposals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "year": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "level": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "province": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "featureId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "field": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "oldValue": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "newValue": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "status": {
+                  "type": "string"
+                },
+                "reviewedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": true
+            }
+          }
+        }
+      },
+      "ContributionTarget": {
+        "type": "object",
+        "required": [
+          "year",
+          "level",
+          "province",
+          "featureId"
+        ],
+        "properties": {
+          "year": {
+            "type": "integer",
+            "minimum": 1949,
+            "maximum": 2026
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "province",
+              "prefecture",
+              "county"
+            ]
+          },
+          "province": {
+            "type": "string",
+            "pattern": "^[0-9]{6}$"
+          },
+          "featureId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "additionalProperties": false
+      },
+      "Evidence": {
+        "type": "object",
+        "required": [
+          "title",
+          "url"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 400
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "http(s) 链接；不得含凭据、片段或 token/签名参数。"
+          },
+          "locator": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "additionalProperties": false
+      },
+      "Agent": {
+        "type": "object",
+        "description": "可选：标识提交的 AI Agent/工具。",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        "additionalProperties": true
+      },
+      "ContributionRequest": {
+        "type": "object",
+        "required": [
+          "username",
+          "email",
+          "target",
+          "field",
+          "newValue",
+          "reason",
+          "evidence"
+        ],
+        "properties": {
+          "schema": {
+            "const": "ctamap.contribution.v1"
+          },
+          "username": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "必填；提交人显示名（1–60 字符），不得含控制字符、不得为邮箱形式、不得冒充官方/管理员。"
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "description": "必填；私有联系邮箱（≤254 字符，合法地址形式），永不进入公开响应。"
+          },
+          "target": {
+            "$ref": "#/components/schemas/ContributionTarget"
+          },
+          "field": {
+            "type": "string",
+            "enum": [
+              "name",
+              "code",
+              "note"
+            ]
+          },
+          "newValue": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "field=code 时须为 1–6 位数字字符串（public-intake）；name/note 不得含控制字符。"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "evidence": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10,
+            "items": {
+              "$ref": "#/components/schemas/Evidence"
+            },
+            "description": "必填 1–10 条；每项含 title 与 http(s) url（不得含凭据、片段或 token/签名参数）。"
+          },
+          "agent": {
+            "$ref": "#/components/schemas/Agent"
+          },
+          "license": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "additionalProperties": true
+      },
+      "ContributionResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "triaged",
+              "adopted",
+              "rejected"
+            ],
+            "description": "pending 为新提交唯一初始状态；triaged 为已审阅但未发布；adopted 仅在真实发布后出现；rejected 为未采纳。"
+          },
+          "field": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "name",
+              "code",
+              "note",
+              null
+            ]
+          },
+          "target": {
+            "$ref": "#/components/schemas/ContributionTarget"
+          },
+          "newValue": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "agent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "归一化的 agent 标签字符串（如 \"name (model) version\"）或 null；提交时的 agent 对象不会原样回显。"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "idempotentReplay": {
+            "type": "boolean",
+            "description": "POST 命中同一 Idempotency-Key 重放已有记录时为 true（HTTP 200）。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ApiIndex": {
+        "type": "object",
+        "required": [
+          "name",
+          "version",
+          "endpoints"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "baseUrl": {
+            "type": "string"
+          },
+          "docs": {
+            "type": "string"
+          },
+          "openapi": {
+            "type": "string"
+          },
+          "endpoints": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "summary": {
+                  "type": "string"
+                },
+                "public": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": true
+            }
+          },
+          "schemas": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": true
+      },
+      "ClueMessageRequest": {
+        "type": "object",
+        "required": [
+          "username",
+          "email",
+          "body"
+        ],
+        "properties": {
+          "username": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "必填；公开显示名（1–60 字符），不得含控制字符、不得为邮箱形式、不得冒充官方/管理员。"
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "description": "必填；私有联系邮箱（≤254 字符），永不返回于公开接口。"
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 5000
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "sourceUrl": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        },
+        "additionalProperties": false
+      },
+      "ClueSubmission": {
+        "type": "object",
+        "required": [
+          "username",
+          "email",
+          "description"
+        ],
+        "properties": {
+          "username": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 254
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "year": {
+            "type": "string",
+            "pattern": "^[0-9]{4}$"
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "province",
+              "prefecture",
+              "county"
+            ]
+          },
+          "province": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "featureId": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 600
+          },
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "description": "可选单个附件 ≤16 MiB：ZIP、7z、RAR、GeoJSON/JSON、GPKG、PDF、PNG、JPEG。"
+          },
+          "publicRelease": {
+            "type": "string",
+            "enum": [
+              "0",
+              "1"
+            ]
+          },
+          "publicBody": {
+            "type": "string",
+            "maxLength": 5000
+          },
+          "publicAuthor": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "publicTime": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "publicSource": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        },
+        "additionalProperties": false
+      },
+      "EventsResponse": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "additionalProperties": true,
+        "description": "GET /api/v1/events 响应（完整 schema：/api/schemas/v1/events.schema.json）。",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "schema": {
+            "const": "ctamap.region-events.response.v1"
+          },
+          "route": {
+            "const": "/api/v1/events"
+          },
+          "query": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "page": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "limit": {
+                "type": "integer"
+              },
+              "returned": {
+                "type": "integer"
+              },
+              "hasMore": {
+                "type": "boolean"
+              },
+              "nextCursor": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "complete": {
+                "type": "boolean"
+              }
+            }
+          },
+          "coverage": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "indexed",
+                  "degraded"
+                ]
+              },
+              "degraded": {
+                "type": "boolean"
+              }
+            }
+          },
+          "absence": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "resultNotice": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          }
+        }
+      },
+      "RegionsResponse": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "additionalProperties": true,
+        "description": "GET /api/v1/regions 响应（完整 schema：/api/schemas/v1/regions.schema.json）。",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "schema": {
+            "const": "ctamap.regions.response.v1"
+          },
+          "route": {
+            "const": "/api/v1/regions"
+          },
+          "precision": {
+            "const": "native"
+          },
+          "rootVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "query": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "scope": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "duplicateCodes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "integer"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "duplicateCodeListingComplete": {
+            "type": "boolean"
+          },
+          "page": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "regions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "capability": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "notices": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "error": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "retryable": {
+            "type": "boolean"
+          },
+          "positioning": {
+            "type": "object",
+            "description": "Envelope-level positioning summary over matched rows. positioning.counts is an object with keys source-geometry, catalogue-only, display-only and unavailable. positioning.displayOnlyCount is a sibling of positioning.counts (NOT a key inside counts) and equals positioning.counts['display-only']; positioning.noGeometryCount equals positioning.counts['unavailable'] (an unavailable-state count, not the raw geometry:null row count). 1954 Jiangsu county example (114 rows): 11 catalogue-only (9 with outline, 2 geometry:null), 103 source-geometry; catalogue-only takes precedence, so counts[unavailable]=0, noGeometryCount=0, counts[display-only]=0, displayOnlyCount=0 (raw geometry:null rows=2). display-only covers the 212 verified prefecture auxiliary faces (1980–1989, 1997); unmarked outlines still need verification against that year's sources; it applies only on exact same-year, same-level, same-featureId matches. positioningAuthorizedCount is always 0; forbiddenIds lists up to 20 ids.",
+            "additionalProperties": true
+          }
+        }
+      },
+      "ReviewQueueItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "origin",
+          "status",
+          "version",
+          "target",
+          "newValue",
+          "reason",
+          "evidence",
+          "createdAt",
+          "updatedAt"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "attribute",
+              "geometry",
+              "topology",
+              "message"
+            ]
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "public-intake",
+              "editor",
+              "api"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "advised",
+              "approved",
+              "rejected"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "target": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "field": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "newValue": {},
+          "baseline": {},
+          "reason": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "adviceCount": {
+            "type": "integer"
+          },
+          "decisionCount": {
+            "type": "integer"
+          },
+          "legacy": {
+            "type": "boolean"
+          },
+          "legacyIntakeId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        }
+      },
+      "ReviewAdvice": {
+        "type": "object",
+        "required": [
+          "id",
+          "advice",
+          "confidence",
+          "rationale"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "advice": {
+            "type": "string",
+            "enum": [
+              "support",
+              "oppose",
+              "insufficient"
+            ]
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "rationale": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "agentLabel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string"
+          }
+        }
+      },
+      "ReviewQueueList": {
+        "type": "object",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewQueueItem"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ReviewQueueDetail": {
+        "type": "object",
+        "required": [
+          "item",
+          "advices"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/ReviewQueueItem"
+          },
+          "advices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewAdvice"
+            }
+          }
+        }
+      },
+      "ReviewAdviceRequest": {
+        "type": "object",
+        "required": [
+          "advice",
+          "confidence",
+          "rationale"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "advice": {
+            "type": "string",
+            "enum": [
+              "support",
+              "oppose",
+              "insufficient"
+            ]
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "rationale": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "evidence": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "object",
+              "required": [
+                "title"
+              ],
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 400
+                },
+                "url": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uri"
+                },
+                "locator": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 200
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "ReviewAdviceResponse": {
+        "type": "object",
+        "required": [
+          "advice",
+          "item"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "advice": {
+            "$ref": "#/components/schemas/ReviewAdvice"
+          },
+          "item": {
+            "$ref": "#/components/schemas/ReviewQueueItem"
+          }
+        }
+      },
+      "ProposalEditorRequest": {
+        "type": "object",
+        "required": [
+          "username",
+          "email",
+          "year",
+          "level",
+          "province",
+          "featureId",
+          "field",
+          "newValue",
+          "reason",
+          "source"
+        ],
+        "properties": {
+          "username": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 254
+          },
+          "year": {
+            "type": "integer",
+            "minimum": 1949,
+            "maximum": 2026
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "province",
+              "prefecture",
+              "county"
+            ]
+          },
+          "province": {
+            "type": "string",
+            "pattern": "^[0-9]{6}$"
+          },
+          "featureId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+          },
+          "field": {
+            "type": "string",
+            "enum": [
+              "name",
+              "code",
+              "note",
+              "geometry"
+            ]
+          },
+          "newValue": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "additionalProperties": false
+      },
+      "ProposalEditorResponse": {
+        "type": "object",
+        "required": [
+          "proposal"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "proposal": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "year",
+              "level",
+              "province",
+              "featureId",
+              "name",
+              "field",
+              "newValue",
+              "status"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Queued editor submission id (q-<uuid>); NOT the anonymous v1 receipt id."
+              },
+              "year": {
+                "type": "integer"
+              },
+              "level": {
+                "type": "string"
+              },
+              "province": {
+                "type": "string"
+              },
+              "featureId": {
+                "type": "string"
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "field": {
+                "type": "string"
+              },
+              "oldValue": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "newValue": {
+                "type": "string"
+              },
+              "status": {
+                "const": "pending"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "geometryVerified": {
+                "type": "boolean"
+              },
+              "geometryWarning": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "TopologySubmissionRequest": {
+        "type": "object",
+        "required": [
+          "username",
+          "email",
+          "year",
+          "level",
+          "province",
+          "selectedId",
+          "ops",
+          "versions",
+          "reason",
+          "source"
+        ],
+        "properties": {
+          "username": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 254
+          },
+          "year": {
+            "type": "integer",
+            "minimum": 1949,
+            "maximum": 2026
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "prefecture",
+              "county"
+            ]
+          },
+          "province": {
+            "type": "string",
+            "pattern": "^[0-9]{6}$"
+          },
+          "selectedId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "ops": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            },
+            "maxItems": 100,
+            "description": "move 使用 from/to，insert 使用 edge/point，delete 使用 from，split 使用 line/name/code/newId。"
+          },
+          "versions": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "additionalProperties": true
+      },
+      "TopologySubmissionResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "status"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "const": "pending"
+          }
+        }
+      },
+      "EditorReceipt": {
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "kind",
+          "version",
+          "createdAt",
+          "updatedAt"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "advised",
+              "approved",
+              "rejected"
+            ]
+          },
+          "kind": {
+            "enum": [
+              "attribute",
+              "geometry",
+              "topology",
+              "message"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "服务端独立配置的审核 Agent 专用凭据；公开 API 不签发，示例不含真实密钥。"
+      }
+    }
+  }
+}

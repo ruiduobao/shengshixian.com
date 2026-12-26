@@ -1,0 +1,224 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ctamap.repair-batch.manifest.v1",
+  "title": "Repair batch manifest (SOP 7.2, dedupe rules from 4.2)",
+  "type": "object",
+  "required": [
+    "schema",
+    "batchId",
+    "issueIds",
+    "createdAt",
+    "authorSlot",
+    "scope",
+    "modificationClass",
+    "entityIds",
+    "lineageSha256",
+    "closureSha256",
+    "sourcePins",
+    "rules",
+    "bundles",
+    "dedupe",
+    "nonTargetProtection",
+    "base",
+    "preview",
+    "testBinding",
+    "status",
+    "limitations",
+    "manualGate"
+  ],
+  "properties": {
+    "schema": {"const": "ctamap.repair-batch.manifest.v1"},
+    "batchId": {"type": "string", "pattern": "^batch-\\d{8}-\\d{3,}$"},
+    "issueIds": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^ISS-\\d{8}-\\d{3,}$"}
+    },
+    "createdAt": {"type": "string", "minLength": 1},
+    "authorSlot": {"type": "string", "minLength": 1},
+    "scope": {
+      "type": "object",
+      "required": ["years", "levels", "provinces"],
+      "properties": {
+        "years": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "integer"}},
+        "levels": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+        "provinces": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "modificationClass": {
+      "enum": [
+        "geometry",
+        "public_attribute",
+        "internal_attribute",
+        "parent",
+        "parent_code",
+        "parent_link",
+        "source"
+      ],
+      "description": "'mixed' is rejected; split into batches."
+    },
+    "entityIds": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+    "lineageSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "closureSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "sourcePins": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["sourceId", "sha256", "bytes"],
+        "properties": {
+          "sourceId": {"type": "string", "minLength": 1},
+          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "bytes": {"type": "integer", "minimum": 0}
+        },
+        "additionalProperties": true
+      }
+    },
+    "rules": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["ruleId", "sha256", "scriptSha256", "toolVersion"],
+        "properties": {
+          "ruleId": {"type": "string", "pattern": "^RULE-[A-Za-z0-9._-]{2,80}$"},
+          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "scriptSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "toolVersion": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "bundles": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["year", "bundleSha256", "beforeSha256", "afterSha256", "items"],
+        "properties": {
+          "year": {"type": "integer"},
+          "bundleSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "beforeSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "afterSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "description": "Repair identities; (batchId, year, level, featureId) must be unique across the whole batch. Duplicate => DUPLICATE_IDENTITY fail-closed.",
+            "items": {
+              "type": "object",
+              "required": [
+                "year",
+                "level",
+                "featureId",
+                "entityId",
+                "ruleId",
+                "sourceIssueId",
+                "patchParentVersion"
+              ],
+              "properties": {
+                "year": {"type": "integer"},
+                "level": {"type": "string"},
+                "featureId": {"type": "string"},
+                "entityId": {"type": "string"},
+                "ruleId": {"type": "string"},
+                "sourceIssueId": {"type": "string"},
+                "patchParentVersion": {
+                  "type": "string",
+                  "description": "Explicit activation version; 'current'/'latest'/'TBD' rejected."
+                },
+                "modificationClass": {"type": "string"},
+                "batchId": {"type": "string"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "dedupe": {
+      "type": "object",
+      "required": ["dedupeKeys", "duplicateOfIssue", "alreadyAppliedRef", "conflictPolicy"],
+      "properties": {
+        "dedupeKeys": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^[0-9a-f]{64}$"}},
+        "duplicateOfIssue": {"type": ["string", "null"]},
+        "alreadyAppliedRef": {"type": ["string", "null"]},
+        "conflictPolicy": {"const": "reject"}
+      }
+    },
+    "nonTargetProtection": {
+      "type": "object",
+      "required": [
+        "closureVerified",
+        "nonselectedUnchanged",
+        "outerBoundaryUnchanged",
+        "maritimeUnchanged",
+        "publicFieldsUnchanged"
+      ],
+      "properties": {
+        "closureVerified": {"const": true},
+        "nonselectedUnchanged": {"const": true},
+        "outerBoundaryUnchanged": {"const": true},
+        "maritimeUnchanged": {"const": true},
+        "publicFieldsUnchanged": {
+          "type": "boolean",
+          "description": "May be false only for modificationClass=public_attribute with an APPROVED manual gate."
+        }
+      }
+    },
+    "base": {
+      "type": "object",
+      "required": ["baseVersion", "rootIndexSha256", "manifestSha256", "parentVersion"],
+      "properties": {
+        "baseVersion": {"type": "string", "minLength": 1},
+        "rootIndexSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "manifestSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "parentVersion": {"type": "string", "minLength": 1}
+      }
+    },
+    "preview": {
+      "type": "object",
+      "required": ["isolated", "receiptSha256", "screenshotRound"],
+      "properties": {
+        "isolated": {"const": true},
+        "receiptSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "screenshotRound": {"type": "integer", "minimum": 1},
+        "baseUrlClass": {"enum": ["loopback", "isolated-preview", "local"]}
+      }
+    },
+    "testBinding": {
+      "type": "object",
+      "required": ["gitCommit", "gitTree", "testResultSha256"],
+      "properties": {
+        "gitCommit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "gitTree": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "testResultSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
+    "status": {
+      "enum": ["candidate", "local_verified", "independent_pass", "merged", "published", "blocked", "rolled_back"]
+    },
+    "limitations": {"type": "array", "items": {"type": "string"}},
+    "manualGate": {
+      "type": "object",
+      "required": ["required", "gateId", "decision"],
+      "properties": {
+        "required": {"type": "boolean"},
+        "gateId": {"type": ["string", "null"]},
+        "decision": {"enum": ["APPROVED", "CONFIRMED_CONDITIONAL", "REJECTED", "PENDING", null]}
+      }
+    },
+    "publication": {
+      "type": "object",
+      "description": "Required when status=published.",
+      "properties": {
+        "publicationReceiptSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "dualDomainReadback": {"type": ["object", "boolean"]}
+      }
+    },
+    "resultSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "If present, must equal sha256(canonical_json(manifest without resultSha256))."
+    }
+  },
+  "additionalProperties": true
+}

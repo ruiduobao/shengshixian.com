@@ -6,14 +6,12 @@
 // Review only changes clue status; it never edits the map or published/base
 // layers. Historical private rows have no public_clues row and stay private.
 import { authenticate } from './session.mjs';
+import { readContact } from './guest-access.mjs';
 import { independentReviewer } from './review-identity.mjs';
-import {
-  OWNER_NOTIFICATION,
-  completeOwnerNotification,
-  drainOwnerNotificationsSafely,
-  ownerNotificationReady,
-  prepareOwnerNotification,
-} from './owner-notifications.mjs';
+// Guest submissions never touch the legacy owner notification module: those
+// hooks belonged to the old logged-in flow and produced owner mail for a
+// personal account. Only the manual owner retry route still imports it.
+import { drainOwnerNotificationsSafely } from './owner-notifications.mjs';
 
 const enc = new TextEncoder();
 const MAX_FILE_BYTES = 16 * 1024 * 1024;
@@ -33,15 +31,15 @@ const MAX_PUBLIC_SOURCE_URL = 2000;
 const MAX_PUBLIC_MESSAGE_REQUEST = 32768;
 const PUBLIC_PAGE_DEFAULT = 20;
 const PUBLIC_PAGE_MAX = 100;
-const CREATE_LIMIT_PER_HOUR = 20;
 const REVIEW_LIMIT_PER_HOUR = 60;
 const REVIEW_ROLES = new Set(['reviewer', 'admin']);
 const LEVELS = new Set(['province', 'prefecture', 'county']);
 const FORM_FIELDS = new Set([
   'description', 'source', 'year', 'level', 'province', 'featureId', 'name',
   'publicRelease', 'publicBody', 'publicAuthor', 'publicTime', 'publicSource',
+  'username', 'email',
 ]);
-const PUBLIC_MESSAGE_FIELDS = new Set(['body', 'author', 'nickname', 'source', 'sourceUrl']);
+const PUBLIC_MESSAGE_FIELDS = new Set(['body', 'author', 'nickname', 'source', 'sourceUrl', 'username', 'email']);
 const GEOJSON_TYPES = new Set([
   'FeatureCollection', 'Feature', 'Point', 'MultiPoint', 'LineString',
   'MultiLineString', 'Polygon', 'MultiPolygon', 'GeometryCollection',
@@ -61,6 +59,47 @@ const json = (data, status = 200, headers = {}) => Response.json(data, {
   status,
   headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers },
 });
+
+async function readGuestContact(fields) {
+  let contact;
+  try {
+    contact = await readContact({ username: fields.username, email: fields.email });
+  } catch (error) {
+    if (error && Number(error.status) === 400) {
+      const message = typeof error.message === 'string' && error.message.trim()
+        ? error.message.trim().slice(0, 120)
+        : '联系方式无效';
+      fail(400, message);
+    }
+    fail(503, '留言服务暂不可用');
+  }
+  if (!contact || typeof contact !== 'object'
+    || typeof contact.username !== 'string' || typeof contact.email !== 'string') {
+    fail(400, '联系方式无效');
+  }
+  const username = contact.username.trim();
+  const email = contact.email.trim().toLowerCase();
+  if (!username || username.length > 60 || SINGLE_LINE_CTRL.test(username)) fail(400, '用户名无效');
+  if (!email || email.length > 254 || !email.includes('@') || SINGLE_LINE_CTRL.test(email)) {
+    fail(400, '邮箱无效');
+  }
+  return { username, email };
+}
+
+async function ensureGuestContact(env, kind, targetId, contact, createdAt) {
+  try {
+    await env.DB.prepare(`INSERT OR IGNORE INTO guest_message_contacts(
+        target_kind,target_id,username,email,created_at
+      ) VALUES(?,?,?,?,?)`)
+      .bind(kind, targetId, contact.username, contact.email, createdAt).run();
+  } catch (error) {
+    logServerEvent({
+      event: 'ctamap.guest_contact_write_failed.v1',
+      kind,
+      cause: error && typeof error.name === 'string' ? error.name : 'Error',
+    });
+  }
+}
 
 function logServerEvent(event) {
   try { console.error(JSON.stringify(event)); } catch { /* logging must not hide failures */ }
@@ -214,7 +253,11 @@ async function parsePublicMessagePayload(request) {
   const contentType = request.headers.get('Content-Type') || '';
   const media = contentType.split(';')[0].trim().toLowerCase();
   if (media === 'application/json') {
-    return normalizePublicMessageData(await jsonBody(request, 16384));
+    const raw = await jsonBody(request, 16384);
+    return {
+      data: normalizePublicMessageData(raw),
+      contactFields: { username: raw.username, email: raw.email },
+    };
   }
   if (media === 'multipart/form-data') {
     if (!/boundary\s*=/i.test(contentType)) fail(400, '留言数据无效');
@@ -236,7 +279,10 @@ async function parsePublicMessagePayload(request) {
       if (Object.hasOwn(fields, name)) fail(400, '留言包含重复字段');
       fields[name] = value;
     }
-    return normalizePublicMessageData(fields);
+    return {
+      data: normalizePublicMessageData(fields),
+      contactFields: { username: fields.username, email: fields.email },
+    };
   }
   fail(415, '仅接受 application/json 或 multipart/form-data');
 }
@@ -667,7 +713,7 @@ async function listPublicClues(db, query) {
 
 // ---- Handlers -------------------------------------------------------------
 
-async function createClue(request, env, account, ctx = null) {
+async function createClue(request, env, ctx = null) {
   sourceCheck(request, env);
   const { fields, file } = await parseMultipart(request);
 
@@ -713,6 +759,14 @@ async function createClue(request, env, account, ctx = null) {
     publicItem = { body: publicBody, author: publicAuthor, time: publicTime, source: publicSource };
   }
 
+  // Every submission is unconditionally a guest submission: the request's
+  // Cookie/session is never read, so no personal account is linked, no legacy
+  // account mail flow runs and no old owner record is created. username +
+  // email are validated by readContact and stored only in the private
+  // guest_message_contacts table (never projected or returned here).
+  const contact = await readGuestContact({ username: fields.username, email: fields.email });
+  const owner = `guest:${crypto.randomUUID()}`;
+
   let attachment = null;
   if (file) {
     const rawName = typeof file.name === 'string' ? file.name : '';
@@ -733,7 +787,8 @@ async function createClue(request, env, account, ctx = null) {
     }
   }
 
-  await rateLimit(env.DB, `clue:create:${account.id}`, CREATE_LIMIT_PER_HOUR);
+  // No per-account submission rate limit: guest submissions carry no account
+  // identity, and link-free intake is intentionally unlinked from old sessions.
 
   let fileKey = null;
   let bucket = null;
@@ -753,16 +808,17 @@ async function createClue(request, env, account, ctx = null) {
   }
 
   const hasBatch = typeof env.DB.batch === 'function';
-  const useOwnerOutbox = hasBatch ? await ownerNotificationReady(env) : false;
+  // Guest submissions never enqueue a legacy owner notification: those hooks
+  // belonged to the old logged-in flow and produced owner mail for personal
+  // accounts. Only the guest contact + optional public projection are written.
   const writeMode = publicItem
     ? (hasBatch ? 'd1_public_batch' : 'd1_public_fallback')
-    : (useOwnerOutbox ? 'private_batch' : 'private_single');
+    : 'private_single';
   let fallbackClueId = null;
   let batchClueId = null;
-  let notification = null;
   const createdAt = new Date().toISOString();
   try {
-    if ((publicItem && hasBatch) || useOwnerOutbox) {
+    if (publicItem && hasBatch) {
       // D1 batch() runs all INSERTs in one transaction and rolls back all on
       // any statement failure. The explicit id removes any cross-statement
       // last_insert_rowid() dependency while keeping id ORDER BY chronological.
@@ -772,86 +828,66 @@ async function createClue(request, env, account, ctx = null) {
           file_key,file_name,file_size,file_type
         ) VALUES(?,?,?,?,?,?,?,?,?,'pending',?,?,?,?,?)`)
         .bind(
-          batchClueId, account.id, description, source, year, level, province, featureId, name,
+          batchClueId, owner, description, source, year, level, province, featureId, name,
           createdAt, fileKey, attachment ? attachment.fileName : null,
           attachment ? attachment.size : null, attachment ? attachment.mime : null,
         );
-      const mainStatements = [clueStmt];
-      if (publicItem) {
-        const publicStmt = env.DB.prepare(`INSERT INTO public_clues(
-            source_key,source_url,parent_source_key,clue_id,kind,body,author,public_time,source,status,created_at
-          ) VALUES(?,NULL,NULL,?,'clue',?,?,?,?,'pending',?)`)
-          .bind(
-            `clue:${batchClueId}`, batchClueId, publicItem.body, publicItem.author, publicItem.time,
-            publicItem.source, createdAt,
-          );
-        mainStatements.push(publicStmt);
+      const contactStmt = env.DB.prepare(`INSERT INTO guest_message_contacts(
+          target_kind,target_id,username,email,created_at
+        ) VALUES('private_clue',?,?,?,?)`)
+        .bind(String(batchClueId), contact.username, contact.email, createdAt);
+      const publicStmt = env.DB.prepare(`INSERT INTO public_clues(
+          source_key,source_url,parent_source_key,clue_id,kind,body,author,public_time,source,status,created_at
+        ) VALUES(?,NULL,NULL,?,'clue',?,?,?,?,'pending',?)`)
+        .bind(
+          `clue:${batchClueId}`, batchClueId, publicItem.body, publicItem.author, publicItem.time,
+          publicItem.source, createdAt,
+        );
+      const batchStatements = [clueStmt, contactStmt, publicStmt];
+      let batchFailed = null;
+      try {
+        const results = await env.DB.batch(batchStatements);
+        if (Array.isArray(results) && results.some((row) => row && row.success === false)) {
+          throw new Error('batch statement failed');
+        }
+      } catch (error) {
+        batchFailed = error;
       }
-      if (hasBatch) {
-        notification = await prepareOwnerNotification(env, {
-          eventType: OWNER_NOTIFICATION.EVENTS.PRIVATE_CLUE_CREATED,
-          recordId: String(batchClueId),
-          createdAt,
-        });
-        const batchStatements = notification.queued
-          ? [...mainStatements, notification.statement]
-          : mainStatements;
-        let batchFailed = null;
-        try {
-          const results = await env.DB.batch(batchStatements);
-          if (Array.isArray(results) && results.some((row) => row && row.success === false)) {
-            throw new Error('batch statement failed');
-          }
-        } catch (error) {
-          batchFailed = error;
-        }
-        if (!batchFailed) {
-          await completeOwnerNotification(env, notification, {
-            inTransaction: notification.queued,
-            ctx,
-          });
-          return json({ id: batchClueId }, 201);
-        }
-        if (!notification.queued) throw batchFailed;
-        // Ambiguous batch failure: re-read the unique explicit clue id before
-        // issuing any retry INSERT, so a committed transaction is never duplicated.
-        const publicExpected = Boolean(publicItem);
-        if (await hasPersistedClueRecord(env, batchClueId, publicExpected)) {
-          await completeOwnerNotification(env, notification, { inTransaction: false, ctx });
-          return json({ id: batchClueId }, 201);
-        }
-        // Main rows were not persisted: retry only the main statements, reusing
-        // the same explicit clue id (no notification INSERT in this retry).
-        try {
-          const retryResults = await env.DB.batch(mainStatements);
-          if (Array.isArray(retryResults) && retryResults.some((row) => row && row.success === false)) {
-            throw new Error('batch statement failed');
-          }
-        } catch (retryError) {
-          if (await hasPersistedClueRecord(env, batchClueId, publicExpected)) {
-            await completeOwnerNotification(env, notification, { inTransaction: false, ctx });
-            return json({ id: batchClueId }, 201);
-          }
-          throw retryError;
-        }
-        await completeOwnerNotification(env, notification, { inTransaction: false, ctx });
+      if (!batchFailed) return json({ id: batchClueId }, 201);
+      // Ambiguous batch failure: re-read the unique explicit clue id before
+      // issuing any retry INSERT, so a committed transaction is never duplicated.
+      if (await hasPersistedClueRecord(env, batchClueId, true)) {
         return json({ id: batchClueId }, 201);
       }
+      // Main rows were not persisted: retry the same statements with the same
+      // explicit clue id.
+      try {
+        const retryResults = await env.DB.batch(batchStatements);
+        if (Array.isArray(retryResults) && retryResults.some((row) => row && row.success === false)) {
+          throw new Error('batch statement failed');
+        }
+      } catch (retryError) {
+        if (await hasPersistedClueRecord(env, batchClueId, true)) {
+          return json({ id: batchClueId }, 201);
+        }
+        throw retryError;
+      }
+      return json({ id: batchClueId }, 201);
     }
     const row = await env.DB.prepare(`INSERT INTO web_clues(
         owner,description,source,year,level,province,feature_id,name,status,created_at,
         file_key,file_name,file_size,file_type
       ) VALUES(?,?,?,?,?,?,?,?,'pending',?,?,?,?,?) RETURNING id`)
       .bind(
-        account.id, description, source, year, level, province, featureId, name, createdAt,
+        owner, description, source, year, level, province, featureId, name, createdAt,
         fileKey, attachment ? attachment.fileName : null,
         attachment ? attachment.size : null, attachment ? attachment.mime : null,
       )
       .first();
     if (!row || !Number.isSafeInteger(Number(row.id))) throw new Error('insert failed');
+    fallbackClueId = Number(row.id);
     if (publicItem) {
       const clueId = Number(row.id);
-      fallbackClueId = clueId;
       await env.DB.prepare(`INSERT INTO public_clues(
           source_key,source_url,parent_source_key,clue_id,kind,body,author,public_time,source,status,created_at
         ) VALUES(?,NULL,NULL,?,'clue',?,?,?,?,'pending',?)`)
@@ -861,16 +897,15 @@ async function createClue(request, env, account, ctx = null) {
         )
         .run();
     }
-    notification = await prepareOwnerNotification(env, {
-      eventType: OWNER_NOTIFICATION.EVENTS.PRIVATE_CLUE_CREATED,
-      recordId: String(row.id),
-      createdAt,
-    });
-    await completeOwnerNotification(env, notification, { inTransaction: false, ctx });
+    await env.DB.prepare(`INSERT INTO guest_message_contacts(
+        target_kind,target_id,username,email,created_at
+      ) VALUES('private_clue',?,?,?,?)`)
+      .bind(String(fallbackClueId), contact.username, contact.email, createdAt)
+      .run();
     return json({ id: row.id }, 201);
   } catch (error) {
     const cause = error && typeof error.name === 'string' ? error.name : 'Error';
-    const batchAtomic = writeMode === 'd1_public_batch' || writeMode === 'private_batch';
+    const batchAtomic = writeMode === 'd1_public_batch';
     let dbCleanup = batchAtomic ? 'atomic_rollback' : 'not_needed';
     let dbOrphanId = null;
     if (fallbackClueId !== null) {
@@ -938,59 +973,68 @@ async function createClue(request, env, account, ctx = null) {
   }
 }
 
-async function createPublicMessage(request, env, account, ctx = null) {
+async function createPublicMessage(request, env, ctx = null) {
   sourceCheck(request, env);
-  const data = await parsePublicMessagePayload(request);
-  await rateLimit(env.DB, `clue:public:${account.id}`, CREATE_LIMIT_PER_HOUR);
+  const { data, contactFields } = await parsePublicMessagePayload(request);
+  // All public guestbook submissions are handled as guests: no login is
+  // consulted and the contact is mandatory (username + email).
+  const contact = await readGuestContact(contactFields);
   const sourceKey = `message:${crypto.randomUUID()}`;
   const createdAt = new Date().toISOString();
-  let notification = null;
+  const author = contact.username;
+  // No legacy owner notification for guest submissions (old logged-in flow
+  // only). Write the public row + private guest contact atomically.
   try {
-    notification = await prepareOwnerNotification(env, {
-      eventType: OWNER_NOTIFICATION.EVENTS.PUBLIC_MESSAGE_CREATED,
-      recordId: sourceKey,
-      createdAt,
-    });
     const messageStmt = env.DB.prepare(`INSERT INTO public_clues(
         source_key,source_url,parent_source_key,clue_id,kind,body,author,public_time,
         source,status,created_at,published_at
       ) VALUES(?,?,NULL,NULL,'clue',?,?,NULL,?,'accepted',?,?)`)
       .bind(
-        sourceKey, data.sourceUrl, data.body, data.author, data.source, createdAt, createdAt,
+        sourceKey, data.sourceUrl, data.body, author, data.source, createdAt, createdAt,
       );
-    if (notification.queued && typeof env.DB.batch === 'function') {
+    const contactStmt = env.DB.prepare(`INSERT INTO guest_message_contacts(
+        target_kind,target_id,username,email,created_at
+      ) VALUES('public_message',?,?,?,?)`)
+      .bind(sourceKey, contact.username, contact.email, createdAt);
+    const mainStatements = [messageStmt, contactStmt];
+    if (typeof env.DB.batch === 'function') {
       let batchFailed = null;
       try {
-        const results = await env.DB.batch([messageStmt, notification.statement]);
+        const results = await env.DB.batch(mainStatements);
         if (Array.isArray(results) && results.some((row) => row && row.success === false)) {
           throw new Error('batch statement failed');
         }
       } catch (error) {
         batchFailed = error;
       }
-      if (!batchFailed) {
-        await completeOwnerNotification(env, notification, { inTransaction: true, ctx });
-        return json({ sourceKey }, 201);
-      }
+      if (!batchFailed) return json({ sourceKey }, 201);
       // Ambiguous D1 batch failure: re-read the unique source_key before any
-      // retry so a committed message or outbox row is never duplicated.
+      // retry so a committed message is never duplicated.
       if (await hasPersistedPublicMessageRecord(env, sourceKey)) {
-        await completeOwnerNotification(env, notification, { inTransaction: false, ctx });
+        await ensureGuestContact(env, 'public_message', sourceKey, contact, createdAt);
         return json({ sourceKey }, 201);
       }
       try {
-        await messageStmt.run();
+        await env.DB.batch(mainStatements);
       } catch (retryError) {
         if (await hasPersistedPublicMessageRecord(env, sourceKey)) {
-          await completeOwnerNotification(env, notification, { inTransaction: false, ctx });
+          await ensureGuestContact(env, 'public_message', sourceKey, contact, createdAt);
           return json({ sourceKey }, 201);
         }
         throw retryError;
       }
-      await completeOwnerNotification(env, notification, { inTransaction: false, ctx });
       return json({ sourceKey }, 201);
     }
+    // No batch(): insert the message then the contact; clean up on failure.
     await messageStmt.run();
+    try {
+      await contactStmt.run();
+    } catch (error) {
+      try {
+        await env.DB.prepare('DELETE FROM public_clues WHERE source_key=?').bind(sourceKey).run();
+      } catch { /* best effort cleanup */ }
+      throw error;
+    }
   } catch (error) {
     logServerEvent({
       event: 'ctamap.public_message_write_failed.v1',
@@ -999,7 +1043,6 @@ async function createPublicMessage(request, env, account, ctx = null) {
     });
     fail(503, '留言服务暂不可用');
   }
-  await completeOwnerNotification(env, notification, { inTransaction: false, ctx });
   return json({ sourceKey }, 201);
 }
 
@@ -1029,7 +1072,11 @@ async function removePublicClue(request, env, account, rawTarget) {
 async function getFile(env, account, id) {
   const row = await env.DB.prepare('SELECT * FROM web_clues WHERE id=?').bind(id).first();
   if (!row) fail(404, '线索不存在');
-  const allowed = row.owner === account.id || REVIEW_ROLES.has(account.role);
+  // Private attachments are historical private data: only an independent
+  // reviewer/admin identity may read them. An ordinary legacy session is not a
+  // valid new authorization, and the submitter's own identity is no longer
+  // linked (all new submissions are guests).
+  const allowed = REVIEW_ROLES.has(account.role);
   if (!allowed) fail(403, '无权访问该附件');
   if (!row.file_key || !row.file_name) fail(404, '该线索没有附件');
 
@@ -1163,6 +1210,22 @@ export async function handleClues(request, env = {}, ctx = null) {
       if (method !== 'POST') return json({ error: '不支持的请求方法' }, 405, { Allow: 'GET, POST' });
     }
 
+    // Login-free public message submission: old sessions/Cookies are never
+    // consulted and every submission is handled as a guest with a required
+    // username+email.
+    if (path === '/api/clues/public') {
+      return await createPublicMessage(request, env, ctx);
+    }
+
+    // Login-free private clue submission: identical rule, no Cookie read, no
+    // account owner, no legacy owner-notification mail flow.
+    if (path === '/api/clues' && method === 'POST') {
+      return await createClue(request, env, ctx);
+    }
+
+    // Every remaining /api/clues* route keeps its existing authenticated
+    // boundary: a legacy session is still required, but it only unlocks
+    // reviewer/admin review and their review queue listing.
     let account = null;
     try {
       account = await authenticate(request, env, env.DB);
@@ -1171,9 +1234,6 @@ export async function handleClues(request, env = {}, ctx = null) {
     }
     if (!account) fail(401, '请先登录');
 
-    if (path === '/api/clues/public') {
-      return await createPublicMessage(request, env, account, ctx);
-    }
     const removeMatch = /^\/api\/clues\/public\/([^/]+)\/remove$/.exec(path);
     if (removeMatch) {
       if (method !== 'POST') return json({ error: '不支持的请求方法' }, 405, { Allow: 'POST' });
@@ -1200,9 +1260,12 @@ export async function handleClues(request, env = {}, ctx = null) {
           if (!REVIEW_ROLES.has(account.role)) fail(403, '需要审核权限');
           return await listClues(env.DB, null);
         }
+        // A session is no longer a personal submission identity (all new
+        // submissions are guests), so this historical self-list only applies
+        // to reviewer/admin accounts and never exposes a guest's own data.
+        if (!REVIEW_ROLES.has(account.role)) fail(403, '需要审核权限');
         return await listClues(env.DB, account.id);
       }
-      if (method === 'POST') return await createClue(request, env, account, ctx);
       return json({ error: '不支持的请求方法' }, 405, { Allow: 'GET, POST' });
     }
 

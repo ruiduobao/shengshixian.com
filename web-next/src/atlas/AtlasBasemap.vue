@@ -131,19 +131,100 @@ function applyAffine(affine, point) {
   return { x: a * point.x + c * point.y + e, y: b * point.x + d * point.y + f }
 }
 
+// 投影网格缓存（纯块内自带，便于离线回归直接读取计数）。
+// 键 = (datum, z, x, y, steps)：不同 datum / 缩放步长 / 图层瓦片互不复用；条目数与累计点数双上限。
+const MESH_CACHE_MAX_ENTRIES = 96
+const MESH_CACHE_MAX_POINTS = 49152
+const MESH_CACHE_LIMIT_PER_ENTRY = (2 * MAX_MESH_STEPS + 1) ** 2
+const meshGridCache = new Map()
+const meshGridStats = { hits: 0, misses: 0, builds: 0, projections: 0, evictions: 0, points: 0 }
+
+function meshGridCacheGet(key) {
+  const hit = meshGridCache.get(key)
+  if (!hit) {
+    meshGridStats.misses++
+    return null
+  }
+  meshGridStats.hits++
+  meshGridCache.delete(key)
+  meshGridCache.set(key, hit)
+  return hit
+}
+
+function meshGridCachePut(key, value) {
+  if (!value || !value.xs || value.xs.length > MESH_CACHE_LIMIT_PER_ENTRY) return value
+  const points = value.xs.length
+  if (points > MESH_CACHE_MAX_POINTS) return value
+  meshGridCache.set(key, value)
+  meshGridStats.builds++
+  meshGridStats.points += points
+  while (meshGridCache.size > MESH_CACHE_MAX_ENTRIES ||
+         (meshGridStats.points > MESH_CACHE_MAX_POINTS && meshGridCache.size > 1)) {
+    const oldest = meshGridCache.keys().next().value
+    if (oldest === undefined || oldest === key) break
+    const evicted = meshGridCache.get(oldest)
+    meshGridCache.delete(oldest)
+    meshGridStats.points -= evicted && evicted.xs ? evicted.xs.length : 0
+    meshGridStats.evictions++
+  }
+  return value
+}
+
 // 用三角边中点的实测偏差估计该瓦片在给定网格步长下的最大仿射误差。
 // 实测（qa/test_atlas_basemap.mjs）表明边中点与密采样峰值之比约为 1.0，
 // 比只用重心更保守，且每个三角只需 3 次投影，开销可控。
-function meshDeviation(view, tile, steps, datum = 'wgs84') {
-  const { cw, ch } = view
+//
+// 投影网格：网格点的瓦片空间位置 (u,v) 与视野无关，只有映射到画布像素时才用 view。
+// 因此按 (datum, z, x, y, steps) 缓存 (2·steps+1)² 的投影坐标，pan/zoom 期间直接复用；
+// 采样点取值与原表达式的 u=i/steps 及 (a·256+b·256)/2/256 完全同式，精度与阈值不变。
+function meshGrid(z, tx, ty, steps, datum = 'wgs84') {
+  const key = `${datum}|${z}|${tx}|${ty}|${steps}`
+  const cached = meshGridCacheGet(key)
+  if (cached) return cached
+  const n = steps * 2
+  const span = n + 1
+  const count = span * span
+  const xs = new Float64Array(count)
+  const ys = new Float64Array(count)
+  const at = (i) => (i % 2 === 0
+    ? i / n
+    : (((i - 1) / n) * 256 + ((i + 1) / n) * 256) / 2 / 256)
+  for (let j = 0; j < span; j++) {
+    const v = at(j)
+    for (let i = 0; i < span; i++) {
+      const [mx, my] = tilePointToMap(z, tx, ty, at(i), v, datum)
+      meshGridStats.projections++
+      xs[j * span + i] = mx
+      ys[j * span + i] = my
+    }
+  }
+  return meshGridCachePut(key, { xs, ys, span })
+}
+
+// 图层/图源切换时清空投影网格缓存（datum/缩放已在键中逐项失效）。
+function clearMeshCache() {
+  meshGridCache.clear()
+  meshGridStats.points = 0
+}
+
+// 画面坐标换算与网格读取：算术顺序与原 destOf 完全一致。
+function makeGridReader(grid, view) {
+  const { xs, ys, span } = grid
   const minX = view.minX
   const minY = view.minY
   const width = view.width
   const height = view.height
-  const destOf = (u, v) => {
-    const [mx, my] = tilePointToMap(tile.z, tile.x, tile.y, u, v, datum)
-    return { x: ((mx - minX) / width) * cw, y: ((my - minY) / height) * ch }
+  const cw = view.cw
+  const ch = view.ch
+  return (i2, j2) => {
+    const k = j2 * span + i2
+    return { x: ((xs[k] - minX) / width) * cw, y: ((ys[k] - minY) / height) * ch }
   }
+}
+
+function meshDeviationForGrid(grid, view) {
+  const steps = (grid.span - 1) / 2
+  const destAt = makeGridReader(grid, view)
   let worst = 0
   for (let j = 0; j < steps; j++) {
     for (let i = 0; i < steps; i++) {
@@ -151,24 +232,24 @@ function meshDeviation(view, tile, steps, datum = 'wgs84') {
       const u1 = (i + 1) / steps
       const v0 = j / steps
       const v1 = (j + 1) / steps
-      const p00 = destOf(u0, v0)
-      const p10 = destOf(u1, v0)
-      const p11 = destOf(u1, v1)
-      const p01 = destOf(u0, v1)
       const s00 = { x: u0 * 256, y: v0 * 256 }
       const s10 = { x: u1 * 256, y: v0 * 256 }
       const s11 = { x: u1 * 256, y: v1 * 256 }
       const s01 = { x: u0 * 256, y: v1 * 256 }
+      const p00 = destAt(2 * i, 2 * j)
+      const p10 = destAt(2 * i + 2, 2 * j)
+      const p11 = destAt(2 * i + 2, 2 * j + 2)
+      const p01 = destAt(2 * i, 2 * j + 2)
       const triangles = [
-        [affineFromTriangle(s00, s10, s01, p00, p10, p01), [s00, s10, s01]],
-        [affineFromTriangle(s10, s11, s01, p10, p11, p01), [s10, s11, s01]]
+        [affineFromTriangle(s00, s10, s01, p00, p10, p01), [s00, s10, s01], [[2 * i + 1, 2 * j], [2 * i + 1, 2 * j + 1], [2 * i, 2 * j + 1]]],
+        [affineFromTriangle(s10, s11, s01, p10, p11, p01), [s10, s11, s01], [[2 * i + 2, 2 * j + 1], [2 * i + 1, 2 * j + 2], [2 * i + 1, 2 * j + 1]]]
       ]
-      for (const [affine, source] of triangles) {
+      for (const [affine, source, mids] of triangles) {
         if (!affine) continue
-        const edges = [[source[0], source[1]], [source[1], source[2]], [source[2], source[0]]]
-        for (const [a, b] of edges) {
+        const edges = [[source[0], source[1], mids[0]], [source[1], source[2], mids[1]], [source[2], source[0], mids[2]]]
+        for (const [a, b, midIndex] of edges) {
           const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
-          const exact = destOf(mid.x / 256, mid.y / 256)
+          const exact = destAt(midIndex[0], midIndex[1])
           const predicted = applyAffine(affine, mid)
           worst = Math.max(worst, Math.hypot(predicted.x - exact.x, predicted.y - exact.y))
         }
@@ -176,6 +257,10 @@ function meshDeviation(view, tile, steps, datum = 'wgs84') {
     }
   }
   return worst
+}
+
+function meshDeviation(view, tile, steps, datum = 'wgs84') {
+  return meshDeviationForGrid(meshGrid(tile.z, tile.x, tile.y, steps, datum), view)
 }
 
 // 为整批瓦片挑选统一的网格步长：从 4 起按 2 倍增，直到最差偏差低于目标。
@@ -193,6 +278,7 @@ function chooseMeshSteps(tiles, view, datum = 'wgs84') {
   }
   return steps
 }
+
 
 // 将三角形沿三边法线方向向外扩 bleed 像素：
 // 逐三角裁剪时边缘反走样会透出底色，微小外扩可让相邻三角重叠覆盖接缝。
@@ -483,23 +569,27 @@ function drawTile(ctx, img, tile, view, steps = MESH_STEPS, datum = 'wgs84') {
   const nw = img.naturalWidth
   const nh = img.naturalHeight
   if (!nw || !nh) return
-  const span = steps + 1
-  const grid = new Array(span * span)
-  for (let j = 0; j <= steps; j++) {
-    for (let i = 0; i <= steps; i++) {
-      const [mx, my] = tilePointToMap(tile.z, tile.x, tile.y, i / steps, j / steps, datum)
-      grid[j * span + i] = {
-        x: ((mx - view.minX) / view.width) * view.cw,
-        y: ((my - view.minY) / view.height) * view.ch
-      }
-    }
+  // 直接复用 (2·steps+1)² 缓存网格的偶数下标（角点 u=i/steps），投影不再逐帧重算。
+  const mesh = meshGrid(tile.z, tile.x, tile.y, steps, datum)
+  const span2 = mesh.span
+  const xs = mesh.xs
+  const ys = mesh.ys
+  const minX = view.minX
+  const minY = view.minY
+  const width = view.width
+  const height = view.height
+  const cw = view.cw
+  const ch = view.ch
+  const px = (i2, j2) => {
+    const k = j2 * span2 + i2
+    return { x: ((xs[k] - minX) / width) * cw, y: ((ys[k] - minY) / height) * ch }
   }
   for (let j = 0; j < steps; j++) {
     for (let i = 0; i < steps; i++) {
-      const p00 = grid[j * span + i]
-      const p10 = grid[j * span + i + 1]
-      const p11 = grid[(j + 1) * span + i + 1]
-      const p01 = grid[(j + 1) * span + i]
+      const p00 = px(2 * i, 2 * j)
+      const p10 = px(2 * i + 2, 2 * j)
+      const p11 = px(2 * i + 2, 2 * j + 2)
+      const p01 = px(2 * i, 2 * j + 2)
       if (!p00 || !p10 || !p11 || !p01) continue
       const sx0 = (i / steps) * nw
       const sx1 = ((i + 1) / steps) * nw
@@ -597,6 +687,7 @@ watch(
   () => [props.source?.id, props.source?.url, props.source?.datum],
   () => {
     clearImages()
+    clearMeshCache()
     version.value++
   }
 )
@@ -612,6 +703,7 @@ onBeforeUnmount(() => {
   if (typeof window !== 'undefined') window.removeEventListener('online', handleOnline)
   cancelDraw()
   clearImages()
+  clearMeshCache()
 })
 </script>
 

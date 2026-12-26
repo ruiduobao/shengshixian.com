@@ -4,12 +4,17 @@
 本脚本是 research-main 603 组独立核验工具。它不读取已有“结论”作为判据，而是
 从**实际生效的年度原生 GPKG**重新计算拓扑事实，再与既有证据逐项对照。
 
-实际生效源解析（与 web-next/catalog.py 的 _resolve_gpkg / _resolve_source 等价）：
-  * 1995—1999：优先 R2（T{year}_R2.gpkg），缺失才回退 R1；
-  * 2011—2026：若 NLD 覆盖清单 status=approved 且 corrected GPKG 哈希吻合，
-    使用 T{year}_NLD.gpkg（已审内伶仃岛修正）；否则 R1；
-  * 其余年份：R1 的 T{year}.gpkg。
+实际生效源解析（默认 fail-closed，绝不静默回退 R1；与 web-next/catalog.py 的
+_resolve_gpkg / _resolve_source 一致）：
+  * 1995—1999：只用 R2（T{year}_R2.gpkg）；缺 R2/缺登记哈希/哈希不符即 unverified；
+  * 2011—2026：只用 NLD 覆盖清单 status=approved 且 corrected GPKG 哈希吻合的
+    T{year}_NLD.gpkg（已审内伶仃岛修正）；缺清单/未批准/缺 corrected/哈希不符即 unverified；
+  * 其余年份：R1 的 T{year}.gpkg；缺登记哈希/哈希不符即 unverified。
 2026 单列（与 1949—2025 分开统计），但同样纳入可调度范围。
+
+备份布局兼容（仅当显式提供 baseline.json/根目录且其 SHA 与签发值一致时启用）：
+  * 源路径按 baseline.json 固定的 annual[] 年度 SHA/bytes 核验；未知布局/未知
+    fallback 不改写原有 R1/R2/NLD 判定，仍报 unverified，不静默落回 R1。
 
 检查项：有效性、空面、近零面积、越界、重复几何、同码多行、面内孔洞、
 同层重叠（STRtree + 相交面积）、跨级缝隙/孔洞、子层超出父层、父级聚合差、
@@ -23,6 +28,13 @@
   ENCLAVE_OR_PARENT     子层代表点落在父级之外（飞地或父属冲突，待人工判读）
   SAME_CODE_MULTIROW    同码多行（占位码/载体行与真实冲突分开标注）
   PLACEHOLDER           code 为空/0/000000 的占位行，不参与面积守恒
+  STRAIGHT_BOUNDARY_CANDIDATE      直线边界异常候选（占比超过阈值；只提示复核，不判错）
+  STRAIGHT_BOUNDARY_REVIEW_REQUIRED 直线边界疑似异常需人工复核（更严格阈值；只提示复核，不判错）
+
+直线边界异常只读检测（候选扩展，不改变旧 overlap/gap/parent/adjacency 语义与旧 11 列 CSV）：
+  * 依据环上连续共线（或夹角近 180°/缓弯阈值内）链的累计长度占环周长比例，以及单段/合并
+    最长直线链占环周长比例，判断长直线段/共线段占比是否异常；结果只作为候选/待复核线索，
+    绝不直接判为错误、不自动修改几何，必须结合来源与视觉复核。
 
 设计约束：
   * 只读：SQLite URI mode=ro&immutable=1、PRAGMA query_only=ON；不写源件。
@@ -47,6 +59,7 @@ import datetime as _dt
 import hashlib
 import io
 import json
+import math
 import os
 import sqlite3
 import sys
@@ -56,8 +69,9 @@ from pathlib import Path
 
 try:
     import numpy as np
-    from shapely import STRtree, area as sarea, intersection, is_empty, is_valid, is_valid_reason, union_all
+    from shapely import STRtree, area as sarea, intersection, is_empty, is_valid, is_valid_reason, union_all, make_valid
     from shapely import wkb as swkb
+    from shapely.errors import GEOSException
 except ImportError as exc:  # pragma: no cover - 环境依赖提示
     raise SystemExit("本脚本需要 numpy + shapely>=2（requirements-annual.txt 已声明）") from exc
 
@@ -84,14 +98,33 @@ OUTSIDE_AREA_TOL_DEG2 = 1e-9  # 几何面外差面积容差：只分证据类别
 SIGNIFICANT_DEG2 = 1e-3     # 跨级差异的“显著”门槛（ Contest ~0.05 平方度属合法载体）
 BOUNDS = (70.0, 1.0, 137.0, 55.0)  # 中国全域外扩容差
 
+# 直线边界异常只读检测默认阈值（候选/复核信号，不判错、不改几何；可由 CLI 参数覆盖）。
+# 仅当几何环的共线链占比或最长直链占比超过阈值时，输出 STRAIGHT_BOUNDARY_CANDIDATE；
+# 达到更严格复核阈值时额外输出 STRAIGHT_BOUNDARY_REVIEW_REQUIRED。
+STRAIGHT_BOUNDARY_MIN_COLLINEAR_RATIO = 0.45   # 共线链累计长度 / 环周长 候选阈值
+STRAIGHT_BOUNDARY_MIN_LONGEST_RATIO = 0.35     # 最长直链长度 / 环周长 候选阈值
+STRAIGHT_BOUNDARY_MIN_SEGMENTS = 6             # 环段数少于该值不评估（避免天然规则多边形误报）
+STRAIGHT_BOUNDARY_ANGLE_TOL_DEG = 1.0          # 相邻边共线角容差（度）；0 表示仅严格共线
+STRAIGHT_BOUNDARY_REVIEW_MULTIPLIER = 1.25    # 复核阈值 = 候选阈值 × 该倍数
+STRAIGHT_BOUNDARY_MIN_LENGTH = 0.05            # 环周长下限（度）；过小几何不评估
+STRAIGHT_BOUNDARY_SCHEMA = "ctamap.native-topology.straight-boundary.v1"
+STRAIGHT_BOUNDARY_CANDIDATE = "straight_boundary_candidate"
+STRAIGHT_BOUNDARY_REVIEW_REQUIRED = "straight_boundary_review_required"
+STRAIGHT_BOUNDARY_RING_TYPES = ("exterior", "interior")
+
 # 小块处理：相交候选分块；并集对 ≤4000 要素单次 union_all（实测比 400 分块更快且峰值更低），
 # 更大图层仍分块，避免 1980 后巨型几何一次算爆内存。
 PAIR_CHUNK = 2000
 UNION_CHUNK = 4000
-CACHE_VERSION = "levelcache-v2"
+CACHE_VERSION = "levelcache-v4"
 
 # 成果目录不写死本机绝对路径：--out 或环境变量 CTAMAP_TOPOLOGY_OUT 显式给出。
 OUT_ENV = "CTAMAP_TOPOLOGY_OUT"
+# 签发年度基线（78 件有效源）：显式提供时按每年度 SHA/bytes 核验备份扁平布局。
+EFFECTIVE_BASELINE_ENV = "CTAMAP_EFFECTIVE_BASELINE"
+EFFECTIVE_BASELINE_SHA_ENV = "CTAMAP_EFFECTIVE_BASELINE_SHA256"
+EFFECTIVE_BASELINE_SHA256 = "b1d891c729cd5a0c5684bcfe344ea66fae07ed64898cc1dd8cd73c7c8928bd0e"
+BASELINE_GROUPS = ("R1", "R2", "NLD")
 
 
 LEVEL_META = {
@@ -105,19 +138,82 @@ FINDING_FIELDS = (
     "parent_code", "detail", "value", "threshold",
 )
 
+# 直线边界候选 sidecar CSV 字段（独立文件；旧 findings.csv 11 列与旧语义不变）。
+STRAIGHT_BOUNDARY_RECORD_FIELDS = (
+    "year", "level", "source_fid", "fid", "code", "name", "parent_code", "semantic",
+    "category", "check", "status", "value", "threshold",
+    "segment_count", "perimeter_deg", "longest_segment_deg",
+    "longest_straight_segment_deg", "longest_straight_chain_deg",
+    "collinear_length_deg",
+    "collinear_ratio", "longest_chain_ratio", "max_segment_ratio",
+    "threshold_min_collinear_ratio", "threshold_min_longest_ratio",
+    "threshold_review_collinear_ratio", "threshold_review_longest_ratio",
+    "threshold_min_segments", "threshold_angle_tolerance_deg",
+    "review_multiplier", "min_perimeter_deg",
+    "needs_source_and_visual_review", "review_note",
+)
+# 汇总/预览层候选条数上限：仅用于摘要预览；完整 sidecar JSON/CSV 与 year report 候选列表不截断。
+STRAIGHT_BOUNDARY_SUMMARY_ITEM_LIMIT = 500
+
 
 # ---------------------------------------------------------------------------
 # 路径、源解析与哈希
 # ---------------------------------------------------------------------------
 
 
+def _baseline_dirs_from_entries(entries):
+    """仅用于从签发 baseline 推导备份目录（后续仍按 SHA/清单 fail-closed）。"""
+    dirs = {}
+    for year in (FIRST_YEAR, 1995, 2011):
+        e = entries.get(year)
+        if e is None:
+            continue
+        p = Path(e["path"])
+        if e.get("group") == "R1" and "r1_dir" not in dirs:
+            dirs["r1_dir"] = p.parent
+        elif e.get("group") == "R2" and "r2_dir" not in dirs:
+            dirs["r2_dir"] = p.parent
+        elif e.get("group") == "NLD" and "island_dir" not in dirs:
+            dirs["island_dir"] = p.parent
+    return dirs
+
+
 def paths_config():
-    """只从 local_paths（环境变量 -> runtime/paths.json）取路径；缺项直接抛错。"""
-    return {
-        "r1_dir": Path(local_paths.get_path("CTAMAP_R1_GPKG_DIR")),
-        "r2_dir": Path(local_paths.get_path("CTAMAP_R2_GPKG_DIR")),
-        "island_dir": Path(local_paths.get_path("CTAMAP_ISLAND_DIR")),
-    }
+    """优先 local_paths（环境变量 -> runtime/paths.json）；缺项且显式提供
+    CTAMAP_EFFECTIVE_BASELINE 时由 baseline 路径推导备份目录（仍校验 SHA）。
+
+    可选有效年度基线：仅当显式设置 CTAMAP_EFFECTIVE_BASELINE 时读取（并校验
+    文件 SHA 与签发值一致）；未设置时保持原目录布局，不改变旧行为。
+    """
+    baseline = os.environ.get(EFFECTIVE_BASELINE_ENV, "").strip()
+    cfg = {}
+    for key, env_name in (("r1_dir", "CTAMAP_R1_GPKG_DIR"),
+                          ("r2_dir", "CTAMAP_R2_GPKG_DIR"),
+                          ("island_dir", "CTAMAP_ISLAND_DIR")):
+        try:
+            cfg[key] = Path(local_paths.get_path(env_name))
+        except (RuntimeError, OSError, ValueError):
+            if not baseline:
+                raise
+            cfg[key] = None
+    if baseline:
+        cfg["effective_baseline"] = Path(baseline)
+        expected = (os.environ.get(EFFECTIVE_BASELINE_SHA_ENV, "").strip()
+                    or EFFECTIVE_BASELINE_SHA256)
+        cfg["effective_baseline_sha256"] = expected
+        if any(cfg.get(k) is None for k in ("r1_dir", "r2_dir", "island_dir")):
+            # 目录仅作旧布局兼容/错误提示用；解析仍以 baseline 核验结果为准。
+            try:
+                raw = json.loads(Path(baseline).read_text(encoding="utf-8"))
+                entries = {int(item["year"]): item for item in raw.get("annual", [])
+                           if isinstance(item, dict) and "year" in item}
+                dirs = _baseline_dirs_from_entries(entries)
+            except (OSError, ValueError, TypeError, KeyError):
+                dirs = {}
+            for key in ("r1_dir", "r2_dir", "island_dir"):
+                if cfg.get(key) is None:
+                    cfg[key] = dirs.get(key, Path(baseline).parent)
+    return cfg
 
 
 def _existing(*candidates):
@@ -137,7 +233,7 @@ def sha256_file(path, chunk=4 * 1024 * 1024):
 
 
 def _read_sha256_map(path):
-    """解析 SHA256SUMS.txt：{相对路径: sha256}。"""
+    """解析 SHA256SUMS.txt：{相对路径: sha256}；同路径矛盾 SHA 精确拒绝。"""
     out = {}
     if not Path(path).is_file():
         return out
@@ -147,17 +243,250 @@ def _read_sha256_map(path):
             continue
         parts = line.split()
         if len(parts) >= 2:
-            out[parts[-1].lstrip("*")] = parts[0]
+            rel = parts[-1].lstrip("*")
+            digest = parts[0].strip().lower()
+            if rel in out and out[rel] != digest:
+                raise ValueError(f"SHA256SUMS 同路径重复且 SHA 冲突: {rel}")
+            out[rel] = digest
     return out
 
 
+EXPECTED_R1_YEARS = frozenset(list(range(1949, 1995)) + list(range(2000, 2011)))
+EXPECTED_R2_YEARS = frozenset(range(1995, 2000))
+EXPECTED_NLD_YEARS = frozenset(range(2011, 2027))
+NLD_VERIFICATION_BOOL_KEYS = (
+    "unaffected_rows_identical",
+    "affected_attributes_identical",
+    "unselected_components_unchanged",
+    "three_layer_unions_unchanged",
+    "geometry_valid",
+    "rtree_envelopes_checked_if_present",
+)
+# 签发原件 T2026_NLD.json（F/D/Z 三处同一 SHA）按上游 build_increment 记录缺
+# unselected_components_unchanged；仅对此固定 SHA 允许该字段缺省，其余缺字段拒绝。
+T2026_NLD_LOCK_SHA256 = "ba1e594b67e597feb8cedf582085eaa9a4c3e33f0476f0be9fa7d581bd735b19"
+
+
+def _is_sha256(value):
+    if not isinstance(value, str) or len(value) != 64:
+        return False
+    return all(ch in "0123456789abcdef" for ch in value)
+
+
+def _baseline_read_index(baseline_path, expected_sha256):
+    """读取并核验签发 baseline.json；只接受完整 78 年 R1/R2/NLD 绑定。"""
+    baseline_path = Path(baseline_path)
+    if not baseline_path.is_file():
+        raise ValueError(f"有效年度基线不存在: {baseline_path}")
+    actual_sha = sha256_file(baseline_path)
+    if not _is_sha256(expected_sha256):
+        raise ValueError("有效年度基线期望 SHA-256 无效")
+    if actual_sha != expected_sha256:
+        raise ValueError(f"有效年度基线 SHA 不符: expected={expected_sha256} actual={actual_sha}")
+    doc = json.loads(baseline_path.read_text(encoding="utf-8"))
+    if not isinstance(doc, dict) or not isinstance(doc.get("annual"), list):
+        raise ValueError("有效年度基线缺少 annual[]")
+    entries = {}
+    for item in doc["annual"]:
+        if not isinstance(item, dict):
+            raise ValueError("有效年度基线 annual 条目不是对象")
+        try:
+            year = int(item["year"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("有效年度基线 year 无效") from exc
+        if not FIRST_YEAR <= year <= LAST_YEAR or year in entries:
+            raise ValueError(f"有效年度基线 year 重复或越界: {year}")
+        group = item.get("group")
+        if group not in BASELINE_GROUPS:
+            raise ValueError(f"有效年度基线 group 未知: {group!r}")
+        sha = item.get("sha256")
+        if not _is_sha256(sha):
+            raise ValueError(f"有效年度基线 {year} sha256 无效")
+        size = item.get("bytes")
+        if type(size) is not int or size <= 0:
+            raise ValueError(f"有效年度基线 {year} bytes 无效")
+        path = item.get("path")
+        if not isinstance(path, str) or not path.strip():
+            raise ValueError(f"有效年度基线 {year} path 无效")
+        entries[year] = {
+            "year": year, "group": group, "path": Path(path), "bytes": size, "sha256": sha,
+        }
+    by_group = {g: set() for g in BASELINE_GROUPS}
+    for year, e in entries.items():
+        by_group[e["group"]].add(year)
+    if by_group["R1"] != EXPECTED_R1_YEARS:
+        raise ValueError("有效年度基线 R1 年份集合与签发范围不一致")
+    if by_group["R2"] != EXPECTED_R2_YEARS:
+        raise ValueError("有效年度基线 R2 年份集合与签发范围不一致")
+    if by_group["NLD"] != EXPECTED_NLD_YEARS:
+        raise ValueError("有效年度基线 NLD 年份集合与签发范围不一致")
+    return baseline_path, actual_sha, entries
+
+
+def _verify_issued_manifests(root, entries):
+    """核验实际签发清单（R1 manifest、R2 manifest+SHA256SUMS、NLD 16 locks）与 baseline 一致。"""
+    manifest_root = Path(root) / "_manifests"
+    if not manifest_root.is_dir():
+        raise ValueError("签发清单目录 _manifests 不存在")
+    r1_manifest_path = manifest_root / "R1-GPKG_MANIFEST.json"
+    if not r1_manifest_path.is_file():
+        raise ValueError("缺签发 R1-GPKG_MANIFEST.json")
+    r1_doc = json.loads(r1_manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(r1_doc, dict) or not isinstance(r1_doc.get("years"), list):
+        raise ValueError("R1 签发清单 years 无效")
+    r1_by_year = {}
+    for e in r1_doc["years"]:
+        if not isinstance(e, dict):
+            raise ValueError("R1 签发清单条目无效")
+        try:
+            y = int(e["year"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("R1 签发清单 year 无效") from exc
+        if y in r1_by_year:
+            raise ValueError(f"R1 签发清单 year 重复: {y}")
+        r1_by_year[y] = e
+    for year, e in entries.items():
+        if e["group"] == "R1":
+            m = r1_by_year.get(year)
+            if m is None or m.get("sha256") != e["sha256"] or m.get("bytes") != e["bytes"]:
+                raise ValueError(f"R1 签发清单与 baseline 不一致: {year}")
+    if len(r1_by_year) != LAST_YEAR - FIRST_YEAR + 1:
+        raise ValueError("R1 签发清单不是完整 78 年")
+    for year, e in entries.items():
+        if e["group"] == "NLD":
+            m = r1_by_year.get(year)
+            if m is None or not _is_sha256(m.get("sha256")):
+                raise ValueError(f"NLD 底座在 R1 签发清单缺失: {year}")
+
+    r2_manifest_path = manifest_root / "R2-manifest.json"
+    r2_sha_path = manifest_root / "R2-SHA256SUMS.txt"
+    if not r2_manifest_path.is_file() or not r2_sha_path.is_file():
+        raise ValueError("缺签发 R2 manifest/SHA256SUMS")
+    r2_doc = json.loads(r2_manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(r2_doc, dict) or not isinstance(r2_doc.get("files"), list):
+        raise ValueError("R2 签发清单 files 无效")
+    r2_by_name = {}
+    for f in r2_doc["files"]:
+        if not isinstance(f, dict) or not isinstance(f.get("path"), str):
+            raise ValueError("R2 签发清单条目无效")
+        name = Path(f["path"]).name
+        prior = r2_by_name.get(name)
+        if prior is not None and (prior.get("sha256") != f.get("sha256")
+                                  or prior.get("bytes") != f.get("bytes")):
+            raise ValueError(f"R2 签发清单同路径重复且冲突: {name}")
+        r2_by_name[name] = f
+    r2_sha = _read_sha256_map(r2_sha_path)
+    for year, e in entries.items():
+        if e["group"] != "R2":
+            continue
+        name = f"T{year}_R2.gpkg"
+        m = r2_by_name.get(name)
+        if m is None or m.get("sha256") != e["sha256"] or m.get("bytes") != e["bytes"]:
+            raise ValueError(f"R2 签发清单与 baseline 不一致: {year}")
+        if r2_sha.get(f"data/{name}") != e["sha256"]:
+            raise ValueError(f"R2 SHA256SUMS 与 baseline 不一致: {year}")
+    if len(r2_by_name) < len(EXPECTED_R2_YEARS):
+        raise ValueError("R2 签发清单年度不足")
+
+    nld = {}
+    locks_dir = manifest_root / "nld-locks"
+    for year in sorted(EXPECTED_NLD_YEARS):
+        lock_path = locks_dir / f"T{year}_NLD.json"
+        if not lock_path.is_file():
+            raise ValueError(f"缺 NLD 签发锁: {year}")
+        md = json.loads(lock_path.read_text(encoding="utf-8"))
+        if not isinstance(md, dict) or md.get("year") != year:
+            raise ValueError(f"NLD 签发锁 year 不符: {year}")
+        e = entries[year]
+        if md.get("output_sha256") != e["sha256"]:
+            raise ValueError(f"NLD 签发锁 output_sha256 与 baseline 不一致: {year}")
+        r1_manifest_sha = r1_by_year[year].get("sha256")
+        if md.get("source_sha256") != r1_manifest_sha:
+            raise ValueError(f"NLD 签发锁 source_sha256 与 R1 签发清单不一致: {year}")
+        v = md.get("verification")
+        if not isinstance(v, dict):
+            raise ValueError(f"NLD 签发锁 verification 缺失: {year}")
+        lock_sha = sha256_file(lock_path)
+        omitted = []
+        for key in NLD_VERIFICATION_BOOL_KEYS:
+            if key not in v:
+                if (year == 2026 and key == "unselected_components_unchanged"
+                        and lock_sha == T2026_NLD_LOCK_SHA256):
+                    omitted.append(key)
+                    continue
+                raise ValueError(f"NLD 签发锁 verification 缺字段 {key}: {year}")
+            if v.get(key) is not True:
+                raise ValueError(f"NLD 签发锁 verification 未通过 {key}: {year}")
+        if v.get("sqlite_integrity") != "ok":
+            raise ValueError(f"NLD 签发锁 sqlite_integrity 未通过: {year}")
+        raw = dict(md)
+        raw["status"] = "approved"
+        raw["version"] = "R1"
+        raw["corrected_gpkg_sha256"] = md["output_sha256"]
+        raw["source_gpkg_sha256"] = md["source_sha256"]
+        nld[year] = {
+            "manifest": True,
+            "corrected": e["path"].is_file(),
+            "manifest_path": lock_path,
+            "corrected_path": e["path"],
+            "status": "approved", "version": "R1", "year": year,
+            "source_gpkg_sha256": md["source_sha256"],
+            "corrected_gpkg_sha256": md["output_sha256"],
+            "receipt_sha256": md.get("island_sha256"),
+            "raw": raw,
+            "verified_issued_lock": True,
+            "verification_omitted_fields": omitted,
+        }
+    return {
+        "r1_manifest": {
+            "file": str(r1_manifest_path), "schema": r1_doc.get("schema"),
+            "year_count": r1_doc.get("year_count"), "database_sha256": r1_doc.get("database_sha256"),
+        },
+        "r1_by_year": r1_by_year,
+        "r2_manifest": {
+            "file": str(r2_manifest_path), "schema": r2_doc.get("schema"),
+            "scope": r2_doc.get("scope"), "base": r2_doc.get("base"),
+            "file_count": r2_doc.get("file_count"),
+        },
+        "r2_sha": r2_sha, "r2_by_name": r2_by_name, "nld": nld,
+    }
+
+
 def load_source_index(cfg):
-    """读取已登记哈希期望（R1 GPKG_MANIFEST / R2 SHA256SUMS+manifest / NLD overlay）。"""
+    """读取已登记哈希期望（R1 GPKG_MANIFEST / R2 SHA256SUMS+manifest / NLD overlay）。
+
+    若 cfg 显式提供 effective_baseline，则核验 baseline.json 与实际签发清单，
+    并按 baseline 固定的年度 SHA/path 解析备份扁平布局；任何核验失败均 fail-closed。
+    """
     index = {
         "r1_manifest": None, "r1_by_year": {},
         "r2_manifest": None, "r2_sha": {}, "r2_by_name": {},
         "nld": {}, "notes": [],
     }
+    baseline_path = cfg.get("effective_baseline")
+    if baseline_path:
+        try:
+            path, actual_sha, entries = _baseline_read_index(
+                baseline_path, cfg.get("effective_baseline_sha256") or EFFECTIVE_BASELINE_SHA256)
+            candidate_roots = [entries[FIRST_YEAR]["path"].parent.parent]
+            for key in ("r1_dir", "r2_dir", "island_dir"):
+                value = cfg.get(key)
+                if value:
+                    candidate_roots.append(Path(value).parent)
+            root = next((r for r in candidate_roots if (Path(r) / "_manifests").is_dir()),
+                        candidate_roots[0])
+            verified = _verify_issued_manifests(root, entries)
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            index["baseline_error"] = str(exc)
+            index["notes"].append(f"有效年度基线不可用: {exc}")
+            return index
+        index.update(verified)
+        index["baseline"] = {
+            "file": str(path), "sha256": actual_sha, "entries": entries,
+        }
+        index["notes"].append("有效年度基线已核验并与签发清单一致")
+        return index
+
     r1_manifest_path = _existing(cfg["r1_dir"] / "GPKG_MANIFEST.json")
     if r1_manifest_path is not None:
         try:
@@ -168,10 +497,17 @@ def load_source_index(cfg):
             }
             for e in md.get("years", []):
                 try:
-                    index["r1_by_year"][int(e["year"])] = e
+                    year_key = int(e["year"])
                 except (KeyError, TypeError, ValueError):
                     continue
+                prior = index["r1_by_year"].get(year_key)
+                if prior is not None and (
+                        prior.get("sha256") != e.get("sha256")
+                        or prior.get("bytes") != e.get("bytes")):
+                    raise ValueError(f"R1 manifest 同年度重复且冲突: {year_key}")
+                index["r1_by_year"][year_key] = e
         except (OSError, ValueError, TypeError) as exc:
+            index["r1_error"] = str(exc)
             index["notes"].append(f"R1 GPKG_MANIFEST 读取失败: {exc}")
     else:
         index["notes"].append("缺 GPKG_MANIFEST.json，R1 哈希无法核对")
@@ -186,13 +522,24 @@ def load_source_index(cfg):
                 "scope": md.get("scope"), "base": md.get("base"), "file_count": md.get("file_count"),
             }
             for f in md.get("files", []):
-                index["r2_by_name"][Path(f["path"]).name] = f
+                name = Path(f["path"]).name
+                prior = index["r2_by_name"].get(name)
+                if prior is not None and (
+                        prior.get("sha256") != f.get("sha256")
+                        or prior.get("bytes") != f.get("bytes")):
+                    raise ValueError(f"R2 manifest 同路径重复且冲突: {name}")
+                index["r2_by_name"][name] = f
         except (OSError, ValueError, TypeError) as exc:
+            index["r2_error"] = str(exc)
             index["notes"].append(f"R2 manifest 读取失败: {exc}")
     r2_sha_path = _existing(cfg["r2_dir"] / "SHA256SUMS.txt",
                             cfg["r2_dir"].parent / "SHA256SUMS.txt")
     if r2_sha_path is not None:
-        index["r2_sha"] = _read_sha256_map(r2_sha_path)
+        try:
+            index["r2_sha"] = _read_sha256_map(r2_sha_path)
+        except (OSError, ValueError, TypeError) as exc:
+            index["r2_sha_error"] = str(exc)
+            index["notes"].append(f"R2 SHA256SUMS 读取失败: {exc}")
 
     nld_dir = cfg["island_dir"]
     corrected_dir = nld_dir.parent / "corrected"
@@ -225,35 +572,113 @@ def _source(status, version, basis, path=None, reason=None, expected=None,
     }
 
 
+def _baseline_entry(index, year):
+    base = index.get("baseline") or {}
+    entries = base.get("entries") or {}
+    return entries.get(year)
+
+
+def _baseline_candidate_path(entry, cfg, kind):
+    """baseline 固定路径优先；文件不存在时仅允许同名文件在同组目录的 SHA 等价重定位。"""
+    path = Path(entry["path"])
+    if path.is_file():
+        return path
+    fallback = {
+        "R1": (Path(cfg.get("r1_dir") or ""), path.name),
+        "R2": (Path(cfg.get("r2_dir") or ""), path.name),
+        "NLD": (Path(cfg.get("island_dir") or ""), path.name),
+    }.get(kind)
+    if fallback is not None:
+        candidate = fallback[0] / fallback[1]
+        if candidate.is_file():
+            return candidate
+    return path
+
+
+def _baseline_unavailable_source(year, version, basis, index):
+    reason = index.get("baseline_error") or "有效年度基线未通过核验"
+    return _source("unverified", version, basis, reason=f"有效年度基线不可用: {reason}")
+
+
 def resolve_effective_source(year, cfg, index=None, verify_hash=True):
     """解析实际生效源并核验哈希；缺 R2/NLD 或哈希不符报 unverified，绝不静默落回 R1。
 
     status: verified / unverified / missing / planned（verify_hash=False 且文件存在）
+    baseline 模式（显式提供且核验通过）：按 baseline.json 固定年度 SHA/bytes/path
+    核验备份扁平布局；任何基线/清单错误均 unverified，未知 fallback 不信任。
     """
     if index is None:
         index = load_source_index(cfg)
+    baseline_mode = bool(cfg.get("effective_baseline"))
+    if baseline_mode and not index.get("baseline"):
+        if year in R2_YEARS:
+            return _baseline_unavailable_source(year, "R2", "1995—1999 应优先 R2", index)
+        if year in NLD_YEARS:
+            return _baseline_unavailable_source(year, "R1+NLD", "已审内伶仃岛修正（2011—2026）", index)
+        return _baseline_unavailable_source(year, "R1", "R1", index)
+
     r1 = cfg["r1_dir"] / f"T{year}.gpkg"
     r2 = cfg["r2_dir"] / f"T{year}_R2.gpkg"
     nld_dir = cfg["island_dir"]
     corrected = nld_dir.parent / "corrected" / f"T{year}_NLD.gpkg"
+    base_entry = _baseline_entry(index, year) if baseline_mode else None
+    if baseline_mode:
+        if base_entry is None:
+            if year in R2_YEARS:
+                return _source("unverified", "R2", "1995—1999 应优先 R2",
+                               reason="baseline 缺该年度 R2 绑定；不静默回退 R1")
+            if year in NLD_YEARS:
+                return _source("unverified", "R1+NLD", "已审内伶仃岛修正（2011—2026）",
+                               reason="baseline 缺该年度 NLD 绑定；不静默回退 R1")
+            return _source("unverified", "R1", "R1", reason="baseline 缺该年度 R1 绑定")
+        expected_group = ("R2" if year in R2_YEARS
+                          else "NLD" if year in NLD_YEARS else "R1")
+        if base_entry.get("group") != expected_group:
+            return _source("unverified",
+                           "R2" if expected_group == "R2" else "R1+NLD" if expected_group == "NLD" else "R1",
+                           base_entry.get("group") or expected_group,
+                           reason=f"baseline 年度分组不符: expected={expected_group} actual={base_entry.get('group')}")
+        if expected_group == "R2":
+            r2 = _baseline_candidate_path(base_entry, cfg, "R2")
+        elif expected_group == "NLD":
+            corrected = _baseline_candidate_path(base_entry, cfg, "NLD")
+        else:
+            r1 = _baseline_candidate_path(base_entry, cfg, "R1")
 
     if year in R2_YEARS:
         if not r2.is_file():
             return _source("unverified", "R2", "1995—1999 应优先 R2",
                            reason=f"预期 R2 但缺 T{year}_R2.gpkg；不静默回退 R1")
-        expected = (index["r2_sha"].get(f"data/T{year}_R2.gpkg")
-                    or index["r2_sha"].get(f"T{year}_R2.gpkg")
-                    or (index["r2_by_name"].get(f"T{year}_R2.gpkg") or {}).get("sha256"))
+        if base_entry is None and (index.get("r2_error") or index.get("r2_sha_error")):
+            return _source("unverified", "R2", "1995—1999 应优先 R2",
+                           reason=index.get("r2_error") or index.get("r2_sha_error"))
+        expected = (base_entry.get("sha256") if base_entry is not None else
+                    (index["r2_sha"].get(f"data/T{year}_R2.gpkg")
+                     or index["r2_sha"].get(f"T{year}_R2.gpkg")
+                     or (index["r2_by_name"].get(f"T{year}_R2.gpkg") or {}).get("sha256")))
         if expected is None:
             return _source("unverified", "R2", "1995—1999 应优先 R2", path=r2,
                            reason="缺 R2 登记哈希，无法核验")
+        if base_entry is not None:
+            try:
+                actual_size = r2.stat().st_size
+            except OSError:
+                return _source("unverified", "R2", "1995—1999 应优先 R2", path=r2,
+                               reason="R2 文件不可读")
+            if actual_size != base_entry.get("bytes"):
+                return _source("unverified", "R2", "1995—1999 应优先 R2", path=r2,
+                               reason="R2 文件大小与 baseline 不符",
+                               expected=expected, actual=None)
+            basis = "baseline.json 固定 R2 年度 SHA"
+        else:
+            basis = "1995—1999 应优先 R2"
         if not verify_hash:
-            return _source("planned", "R2", "1995—1999 应优先 R2", path=r2, expected=expected)
+            return _source("planned", "R2", basis, path=r2, expected=expected)
         actual = sha256_file(r2)
         if actual != expected:
-            return _source("unverified", "R2", "1995—1999 应优先 R2", path=r2,
+            return _source("unverified", "R2", basis, path=r2,
                            reason="R2 哈希与登记不符", expected=expected, actual=actual)
-        return _source("verified", "R2", "1995—1999 应优先 R2", path=r2,
+        return _source("verified", "R2", basis, path=r2,
                        expected=expected, actual=actual)
 
     if year in NLD_YEARS:
@@ -272,17 +697,43 @@ def resolve_effective_source(year, cfg, index=None, verify_hash=True):
             return _source("unverified", "R1+NLD", "已审内伶仃岛修正（2011—2026）",
                            reason="NLD 清单已批准但缺 corrected GPKG")
         expected = md.get("corrected_gpkg_sha256")
+        if base_entry is not None:
+            expected = base_entry.get("sha256") or expected
+            try:
+                actual_size = corrected.stat().st_size
+            except OSError:
+                return _source("unverified", "R1+NLD", "已审内伶仃岛修正（2011—2026）",
+                               path=corrected, reason="NLD corrected 文件不可读")
+            if actual_size != base_entry.get("bytes"):
+                return _source("unverified", "R1+NLD", "已审内伶仃岛修正（2011—2026）",
+                               path=corrected, reason="NLD corrected 文件大小与 baseline 不符",
+                               expected=expected, actual=None)
         if not expected:
             return _source("unverified", "R1+NLD", "已审内伶仃岛修正（2011—2026）",
                            reason="NLD 清单缺 corrected_gpkg_sha256")
         if not verify_hash:
-            return _source("planned", "R1+NLD", "已审内伶仃岛修正（2011—2026）",
+            return _source("planned", "R1+NLD",
+                           "baseline.json 固定 NLD 年度 SHA" if base_entry is not None
+                           else "已审内伶仃岛修正（2011—2026）",
                            path=corrected, expected=expected, manifest=md)
         actual = sha256_file(corrected)
         if actual != expected:
             return _source("unverified", "R1+NLD", "已审内伶仃岛修正（2011—2026）", path=corrected,
                            reason="NLD corrected 哈希与清单不符", expected=expected, actual=actual)
         src_expected = md.get("source_gpkg_sha256")
+        if base_entry is not None:
+            # 备份扁平布局不复制 R1 底座（2011-2026 仅存 NLD）；签发锁 source_sha256
+            # 已在 load_source_index 与签发 R1-GPKG_MANIFEST 交叉核验。
+            if not _is_sha256(src_expected):
+                return _source("unverified", "R1+NLD", "已审内伶仃岛修正（2011—2026）",
+                               path=corrected, reason="NLD 签发锁缺 source_sha256")
+            if r1.is_file():
+                r1_actual = sha256_file(r1)
+                if r1_actual != src_expected:
+                    return _source("unverified", "R1+NLD", "已审内伶仃岛修正（2011—2026）",
+                                   path=corrected, reason="NLD source_gpkg_sha256 与当前 R1 不符")
+            return _source("verified", "R1+NLD", "baseline.json 固定 NLD 年度 SHA", path=corrected,
+                           expected=expected, actual=actual, manifest=md)
         if not r1.is_file():
             if src_expected:
                 return _source("unverified", "R1+NLD", "已审内伶仃岛修正（2011—2026）",
@@ -301,16 +752,30 @@ def resolve_effective_source(year, cfg, index=None, verify_hash=True):
 
     if not r1.is_file():
         return _source("missing", "R1", "R1", reason=f"缺 T{year}.gpkg")
-    expected = (index["r1_by_year"].get(year) or {}).get("sha256")
+    if base_entry is None and index.get("r1_error"):
+        return _source("unverified", "R1", "R1", path=r1, reason=index.get("r1_error"))
+    expected = (base_entry.get("sha256") if base_entry is not None
+                else (index["r1_by_year"].get(year) or {}).get("sha256"))
     if expected is None:
         return _source("unverified", "R1", "R1", path=r1, reason="缺 R1 登记哈希，无法核验")
+    if base_entry is not None:
+        try:
+            actual_size = r1.stat().st_size
+        except OSError:
+            return _source("unverified", "R1", "R1", path=r1, reason="R1 文件不可读")
+        if actual_size != base_entry.get("bytes"):
+            return _source("unverified", "R1", "R1", path=r1,
+                           reason="R1 文件大小与 baseline 不符", expected=expected, actual=None)
+        basis = "baseline.json 固定 R1 年度 SHA"
+    else:
+        basis = "R1"
     if not verify_hash:
-        return _source("planned", "R1", "R1", path=r1, expected=expected)
+        return _source("planned", "R1", basis, path=r1, expected=expected)
     actual = sha256_file(r1)
     if actual != expected:
-        return _source("unverified", "R1", "R1", path=r1,
+        return _source("unverified", "R1", basis, path=r1,
                        reason="R1 哈希与 GPKG_MANIFEST 不符", expected=expected, actual=actual)
-    return _source("verified", "R1", "R1", path=r1, expected=expected, actual=actual)
+    return _source("verified", "R1", basis, path=r1, expected=expected, actual=actual)
 
 
 def verify_evidence(cfg, index=None, sample_years=(1995, 2011, 2026),
@@ -596,6 +1061,288 @@ def _finding(year, level, category, check, detail, **kw):
     return rec
 
 
+def straight_boundary_thresholds(overrides=None):
+    """直线边界检测阈值 schema（默认值 + CLI/调用方可覆盖项，集中一处便于核对）。"""
+    base = {
+        "min_collinear_ratio": STRAIGHT_BOUNDARY_MIN_COLLINEAR_RATIO,
+        "min_longest_ratio": STRAIGHT_BOUNDARY_MIN_LONGEST_RATIO,
+        "min_segments": STRAIGHT_BOUNDARY_MIN_SEGMENTS,
+        "angle_tolerance_deg": STRAIGHT_BOUNDARY_ANGLE_TOL_DEG,
+        "review_multiplier": STRAIGHT_BOUNDARY_REVIEW_MULTIPLIER,
+        "min_perimeter_deg": STRAIGHT_BOUNDARY_MIN_LENGTH,
+    }
+    if overrides:
+        for key, val in overrides.items():
+            if val is not None and key in base:
+                base[key] = float(val) if key.endswith(("ratio", "deg", "multiplier")) else int(val)
+    return base
+
+
+def straight_boundary_threshold_schema():
+    """阈值参数 schema（供 summary.json 与报告引用；不引入外部依赖）。"""
+    return {
+        "schema": STRAIGHT_BOUNDARY_SCHEMA + ".thresholds",
+        "category_candidate": STRAIGHT_BOUNDARY_CANDIDATE,
+        "category_review_required": STRAIGHT_BOUNDARY_REVIEW_REQUIRED,
+        "defaults": straight_boundary_thresholds(),
+        "fields": {
+            "min_collinear_ratio": "共线链累计长度 / 环周长 的候选阈值（默认 0.45）",
+            "min_longest_ratio": "最长直链长度 / 环周长 的候选阈值（默认 0.35）",
+            "min_segments": "环段数下限（少于此值不评估，默认 6）",
+            "angle_tolerance_deg": "相邻边判定共线的角度容差（度，默认 1.0）",
+            "review_multiplier": "复核阈值倍率（复核阈值=候选阈值×倍率，默认 1.25）",
+            "min_perimeter_deg": "环周长下限（度，默认 0.05）",
+        },
+        "semantics": (
+            "只读直线边界异常候选检测：输出 straight_boundary_candidate / "
+            "straight_boundary_review_required，仅提示需来源与视觉复核，不判为错误、不自动修改几何；"
+            "旧 overlap/gap/parent/adjacency 语义与 findings.csv 11 列不变。"
+        ),
+        "review_note": "候选/复核信号必须结合来源和视觉复核；不直接判为错误，不自动修改几何。",
+    }
+
+
+def _ring_coords(ring):
+    """返回环坐标元组列表（去重复闭合点）；不可用时返回空列表。"""
+    try:
+        coords = list(ring.coords)
+    except Exception:  # noqa: BLE001
+        return []
+    if len(coords) >= 2 and coords[0] == coords[-1]:
+        coords = coords[:-1]
+    return [(float(p[0]), float(p[1])) for p in coords]
+
+
+def _iter_geom_rings(geom):
+    """遍历 Polygon/MultiPolygon 的 (part_index, ring_type, ring_index, coords)。"""
+    if geom is None or geom.is_empty:
+        return
+    gt = getattr(geom, "geom_type", "")
+    if gt == "Polygon":
+        polygons = [(0, geom)]
+    elif gt == "MultiPolygon":
+        polygons = list(enumerate(geom.geoms))
+    else:
+        return
+    for part_idx, poly in polygons:
+        if poly is None or poly.is_empty:
+            continue
+        ext = _ring_coords(poly.exterior)
+        if ext:
+            yield part_idx, "exterior", 0, ext
+        for ring_idx, interior in enumerate(poly.interiors):
+            coords = _ring_coords(interior)
+            if coords:
+                yield part_idx, "interior", ring_idx + 1, coords
+
+
+def straight_boundary_scan_ring(coords, angle_tolerance_deg=1.0, min_segments=6,
+                                min_perimeter_deg=0.05):
+    """只读扫描单个环，返回直线段/共线链统计（不修改几何）。
+
+    判定：相邻边方向夹角（取 0..180 的偏折角）在 angle_tolerance_deg 内即视为连续直链；
+    累计所有共线相邻对的长度得到共线占比；合并连续共线边得到最长直链。
+    """
+    n = len(coords)
+    result = {
+        "available": False, "segment_count": 0, "perimeter_deg": 0.0,
+        "max_segment_length_deg": 0.0, "longest_straight_chain_deg": 0.0,
+        "collinear_length_deg": 0.0, "collinear_ratio": 0.0,
+        "longest_chain_ratio": 0.0, "max_segment_ratio": 0.0,
+        "collinear_chain_count": 0, "skipped_reason": None,
+    }
+    if n < 3:
+        result["skipped_reason"] = "too_few_vertices"
+        return result
+    segs = []
+    for i in range(n):
+        ax, ay = coords[i]
+        bx, by = coords[(i + 1) % n]
+        dx, dy = bx - ax, by - ay
+        length = math.hypot(dx, dy)
+        if length <= 0.0:
+            continue
+        segs.append((length, math.atan2(dy, dx), i))
+    if len(segs) < min_segments:
+        result["segment_count"] = len(segs)
+        result["skipped_reason"] = "below_min_segments"
+        return result
+    perimeter = sum(s[0] for s in segs)
+    result.update({
+        "available": True, "segment_count": len(segs), "perimeter_deg": perimeter,
+        "max_segment_length_deg": max(s[0] for s in segs),
+    })
+    if perimeter <= 0.0 or perimeter < min_perimeter_deg:
+        result["skipped_reason"] = "perimeter_below_min"
+        return result
+    tol = math.radians(max(0.0, float(angle_tolerance_deg)))
+    m = len(segs)
+
+    def _turn_rad(a, b):
+        # 环向一致：相邻边方向夹角（折返到 [-π, π] 的绝对值）；0 表示同向直线延续。
+        return abs((b - a + math.pi) % (2.0 * math.pi) - math.pi)
+
+    pair_col = [False] * m  # pair_col[k]: seg k 与 seg (k+1)%m 共线（同向延续）
+    for k in range(m):
+        if _turn_rad(segs[k][1], segs[(k + 1) % m][1]) <= tol:
+            pair_col[k] = True
+    # 合并连续共线边为直链；环形处理，从任一非共线连接处断开。
+    # chains 元素为 (链长度, 段数)；共线链 = 段数 >= 2 的直链。
+    chains = []
+    if m:
+        if all(pair_col):
+            chains = [(sum(s[0] for s in segs), m)]
+        else:
+            start = pair_col.index(False)
+            cur_len = 0.0
+            cur_cnt = 0
+            for step in range(m):
+                idx = (start + 1 + step) % m
+                cur_len += segs[idx][0]
+                cur_cnt += 1
+                if not pair_col[idx]:
+                    chains.append((cur_len, cur_cnt))
+                    cur_len = 0.0
+                    cur_cnt = 0
+            if cur_cnt:
+                chains.append((cur_len, cur_cnt))
+    longest = max((c[0] for c in chains), default=0.0)
+    collinear_chains = [c for c in chains if c[1] >= 2]
+    col_len = sum(c[0] for c in collinear_chains)
+    result.update({
+        "longest_straight_chain_deg": longest,
+        "collinear_length_deg": col_len,
+        "collinear_ratio": col_len / perimeter,
+        "longest_chain_ratio": longest / perimeter,
+        "max_segment_ratio": result["max_segment_length_deg"] / perimeter,
+        "collinear_chain_count": len(collinear_chains),
+    })
+    return result
+
+
+def detect_straight_boundary(geom, thresholds=None):
+    """只读检测单要素的直线边界异常候选；返回度量汇总（不判错、不改几何）。
+
+    对空几何/非面几何返回 available=False 与原因，不抛异常。
+    """
+    th = straight_boundary_thresholds(thresholds)
+    out = {
+        "schema": STRAIGHT_BOUNDARY_SCHEMA,
+        "available": False, "reason": None,
+        "segment_count": 0, "perimeter_deg": 0.0,
+        "longest_segment_deg": 0.0, "longest_straight_chain_deg": 0.0,
+        "collinear_length_deg": 0.0, "collinear_ratio": 0.0,
+        "longest_chain_ratio": 0.0, "max_segment_ratio": 0.0,
+        "ring_count": 0, "part_count": part_count(geom),
+        "thresholds": th,
+        "status": "not_evaluated",  # not_evaluated / normal / candidate / review_required
+        "categories": [],
+        "needs_source_and_visual_review": False,
+        "review_note": (
+            "几何度量线索：必须结合来源与视觉复核；不直接判为错误，不自动修改几何。"
+        ),
+    }
+    if geom is None:
+        out["reason"] = "null_geometry"
+        return out
+    try:
+        if geom.is_empty:
+            out["reason"] = "empty_geometry"
+            return out
+    except Exception:  # noqa: BLE001
+        out["reason"] = "geometry_unreadable"
+        return out
+    if getattr(geom, "geom_type", "") not in ("Polygon", "MultiPolygon"):
+        out["reason"] = "non_polygon_geometry"
+        return out
+    rings = list(_iter_geom_rings(geom))
+    if not rings:
+        out["reason"] = "no_rings"
+        return out
+    out["available"] = True
+    out["ring_count"] = len(rings)
+    best = None
+    total_segments = 0
+    max_seg_len = 0.0
+    max_chain_len = 0.0
+    max_col_len = 0.0
+    max_col_ratio = 0.0
+    max_chain_ratio = 0.0
+    max_seg_ratio = 0.0
+    total_perim = 0.0
+    for part_idx, ring_type, ring_idx, coords in rings:
+        scan = straight_boundary_scan_ring(
+            coords, angle_tolerance_deg=th["angle_tolerance_deg"],
+            min_segments=th["min_segments"], min_perimeter_deg=th["min_perimeter_deg"])
+        if not scan["available"]:
+            if best is None or not best["scan"]["available"]:
+                best = {"part": part_idx, "ring_type": ring_type, "ring_index": ring_idx,
+                        "scan": scan}
+            continue
+        total_segments += scan["segment_count"]
+        total_perim += scan["perimeter_deg"]
+        max_seg_len = max(max_seg_len, scan["max_segment_length_deg"])
+        max_chain_len = max(max_chain_len, scan["longest_straight_chain_deg"])
+        max_col_len = max(max_col_len, scan["collinear_length_deg"])
+        max_col_ratio = max(max_col_ratio, scan["collinear_ratio"])
+        max_chain_ratio = max(max_chain_ratio, scan["longest_chain_ratio"])
+        max_seg_ratio = max(max_seg_ratio, scan["max_segment_ratio"])
+        if best is None or scan["collinear_ratio"] > best["scan"]["collinear_ratio"]:
+            best = {"part": part_idx, "ring_type": ring_type, "ring_index": ring_idx,
+                    "scan": scan}
+    out.update({
+        "segment_count": total_segments,
+        "perimeter_deg": total_perim,
+        "longest_segment_deg": max_seg_len,
+        "longest_straight_chain_deg": max_chain_len,
+        "collinear_length_deg": max_col_len,
+        "collinear_ratio": max_col_ratio,
+        "longest_chain_ratio": max_chain_ratio,
+        "max_segment_ratio": max_seg_ratio,
+    })
+    if best is not None and not best["scan"]["available"]:
+        out["available"] = False
+        out["reason"] = best["scan"].get("skipped_reason") or "ring_not_evaluable"
+    elif best is not None:
+        out["dominant_ring"] = {
+            "part": best["part"], "ring_type": best["ring_type"],
+            "ring_index": best["ring_index"],
+            "segment_count": best["scan"]["segment_count"],
+        }
+    # 判定（候选 / 复核）：任一指标达到阈值即候选；达到倍率后的更严格阈值或显式阈值即复核
+    review_col = th["min_collinear_ratio"] * th["review_multiplier"]
+    review_long = th["min_longest_ratio"] * th["review_multiplier"]
+    if out["available"] and out["segment_count"] >= th["min_segments"]:
+        candidate = (out["collinear_ratio"] >= th["min_collinear_ratio"]
+                     or out["longest_chain_ratio"] >= th["min_longest_ratio"])
+        review = (out["collinear_ratio"] >= review_col
+                  or out["longest_chain_ratio"] >= review_long)
+        if candidate:
+            out["status"] = "review_required" if review else "candidate"
+            out["categories"] = [STRAIGHT_BOUNDARY_CANDIDATE]
+            if review:
+                out["categories"].append(STRAIGHT_BOUNDARY_REVIEW_REQUIRED)
+            out["needs_source_and_visual_review"] = True
+        else:
+            out["status"] = "normal"
+    return out
+
+
+def _iter_straight_boundary_rows(results_or_findings):
+    """兼容：从 findings 或 year results 中提取直线边界候选（用于独立 CSV sidecar）。"""
+    for item in results_or_findings:
+        if isinstance(item, dict) and item.get("schema") == STRAIGHT_BOUNDARY_SCHEMA:
+            yield item
+        elif isinstance(item, dict) and item.get("check") in (
+                "straight_boundary_candidate", "straight_boundary_review_required"):
+            yield item
+        elif isinstance(item, dict) and isinstance(item.get("findings"), list):
+            for f in item["findings"]:
+                if f.get("check") in ("straight_boundary_candidate",
+                                      "straight_boundary_review_required"):
+                    yield f
+
+
 # ---------------------------------------------------------------------------
 # 单层/跨级核验
 # ---------------------------------------------------------------------------
@@ -626,12 +1373,17 @@ def _load_level(cur, year, level, province_filter=None):
     if parent_col and parent_col not in cols:
         parent_col = None
     prov_col = "省级码" if "省级码" in cols else None
+    # 地级层父级键双口径（T05 F-01/F-02）：区划码可能存县级码（载体行），
+    # 地级码才保存县级子行引用的上级码；仅地级层读取。
+    diji_col = "地级码" if level == "prefecture" and "地级码" in cols else None
 
     selects = ["fid", "geom", f'"{code_col}"', f'"{name_col}"']
     if parent_col:
         selects.append(f'"{parent_col}"')
     if prov_col:
         selects.append(f'"{prov_col}"')
+    if diji_col:
+        selects.append(f'"{diji_col}"')
     sql = f"SELECT {', '.join(selects)} FROM \"{table}\""
     params = ()
     if province_filter and prov_col:
@@ -648,7 +1400,12 @@ def _load_level(cur, year, level, province_filter=None):
         parent = row[idx] if parent_col else None
         if parent_col:
             idx += 1
-        prov = row[idx] if prov_col else None
+        if prov_col:
+            idx += 1
+        prov = row[idx - 1] if prov_col else None
+        diji = row[idx] if diji_col else None
+        if diji_col:
+            idx += 1
         geom, reason = decode_gpkg_blob(blob)
         area = float(sarea(geom)) if geom is not None and not geom.is_empty else 0.0
         str_code = "" if code is None else str(code).strip()
@@ -659,27 +1416,70 @@ def _load_level(cur, year, level, province_filter=None):
             "fid": fid, "code": str_code, "name": str_name,
             "parent_code": ("" if parent is None else str(parent).strip()),
             "province_code": ("" if prov is None else str(prov).strip()),
+            "diji_code": ("" if diji is None else str(diji).strip()),
             "geom": geom, "decode_reason": reason, "area": area,
             "holes": hole_count(geom), "parts": part_count(geom),
             "semantic": sem, "blob_hash": blob_hash,
         })
     meta_out = {
         "table": table, "code_col": code_col, "name_col": name_col,
-        "parent_col": parent_col, "prov_col": prov_col, "column_count": len(cols),
+        "parent_col": parent_col, "prov_col": prov_col, "diji_col": diji_col,
+        "column_count": len(cols),
     }
     return records, meta_out
 
 
-def _union_chunked(geoms, chunk=UNION_CHUNK):
-    """分块并集：避免一次 union_all 巨型图层造成内存峰值。"""
+def _union_chunked(geoms, chunk=UNION_CHUNK, fallback_state=None):
+    """分块并集：避免一次 union_all 巨型图层造成内存峰值。
+
+    无效几何会使 GEOS union_all 抛错；此时用 make_valid 清理后重试，
+    并在 fallback_state["used"] 留痕，避免整年审计因单个坏面中断（漏报整年）。
+    """
     if not geoms:
         return None
     if len(geoms) == 1:
-        return geoms[0]
-    parts = [union_all(geoms[i:i + chunk]) for i in range(0, len(geoms), chunk)]
-    while len(parts) > 1:
-        parts = [union_all(parts[i:i + chunk]) for i in range(0, len(parts), chunk)]
-    return parts[0]
+        g = geoms[0]
+        if g is not None and not g.is_empty and not is_valid(g):
+            if fallback_state is not None:
+                fallback_state["used"] = True
+            try:
+                g = make_valid(g)
+            except Exception:  # noqa: BLE001
+                pass
+        return g
+    try:
+        parts = [union_all(geoms[i:i + chunk]) for i in range(0, len(geoms), chunk)]
+        while len(parts) > 1:
+            parts = [union_all(parts[i:i + chunk]) for i in range(0, len(parts), chunk)]
+        return parts[0]
+    except Exception:  # noqa: BLE001
+        if fallback_state is not None:
+            fallback_state["used"] = True
+    cleaned = []
+    for g in geoms:
+        if g is None or g.is_empty:
+            continue
+        try:
+            cleaned.append(g if is_valid(g) else make_valid(g))
+        except Exception:  # noqa: BLE001
+            continue
+    if not cleaned:
+        return None
+    if len(cleaned) == 1:
+        return cleaned[0]
+    try:
+        parts = [union_all(cleaned[i:i + chunk]) for i in range(0, len(cleaned), chunk)]
+        while len(parts) > 1:
+            parts = [union_all(parts[i:i + chunk]) for i in range(0, len(parts), chunk)]
+        return parts[0]
+    except Exception:  # noqa: BLE001
+        acc = None
+        for g in cleaned:
+            try:
+                acc = g if acc is None else union_all([acc, g])
+            except Exception:  # noqa: BLE001
+                continue
+        return acc
 
 
 def peak_rss_mb():
@@ -719,8 +1519,86 @@ def peak_rss_mb():
     return None
 
 
-def audit_level(year, level, records, meta, findings):
-    """单层检查；返回层级摘要（含 union 几何供跨级使用）。"""
+def _straight_boundary_candidate_record(year, level, r, det, source_path=None):
+    """把单要素直线边界检测结果转为候选记录（只读线索；不判错、不改几何）。"""
+    th = det.get("thresholds") or {}
+    review_col = th.get("min_collinear_ratio", 0.0) * th.get("review_multiplier", 1.0)
+    review_long = th.get("min_longest_ratio", 0.0) * th.get("review_multiplier", 1.0)
+    is_review = det.get("status") == "review_required"
+    check = (STRAIGHT_BOUNDARY_REVIEW_REQUIRED if is_review
+             else STRAIGHT_BOUNDARY_CANDIDATE)
+    ratio = det.get("collinear_ratio") or 0.0
+    long_ratio = det.get("longest_chain_ratio") or 0.0
+    value = round(max(ratio, long_ratio), 6)
+    threshold = round(th.get("min_collinear_ratio", 0.0), 6)
+    if long_ratio >= th.get("min_longest_ratio", 0.0) and long_ratio >= ratio:
+        value = round(long_ratio, 6)
+        threshold = round(th.get("min_longest_ratio", 0.0), 6)
+    detail = (
+        f"直线边界异常{'复核' if is_review else '候选'}：共线占比={ratio:.3f}、"
+        f"最长直链占比={long_ratio:.3f}、段数={det.get('segment_count')}、"
+        f"最长直线段={det.get('longest_straight_chain_deg', 0.0):.3f}度、"
+        f"共线链合计={det.get('collinear_length_deg', 0.0):.3f}度；"
+        f"阈值=共线{th.get('min_collinear_ratio')}/直链{th.get('min_longest_ratio')}/"
+        f"段数{th.get('min_segments')}/角容差{th.get('angle_tolerance_deg')}度；"
+        f"须结合来源与视觉复核，不直接判为错误，不自动修改几何"
+    )
+    rec = {
+        "schema": STRAIGHT_BOUNDARY_SCHEMA,
+        "year": year, "level": level,
+        "source_fid": r.get("fid"), "fid": r.get("fid"),
+        "code": r.get("code"), "name": r.get("name"),
+        "parent_code": r.get("parent_code"),
+        "semantic": r.get("semantic"),
+        "category": "STRAIGHT_BOUNDARY_REVIEW_REQUIRED" if is_review
+                    else "STRAIGHT_BOUNDARY_CANDIDATE",
+        "check": check,
+        "status": det.get("status"),
+        "value": value, "threshold": threshold,
+        "segment_count": det.get("segment_count"),
+        "perimeter_deg": det.get("perimeter_deg"),
+        "longest_segment_deg": det.get("longest_segment_deg"),
+        "longest_straight_segment_deg": det.get("longest_straight_chain_deg"),
+        "longest_straight_chain_deg": det.get("longest_straight_chain_deg"),
+        "collinear_length_deg": det.get("collinear_length_deg"),
+        "collinear_ratio": ratio,
+        "longest_chain_ratio": long_ratio,
+        "max_segment_ratio": det.get("max_segment_ratio"),
+        "ring_count": det.get("ring_count"),
+        "part_count": det.get("part_count"),
+        "dominant_ring": det.get("dominant_ring"),
+        "thresholds": th,
+        "threshold_min_collinear_ratio": th.get("min_collinear_ratio"),
+        "threshold_min_longest_ratio": th.get("min_longest_ratio"),
+        "threshold_review_collinear_ratio": review_col,
+        "threshold_review_longest_ratio": review_long,
+        "threshold_min_segments": th.get("min_segments"),
+        "threshold_angle_tolerance_deg": th.get("angle_tolerance_deg"),
+        "review_multiplier": th.get("review_multiplier"),
+        "min_perimeter_deg": th.get("min_perimeter_deg"),
+        "needs_source_and_visual_review": True,
+        "review_note": (
+            "只读几何度量线索：输出 straight_boundary_candidate / "
+            "straight_boundary_review_required；必须结合来源与视觉复核，"
+            "不直接判为错误，不自动修改几何。"
+        ),
+        "detail": detail,
+    }
+    if source_path is not None:
+        rec["source_path"] = str(source_path)
+    return rec
+
+
+def audit_level(year, level, records, meta, findings,
+                straight_boundary_candidates=None,
+                sb_threshold_overrides=None):
+    """单层检查；返回层级摘要（含 union 几何供跨级使用）。
+
+    直线边界候选为独立 sidecar（straight_boundary_candidates 列表），不写入旧
+    findings（保持旧 overlap/gap/parent/adjacency 语义与旧 11 列 CSV 兼容）。
+    """
+    th = straight_boundary_thresholds(sb_threshold_overrides)
+    sb_candidates = straight_boundary_candidates if straight_boundary_candidates is not None else []
     summary = {
         "level": level, "table": meta["table"], "features": len(records),
         "decoded": 0, "null_geometries": 0, "empty_geometries": 0,
@@ -732,6 +1610,15 @@ def audit_level(year, level, records, meta, findings):
         "union_area_deg2": 0.0, "net_overlap_deg2": 0.0,
         "placeholder_rows": 0, "disputed_rows": 0, "not_counted_rows": 0,
         "semantic_excluded_area_deg2": 0.0, "samples": defaultdict(list),
+        "straight_boundary_evaluated": 0,
+        "straight_boundary_candidate_count": 0,
+        "straight_boundary_review_required_count": 0,
+        "straight_boundary_normal_count": 0,
+        "straight_boundary_not_evaluated_count": 0,
+        "straight_boundary_thresholds": th,
+        "straight_boundary_schema": STRAIGHT_BOUNDARY_SCHEMA,
+        "union_fallback_used": False,
+        "overlap_pair_errors": 0,
     }
     valid_records = []
     for r in records:
@@ -788,6 +1675,24 @@ def audit_level(year, level, records, meta, findings):
             summary["samples"]["holes"].append({"fid": r["fid"], "code": r["code"],
                                                  "name": r["name"], "holes": r["holes"]})
 
+    # 直线边界异常只读检测（独立候选 sidecar；不写入旧 findings，不改旧语义）
+    for r in valid_records:
+        det = detect_straight_boundary(r["geom"], thresholds=th)
+        if not det.get("available"):
+            summary["straight_boundary_not_evaluated_count"] += 1
+            continue
+        summary["straight_boundary_evaluated"] += 1
+        status = det.get("status")
+        if status == "normal":
+            summary["straight_boundary_normal_count"] += 1
+        elif status in ("candidate", "review_required"):
+            if status == "review_required":
+                summary["straight_boundary_review_required_count"] += 1
+            else:
+                summary["straight_boundary_candidate_count"] += 1
+            # 完整候选列表不截断；摘要层可另存预览上限（见 audit_year/summary）。
+            sb_candidates.append(_straight_boundary_candidate_record(year, level, r, det))
+
     geoms = [r["geom"] for r in valid_records]
     areas = np.asarray([r["area"] for r in valid_records], dtype=float)
     summary["sum_area_deg2"] = float(areas.sum()) if areas.size else 0.0
@@ -828,7 +1733,9 @@ def audit_level(year, level, records, meta, findings):
         ))
 
     # 同层重叠（STRtree 候选 + 小块精确相交，降低内存峰值）
-    union_geom = _union_chunked(geoms) if geoms else None
+    union_state = {"used": False}
+    union_geom = _union_chunked(geoms, fallback_state=union_state) if geoms else None
+    summary["union_fallback_used"] = bool(union_state["used"])
     summary["union_area_deg2"] = float(union_geom.area) if union_geom is not None else 0.0
     summary["net_overlap_deg2"] = round(summary["sum_area_deg2"] - summary["union_area_deg2"], 10)
     if len(geoms) >= 2:
@@ -841,8 +1748,17 @@ def audit_level(year, level, records, meta, findings):
         for start in range(0, len(ii), PAIR_CHUNK):
             a = ii[start:start + PAIR_CHUNK]
             b = jj[start:start + PAIR_CHUNK]
-            inter = intersection([geoms[int(x)] for x in a], [geoms[int(x)] for x in b])
-            ia = np.asarray(sarea(inter), dtype=float)
+            try:
+                inter = intersection([geoms[int(x)] for x in a], [geoms[int(x)] for x in b])
+                ia = np.asarray(sarea(inter), dtype=float)
+            except Exception:  # noqa: BLE001
+                # 无效几何的批量相交可能整体失败；逐对回退，失败计入 overlap_pair_errors。
+                ia = np.zeros(len(a), dtype=float)
+                for k, (x, y) in enumerate(zip(a, b)):
+                    try:
+                        ia[k] = float(sarea(intersection(geoms[int(x)], geoms[int(y)])))
+                    except Exception:  # noqa: BLE001
+                        summary["overlap_pair_errors"] += 1
             for m in np.where(ia > OVERLAP_MIN_DEG2)[0]:
                 x, y = int(a[m]), int(b[m])
                 ov = float(ia[m])
@@ -1048,14 +1964,49 @@ def audit_cross_level(year, level_summaries, unions, records_by_level, findings)
         child_recs = records_by_level.get(child_level, [])
         parent_recs = records_by_level.get(parent_level, [])
         parent_by_code = defaultdict(list)
+        parent_rows_by_code = defaultdict(list)
         for r in parent_recs:
-            if r["code"] in PLACEHOLDER_CODES:
+            if child_level == "county" and parent_level == "prefecture":
+                # T05 F-01/F-02：地级层父级键以“地级码”为规范键；载体/县级行
+                # （区划码为县级码）归入其地级码组，避免父级丢失和假缺口。
+                canonical = str(r.get("diji_code") or "").strip() or r["code"]
+            else:
+                canonical = r["code"]
+            if canonical in PLACEHOLDER_CODES or r["code"] in PLACEHOLDER_CODES:
                 continue  # 占位父码不建立巨型并集
             if r["geom"] is not None and not r["geom"].is_empty:
-                parent_by_code[r["code"]].append(r["geom"])
+                parent_by_code[canonical].append(r["geom"])
+                parent_rows_by_code[canonical].append(r)
+        parent_union_state = {"used": False}
         parent_unions = {}
         for code, gl in parent_by_code.items():
-            parent_unions[code] = _union_chunked(gl) if len(gl) > 1 else gl[0]
+            parent_unions[code] = _union_chunked(gl, fallback_state=parent_union_state) if len(gl) > 1 else gl[0]
+        parent_code_multirow_groups = {}
+        for code, rows in parent_rows_by_code.items():
+            # 只有原始父级行“区划码”本身重复才是同码多行（如 232800 伊春/黑河）；
+            # 多个区划码不同、地级码相同的载体行是正常省直辖分组，不按同码报。
+            by_raw_code = defaultdict(list)
+            for r in rows:
+                by_raw_code[r["code"]].append(r)
+            dup_raw = {k: v for k, v in by_raw_code.items() if k and k not in PLACEHOLDER_CODES and len(v) > 1}
+            if not dup_raw:
+                continue
+            names = [r["name"] for r in rows]
+            parent_code_multirow_groups[code] = {
+                "fids": [r["fid"] for r in rows],
+                "names": names,
+                "rows": len(rows),
+                "duplicate_raw_codes": sorted(dup_raw),
+            }
+            for raw_code, dups in sorted(dup_raw.items()):
+                dup_names = [r["name"] for r in dups]
+                findings.append(_finding(
+                    year, child_level, "SAME_CODE_MULTIROW", "parent_code_multirow",
+                    f"父级原始码 {raw_code!r} 同码 {len(dups)} 行（地级码组 {code!r}）："
+                    + "/".join(dup_names[:6])
+                    + "；不取首行、不折叠，父面仅作并集参考并整组待人工判读",
+                    code=raw_code, name="/".join(dup_names[:6]), value=len(dups),
+                ))
 
         outside = 0
         no_parent = 0
@@ -1251,6 +2202,8 @@ def audit_cross_level(year, level_summaries, unions, records_by_level, findings)
         out[f"{child_level}_parent_codes"] = {
             "outside_count": outside, "no_parent_count": no_parent,
             "direct_province_count": direct_province,
+            "parent_code_multirow_groups": parent_code_multirow_groups,
+            "parent_union_fallback_used": bool(parent_union_state["used"]),
             "large_aggregation_groups": agg_large,
             "large_aggregation_explained_groups": agg_explained,
             "outside_samples": samples,
@@ -1259,20 +2212,25 @@ def audit_cross_level(year, level_summaries, unions, records_by_level, findings)
     return out
 
 
-def _level_cache_key(year, level, province_filter, source_sha):
+def _level_cache_key(year, level, province_filter, source_sha, sb_thresholds=None):
+    th = straight_boundary_thresholds(sb_thresholds)
     raw = "|".join(str(x) for x in (
         CACHE_VERSION, year, level, province_filter or "all", source_sha,
         PAIR_CHUNK, UNION_CHUNK, OVERLAP_MIN_DEG2, SLIVER_MAX_DEG2, AREA_EPS_DEG2,
+        STRAIGHT_BOUNDARY_SCHEMA,
+        th["min_collinear_ratio"], th["min_longest_ratio"], th["min_segments"],
+        th["angle_tolerance_deg"], th["review_multiplier"], th["min_perimeter_deg"],
     ))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
 def audit_year(year, cfg, province_filter=None, tag="", index=None, source=None,
-               cache_dir=None, force_cache=False):
+               cache_dir=None, force_cache=False, sb_threshold_overrides=None):
     """单年全流程；要求生效源已通过哈希核验，结果落盘由调用方负责。
 
     分级缓存：每个 level 的摘要/发现/并集几何（WKB）可落盘到 cache_dir，若同源
     同年同范围同阈值重跑可在该层跳过并集与相交计算（断点续跑）。
+    直线边界异常候选独立记录在 straight_boundary_candidates，不写入旧 findings。
     """
     eff = source if source is not None else resolve_effective_source(year, cfg, index)
     if eff.get("status") != "verified":
@@ -1282,6 +2240,7 @@ def audit_year(year, cfg, province_filter=None, tag="", index=None, source=None,
     actual_hash = eff.get("actual_sha256") or sha256_file(src_path)
     con = _open_ro(src_path)
     findings = []
+    sb_candidates = []
     cache_dir = Path(cache_dir) if cache_dir else None
     cache_files = []
     try:
@@ -1297,7 +2256,8 @@ def audit_year(year, cfg, province_filter=None, tag="", index=None, source=None,
             cache_hit = False
             cjson = cwkb = None
             if cache_dir is not None:
-                key = _level_cache_key(year, level, province_filter, actual_hash)
+                key = _level_cache_key(year, level, province_filter, actual_hash,
+                                       sb_thresholds=sb_threshold_overrides)
                 cjson = cache_dir / f"T{year}_{level}_{key}.json"
                 cwkb = cache_dir / f"T{year}_{level}_{key}.union.wkb"
                 if not force_cache and cjson.is_file() and cwkb.is_file():
@@ -1306,20 +2266,28 @@ def audit_year(year, cfg, province_filter=None, tag="", index=None, source=None,
                         union_geom = swkb.loads(cwkb.read_bytes())
                         summary = part["summary"]
                         findings.extend(part.get("findings") or [])
+                        sb_candidates.extend(part.get("straight_boundary_candidates") or [])
                         valid = [r for r in records
                                  if r.get("geom") is not None and not r["geom"].is_empty]
                         cache_hit = True
+                        cache_files.extend([cjson, cwkb])
                         print(f"[cache] {year} {level}", flush=True)
-                    except (OSError, ValueError, KeyError):
+                    except (OSError, ValueError, KeyError, TypeError, GEOSException):
+                        # 缓存损坏/截断的 WKB 或 JSON 类型异常时回退重算，不让坏缓存中断整年。
                         cache_hit = False
             if not cache_hit:
                 before = len(findings)
-                summary, union_geom, valid = audit_level(year, level, records, meta, findings)
+                sb_before = len(sb_candidates)
+                summary, union_geom, valid = audit_level(
+                    year, level, records, meta, findings,
+                    straight_boundary_candidates=sb_candidates,
+                    sb_threshold_overrides=sb_threshold_overrides)
                 if cache_dir is not None and cjson is not None:
                     cache_dir.mkdir(parents=True, exist_ok=True)
                     cjson.write_text(json.dumps({
                         "year": year, "level": level, "summary": summary,
                         "findings": findings[before:],
+                        "straight_boundary_candidates": sb_candidates[sb_before:],
                     }, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
                     if union_geom is not None:
                         cwkb.write_bytes(swkb.dumps(union_geom))
@@ -1336,6 +2304,9 @@ def audit_year(year, cfg, province_filter=None, tag="", index=None, source=None,
         con.close()
 
     categories = Counter(f["category"] for f in findings)
+    sb_counts = Counter(
+        STRAIGHT_BOUNDARY_REVIEW_REQUIRED if c.get("status") == "review_required"
+        else STRAIGHT_BOUNDARY_CANDIDATE for c in sb_candidates)
     result = {
         "year": year,
         "group": "main" if year <= MAIN_YEAR_END else "2026_separate",
@@ -1352,6 +2323,12 @@ def audit_year(year, cfg, province_filter=None, tag="", index=None, source=None,
         "cross_level": cross,
         "finding_counts": dict(categories),
         "findings": findings,
+        "straight_boundary_schema": STRAIGHT_BOUNDARY_SCHEMA,
+        "straight_boundary_thresholds": straight_boundary_thresholds(sb_threshold_overrides),
+        "straight_boundary_candidate_counts": dict(sb_counts),
+        "straight_boundary_candidates": sb_candidates,
+        "straight_boundary_candidates_summary": sb_candidates[:STRAIGHT_BOUNDARY_SUMMARY_ITEM_LIMIT],
+        "straight_boundary_candidates_summary_truncated": len(sb_candidates) > STRAIGHT_BOUNDARY_SUMMARY_ITEM_LIMIT,
         "chunks": {"pair": PAIR_CHUNK, "union": UNION_CHUNK},
         "timings": timings,
         "peak_rss_mb": peak_rss_mb(),
@@ -1460,10 +2437,70 @@ def write_findings_csv(out_dir, results):
     data = _csv_bytes(FINDING_FIELDS, _iter_finding_rows(results))
     _atomic_write_bytes(path, data)
     write_child_outside_evidence_csv(out_dir, results)
+    write_straight_boundary_outputs(out_dir, results)
     return path
 
 
-def build_summary_bytes(results, evidence):
+STRAIGHT_BOUNDARY_SIDECAR_FIELDS = STRAIGHT_BOUNDARY_RECORD_FIELDS
+
+
+def _iter_straight_boundary_result_rows(results):
+    """从 year results 中提取直线边界候选记录（sidecar CSV 用）。"""
+    for res in results:
+        if not isinstance(res, dict):
+            continue
+        year = res.get("year")
+        for rec in (res.get("straight_boundary_candidates") or []):
+            if not isinstance(rec, dict):
+                continue
+            row = dict(rec)
+            row.setdefault("year", year)
+            yield row
+
+
+def straight_boundary_candidate_payload(results, thresholds=None):
+    """构建 straight_boundary_candidates.json 内容（可读、便于审计）。"""
+    rows = list(_iter_straight_boundary_result_rows(results))
+    counts = Counter(row.get("status") for row in rows)
+    th = straight_boundary_thresholds(thresholds)
+    return {
+        "schema": STRAIGHT_BOUNDARY_SCHEMA,
+        "generated_utc": _dt.datetime.now(_dt.timezone.utc).isoformat(),
+        "status": "candidate_only_not_error_not_auto_fixed",
+        "threshold_schema": straight_boundary_threshold_schema(),
+        "thresholds": th,
+        "candidate_count": len(rows),
+        "status_counts": dict(counts),
+        "review_note": (
+            "直线边界异常仅作为候选/复核线索：straight_boundary_candidate / "
+            "straight_boundary_review_required；必须结合来源与视觉复核，"
+            "不直接判为错误，不自动修改几何。"
+        ),
+        "records": rows,
+    }
+
+
+def write_straight_boundary_outputs(out_dir, results, thresholds=None):
+    """原子写出直线边界候选 sidecar（JSON + CSV），不改旧 findings/旧 CSV。"""
+    out_dir = Path(out_dir)
+    payload = straight_boundary_candidate_payload(results, thresholds=thresholds)
+    json_path = out_dir / "straight_boundary_candidates.json"
+    _atomic_write_report_json(json_path, payload)
+    csv_path = out_dir / "straight_boundary_candidates.csv"
+    _atomic_write_bytes(
+        csv_path,
+        _csv_bytes(STRAIGHT_BOUNDARY_SIDECAR_FIELDS, payload["records"]))
+    return json_path, csv_path
+
+
+def build_summary_bytes(results, evidence, straight_boundary_thresholds_override=None):
+    th = straight_boundary_thresholds_override
+    if th is None:
+        for r in results:
+            if isinstance(r, dict) and r.get("straight_boundary_thresholds"):
+                th = r["straight_boundary_thresholds"]
+                break
+    th = straight_boundary_thresholds(th)
     per_year = []
     for r in results:
         levels = r.get("levels") or {}
@@ -1473,12 +2510,17 @@ def build_summary_bytes(results, evidence):
             "source_sha256": (r.get("source") or {}).get("sha256"),
             "finding_counts": r.get("finding_counts", {}), "seconds": r.get("seconds"),
             "peak_rss_mb": r.get("peak_rss_mb"),
+            "straight_boundary_candidate_counts": r.get("straight_boundary_candidate_counts", {}),
             "levels": {lv: {
                 "features": s["features"], "invalid": s["invalid_geometries"],
                 "empty": s["empty_geometries"], "zero_area": s["zero_area"],
                 "overlap_pairs": s["overlap_pairs"],
                 "net_overlap_deg2": s["net_overlap_deg2"],
                 "sum_area_deg2": s["sum_area_deg2"], "union_area_deg2": s["union_area_deg2"],
+                "straight_boundary_candidate_count": s.get("straight_boundary_candidate_count", 0),
+                "straight_boundary_review_required_count": s.get("straight_boundary_review_required_count", 0),
+                "straight_boundary_evaluated": s.get("straight_boundary_evaluated", 0),
+                "straight_boundary_normal_count": s.get("straight_boundary_normal_count", 0),
             } for lv, s in levels.items()},
         })
     unverified = [r["year"] for r in results if r.get("status", "verified") != "verified"]
@@ -1490,6 +2532,19 @@ def build_summary_bytes(results, evidence):
         "thresholds": {
             "overlap_min_deg2": OVERLAP_MIN_DEG2, "sliver_max_deg2": SLIVER_MAX_DEG2,
             "area_eps_deg2": AREA_EPS_DEG2, "significant_deg2": SIGNIFICANT_DEG2,
+            "straight_boundary": th,
+        },
+        "straight_boundary_detector": {
+            "schema": STRAIGHT_BOUNDARY_SCHEMA,
+            "threshold_schema": straight_boundary_threshold_schema(),
+            "active_thresholds": th,
+            "categories": [STRAIGHT_BOUNDARY_CANDIDATE, STRAIGHT_BOUNDARY_REVIEW_REQUIRED],
+            "candidate_only": True,
+            "auto_fix_geometry": False,
+            "requires_source_and_visual_review": True,
+            "sidecar_json": "straight_boundary_candidates.json",
+            "sidecar_csv": "straight_boundary_candidates.csv",
+            "note": "直线边界异常只作候选/复核线索；不直接判为错误，不自动修改几何。",
         },
         # 供 605 的汇总数据清单：不得含本机绝对目录路径（净化）
         "evidence_recheck": _sanitize_for_summary(evidence),
@@ -1515,6 +2570,12 @@ def commit_summary_outputs(out_dir, results, evidence, include_csv=True):
         targets.append((out_dir / "findings.csv", _csv_bytes(FINDING_FIELDS, _iter_finding_rows(results))))
         targets.append((out_dir / "child_outside_evidence.csv",
                         _csv_bytes(CHILD_OUTSIDE_EVIDENCE_FIELDS, _iter_child_outside_rows(results))))
+        targets.append((out_dir / "straight_boundary_candidates.json",
+                        json.dumps(straight_boundary_candidate_payload(results),
+                                   ensure_ascii=False, indent=2, default=str).encode("utf-8")))
+        targets.append((out_dir / "straight_boundary_candidates.csv",
+                        _csv_bytes(STRAIGHT_BOUNDARY_SIDECAR_FIELDS,
+                                   _iter_straight_boundary_result_rows(results))))
     backups = {path: (path.read_bytes() if path.is_file() else None) for path, _ in targets}
     completed = []
     try:
@@ -1986,11 +3047,58 @@ def main(argv=None):
     ap.add_argument("--alignment", action="store_true",
                     help="仅做既有证据与实物 SHA 逐年对齐（区分完全重算/证据沿用）")
     ap.add_argument("--low-priority", action="store_true", help="Windows 下以 BELOW_NORMAL 低优先级运行")
+    ap.add_argument("--effective-baseline", default=None,
+                    help="可选：签发 baseline.json 路径（校验固定 SHA 后兼容备份扁平布局）")
+    ap.add_argument("--effective-baseline-sha256", default=None,
+                    help="可选：baseline.json 期望 SHA-256（默认使用本批签发值）")
+    # 直线边界异常只读检测阈值覆盖（可选；默认值见 straight_boundary_threshold_schema）
+    ap.add_argument("--straight-boundary-min-collinear-ratio", type=float,
+                    default=STRAIGHT_BOUNDARY_MIN_COLLINEAR_RATIO,
+                    help="共线链占比候选阈值（默认 %.2f）" % STRAIGHT_BOUNDARY_MIN_COLLINEAR_RATIO)
+    ap.add_argument("--straight-boundary-min-longest-ratio", type=float,
+                    default=STRAIGHT_BOUNDARY_MIN_LONGEST_RATIO,
+                    help="最长直链占比候选阈值（默认 %.2f）" % STRAIGHT_BOUNDARY_MIN_LONGEST_RATIO)
+    ap.add_argument("--straight-boundary-min-segments", type=int,
+                    default=STRAIGHT_BOUNDARY_MIN_SEGMENTS,
+                    help="环段数下限（默认 %d）" % STRAIGHT_BOUNDARY_MIN_SEGMENTS)
+    ap.add_argument("--straight-boundary-angle-tol-deg", type=float,
+                    default=STRAIGHT_BOUNDARY_ANGLE_TOL_DEG,
+                    help="共线判定角度容差（度，默认 %.1f）" % STRAIGHT_BOUNDARY_ANGLE_TOL_DEG)
+    ap.add_argument("--straight-boundary-review-multiplier", type=float,
+                    default=STRAIGHT_BOUNDARY_REVIEW_MULTIPLIER,
+                    help="复核阈值倍率（默认 %.2f）" % STRAIGHT_BOUNDARY_REVIEW_MULTIPLIER)
+    ap.add_argument("--straight-boundary-min-perimeter-deg", type=float,
+                    default=STRAIGHT_BOUNDARY_MIN_LENGTH,
+                    help="环周长下限（度，默认 %.2f）" % STRAIGHT_BOUNDARY_MIN_LENGTH)
     args = ap.parse_args(argv)
     if args.low_priority:
         set_low_priority()
+    sb_thresholds = straight_boundary_thresholds({
+        "min_collinear_ratio": args.straight_boundary_min_collinear_ratio,
+        "min_longest_ratio": args.straight_boundary_min_longest_ratio,
+        "min_segments": args.straight_boundary_min_segments,
+        "angle_tolerance_deg": args.straight_boundary_angle_tol_deg,
+        "review_multiplier": args.straight_boundary_review_multiplier,
+        "min_perimeter_deg": args.straight_boundary_min_perimeter_deg,
+    })
+    if any(v < 0 for v in sb_thresholds.values()):
+        ap.error("直线边界阈值不能为负")
+    if sb_thresholds["min_segments"] < 3:
+        ap.error("--straight-boundary-min-segments 不能小于 3")
 
+    if args.effective_baseline:
+        os.environ[EFFECTIVE_BASELINE_ENV] = str(args.effective_baseline)
+    if args.effective_baseline_sha256:
+        os.environ[EFFECTIVE_BASELINE_SHA_ENV] = str(args.effective_baseline_sha256)
     cfg = paths_config()
+    if args.effective_baseline:
+        cfg["effective_baseline"] = Path(args.effective_baseline)
+        cfg["effective_baseline_sha256"] = (
+            args.effective_baseline_sha256 or EFFECTIVE_BASELINE_SHA256)
+        if any(cfg.get(k) is None for k in ("r1_dir", "r2_dir", "island_dir")):
+            cfg["r1_dir"] = cfg.get("r1_dir") or Path(args.effective_baseline).parent
+            cfg["r2_dir"] = cfg.get("r2_dir") or Path(args.effective_baseline).parent
+            cfg["island_dir"] = cfg.get("island_dir") or Path(args.effective_baseline).parent
     out_arg = args.out or (Path(os.environ[OUT_ENV]) if os.environ.get(OUT_ENV) else None)
     if out_arg is None:
         ap.error(f"必须用 --out 或环境变量 {OUT_ENV} 显式指定成果目录")
@@ -2184,7 +3292,8 @@ def main(argv=None):
             res = audit_year(y, cfg, province_filter=args.province, tag=args.tag, index=index,
                              source=eff,
                              cache_dir=(out_dir / ".cache") if not args.no_level_cache else None,
-                             force_cache=args.force)
+                             force_cache=args.force,
+                             sb_threshold_overrides=sb_thresholds)
             _atomic_write_report_json(ypath, res)
             results.append(res)
             print(f"[ done] {y}: {res['seconds']}s peak_rss={res.get('peak_rss_mb')}MB "

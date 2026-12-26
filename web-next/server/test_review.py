@@ -1019,21 +1019,21 @@ class ReviewTests(unittest.TestCase):
         self.assertNotIn(token, result.stdout + result.stderr)
         self.assertTrue(review._matches_hash(token, path.read_text(encoding="utf-8").strip()))
 
-    def test_topology_session_survives_recreation_and_blocks_author(self):
+    def test_topology_legacy_session_and_write_routes_are_retired(self):
         import topology
         secret_file = self.root / "review_secret.txt"
         with patch.dict(os.environ, {"CTAMAP_REVIEW_SECRET_FILE": str(secret_file)}):
-            author, cookie = topology._session(Handler())
-            same, replacement = topology._session(Handler({"Cookie": cookie.split(";", 1)[0]}))
-            other, _ = topology._session(Handler())
-            self.assertEqual(author, same)
-            self.assertIsNone(replacement)
-            self.assertNotEqual(author, other)
-            with patch.object(topology, "_connect") as connect:
-                db = connect.return_value
-                db.execute.return_value.fetchone.return_value = {"author": author}
-                with self.assertRaises(PermissionError):
-                    topology._review({"id": 1, "decision": "reject", "reason": "x"}, same)
+            # 旧会话与旧审阅写入已退役：不再暴露会话/审阅写入函数。
+            self.assertFalse(hasattr(topology, "_session"))
+            self.assertFalse(hasattr(topology, "_review"))
+            self.assertFalse(hasattr(topology, "_submit"))
+            handler = Handler()
+            handler.command = "POST"
+            self.assertTrue(topology.handle(handler, "/api/topology", {}))
+            self.assertEqual(handler.status, 405)
+            # /api/topology/reviews 不再由本地模块接管（serve 直接 404）。
+            self.assertFalse(topology.handle(Handler(), "/api/topology/reviews", {}))
+            self.assertFalse(secret_file.exists())
 
     def test_throttle_and_salted_hash(self):
         token = secrets.token_urlsafe(32)

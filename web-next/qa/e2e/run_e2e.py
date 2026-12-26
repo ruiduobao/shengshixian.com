@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import secrets
 import sys
 import time
 import traceback
@@ -296,6 +297,7 @@ class Runner:
             locale="zh-CN",
             timezone_id="Asia/Shanghai",
             accept_downloads=True,
+            service_workers="block",
             is_mobile=mobile,
             has_touch=mobile,
             device_scale_factor=1,
@@ -318,6 +320,10 @@ class Runner:
             fn(page, result, log, ctx)
             result.status = "pass"
             print(f"PASS {name} ({int((time.monotonic() - start) * 1000)} ms)")
+        except harness.ScenarioSkip as skip:
+            result.status = "skip"
+            result.skip_reason = self.site.scrub(str(skip))
+            print(f"SKIP {name}: {result.skip_reason}")
         except Exception as exc:  # noqa: BLE001 - report every failure with evidence
             result.status = "fail"
             result.error = self.site.scrub(f"{type(exc).__name__}: {exc}")
@@ -435,7 +441,7 @@ def scenario_home_desktop(page, r: ScenarioResult, log: PageLog, ctx):
         t.strip() for t in page.locator(".site-nav a.nav-link").all_inner_texts()
     ]
     r.check(
-        nav_labels == ["首页", "地图与变更", "双年对照", "数据下载", "协作修订"],
+        nav_labels == ["首页", "地图与变更", "双年对照", "数据下载", "协作修订", "留言与线索"],
         f"main nav labels unexpected: {nav_labels}",
     )
     footer_labels = [
@@ -444,7 +450,7 @@ def scenario_home_desktop(page, r: ScenarioResult, log: PageLog, ctx):
     footer_hrefs = page.locator(".site-footer__links a").evaluate_all(
         "els => els.map(e => e.getAttribute('href'))"
     )
-    r.check(footer_labels == ["文档"] and footer_hrefs == ["/guide/"],
+    r.check(footer_labels == ["文档", "管理员审核台"] and footer_hrefs == ["/guide/", "/review/"],
             f"footer links unexpected: labels={footer_labels!r} hrefs={footer_hrefs!r}")
     r.check(page.locator(".site-nav .quick-search-trigger").is_visible(), "quick search trigger hidden")
     r.check(page.locator(".site-nav .nav-github").is_visible(), "github link hidden")
@@ -456,17 +462,47 @@ def scenario_home_desktop(page, r: ScenarioResult, log: PageLog, ctx):
     r.check(normalize_ws(secondary.inner_text()) == "下载 2026 年数据 ↓", f"download action text unexpected: {secondary.inner_text()!r}")
     r.check(secondary.get_attribute("href") == "/api/download?year=2026&format=gpkg",
             f"home download must target the direct download endpoint: {secondary.get_attribute('href')!r}")
-    r.check(page.locator('.actions .annual-format input[value="gpkg"]').is_checked(), "home default format is not GeoPackage")
-    page.locator('.actions .annual-format input[value="shp"]').check()
-    r.check(secondary.get_attribute("href") == "/api/download?year=2026&format=shp", "home format selection did not update download link")
-    page.locator('.actions .annual-format input[value="gpkg"]').check()
+    status, single_2026 = self_site().request("GET", "/api/files?year=2026")
+    r.check(status == 200 and isinstance(single_2026, dict), f"/api/files?year=2026 status {status}")
+    home_file = check_single_year_manifest(r, single_2026, 2026) if status == 200 else None
+    home_expected_formats = expected_download_formats(home_file)
+    r.check(
+        home_expected_formats[:1] == ["gpkg"],
+        f"2026 API must expose GPKG with bytes/url, got {home_file!r}",
+    )
+    page.wait_for_selector(".actions .annual-format input[name='annual-format']", timeout=10000)
+    home_format_inputs = page.locator(".actions .annual-format input[name='annual-format']")
+    home_ui_formats = home_format_inputs.evaluate_all("els => els.map(el => el.value)")
+    r.check(home_ui_formats == home_expected_formats,
+            f"home download format options {home_ui_formats!r} != API formats {home_expected_formats!r}")
+    home_ui_labels = page.locator(".actions .annual-format label").evaluate_all(
+        "els => els.map(el => (el.innerText || '').trim())"
+    )
+    home_expected_labels = [DOWNLOAD_UI_FORMAT_LABELS[fmt] for fmt in home_expected_formats]
+    r.check(home_ui_labels == home_expected_labels,
+            f"home download format labels {home_ui_labels!r} != expected {home_expected_labels!r}")
+    home_gpkg = page.locator('.actions .annual-format input[value="gpkg"]')
+    r.check(home_gpkg.count() == 1 and home_gpkg.is_checked(), "home default format is not GeoPackage")
+    if "shp" not in home_expected_formats:
+        r.check(page.locator('.actions .annual-format input[value="shp"]').count() == 0,
+                "home SHP option present although 2026 API formats does not advertise shp")
+    for fmt in home_expected_formats:
+        if fmt == "gpkg":
+            continue
+        page.locator(f'.actions .annual-format input[value="{fmt}"]').check()
+        r.check(secondary.get_attribute("href") == f"/api/download?year=2026&format={fmt}",
+                f"home {fmt} selection did not update download link")
+    home_gpkg.check()
     r.check(secondary.get_attribute("href") == "/api/download?year=2026&format=gpkg", "home download link did not restore GeoPackage")
     r.check(
         normalize_ws(change_link.inner_text()) == "区划变更 →"
         and change_link.get_attribute("href") == "/changes/?year=2026",
         f"changes action unexpected: {change_link.inner_text()!r} / {change_link.get_attribute('href')!r}",
     )
-    r.check(normalize_ws(page.locator(".hero-note .stats-label").inner_text()) == "区划统计",
+    # Home.vue renders an interpolated "{{ year }} 年单位统计" label; the default
+    # year is 2026, so the hero note must read "2026 年单位统计" (not the retired
+    # static "区划统计" copy).
+    r.check(normalize_ws(page.locator(".hero-note .stats-label").inner_text()) == "2026 年单位统计",
             f"home stats label unexpected: {page.locator('.hero-note .stats-label').inner_text()!r}")
     r.check(normalize_ws(page.locator(".map-heading").inner_text()) == "2026 年 · 省级区划",
             f"home map heading unexpected: {page.locator('.map-heading').inner_text()!r}")
@@ -604,6 +640,165 @@ _BASE_URL = [""]
 # ---------------------------------------------------------------------------
 
 
+FILES_MANIFEST_BASE_KEYS = frozenset({
+    "year", "bytes", "version", "url", "formats",
+})
+LOCAL_FILES_MANIFEST_KEYS = FILES_MANIFEST_BASE_KEYS | {"source", "precision"}
+CLOUD_FILES_MANIFEST_OPTIONAL_KEYS = frozenset({"layers"})
+LOCAL_FILES_MANIFEST_OPTIONAL_KEYS = frozenset({
+    "layers", "whole", "previewOnly", "previewName",
+})
+
+
+def check_files_manifest_contract(r, files, envelope=None):
+    """Validate the two proven /api/files item contracts.
+
+    Local preview items require 7 keys and allow optional whole/layers (plus
+    manifest preview fields). Cloud native-annual items require 5 keys with
+    top-level/envelope precision='native', allow optional layers, and may use
+    version='native-annual' without per-item source/precision.
+    """
+    if envelope is not None:
+        r.check(
+            isinstance(envelope, dict) and envelope.get("precision") == "native",
+            "/api/files envelope precision unexpected: "
+            f"{envelope.get('precision') if isinstance(envelope, dict) else envelope!r}",
+        )
+    for f in files:
+        keys = set(f.keys())
+        local_ok = LOCAL_FILES_MANIFEST_KEYS <= keys <= (
+            LOCAL_FILES_MANIFEST_KEYS | LOCAL_FILES_MANIFEST_OPTIONAL_KEYS
+        )
+        cloud_ok = FILES_MANIFEST_BASE_KEYS <= keys <= (
+            FILES_MANIFEST_BASE_KEYS | CLOUD_FILES_MANIFEST_OPTIONAL_KEYS
+        )
+        r.check(local_ok or cloud_ok,
+                f"file keys unexpected for {f.get('year')}: {sorted(keys)}")
+        formats = f.get("formats")
+        r.check(isinstance(formats, dict) and set(formats) <= {"kml", "shp", "geojson"},
+                f"file formats unexpected for {f.get('year')}: {formats!r}")
+        if isinstance(formats, dict):
+            for fmt, meta in formats.items():
+                r.check(
+                    isinstance(meta, dict)
+                    and "size" in meta
+                    and set(meta.keys()) <= {"size", "sha256"}
+                    and type(meta.get("size")) is int
+                    and meta["size"] > 0
+                    and (
+                        "sha256" not in meta
+                        or (isinstance(meta["sha256"], str)
+                            and re.fullmatch(r"[0-9a-f]{64}", meta["sha256"]) is not None)
+                    ),
+                    f"file {fmt} format metadata unexpected for {f.get('year')}: {meta!r}",
+                )
+        version = f.get("version")
+        if local_ok:
+            source = f.get("source")
+            r.check(f.get("precision") == "native",
+                    f"file precision unexpected for {f.get('year')}: {f.get('precision')!r}")
+            r.check(
+                isinstance(version, str) and isinstance(source, str)
+                and source in (version, f"{version}-corrected"),
+                f"file source unexpected for {f.get('year')}: {source!r}",
+            )
+        if "layers" in f:
+            r.check(isinstance(f["layers"], (list, dict)),
+                    f"file layers unexpected for {f.get('year')}: {type(f['layers']).__name__}")
+        if "whole" in f:
+            r.check(isinstance(f["whole"], dict),
+                    f"file whole unexpected for {f.get('year')}: {type(f['whole']).__name__}")
+        if "previewOnly" in f:
+            r.check(isinstance(f["previewOnly"], bool),
+                    f"file previewOnly unexpected for {f.get('year')}: {f['previewOnly']!r}")
+        if "previewName" in f:
+            r.check(isinstance(f["previewName"], str),
+                    f"file previewName unexpected for {f.get('year')}: {f['previewName']!r}")
+
+
+DOWNLOAD_UI_FORMAT_LABELS = {
+    "gpkg": "GeoPackage",
+    "shp": "Shapefile",
+    "kml": "KML",
+    "geojson": "GeoJSON",
+}
+
+
+def expected_download_formats(file):
+    """Expected Downloads.vue/AnnualFormat order for a trusted 1995 legacy row."""
+    if not isinstance(file, dict):
+        return []
+    formats = file.get("formats")
+    if not isinstance(formats, dict):
+        return []
+    expected = []
+    bytes_value = file.get("bytes")
+    url = file.get("url")
+    if (
+        isinstance(bytes_value, int)
+        and not isinstance(bytes_value, bool)
+        and bytes_value > 0
+        and isinstance(url, str)
+        and url.startswith("/api/download?")
+    ):
+        expected.append("gpkg")
+    for fmt in ("shp", "kml", "geojson"):
+        if fmt in formats:
+            expected.append(fmt)
+    return expected
+
+
+def check_single_year_manifest(r, payload, year):
+    """Validate GET /api/files?year=YYYY and return its sole item (or None)."""
+    expected_year = int(year)
+    if not isinstance(payload, dict):
+        r.check(False, f"/api/files?year={expected_year} payload must be an object: {payload!r}")
+        return None
+    files = payload.get("files")
+    if not (
+        isinstance(files, list)
+        and len(files) == 1
+        and isinstance(files[0], dict)
+        and files[0].get("year") == expected_year
+    ):
+        r.check(False, f"/api/files?year={expected_year} expected one {expected_year} item, got {files!r}")
+        return None
+    item = files[0]
+    check_files_manifest_contract(r, [item], payload)
+    bytes_value = item.get("bytes")
+    version = item.get("version")
+    r.check(
+        isinstance(bytes_value, int)
+        and not isinstance(bytes_value, bool)
+        and bytes_value > 0,
+        f"{expected_year} bytes unexpected: {bytes_value!r}",
+    )
+    r.check(
+        item.get("url") == f"/api/download?year={expected_year}",
+        f"{expected_year} url unexpected: {item.get('url')!r}",
+    )
+    if "source" in item and "precision" in item:
+        expected_version = "R2" if 1995 <= expected_year <= 1999 else "R1"
+        r.check(
+            version == expected_version,
+            f"{expected_year} version expected {expected_version}, got {version!r}",
+        )
+        r.check(
+            item.get("precision") == "native",
+            f"{expected_year} precision expected native, got {item.get('precision')!r}",
+        )
+        r.check(
+            item.get("source") in (expected_version, f"{expected_version}-corrected"),
+            f"{expected_year} source unexpected: {item.get('source')!r}",
+        )
+    else:
+        r.check(
+            isinstance(version, str) and bool(version),
+            f"{expected_year} cloud-shape version unexpected: {version!r}",
+        )
+    return item
+
+
 def scenario_download_1995(page, r: ScenarioResult, log: PageLog, ctx):
     base = ctx_base(ctx)
     r.step("打开 /download/?year=1995 并等待 /api/files 清单渲染")
@@ -613,22 +808,91 @@ def scenario_download_1995(page, r: ScenarioResult, log: PageLog, ctx):
     page.wait_for_selector(".selection__number", timeout=20000)
     r.check(normalize_ws(page.locator(".downloads h1").inner_text()) == "下载年度行政区划数据",
             f"download h1 unexpected: {page.locator('.downloads h1').inner_text()!r}")
-    r.check(normalize_ws(page.locator(".downloads .lede").inner_text()) == "选择年份和格式，下载当年行政区划数据。年度包为发布快照，不含后续协作修订。",
+    r.check(normalize_ws(page.locator(".downloads .lede").inner_text()) == "选择年份、图层和格式，下载当年行政区划数据。年度包为发布快照，不含后续协作修订；当前可下载年份以本页显示为准。",
             f"download lede unexpected: {page.locator('.downloads .lede').inner_text()!r}")
     sel = page.locator(".selection__number").inner_text()
     r.check(sel.strip().startswith("1995"), f"initial selected year not 1995: {sel!r}")
     batch_text = normalize_ws(page.locator(".selection__batch").inner_text())
-    r.check(batch_text == "省 / 市 / 县三层", f"1995 visible batch label unexpected: {batch_text!r}")
+    r.check(batch_text == "十段线 / 省级 / 地级 / 县级分层可选", f"1995 visible batch label unexpected: {batch_text!r}")
     r.check(page.locator(".selection__batch .sr-only").count() == 0,
             "download page still renders hidden batch/version copy in .selection__batch")
+
+    r.step("先检查 API 清单与 1995 单年格式契约，再操作格式 UI")
+    status, data = self_site().request("GET", "/api/files")
+    r.check(status == 200 and isinstance(data, dict), f"/api/files status {status}")
+    files = data.get("files", []) if isinstance(data, dict) else []
+    r.check(len(files) == 78 and [f.get("year") for f in files] == list(range(1949, 2027)),
+            f"/api/files years unexpected: count={len(files)}")
+    check_files_manifest_contract(r, files, data)
+    for f in files:
+        version = f.get("version")
+        if "source" in f and "precision" in f:
+            expected = "R2" if 1995 <= f["year"] <= 1999 else "R1"
+            r.check(bool(version) and expected in str(version),
+                    f"file version unexpected for {f.get('year')}: {version!r}")
+        else:
+            r.check(isinstance(version, str) and bool(version),
+                    f"file version unexpected for {f.get('year')}: {version!r}")
+        r.check(f.get("url") == f"/api/download?year={f['year']}",
+                f"file url unexpected for {f.get('year')}: {f.get('url')!r}")
+    assert_no_island_fields(r, data, "/api/files")
+    status, single_1995 = self_site().request("GET", "/api/files?year=1995")
+    r.check(status == 200 and isinstance(single_1995, dict),
+            f"/api/files?year=1995 status {status}")
+    file_1995 = check_single_year_manifest(r, single_1995, 1995) if status == 200 else None
+    expected_formats = expected_download_formats(file_1995)
+    r.check(
+        expected_formats[:1] == ["gpkg"],
+        f"1995 API must expose GPKG with bytes/url, got {file_1995!r}",
+    )
+    status, catalog_1995 = self_site().request("GET", "/api/catalog?year=1995")
+    r.check(status == 200 and isinstance(catalog_1995, dict), f"/api/catalog?year=1995 status {status}")
+    r.check("revision" not in catalog_1995, f"/api/catalog?year=1995 must not expose revision: {list(catalog_1995)[:8]}")
+    assert_no_island_fields(r, catalog_1995, "/api/catalog?year=1995")
+
+    r.step("校验 UI 格式选项与 1995 真实可选格式逐项一致")
+    page.wait_for_selector(".selection .annual-format input[name='annual-format']", timeout=10000)
+    format_inputs = page.locator(".selection .annual-format input[name='annual-format']")
+    ui_formats = format_inputs.evaluate_all("els => els.map(el => el.value)")
+    r.check(ui_formats == expected_formats,
+            f"download format options {ui_formats!r} != API formats {expected_formats!r}")
+    ui_labels = page.locator(".selection .annual-format label").evaluate_all(
+        "els => els.map(el => (el.innerText || '').trim())"
+    )
+    expected_labels = [DOWNLOAD_UI_FORMAT_LABELS[fmt] for fmt in expected_formats]
+    r.check(ui_labels == expected_labels,
+            f"download format labels {ui_labels!r} != expected {expected_labels!r}")
+    gpkg_input = page.locator('.selection .annual-format input[value="gpkg"]')
+    r.check(gpkg_input.count() == 1 and gpkg_input.is_checked(),
+            "download default format is not GeoPackage")
+    if "shp" not in expected_formats:
+        r.check(page.locator('.selection .annual-format input[value="shp"]').count() == 0,
+                "SHP option present although 1995 API formats does not advertise shp")
     major = page.locator(".selection__actions a.button--primary").get_attribute("href") or ""
     r.check(major == "/api/download?year=1995&format=gpkg", f"primary download link unexpected: {major!r}")
-    r.check(page.locator('.selection .annual-format input[value="gpkg"]').is_checked(), "download default format is not GeoPackage")
-    page.locator('.selection .annual-format input[value="shp"]').check()
-    r.check(page.locator(".selection__actions a.button--primary").get_attribute("href") == "/api/download?year=1995&format=shp", "format selection did not update download link")
-    r.check(parse_qs(urlsplit(page.url).query).get("format") == ["shp"], f"format selection not reflected in URL: {page.url}")
-    page.locator('.selection .annual-format input[value="gpkg"]').check()
-    r.check(page.locator(".selection__actions a.button--primary").get_attribute("href") == "/api/download?year=1995&format=gpkg", "download link did not restore GeoPackage")
+    for fmt in expected_formats:
+        if fmt == "gpkg":
+            continue
+        page.locator(f'.selection .annual-format input[value="{fmt}"]').check()
+        r.check(
+            page.locator(".selection__actions a.button--primary").get_attribute("href")
+            == f"/api/download?year=1995&format={fmt}",
+            f"{fmt} selection did not update download link",
+        )
+        r.check(
+            parse_qs(urlsplit(page.url).query).get("format") == [fmt],
+            f"{fmt} selection not reflected in URL: {page.url}",
+        )
+    gpkg_input.check()
+    r.check(
+        page.locator(".selection__actions a.button--primary").get_attribute("href")
+        == "/api/download?year=1995&format=gpkg",
+        "download link did not restore GeoPackage",
+    )
+    r.check(
+        parse_qs(urlsplit(page.url).query).get("format") == ["gpkg"],
+        f"format selection not restored to gpkg in URL: {page.url}",
+    )
     r.check(normalize_ws(page.locator(".selection__actions .download-cta__title").inner_text()) == "一键下载 1995 年数据",
             f"primary download CTA title unexpected: {page.locator('.selection__actions .download-cta__title').inner_text()!r}")
     r.check("GeoPackage" in page.locator(".selection__actions .download-cta__meta").inner_text(),
@@ -641,26 +905,6 @@ def scenario_download_1995(page, r: ScenarioResult, log: PageLog, ctx):
             f"batch trigger text unexpected: {page.locator('.batch-trigger').inner_text()!r}")
     assert_no_island_markers(r, page.locator("body").inner_text(), "download page")
     assert_no_island_markers(r, page.content(), "download page HTML")
-
-    r.step("检查 API 清单为 78 个年度、字段干净且 1995–1999 标记为 R2")
-    status, data = self_site().request("GET", "/api/files")
-    r.check(status == 200 and isinstance(data, dict), f"/api/files status {status}")
-    files = data.get("files", [])
-    r.check(len(files) == 78 and [f.get("year") for f in files] == list(range(1949, 2027)),
-            f"/api/files years unexpected: count={len(files)}")
-    for f in files:
-        r.check(set(f.keys()) == {"year", "bytes", "version", "url"},
-                f"file keys unexpected for {f.get('year')}: {sorted(f.keys())}")
-        expected = "R2" if 1995 <= f["year"] <= 1999 else "R1"
-        r.check(bool(f.get("version")) and expected in str(f.get("version")),
-                f"file version unexpected for {f.get('year')}: {f.get('version')!r}")
-        r.check(f.get("url") == f"/api/download?year={f['year']}",
-                f"file url unexpected for {f.get('year')}: {f.get('url')!r}")
-    assert_no_island_fields(r, data, "/api/files")
-    status, catalog_1995 = self_site().request("GET", "/api/catalog?year=1995")
-    r.check(status == 200 and isinstance(catalog_1995, dict), f"/api/catalog?year=1995 status {status}")
-    r.check("revision" not in catalog_1995, f"/api/catalog?year=1995 must not expose revision: {list(catalog_1995)[:8]}")
-    assert_no_island_fields(r, catalog_1995, "/api/catalog?year=1995")
 
     assert_layout(r, page, "download desktop")
     capture(r, page, "desktop/download-1995.png")
@@ -719,7 +963,12 @@ def scenario_download_1995(page, r: ScenarioResult, log: PageLog, ctx):
     rows = page.locator(".batch-list .batch-file")
     r.check(rows.count() == 1, f"batch default list count unexpected: {rows.count()}")
     row_text = rows.first.inner_text()
-    r.check("1995" in row_text and "R2" in row_text, f"batch 1995 row unexpected: {row_text!r}")
+    r.check(
+        "1995" in row_text and "GPKG" in row_text
+        and "CTAmap 团队修订公开版（1949–2026）" in row_text
+        and "原始精度" in row_text,
+        f"batch 1995 row unexpected: {row_text!r}",
+    )
     r.check("内伶仃" not in row_text and "伶仃" not in row_text, f"batch 1995 row leaked island label: {row_text!r}")
     link_href = rows.first.locator("a").get_attribute("href") or ""
     r.check(link_href == "/api/download?year=1995&format=gpkg", f"batch download link unexpected: {link_href!r}")
@@ -818,18 +1067,28 @@ def scenario_guide_and_years(page, r: ScenarioResult, log: PageLog, ctx):
     assert_layout(r, page, "guide desktop")
     capture(r, page, "desktop/guide.png")
 
-    r.step("打开 /years/2018/ 静态年度页，确认 200 且为 2018 年内容页")
-    resp = goto(page, base, "/years/2018/")
-    r.check(resp is not None and resp.status == 200, f"/years/2018/ status {resp.status if resp else None}")
-    body = page.locator("body").inner_text()
-    r.check("2018" in body, "/years/2018/ body does not mention 2018")
-    for bad_marker in ("404", "页面未找到", "Not Found"):
-        r.check(bad_marker not in body, f"/years/2018/ looks like an error page ({bad_marker})")
-    r.check(page.locator("body *").count() > 10, "/years/2018/ rendered almost nothing")
-    r.check(page.locator('a[href*="/download/"], a[href*="/atlas/"]').count() >= 1,
-            "/years/2018/ missing atlas/download links")
-    assert_layout(r, page, "years/2018 desktop")
-    capture(r, page, "desktop/year-2018.png")
+    if not self_site().has_artifact("year_pages"):
+        # Optional annual static pages not built (e.g. npm run build:pages not
+        # run): skip just this sub-block; --strict-artifacts still fails it.
+        msg = ("/years/2018/ skipped: dist/years/2018/index.html missing "
+               "(run `npm run build:pages` before the full e2e)")
+        if self_site().strict_artifacts:
+            r.check(False, f"STRICT-ARTIFACTS: {msg}")
+        r.step(f"跳过：{msg}")
+        r.checks.append({"ok": True, "message": f"SKIP {msg}"})
+    else:
+        r.step("打开 /years/2018/ 静态年度页，确认 200 且为 2018 年内容页")
+        resp = goto(page, base, "/years/2018/")
+        r.check(resp is not None and resp.status == 200, f"/years/2018/ status {resp.status if resp else None}")
+        body = page.locator("body").inner_text()
+        r.check("2018" in body, "/years/2018/ body does not mention 2018")
+        for bad_marker in ("404", "页面未找到", "Not Found"):
+            r.check(bad_marker not in body, f"/years/2018/ looks like an error page ({bad_marker})")
+        r.check(page.locator("body *").count() > 10, "/years/2018/ rendered almost nothing")
+        r.check(page.locator('a[href*="/download/"], a[href*="/atlas/"]').count() >= 1,
+                "/years/2018/ missing atlas/download links")
+        assert_layout(r, page, "years/2018 desktop")
+        capture(r, page, "desktop/year-2018.png")
     assert_clean(r, log, label="guide+years")
 
 
@@ -1492,6 +1751,37 @@ def _seed_proposal_via_api(runid):
     }
 
 
+def wait_review_logged_in(page, timeout=20000):
+    page.wait_for_function(
+        """() => {
+          const apply = document.querySelector('.auth-apply');
+          const controls = document.querySelector('.auth-controls');
+          return Boolean(apply && controls
+            && !apply.disabled
+            && !(apply.innerText || '').includes('登录中')
+            && (controls.innerText || '').includes('已登录'));
+        }""",
+        timeout=timeout,
+    )
+
+
+def wait_review_login_gate(page, timeout=15000):
+    page.wait_for_function(
+        """() => {
+          const bar = document.querySelector('.auth-bar');
+          const input = document.querySelector('input[aria-label="审阅口令"]');
+          const controls = document.querySelector('.auth-controls');
+          return Boolean(
+            bar && (bar.innerText || '').includes('审核登录')
+            && (bar.innerText || '').includes('输入审核密码')
+            && input && input.type === 'password' && input.value === ''
+            && controls && !(controls.innerText || '').includes('已登录')
+          );
+        }""",
+        timeout=timeout,
+    )
+
+
 def scenario_review_flow(page, r: ScenarioResult, log: PageLog, ctx):
     base = ctx_base(ctx)
     site = self_site()
@@ -1513,24 +1803,23 @@ def scenario_review_flow(page, r: ScenarioResult, log: PageLog, ctx):
     r.check(st == 200, f"GET accepted without token expected 200, got {st}")
     st, _ = site.request("POST", "/api/reviews", json_body={"id": ids[0], "decision": "accept", "reason": "x"})
     r.check(st == 401, f"POST without token expected 401, got {st}")
-    st, _ = site.request("GET", "/api/reviews?status=pending", token="wrong-token-value")
+    wrong_token = secrets.token_urlsafe(32)
+    while wrong_token == token:
+        wrong_token = secrets.token_urlsafe(32)
+    st, _ = site.request("GET", "/api/reviews?status=pending", token=wrong_token)
     r.check(st == 401, f"GET pending with wrong token expected 401, got {st}")
     st, data = site.request("GET", "/api/reviews?status=pending", token=token)
     r.check(st == 200 and isinstance(data, dict), f"GET pending with token expected 200, got {st}")
     pending_ids = {p.get("id") for p in data.get("proposals", [])}
     r.check(set(ids) <= pending_ids, f"pending list missing created proposals: need={ids} got={sorted(pending_ids)[:10]}")
 
-    r.step("打开 /review/：确认无口令时提示需要口令且不泄露数据")
+    r.step("打开 /review/：确认未登录时显示审核登录且不泄露提案数据")
     resp = goto(page, base, "/review/")
     r.check(resp is not None and resp.status == 200, f"review status {resp.status if resp else None}")
     wait_for_app(page)
     page.wait_for_selector(".review-page", timeout=15000)
     page.wait_for_selector('input[aria-label="审阅口令"]', timeout=15000)
-    page.wait_for_function(
-        """() => (document.body.innerText || '').includes('需要审阅口令') ||
-                  (document.body.innerText || '').includes('未填写口令')""",
-        timeout=15000,
-    )
+    wait_review_login_gate(page, timeout=15000)
     # Initial unauthenticated load intentionally receives 401; clear expected noise.
     log.bad_responses.clear()
     log.console_errors.clear()
@@ -1539,12 +1828,13 @@ def scenario_review_flow(page, r: ScenarioResult, log: PageLog, ctx):
             "review token input should be password by default")
     assert_layout(r, page, "review desktop (locked)")
 
-    r.step("在页面口令框填入隔离测试口令（不记录、不截图明文）并点击“应用并刷新”")
+    r.step("在页面口令框填入隔离测试口令（不记录、不截图明文）并点击“登录”")
     page.locator('input[aria-label="审阅口令"]').fill(token)
     page.locator(".auth-apply").click()
+    wait_review_logged_in(page)
     page.wait_for_function(
-        """() => document.querySelectorAll('.proposal-item').length > 0 &&
-                 !(document.querySelector('.auth-apply')?.innerText || '').includes('刷新中')""",
+        "(count) => document.querySelectorAll('.proposal-item').length >= count",
+        arg=len(ids),
         timeout=20000,
     )
     r.check(page.locator(".proposal-item").count() >= len(ids),
@@ -1577,21 +1867,18 @@ def scenario_review_flow(page, r: ScenarioResult, log: PageLog, ctx):
     r.check(st == 200 and ids[0] in {p.get("id") for p in pub.get("proposals", [])},
             "accepted proposal not readable without token via public accepted list")
 
-    r.step("刷新 /review/：口令清空，重新填入口令并切到“已采纳”确认持久化")
+    r.step("刷新 /review/：确认登录态清空且不泄露提案，重新登录后切到“已采纳”确认持久化")
     page.reload(wait_until="domcontentloaded")
     wait_for_app(page)
     page.wait_for_selector(".review-page", timeout=15000)
     page.wait_for_selector('input[aria-label="审阅口令"]', timeout=15000)
-    page.wait_for_function("() => (document.querySelector('.auth-state')?.innerText || '').includes('未填写口令')", timeout=10000)
+    wait_review_login_gate(page, timeout=15000)
     log.bad_responses.clear()
     log.console_errors.clear()
     log.failed_requests.clear()
     page.locator('input[aria-label="审阅口令"]').fill(token)
     page.locator(".auth-apply").click()
-    page.wait_for_function(
-        "() => !(document.querySelector('.auth-apply')?.innerText || '').includes('刷新中')",
-        timeout=15000,
-    )
+    wait_review_logged_in(page)
     page.locator('.status-tab', has_text="已采纳").click()
     page.wait_for_function(
         """(needle) => [...document.querySelectorAll('.proposal-item')].some(el => (el.innerText || '').includes(needle))""",
@@ -1645,10 +1932,7 @@ def scenario_review_flow(page, r: ScenarioResult, log: PageLog, ctx):
         log.failed_requests.clear()
         page.locator('input[aria-label="审阅口令"]').fill(token)
         page.locator(".auth-apply").click()
-        page.wait_for_function(
-            "() => !(document.querySelector('.auth-apply')?.innerText || '').includes('刷新中')",
-            timeout=15000,
-        )
+        wait_review_logged_in(page)
         page.locator('.status-tab', has_text="已驳回").click()
         page.wait_for_function(
             """(needle) => [...document.querySelectorAll('.proposal-item')].some(el => (el.innerText || '').includes(needle))""",
@@ -1753,25 +2037,30 @@ def scenario_mobile_home_atlas_edit(page, r: ScenarioResult, log: PageLog, ctx):
     page.set_viewport_size(VIEWPORTS["narrow"])
     assert_layout(r, page, "edit @narrow")
 
-    # Remaining routes at mobile + narrow without screenshots
-    _mobile_layout_pass(
-        page, r, base, "mobile",
-        [
-            ("/download/?year=1995", ".selection__number"),
-            ("/guide/", "article.guide"),
-            ("/compare/", ".compare-page"),
-            ("/review/", ".review-page"),
-            ("/years/2018/", "body"),
-        ],
-    )
-    page.set_viewport_size(VIEWPORTS["narrow"])
-    for path, wait_sel in [
+    # Remaining routes at mobile + narrow without screenshots.  /years/2018/ is
+    # dropped when the annual static pages were not built (optional artifact);
+    # --strict-artifacts keeps it and fails on the missing page instead.
+    years_available = self_site().has_artifact("year_pages")
+    mobile_routes = [
+        ("/download/?year=1995", ".selection__number"),
+        ("/guide/", "article.guide"),
+        ("/compare/", ".compare-page"),
+        ("/review/", ".review-page"),
+    ]
+    narrow_routes = [
         ("/download/?year=1995", ".selection__number"),
         ("/guide/", "article.guide"),
         ("/compare/", ".compare-page"),
         ("/review/", ".site-main"),
-        ("/years/2018/", "body"),
-    ]:
+    ]
+    if years_available or self_site().strict_artifacts:
+        mobile_routes.append(("/years/2018/", "body"))
+        narrow_routes.append(("/years/2018/", "body"))
+    else:
+        r.step("跳过：移动端 /years/2018/ 布局检查（dist/years/2018/index.html 缺失）")
+    _mobile_layout_pass(page, r, base, "mobile", mobile_routes)
+    page.set_viewport_size(VIEWPORTS["narrow"])
+    for path, wait_sel in narrow_routes:
         r.step(f"窄屏 {path} 布局检查")
         page.set_viewport_size(VIEWPORTS["narrow"])
         goto(page, base, path)
@@ -1856,6 +2145,12 @@ def build_parser():
         default="",
         help="comma-separated scenario names to run (default: all)",
     )
+    parser.add_argument(
+        "--strict-artifacts",
+        action="store_true",
+        help="treat missing optional dist artifacts (year pages, sitemap, llms, "
+             "openapi, overview, home map, changes) as hard failures instead of skips",
+    )
     return parser
 
 
@@ -1901,6 +2196,7 @@ def main(argv=None):
         keep_temp=args.keep_temp,
         reuse_base_url=args.base_url,
         review_token=token,
+        strict_artifacts=getattr(args, "strict_artifacts", False),
     )
     _SITE[0] = site
     _BASE_URL[0] = site.base_url
@@ -1910,6 +2206,7 @@ def main(argv=None):
         "started_at": started.isoformat(),
         "base_url": site.base_url,
         "mode": "reused" if args.base_url else "isolated-local",
+        "strict_artifacts": getattr(args, "strict_artifacts", False),
         "results": [],
     }
     exit_code = 0
@@ -1918,6 +2215,22 @@ def main(argv=None):
         for line in site.logs:
             print(line)
         _BASE_URL[0] = site.base_url
+        # Report which dependent artifacts exist so stale/partial dist runs are
+        # obvious up-front; missing optional ones downgrade their scenarios to SKIP.
+        inventory = site.inventory
+        report["dist_inventory"] = inventory
+        if inventory["missing_required"]:
+            print(f"dist artifacts missing (required): {inventory['missing_required']}")
+        if inventory["missing_optional"]:
+            print(f"dist artifacts missing (optional -> those scenarios will SKIP): "
+                  f"{inventory['missing_optional']}")
+            for hint in site.missing_hints():
+                if hint.startswith("[optional]"):
+                    print(f"    {hint}")
+        staleness = site.staleness_warnings()
+        report["dist_staleness"] = staleness
+        for warning in staleness:
+            print(f"WARNING: {warning}")
         if compare_r2_selected:
             compare_r2_regression.preflight(site)
         runner.start()
@@ -1927,7 +2240,8 @@ def main(argv=None):
             runner.run(name, fn)
         for name, fn in compare_r2_selected:
             runner.run(name, fn)
-        failed = [r for r in runner.results if r.status != "pass"]
+        failed = [r for r in runner.results if r.status == "fail"]
+        skipped = [r for r in runner.results if r.status == "skip"]
         if failed:
             exit_code = 1
         print("\n===== SUMMARY =====")
@@ -1935,7 +2249,12 @@ def main(argv=None):
             line = f"{r.status.upper():4} {r.name} ({r.duration_ms} ms)"
             if r.status == "fail":
                 line += f" -> {r.screenshot}"
+            elif r.status == "skip":
+                line += f" -> {r.skip_reason}"
             print(line)
+        if skipped:
+            print(f"{len(skipped)} skipped scenario(s) (missing artifacts); "
+                  "see the optional hints above and re-run after the full build.")
         if failed:
             print(f"{len(failed)} failed scenario(s); see failure screenshots and repro steps above.")
     except Exception as exc:  # noqa: BLE001 - top-level environment failure

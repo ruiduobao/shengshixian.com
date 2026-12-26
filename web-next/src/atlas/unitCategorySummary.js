@@ -5,6 +5,7 @@
  * Rules: level + kind + exact carrier code, never name-suffix guessing.
  */
 import defaultUnitCategorySummary from '../data/unit-category-summary.js'
+import { isDisplayOnlyPrefecture } from './displayCarriers.js'
 
 export const UNIT_LEVELS = Object.freeze(['province', 'prefecture', 'county'])
 export const UNIT_LEVEL_LABELS = Object.freeze({ province: '省级', prefecture: '地级', county: '县级' })
@@ -161,6 +162,10 @@ export function unitSummaryKey({ year, level = 'all', scope = 'all' } = {}) {
   return `${year == null ? '' : String(year).trim()}|${normalizeUnitLevel(level)}|${normalizeUnitScope(scope)}`
 }
 
+// <home-summary-split>
+// Feature classification below is not part of the homepage summary subset and
+// depends on ./displayCarriers.js; the generator cuts here so the homepage bundle
+// never carries display-only registries or unused classifier code.
 function featureText(value) { return value == null ? '' : String(value).trim() }
 
 /** Pure feature classifier mirror (same level+kind+exact carrier rules; no name suffix). */
@@ -180,6 +185,9 @@ export function classifyUnitFeature(feature, fallbackLevel = '') {
   }
   if (level === 'prefecture') {
     if (!six || code === '000000') return { special: true, category: null, kind, reason: 'carrier-code' }
+    // Display-only carriers have blank/opaque kind but are already counted as special
+    // in the precomputed aggregates; match by native featureId + year, never by code.
+    if (isDisplayOnlyPrefecture(feature)) return { special: true, category: null, kind, reason: 'display-only-prefecture' }
     if (SPECIAL_PREFECTURE_KINDS.has(kind)) return { special: true, category: null, kind, reason: 'prefecture-container-or-nonstat' }
     if (KNOWN_CATEGORY.prefecture.has(kind)) return { special: false, category: kind, kind, reason: 'kind' }
     return { special: false, category: UNCLASSIFIED_LABEL, kind, reason: 'unclassified' }

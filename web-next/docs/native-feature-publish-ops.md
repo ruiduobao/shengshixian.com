@@ -2,18 +2,18 @@
 
 本文描述当前已交付的逐要素原生更新链：生产者小事务 `check/plan` → 运维 CLI `init-base / dry-run / publish / rollback` → Worker 两域按 featureId 读回。基线提交为 `13d7848ec9e1a4a64c2007f64ff57142748f860b`。
 
-> **迁移说明**：永久 D 处理归口已改为 `/path/to/ctamap`。assembler 新根同 SHA 副本已位于 `/path/to/ctamap-work/successor-kit/assemble_successor.py`（旧根保留兼容路径，待消费者切换完成），以下称“迁移前已验证入口”（尚未物理移动，不假称已迁移）。新任务的 `CTA_WORK` 与测试工作目录统一放 `/path/to/ctamap-work` 下；命令改用 `$REPO_CHECKOUT`/`$CTA_WORK`/`$ASSEMBLER` 变量，物理迁移完成后只改变量值即可同样执行。文中其余仍出现的 `/path/to/legacy-work/...` 示例均属旧路径依赖，新任务不要新建到旧根。F 代码/文档、Z 冷档、E 旧档规则不变。
+> **迁移说明**：永久 D 处理归口已改为 `<local-ctamap>`。assembler 新根同 SHA 副本已位于 `<local-ctamap>/work/successor-kit/assemble_successor.py`（旧根保留兼容路径，待消费者切换完成），以下称“迁移前已验证入口”（尚未物理移动，不假称已迁移）。新任务的 `CTA_WORK` 与测试工作目录统一放 `<local-ctamap>/work` 下；命令改用 `$REPO_CHECKOUT`/`$CTA_WORK`/`$ASSEMBLER` 变量，物理迁移完成后只改变量值即可同样执行。文中其余仍出现的 `<local-work>/...` 示例均属旧路径依赖，新任务不要新建到旧根。F 代码/文档、Z 冷档、E 旧档规则不变。
 
 本文中的工具、说明和测试路径均为 **repo 内相对路径**，命令默认在 repo 工作树根执行；临时目录放 D 盘，代码与文档只在 F 盘，不写死任何候选目录、账号派生信息或 token。最新盘规：**F 代码/文档，D 临时，Z 冷档，E 旧档，其他盘不碰**。本候选不修改 producer、Worker/consumer、D1 或 Cloudflare 配置，也不新增公网或匿名 HTTP 写入口。
 
 ## 启动（先执行）
 
 ```bash
-export REPO_CHECKOUT="/path/to/git-work"   # 迁移前已验证入口（当前实际仍在 /path/to/ctamap-work-legacy）；迁后改变量
-export ASSEMBLER="/path/to/ctamap-work/successor-kit/assemble_successor.py"   # 新根同 SHA 副本；物理迁移后切换变量
-export CTA_WORK="/path/to/ctamap-work/<job-id>"        # 新任务统一在 /path/to/ctamap-work 下
+export REPO_CHECKOUT="<local-work>/git-work"   # 迁移前已验证入口（当前实际仍在 <local-work>）；迁后改变量
+export ASSEMBLER="<local-ctamap>/work/successor-kit/assemble_successor.py"   # 新根同 SHA 副本；物理迁移后切换变量
+export CTA_WORK="<local-ctamap>/work/<job-id>"        # 新任务统一在 <local-ctamap>/work 下
 export CTAMAP_PATHS_FILE="<既有受保护路径配置>"   # 真实 producer 运行显式给；值只放私有配置，不写入 repo/文档
-cd "$REPO_CHECKOUT"                             # 或任一含 web-next/ 的 checkout；/path/to/bare-repo 是 bare 库
+cd "$REPO_CHECKOUT"                             # 或任一含 web-next/ 的 checkout；<local-bare>/repo 是 bare 库
 mkdir -p "$CTA_WORK/tmp" "$CTA_WORK/work"
 ```
 
@@ -27,6 +27,13 @@ mkdir -p "$CTA_WORK/tmp" "$CTA_WORK/work"
   - 合成测试 `web-next/tools/test_ctamap_native_publish_ops.py`（单文件、自包含 fake AWS CLI/状态；交付时 22/22 通过，不接真实 R2、不读取凭据；当前测试文件合入中，以写手实际 commit 与主线 latest 对齐后再记为已合入，未对齐前使用交付工位文件）。
 - **真实云与未上线边界**：唯一云工位已用受保护 profile/进程内凭据确认既有工程授权可用（基础权限已存在，**无需用户新申请长期 Key**），并已完成私有同字节叶子的真实 R2 S3 条件写探针 `412/412/200`（已有只读回字节/SHA/MIME/强 ETag 匹配）。凭据派生细节和值不写入本手册、命令行或回执；本手册沿用官方 AWS CLI 既有 profile/env 约定或受限包装命令，不淘汰官方约定。**生产 `current.json` 尚未切换/激活**，真实逐要素发布未端到端完成；真实 `publish/rollback` 只允许由唯一部署/云工位按授权流程执行。REST 初始发布不做 CAS，**不得用 REST 覆盖 `current.json` 或任一不可变 patch/manifest/version**，也不得与 S3 CAS 发布并发写。
 - **已实现但需显式开启的严格门禁**：`dry-run`/`publish` 的 `--require-publication-binding` 已在 CLI 实现并测试；提供 `plan` 报告时校验其 `publicationBinding`/`validationReportSha256` 与 producer summary、version/manifest/objects、baseline pins 一致。未带该 flag 时仍兼容 producer summary 作为 `--verified-list`；正式流程推荐带该 flag 并使用 `plan` 报告。
+
+### 0.1 生产 v1 局部 patch 的真实 pins、不可变写入与回滚/恢复
+
+- **真实 pins 不可替代**：生产 v1 局部 patch（只更新受影响 scope/feature，不重建 base 全量根）必须使用目标桶只读 base 对象实际字节计算出的真实 `baseVersion`、`rootIndexSha256`、`manifestSha256`，并与 `init-base` 计划输出及 `publish` 的 pins 核验一致；不得填 fixture、合成样例、占位或臆造值。`baseVersion = sha256("manifest:<manifestSha256>:root:<rootIndexSha256>")`（无总清单时为 `sha256("root:<rootIndexSha256>")`）。
+- **固定写入顺序**：先 `init-base` 建立空 `scopes` 基线 version 并以 `If-None-Match: *` 首次激活 `current.json`（`generation=1`，同时作为首次原版回滚锚点）；随后 `plan` 只生成变更对象；`publish` 按 `patch → manifest → version` 关系对 immutable `patch/manifest/version` 执行 create-only 写入（`reused: true` 对象只做桶内回读校验，不覆盖既有字节）；再以当前 `current.json` 的旧 ETag 执行一次 current CAS 切换 `generation+1` 并写入目标 version；最后执行 exact readback：逐对象核对字节与 SHA-256、验证 `version → manifest → patch` 引用图、读回 `current.json` 字节/ETag 与 `write-id`。
+- **回滚与恢复**：`rollback` 只允许切到 `current.version` 或 `activatedVersions` 中的已激活版本（含 `init-base` 空 `scopes` 基线）；先回读目标 `version → manifest → patch` 全链路摘要与 base pins，再以旧 ETag 执行 current CAS 切回并递增 `generation`。`restore` 通过同一 CAS 机制切回此前已激活版本（如回滚后恢复已发布版本），同样先读回校验；被替换版本保留在 `activatedVersions`，不可变对象不覆盖、不删除。
+- **证据边界**：已有 T2026 real-base package 与独立回执仅作为本地/离线证据引用（其路径与 SHA 由本轮独立回执记录，不在本手册写死候选目录）；本手册与本地候选/离线演练不构成云端成功，未经授权部署/云工位真实回执与目标桶/两域读回验证，不得写入未经验证的云端成功结论或生产已激活。
 
 ## 1. 身份确定、对象边界与父子证据
 
@@ -48,7 +55,7 @@ mkdir -p "$CTA_WORK/tmp" "$CTA_WORK/work"
 
 - 代码和文档只从 F 盘 repo 读取；不要复制或改写候选目录为运行路径常量。
 - 真实（非 fixture）运行 producer/check/plan 工具时，`server/catalog.py` 导入会解析 `CTAMAP_CATALOG`、R1/R2 GPKG 目录、`CTAMAP_GRADED_DIR` 等本机路径，**必须显式提供 `CTAMAP_PATHS_FILE`**（或本机未入库的 `runtime/paths.json`）；配置值只放私有 D/F 本地配置，**不要把任何私有路径/value 写进 repo 示例、手册、包或回执**。fixture/合成测试使用隔离配置，不依赖真实数据路径。
-- 在 D 临时盘建本次工位目录（新任务用 `"$CTA_WORK"`，即 `/path/to/ctamap-work/<job-id>`）及独立的空输出/工作子目录；GPKG/SQLite 编辑副本放 D。Z 冷档、E 旧档只读，不写；其他盘不碰。
+- 在 D 临时盘建本次工位目录（新任务用 `"$CTA_WORK"`，即 `<local-ctamap>/work/<job-id>`）及独立的空输出/工作子目录；GPKG/SQLite 编辑副本放 D。Z 冷档、E 旧档只读，不写；其他盘不碰。
 - 把基线 GPKG/catalog 复制为编辑副本后，明确“编辑前 = base 侧”“编辑后 = next 侧”，两侧分别提供 catalog。不要改原始冷档或旧档。
 - 任何凭据、secret、临时路径、审批私有连接信息都不进入公众构建/包目录。
 - `verified-list` 的 schema 为 `ctamap-native-feature-verified-list-v1`；外置审核回执 schema 为 `ctamap-native-feature-review-receipt-v1`（`reviews` 中 `decision=accepted`，可按 `baseFeatureSha256/nextFeatureSha256` 精确绑定；目标 JSON 内的自审批字段会被忽略，`fixture:true` 回执不能批准非 fixture 更新）。
@@ -218,16 +225,23 @@ done
 
 ### 5.2 发布定版后的主线实体数据备份
 
-发布定版且真实回执确认后，及时归档实际 base GPKG、本次选用的实物（GPKG/catalog/参考/叠加等实际输入副本）与 native root（`native-features/index.json`、`.native-features-manifest.json`、根/年索引、manifest 与 shards 等完整基线），写入已有归口 `/path/to/cold-archive`；D 盘只作临时，F 盘只留唯一代码，E 旧档保持只读不动，不另造第二归口。逐要素版本只保存新的 patch/manifest/version 对象、`current.json` 的版本号（`generation/version/activatedVersions`）及真实发布回执元数据，不把每个逐要素版本扩成整份 base 全量副本。
+发布定版且真实回执确认后，及时归档实际 base GPKG、本次选用的实物（GPKG/catalog/参考/叠加等实际输入副本）与 native root（`native-features/index.json`、`.native-features-manifest.json`、根/年索引、manifest 与 shards 等完整基线），写入已有归口 `<local-ctamap>/data`；D 盘只作临时，F 盘只留唯一代码，E 旧档保持只读不动，不另造第二归口。逐要素版本只保存新的 patch/manifest/version 对象、`current.json` 的版本号（`generation/version/activatedVersions`）及真实发布回执元数据，不把每个逐要素版本扩成整份 base 全量副本。
 
 完整版本归档按串行方式写入 Z（不覆盖既有包；读回不一致就按真实字节重做），生成并保存真实 SHA-256 manifest（相对路径、字节数、SHA-256、对应 Git 完整 commit），随后按 manifest 逐项读回核验，并从 Z 副本做至少一个要素的恢复抽验（恢复加载后核对 feature SHA/geometry SHA 与发布回读一致）。回执必须把代码 Git 版本指针（完整 commit SHA）与 Z 可重现数据版本（native root/base pins/version SHA 与 manifest SHA）成对绑定。逐要素 patch 正文、历史私有信息、审批私有内容和凭据/本机私有路径不写入公网页面、公开 API 或公众构建。**当前 Z 仅计划锁已冷备，约 20GB 主体尚未归档、不算完成，旧 Z `partial` 也仍不算完整备份；只有真实 SHA manifest 读回与恢复抽验通过、以真实回执为准的归档才算完成。**
 
+### 5.3 本地 `server/native_features.py` 根模式与生产写入边界
+
+- 设置 `CTAMAP_NATIVE_ROOT` 后，本地 `server/native_features.py` 根模式也消费同一 `current → version → manifest → patch` 图：根下存在 `native-features/updates/current.json` 时，`/api/native-features` 读取当前激活 version、按 scope 解析 manifest 与 v1 patch，在只读 base 要素上内存叠加并返回；不存在 `current.json` 时按 base 根服务（无 native root 时保持 local-GPKG 回退合同）。`/api/native-features-meta` 的 `rootVersion` 与 Worker 一样随 active 版本派生，base pins（`baseVersion`/`rootIndexSha256`/`manifestSha256`）仍来自只读 base 根对象。
+- **v2 默认关闭**：`server/native_features.py` 仅为兼容保留 `ROOT_PATCH_SCHEMA_V2` 与 `_ru_validate_patch_v2` 校验器，`ROOT_UPDATE_ALLOW_PATCH_V2 = False` 默认拒绝 v2 patch（`corrupt`/503）；不得默认开启 v2，也不得把 v2 视为已授权生产能力。Cloud Worker 侧的 v2 开关同样默认关闭，生产 v2 未授权。
+- 版本与回滚语义与 Worker 对齐：显式 `version` 查询参数必须是 64 位小写十六进制且属于 `current.version` 或 `activatedVersions`，否则按合同拒绝；`current.json` 回滚/恢复后本地根模式自动读回目标版本或 `init-base` 空 `scopes` 基线。对象校验按字节长度、SHA-256、索引身份/字段与 `version → manifest → patch` 引用逐项 fail-closed；base 根对象与不可变对象只读，不写入。
+- 本地根模式只有只读 GET，不执行 `init-base`/`publish`/`rollback`/`restore` 写入，也不提供、代理或新增任何生产写入口；**生产写入仍只走 Worker** 侧受控发布/审批路径，并沿用既有授权部署/云工位执行流程，本地 `server/native_features.py` 不承担生产写入。
+
 ## 6. 验证入口（轻量、无真实 R2 写）
 
-- 现有合成测试 `web-next/tools/test_ctamap_native_publish_ops.py` 在脚本内生成小 fixture（已移除 `CTAMAP_FIXTURE_ROOT`），fake AWS CLI/S3 无网络/凭据；用 `CTAMAP_TEST_WORK_DIR="/path/to/ctamap-work/<test-run>"` 指定专用 D 临时目录（脚本启动会清空该目录，勿指向要保留的数据），不写真实云。consumer 默认取 repo `web-next/cloud/native-feature-updates.mjs`（合入后）；当前测试文件合入中，仅在实际写手 commit 与主线 latest 对齐后按 repo 路径执行，未对齐前使用交付工位文件并显式设 `CTAMAP_CONSUMER_MODULE=<已有 native-feature-updates.mjs 路径>`。对齐后直接执行：
+- 现有合成测试 `web-next/tools/test_ctamap_native_publish_ops.py` 在脚本内生成小 fixture（已移除 `CTAMAP_FIXTURE_ROOT`），fake AWS CLI/S3 无网络/凭据；用 `CTAMAP_TEST_WORK_DIR="<local-ctamap>/work/<test-run>"` 指定专用 D 临时目录（脚本启动会清空该目录，勿指向要保留的数据），不写真实云。consumer 默认取 repo `web-next/cloud/native-feature-updates.mjs`（合入后）；当前测试文件合入中，仅在实际写手 commit 与主线 latest 对齐后按 repo 路径执行，未对齐前使用交付工位文件并显式设 `CTAMAP_CONSUMER_MODULE=<已有 native-feature-updates.mjs 路径>`。对齐后直接执行：
 
 ```bash
-CTAMAP_TEST_WORK_DIR="/path/to/ctamap-work/<test-run>" \
+CTAMAP_TEST_WORK_DIR="<local-ctamap>/work/<test-run>" \
 python -B web-next/tools/test_ctamap_native_publish_ops.py
 ```
 
@@ -238,13 +252,13 @@ python -B web-next/tools/test_ctamap_native_publish_ops.py
 
 ## 7. 代码改动最短已存在命令链（单 master → 有锁构建 → 同包预览 → 正式回执）
 
-本节只列当前环境已验证存在的入口，面向站点/Worker 代码改动，不是逐要素数据发布链。repo 的通用打包入口是 `web-next/cloud/package_site.py`（`--public-pages`，依赖 repo `npm ci`、`npm run build` 与 `web-next/README.md` 流程，本文不复制其逻辑）；本环境真实页面预览所用的是 **D 工位的轻量复用工具** `$ASSEMBLER`（新根同 SHA 副本 `/path/to/ctamap-work/successor-kit/assemble_successor.py` 已就绪，旧根暂留兼容；切换完成后更新 `$ASSEMBLER`，并在下方两条命令显式传 `--work-parent`/`--changes-source`/`--public-years-source`；不在 repo 中，不要假设 repo 有同名命令）。该工具只读导出单个 master 提交的 `web-next`、按硬链接复用 D 依赖及锁定旧包 13d7848 未变字节，不写 Git、不部署、不扫描 270MB legacy/42MB changes 内容；锁定的旧包与旧回执保持不变。以下步骤仅由代码/部署工位执行，本次文档工位不执行云写/Git 写：
+本节只列当前环境已验证存在的入口，面向站点/Worker 代码改动，不是逐要素数据发布链。repo 的通用打包入口是 `web-next/cloud/package_site.py`（`--public-pages`，依赖 repo `npm ci`、`npm run build` 与 `web-next/README.md` 流程，本文不复制其逻辑）；本环境真实页面预览所用的是 **D 工位的轻量复用工具** `$ASSEMBLER`（新根同 SHA 副本 `<local-ctamap>/work/successor-kit/assemble_successor.py` 已就绪，旧根暂留兼容；切换完成后更新 `$ASSEMBLER`，并在下方两条命令显式传 `--work-parent`/`--changes-source`/`--public-years-source`；不在 repo 中，不要假设 repo 有同名命令）。该工具只读导出单个 master 提交的 `web-next`、按硬链接复用 D 依赖及锁定旧包 13d7848 未变字节，不写 Git、不部署、不扫描 270MB legacy/42MB changes 内容；锁定的旧包与旧回执保持不变。以下步骤仅由代码/部署工位执行，本次文档工位不执行云写/Git 写：
 
 1. **单一 master 全提交**：以共享裸库 master 的完整提交及树为准，不做脏工作树拼装：
 
 ```bash
-FULL_SHA=$(git --git-dir=/path/to/bare-repo rev-parse master)
-TREE_SHA=$(git --git-dir=/path/to/bare-repo rev-parse "$FULL_SHA^{tree}")
+FULL_SHA=$(git --git-dir=<local-bare>/repo rev-parse master)
+TREE_SHA=$(git --git-dir=<local-bare>/repo rev-parse "$FULL_SHA^{tree}")
 ```
 
 `assemble_successor.py` 的 gate 会检查 `head` 与该 `<FULL_SHA>` 相等、树等于 `--expected-tree`、是基线 `13d7848` 后代、关键对齐路径与 `web-next/package-lock.json` 未变，并拒绝重新锁定 `85fe4e4`（`85fe4e4` 仅做过 preview 部署 `b4509d71`，不是正式生产；`13d7848` / `8c2dd109` 曾是正式部署，在 f5 晋级时留作留存回滚点（`release-13d7848` 旧包现仅作静态硬链接来源）；本次 phase 直接生产回滚点为 `fed8fac9` / `f5fc733`（经 `--production-rollback-release` 与 `--production-receipt` 校验真实生产回执），`85fe4e4` 不可再锁）。
@@ -275,12 +289,12 @@ python "$ASSEMBLER" assemble \
   "${TRANSFORM_ARGS[@]}"
 ```
 
-- `--work-parent` 必须显式给本次任务根 `"$CTA_WORK"`（即 `/path/to/ctamap-work/<job-id>`）；本参数本身不要求目录预先存在（`gate` 向最近已存在祖先探测 D 容量，`assemble` 按需创建其下 `build-<short>-fast`），但启动段的 `$CTA_WORK/tmp`、`$CTA_WORK/work` 仍按 §启动 预建给 CLI 使用；重跑其下 `build-<short>-fast` 必须不存在/为空，因此重跑请改用新的独占任务叶子。不得省略后落到脚本默认的旧 `/path/to/ctamap-work-legacy`。`assemble` 的临时工作目录、years staging 均在该新 D 路径下；F 盘只生成目标 release。
+- `--work-parent` 必须显式给本次任务根 `"$CTA_WORK"`（即 `<local-ctamap>/work/<job-id>`）；本参数本身不要求目录预先存在（`gate` 向最近已存在祖先探测 D 容量，`assemble` 按需创建其下 `build-<short>-fast`），但启动段的 `$CTA_WORK/tmp`、`$CTA_WORK/work` 仍按 §启动 预建给 CLI 使用；重跑其下 `build-<short>-fast` 必须不存在/为空，因此重跑请改用新的独占任务叶子。不得省略后落到脚本默认的旧 `<local-work>`。`assemble` 的临时工作目录、years staging 均在该新 D 路径下；F 盘只生成目标 release。
 - `--changes-source` 必须显式给已校验的 41号 changes 输入目录（即 `"$CHANGES_SOURCE_DIR"`；门禁核对 `index.json` SHA-256 `8b5179a062034e8ec4ed9afe93a66521118a7592187a2662a1329f0448f0debd`、2,019,318 字节、2447 条记录与 78 个年度 diffs）；迁前用当前已验证输入，迁后只改该值，不改包内摘要/版本 pin。
 - `--public-years-source` 必须显式给 78 页小输入目录（即 `"$PUBLIC_YEARS_INPUT_DIR"`，无默认值）；`--years-transform-spec` 仅在需要把输入按 exact-copy transform 暂存到 D 时给，原输入只读。
-- `--production-rollback-release` / `--production-receipt`：本次 phase 的直接生产回滚来源示例值分别为 `"/path/to/releases/release-f5fc733"`（包 `/path/to/releases/release-f5fc733/cloud-pages-f5fc733`，manifest SHA-256 `5deb93bb8410353d7be97744969c2042ed30f468a590a2beabda2fa7d7825eb3`，build-receipt SHA-256 `22258cd3208a624a62fc0d48e692464cd0f70018b00d6e07914e6d3f25c546ad`）与 `"/path/to/ctamap-work/cf-f5fc733-production-20261219T123009Z-648/receipt-production-f5fc733.json"`（SHA-256 `7f8f54a36436bcd19aa7528b69101604f99218972b41ecf99e445ba22915c9e5`）；当前脚本默认值即指向该 `f5fc733` / `fed8fac9` 直接回滚目标，也可按需显式传参。
-- 重跑路径：重跑或物理迁移后只改变量（`REPO_CHECKOUT`/`ASSEMBLER`/`CTA_WORK` 以及 `CHANGES_SOURCE_DIR`/`PUBLIC_YEARS_INPUT_DIR`）及三个路径参数（`--work-parent`/`--changes-source`/`--public-years-source`）；旧 F 基线 `/path/to/releases/release-13d7848`、预览证据 `/path/to/releases/release-85fe4e4`、`--release-parent`/`--old-release`/`--preview-release` 与 Git/版本/数据 pin 均不随盘位漂移。
-- `gate` 不写任何文件；`assemble` 生成 `/path/to/releases/release-<short>/cloud-pages-<short>`、`package-manifest.sha256`、`build-receipt.json`。`--commit` 必须是非已发布新主线全 SHA；已做过预览的 `85fe4e4`（仅 preview，非正式生产）的 manifest SHA-256 为 `d614d7b2d94f66a8808b8868f4ef821459726595b52c3491c004e7eef6aec816`，仅作历史对照；`13d7848` / `8c2dd109` 曾是正式部署，在 f5 晋级时留作留存回滚点，旧包 `release-13d7848` 仅作静态硬链接来源；本次 phase 直接生产回滚目标是 `fed8fac9` / `f5fc733`，不是 `13d7848`/`8c2dd109`。
+- `--production-rollback-release` / `--production-receipt`：本次 phase 的直接生产回滚来源示例值分别为 `"<local-bare>/release-f5fc733"`（包 `<local-bare>/release-f5fc733/cloud-pages-f5fc733`，manifest SHA-256 `5deb93bb8410353d7be97744969c2042ed30f468a590a2beabda2fa7d7825eb3`，build-receipt SHA-256 `22258cd3208a624a62fc0d48e692464cd0f70018b00d6e07914e6d3f25c546ad`）与 `"<local-ctamap>/work/cf-f5fc733-production-20261219T123009Z-648/receipt-production-f5fc733.json"`（SHA-256 `7f8f54a36436bcd19aa7528b69101604f99218972b41ecf99e445ba22915c9e5`）；当前脚本默认值即指向该 `f5fc733` / `fed8fac9` 直接回滚目标，也可按需显式传参。
+- 重跑路径：重跑或物理迁移后只改变量（`REPO_CHECKOUT`/`ASSEMBLER`/`CTA_WORK` 以及 `CHANGES_SOURCE_DIR`/`PUBLIC_YEARS_INPUT_DIR`）及三个路径参数（`--work-parent`/`--changes-source`/`--public-years-source`）；旧 F 基线 `<local-bare>/release-13d7848`、预览证据 `<local-bare>/release-85fe4e4`、`--release-parent`/`--old-release`/`--preview-release` 与 Git/版本/数据 pin 均不随盘位漂移。
+- `gate` 不写任何文件；`assemble` 生成 `<local-bare>/release-<short>/cloud-pages-<short>`、`package-manifest.sha256`、`build-receipt.json`。`--commit` 必须是非已发布新主线全 SHA；已做过预览的 `85fe4e4`（仅 preview，非正式生产）的 manifest SHA-256 为 `d614d7b2d94f66a8808b8868f4ef821459726595b52c3491c004e7eef6aec816`，仅作历史对照；`13d7848` / `8c2dd109` 曾是正式部署，在 f5 晋级时留作留存回滚点，旧包 `release-13d7848` 仅作静态硬链接来源；本次 phase 直接生产回滚目标是 `fed8fac9` / `f5fc733`，不是 `13d7848`/`8c2dd109`。
 3. **同包预览**：使用上一步生成的**同一个** `cloud-pages-<short>` 目录及其 manifest，构建后不重建、不改包；仅由唯一部署/云工位用既有受保护凭据和已验证本地 Wrangler 做 preview（不写生产、不改绑定，不在此处记录账号派生细节或 token）。已执行的真实预览已验证此命令形态（`85fe4e4` 仅预览、非正式生产；新提交会产生新的临时预览部署 ID，不把临时 ID 当默认）：
 
 ```bash

@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ctamap.sop-guard.screenshot.schema.v1",
+  "title": "ScreenshotRegister record (SOP 2.1 / 2.6 / 3.1 step 1)",
+  "type": "object",
+  "required": [
+    "screenshot_id",
+    "issue_id",
+    "round",
+    "screenshot_sha256",
+    "screenshot_bytes",
+    "path_logical",
+    "page_route",
+    "viewport",
+    "locale",
+    "timezone",
+    "locator",
+    "expected_match",
+    "actual_observed",
+    "dom_text_diff",
+    "console_errors",
+    "network_errors",
+    "browser_build",
+    "captured_at",
+    "registered_at"
+  ],
+  "properties": {
+    "type": {"const": "screenshot"},
+    "screenshot_id": {"type": "string", "pattern": "^SCR-[A-Za-z0-9._-]{3,100}$"},
+    "issue_id": {"type": "string", "pattern": "^ISS-\\d{8}-\\d{3,}$"},
+    "round": {"type": "integer", "minimum": 1},
+    "screenshot_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Computed from the actual bytes; caller-declared mismatch fails closed."
+    },
+    "screenshot_bytes": {"type": "integer", "minimum": 1},
+    "path_logical": {
+      "type": "string",
+      "pattern": "^evidence/screenshots/ISS-\\d{8}-\\d{3,}/round-\\d{4}/[A-Za-z0-9._-]+\\.(png|jpg|jpeg|webp)$",
+      "description": "Always under the candidate root; files are created O_EXCL and never overwritten."
+    },
+    "page_route": {"type": "string"},
+    "viewport": {"type": "string"},
+    "locale": {"type": "string"},
+    "timezone": {"type": "string"},
+    "locator": {"type": "string"},
+    "expected_match": {"type": "string"},
+    "actual_observed": {"type": "string"},
+    "dom_text_diff": {},
+    "console_errors": {},
+    "network_errors": {},
+    "browser_build": {"type": ["string", "null"]},
+    "captured_at": {"type": ["string", "null"]},
+    "registered_at": {"type": "string"},
+    "note": {"type": "string"}
+  },
+  "additionalProperties": false
+}

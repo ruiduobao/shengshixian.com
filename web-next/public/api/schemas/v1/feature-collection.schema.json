@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.shengshixian.com/api/schemas/v1/feature-collection.schema.json",
+  "title": "CTAmap Native FeatureCollection",
+  "description": "Native-precision GeoJSON FeatureCollection returned by GET /api/native-features (and the /api/features alias) and used for topology reads. Geometry coordinates are WGS84 / EPSG:4326. Beyond standard GeoJSON, the top-level object carries additive contract fields (rootVersion, scope, coverage, fullCoverage, partial, nationwideForYear, reviewedOverlay, catalogueOnlyIds) that describe data completeness; clients should treat unknown extra keys as non-breaking.",
+  "type": "object",
+  "required": ["type", "features"],
+  "properties": {
+    "type": { "const": "FeatureCollection" },
+    "features": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/feature" }
+    },
+    "precision": {
+      "type": "string",
+      "description": "Geometry precision label; native reads return `native`.",
+      "enum": ["native", "overview"]
+    },
+    "rootVersion": {
+      "type": ["string", "null"],
+      "description": "Opaque public data-root version. Any accepted review or source update changes it; safe to use as a cache key component."
+    },
+    "catalogueOnlyIds": {
+      "type": "array",
+      "description": "featureId values that exist only in the catalog (no usable geometry for this scope).",
+      "items": { "type": "string" }
+    },
+    "scope": {
+      "type": ["string", "null"],
+      "description": "Public data-scope label (e.g. full / partial overlay kind)."
+    },
+    "fullCoverage": { "type": "boolean" },
+    "partial": { "type": "boolean" },
+    "previewOnly": { "type": "boolean" },
+    "nationwideForYear": {
+      "type": "boolean",
+      "description": "True only when the contract is proven to cover the full nationwide scope for the requested year."
+    },
+    "reviewedOverlay": {
+      "type": "boolean",
+      "description": "True when reviewed topology/attribute revisions have been merged into this response."
+    },
+    "reviewedOverlayFeatures": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Number of features affected by reviewed overlay when reviewedOverlay is true."
+    },
+    "coverage": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/coverage" }
+      ]
+    },
+    "overlay": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/overlay" }
+      ]
+    }
+  },
+  "$defs": {
+    "feature": {
+      "type": "object",
+      "required": ["type", "properties"],
+      "properties": {
+        "type": { "const": "Feature" },
+        "properties": { "$ref": "#/$defs/properties" }
+      },
+      "additionalProperties": true
+    },
+    "properties": {
+      "type": "object",
+      "required": ["featureId", "name", "level", "provinceCode", "provinceName", "year"],
+      "properties": {
+        "featureId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Stable feature identifier; the key used by contribution/review endpoints."
+        },
+        "code":       { "type": ["string", "null"], "description": "Six-digit administrative code when known." },
+        "name":       { "type": ["string", "null"], "description": "Administrative unit name." },
+        "level":      { "type": "string", "enum": ["province", "prefecture", "county"] },
+        "provinceCode": { "type": ["string", "null"], "description": "Parent province code, six digits (000000 marks carrier scopes)." },
+        "provinceName": { "type": ["string", "null"] },
+        "year":       { "type": "integer", "minimum": 1949, "maximum": 2026 },
+        "kind":       {
+          "type": ["string", "null"],
+          "description": "Registered feature kind; the literal 覆盖载体 (coverage carrier, not an administrative unit) appears for carrier rows. Other values are source categories."
+        }
+      },
+      "additionalProperties": true
+    },
+    "coverage": {
+      "type": "object",
+      "properties": {
+        "mode": { "type": ["string", "null"] },
+        "complete": { "type": "boolean" },
+        "fullCoverage": { "type": "boolean" },
+        "notNationwide": { "type": "boolean" },
+        "years": { "type": "array", "items": { "type": "integer" } },
+        "levels": { "type": "array", "items": { "type": "string", "enum": ["province", "prefecture", "county"] } },
+        "provinces": { "type": "array", "items": { "type": "string", "pattern": "^[0-9]{6}$" } },
+        "scopeIds": { "type": "array", "items": { "type": "string" } },
+        "completeScopeIds": {
+          "type": "array",
+          "description": "Scope ids of form YYYY/province/all proven complete.",
+          "items": { "type": "string" }
+        },
+        "unsupported": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": true
+    },
+    "overlay": {
+      "type": "object",
+      "properties": {
+        "kind": { "type": ["string", "null"] },
+        "notNationwide": { "type": "boolean" },
+        "fullDomainExcluded": { "type": "boolean" },
+        "years": { "type": "array", "items": { "type": "integer" } },
+        "levels": { "type": "array", "items": { "type": "string" } },
+        "compositionPlanSchema": { "type": ["string", "null"] },
+        "contentVersion": { "type": ["number", "string", "null"] }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}

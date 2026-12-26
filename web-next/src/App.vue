@@ -1,14 +1,13 @@
 <script setup>
-import { computed, defineAsyncComponent, defineComponent, h, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, defineComponent, h, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import QuickSearch from './components/QuickSearch.vue'
-import AccountControl from './accounts/AccountControl.vue'
-import { loadAuthSession } from './accounts/store.js'
-import { sanitizeReturnTo } from './accounts/api.js'
+import UiLoading from './components/ui/UiLoading.vue'
+import { applyRouteMeta } from './routeMetadata.js'
 
 /*
  * 原生 history 路由：不做任何 click 拦截，普通 <a href> 即整页刷新。
  * 视图以 import.meta.glob + defineAsyncComponent 按需懒加载：
- * 仅当前路由对应的 .vue 文件会被请求；尚未提供的页面渲染真实错误信息。
+ * 仅当前路由对应的 .vue 文件会被请求；尚未提供的页面渲染可重试的错误提示。
  * /years/YYYY/ 等旧站静态地址与未知 URL 一律不接管，交由服务端返回。
  * /atlas 与 /changes 双路由同指向 Atlas 工作台（导航上合并为一个入口）：
  * 变更内容的嵌入与地址栏参数均由 Atlas 内部负责，旧地址与参数原样保留。
@@ -23,21 +22,8 @@ const routes = {
   '/review': 'Review',
   '/admin': 'AdminPublish',
   '/compare': 'Compare',
-  '/clues': 'Clues'
-}
-
-const titles = {
-  '/': 'CTAmap · 中国时序行政区划地图集',
-  '/atlas': '地图与变更 · CTAmap',
-  '/download': '数据下载 · CTAmap',
-  '/edit': '协作修订 · CTAmap',
-  '/guide': '文档 · CTAmap',
-  '/review': '修订审核 · CTAmap',
-  '/admin': '管理后台 · CTAmap',
-  '/compare': '双年对照 · CTAmap',
-  '/changes': '地图与变更 · CTAmap',
-  '/clues': '提供线索 · CTAmap',
-  '/login': '登录与注册 · CTAmap'
+  '/clues': 'Clues',
+  '/ai': 'Ai'
 }
 
 const viewModules = import.meta.glob('./views/*.vue')
@@ -45,8 +31,12 @@ const viewModules = import.meta.glob('./views/*.vue')
 const LoadingView = defineComponent({
   name: 'ViewLoading',
   setup() {
+    // 复用基础层组件：role=status / aria-live 由 UiLoading 承担；
+    // 外层 .view-loading 保留原有 96px 纵距（padding: none 避免双重间距）。
     return () =>
-      h('div', { class: 'wrap view-loading', role: 'status', 'aria-live': 'polite' }, '正在加载页面…')
+      h('div', { class: 'wrap view-loading' }, [
+        h(UiLoading, { text: '正在加载页面…', padding: 'none' })
+      ])
   }
 })
 
@@ -62,8 +52,13 @@ const ViewLoadError = defineComponent({
         String(props.error || '未知错误')
       return h('section', { class: 'wrap view-error', role: 'alert' }, [
         h('p', { class: 'view-error__eyebrow' }, '页面加载失败'),
-        h('h1', { class: 'view-error__title' }, '视图组件加载出错'),
-        h('pre', { class: 'view-error__detail' }, message)
+        h('h1', { class: 'view-error__title' }, '页面暂时未能加载'),
+        h('p', { class: 'view-error__hint' }, '请稍后重试，或返回首页继续浏览。'),
+        h('pre', { class: 'view-error__detail' }, message),
+        h('p', { class: 'view-error__actions' }, [
+          h('a', { class: 'view-error__action', href: '/' }, '返回首页'),
+          h('button', { class: 'view-error__action', type: 'button', onClick: () => window.location.reload() }, '重新加载')
+        ])
       ])
     }
   }
@@ -76,13 +71,13 @@ function MissingView(name) {
     setup() {
       return () =>
         h('section', { class: 'wrap view-error', role: 'alert' }, [
-          h('p', { class: 'view-error__eyebrow' }, '组件尚未就绪'),
-          h('h1', { class: 'view-error__title' }, `无法加载 ${file}`),
-          h(
-            'pre',
-            { class: 'view-error__detail' },
-            `Error: 视图组件缺失 ${file}（对应代理尚未提供该文件，构建后请补齐后重新打包）`
-          )
+          h('p', { class: 'view-error__eyebrow' }, '页面暂时未能加载'),
+          h('h1', { class: 'view-error__title' }, '页面组件加载失败'),
+          h('p', { class: 'view-error__hint' }, '请稍后重试，或返回首页继续浏览。'),
+          h('p', { class: 'view-error__actions' }, [
+            h('a', { class: 'view-error__action', href: '/' }, '返回首页')
+          ]),
+          h('pre', { class: 'view-error__detail' }, `Error: 无法加载 ${file}`)
         ])
     }
   })
@@ -103,15 +98,7 @@ for (const name of new Set(Object.values(routes))) {
     : MissingView(name)
 }
 
-// /login 是唯一不在 ./views 下的路由视图：同样按需加载，避免登录页代码进入全站入口包。
-const loginView = defineAsyncComponent({
-  loader: () => import('./accounts/LoginView.vue'),
-  loadingComponent: LoadingView,
-  errorComponent: ViewLoadError,
-  delay: 150,
-  timeout: 20000
-})
-
+// 公开登录页已下线；/login 不再由前端接管，由服务端按普通路由处理。
 function normalize(pathname) {
   let p = pathname || '/'
   p = p.replace(/\/index\.html$/i, '/')
@@ -123,76 +110,31 @@ const currentPath = ref(normalize(window.location.pathname))
 const menuOpen = ref(false)
 const headerEl = ref(null)
 const menuToggle = ref(null)
-// 视图（如 /compare 换年）用 history.replaceState 只改 query，pathname 不变时
-// popstate 不触发，loginReturnTo 会缓存旧 URL。由 popstate/hashchange 与视图
-// 派发的 ctamap:url-change 窄通知登记版本号强制刷新，不替换 history 原方法。
-const locationVersion = ref(0)
-const loginReturnTo = computed(() => {
-  locationVersion.value
-  const origin = window.location.origin
-  if (currentPath.value.toLowerCase() === '/login') {
-    const params = new URLSearchParams(window.location.search)
-    return sanitizeReturnTo(params.get('returnTo'), { origin })
-  }
-  return sanitizeReturnTo(
-    window.location.pathname + window.location.search + window.location.hash,
-    { origin }
-  )
-})
-const loginHref = computed(() => `/login/?returnTo=${encodeURIComponent(loginReturnTo.value)}`)
-
-// 审核员导航沿用旧 /api/session 角色合同（review/api.js）：仅云端已认证且 role 为
-// reviewer/admin 时开放 /review/；不读取公众账户 user 字段，不扩大权限。
-// 回环本机模式由 fetchSession 固定返回 mode:'local'，不探测 /api/session，也不挂角色。
-const reviewSession = ref({ mode: 'checking', authenticated: false, role: null, forbidden: false, message: '' })
-const reviewLinkHref = ref(null)
-// 审核员导航不是首屏内容：等浏览器空闲后再加载 review/api.js 并探测 /api/session，
-// 避免与首页地图/统计/下载请求争抢首屏连接，也避免把整份审阅 API 打进入口包。
-let reviewProbeCancel = null
-let reviewProbeDisposed = false
-function scheduleReviewSessionProbe() {
-  const run = async () => {
-    try {
-      const api = await import('./review/api.js')
-      if (reviewProbeDisposed) return
-      const result = await api.fetchSession()
-      if (reviewProbeDisposed) return
-      reviewSession.value = result
-      reviewLinkHref.value =
-        result.mode === 'cloud' && result.authenticated === true && api.isReviewRole(result.role)
-          ? '/review/'
-          : null
-    } catch {
-      if (reviewProbeDisposed) return
-      reviewSession.value = { mode: 'error', authenticated: false, role: null, forbidden: false, message: '' }
-    }
-  }
-  if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
-    const id = window.requestIdleCallback(run, { timeout: 2000 })
-    reviewProbeCancel = () => window.cancelIdleCallback(id)
-  } else {
-    const id = setTimeout(run, 300)
-    reviewProbeCancel = () => clearTimeout(id)
-  }
-}
 
 function toggleMenu() {
   menuOpen.value = !menuOpen.value
 }
 
-function closeMenu() {
+function closeMenu({ restoreFocus = false } = {}) {
+  if (!menuOpen.value) return
   menuOpen.value = false
+  if (restoreFocus) {
+    nextTick(() => {
+      if (!menuOpen.value) menuToggle.value?.focus()
+    })
+  }
 }
 
 function onNavClick(event) {
   const trigger = event.target.closest('a, button')
   if (!trigger) return
-  if (trigger.closest('[data-account-control]')) return
-  menuOpen.value = false
+  closeMenu()
 }
 
 function onDocumentKey(event) {
-  if (event.key === 'Escape' && menuOpen.value) closeMenu()
+  if (event.key !== 'Escape' || !menuOpen.value || event.defaultPrevented) return
+  event.preventDefault()
+  closeMenu({ restoreFocus: true })
 }
 
 function onDocumentClick(event) {
@@ -203,9 +145,15 @@ function onViewportResize() {
   if (window.innerWidth > 1050 && menuOpen.value) closeMenu()
 }
 
+function focusMainContent() {
+  const main = document.getElementById('main-content')
+  if (!main) return
+  main.focus()
+  main.scrollIntoView({ block: 'start' })
+}
+
 const currentView = computed(() => {
   const key = currentPath.value.toLowerCase()
-  if (key === '/login') return loginView
   const name = routes[key]
   return name ? lazyViews[name] : null
 })
@@ -217,7 +165,7 @@ const navItems = [
   { href: '/compare/', label: '双年对照', match: ['/compare'] },
   { href: '/download/', label: '数据下载', match: ['/download'] },
   { href: '/edit/', label: '协作修订', match: ['/edit'] },
-  { href: '/clues/', label: '提供线索', match: ['/clues'] }
+  { href: '/clues/', label: '留言与线索', match: ['/clues'] }
 ]
 
 function isActive(item) {
@@ -227,39 +175,22 @@ function isActive(item) {
 
 function onPopState() {
   currentPath.value = normalize(window.location.pathname)
-  locationVersion.value += 1
-}
-
-function onLocationNotify() {
-  locationVersion.value += 1
 }
 
 watch(currentPath, (p) => {
-  const key = p.toLowerCase()
-  document.title = titles[key] || 'CTAmap · 中国时序行政区划地图集'
+  applyRouteMeta(p)
 })
 
 onMounted(() => {
-  loadAuthSession()
-  scheduleReviewSessionProbe()
   window.addEventListener('popstate', onPopState)
-  window.addEventListener('hashchange', onLocationNotify)
-  window.addEventListener('ctamap:url-change', onLocationNotify)
   window.addEventListener('resize', onViewportResize)
   document.addEventListener('keydown', onDocumentKey)
   document.addEventListener('click', onDocumentClick)
-  document.title = titles[currentPath.value.toLowerCase()] || 'CTAmap · 中国时序行政区划地图集'
+  applyRouteMeta(currentPath.value)
 })
 
 onUnmounted(() => {
-  reviewProbeDisposed = true
-  if (reviewProbeCancel) {
-    reviewProbeCancel()
-    reviewProbeCancel = null
-  }
   window.removeEventListener('popstate', onPopState)
-  window.removeEventListener('hashchange', onLocationNotify)
-  window.removeEventListener('ctamap:url-change', onLocationNotify)
   window.removeEventListener('resize', onViewportResize)
   document.removeEventListener('keydown', onDocumentKey)
   document.removeEventListener('click', onDocumentClick)
@@ -268,6 +199,7 @@ onUnmounted(() => {
 
 <template>
   <template v-if="currentView">
+    <a class="skip-link" href="#main-content" @click.prevent="focusMainContent">跳到主要内容</a>
     <header ref="headerEl" class="site-header">
       <div class="wrap site-header__inner">
         <a class="brand" href="/" aria-label="CTAmap 首页">
@@ -333,13 +265,6 @@ onUnmounted(() => {
             :aria-current="isActive(item) ? 'page' : undefined"
           >{{ item.label }}</a>
           <QuickSearch :fallback-focus="menuToggle" />
-          <AccountControl :login-href="loginHref" />
-          <a
-            v-if="reviewLinkHref"
-            class="nav-account account-nav__review"
-            :href="reviewLinkHref"
-            data-reviewer-nav
-          >进入审阅</a>
           <a
             class="nav-github"
             href="https://github.com/ruiduobao/shengshixian.com"
@@ -359,7 +284,7 @@ onUnmounted(() => {
       </div>
     </header>
 
-    <main class="site-main">
+    <main id="main-content" class="site-main" tabindex="-1">
       <component :is="currentView" />
     </main>
 
@@ -367,6 +292,7 @@ onUnmounted(() => {
       <div class="wrap site-footer__inner">
         <nav class="site-footer__links" aria-label="页脚导航">
           <a href="/guide/">文档</a>
+          <a href="/review/">管理员审核台</a>
         </nav>
         <p>© 2026 CTAmap 项目组 · 供学术研究使用</p>
       </div>

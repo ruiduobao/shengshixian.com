@@ -1,26 +1,31 @@
 #!/usr/bin/env python3
 """Minimal production-shaped offline assembler for a Cloudflare Pages Advanced
-Mode auth-only overlay on the existing static VuePress site.
+Mode hardening overlay on the existing static VuePress site.
 
-This script:
+Public account login / registration / OAuth is retired.  This legacy entry:
+
   * copies every existing old static asset byte-for-byte (never rewrites old
     HTML/CSS/JS/downloads; refuses links/junctions);
-  * verifies the frozen cloud/accounts.mjs and cloud/mail-tencent-ses.mjs
-    SHA-256 bindings before bundling;
-  * adds only ``_worker.js``, ``login/index.html`` and auth-only header rules,
-    plus missing legacy URL alias rules in ``_redirects``;
+  * verifies the frozen cloud/accounts.mjs / session.mjs / review-identity.mjs
+    / mail-tencent-ses.mjs / worker-template / route-map / esbuild SHA-256
+    bindings before bundling, even though the overlay worker no longer imports
+    accounts.mjs (historical integrity + rollback checks stay intact);
+  * adds only ``_worker.js``, headers and legacy URL alias rules; it NEVER
+    creates a login page and the worker answers ``/api/auth/*`` with a hardened
+    JSON 404 instead of delegating to the retired account handler;
   * merges (never blindly overwrites) an existing ``_headers``/``_redirects``:
-    old lines are preserved, required ``/api/auth/*`` headers are inserted or
-    verified, missing alias rules are appended, and conflicts fail closed;
+    old lines are preserved, required ``/api/auth/*`` no-store headers are
+    inserted or verified, missing alias rules are appended, and conflicts fail
+    closed (old auth/private protection stays in place);
   * never talks to Cloudflare, never runs wrangler, never touches git and never
     uploads anything.
 
-The worker template ``auth_overlay_worker.mjs`` handles only ``/api/auth/*``
-(via the real accounts.mjs), preserves old alias redirects, and returns every
-other request unchanged through ``env.ASSETS.fetch(request)``.  Dynamic auth
-responses always carry no-store/no-cache/no-referrer headers in the worker
-itself, independent of whether Pages applies ``_headers`` to worker output.
-Old static responses do not get the auth-only Referrer-Policy header.
+The worker template ``auth_overlay_worker.mjs`` serves no login/registration/
+OAuth handler, preserves old alias redirects, and returns every other request
+unchanged through ``env.ASSETS.fetch(request)``.  Dynamic retired-auth responses
+carry no-store/no-cache/no-referrer headers in the worker itself, independent of
+whether Pages applies ``_headers`` to worker output.  Old static responses do
+not get the auth-only Referrer-Policy header.
 
 Usage:
   python -B cloud/package_auth_overlay.py \
@@ -58,8 +63,8 @@ FROZEN_IDENTITY_LF_SHA256 = "80375087063be07cb3ae2c5d296b40bd6b77358ebfbd3eb0f85
 FROZEN_IDENTITY_GIT_BLOB = "3ec34c3913b0877926b9296d807b129d6cfbf675"
 FROZEN_ROUTE_MAP_LF_SHA256 = "22d1c7ac1defbf07ddff8d843c37b0e228c450062793c34a698d8bdc045de0a5"
 FROZEN_ROUTE_MAP_GIT_BLOB = "24b78cd356e8f336759369ea790c941e17c323cd"
-FROZEN_WORKER_TEMPLATE_LF_SHA256 = "723ac5e210c9e22dc43cde178bceeec6522340b1e7ed1c976fbed4b47f2447a9"
-FROZEN_WORKER_TEMPLATE_GIT_BLOB = "75bf45f11b2f3e21c2e61e30d552ebeeddd589cf"
+FROZEN_WORKER_TEMPLATE_LF_SHA256 = "127a6a37067ed76b38599e6125bbdeb06b961b4e1578e6b933f6709487977446"
+FROZEN_WORKER_TEMPLATE_GIT_BLOB = "623c92d74ffc42da9913d2433bf255ec2217eab2"
 FROZEN_ESBUILD_WRAPPER_SHA256 = "3d1037d9a128440856daec17f4358ebb465b73823858a88a5fe1ce702cc17944"
 FROZEN_ESBUILD_BINARY_SHA256 = "cae1bbc86f4df800b01d99e28aea0a154b02243de6797e98f48a9b88a64a7be0"
 ALLOWED_ALIAS_STATUSES = (301, 302, 307, 308)
@@ -76,115 +81,13 @@ AUTH_REQUIRED_HEADERS = (
 )
 CONFIG_FILES = ("_headers", "_redirects")
 FORBIDDEN_BUNDLE_SYMBOLS = (
+    "handleAuth",
     "handleProposals",
     "handleClues",
     "handleTopology",
     "handleNativeFeatures",
     "handleNativeAnnual",
 )
-LOGIN_HTML = """<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="referrer" content="no-referrer">
-  <title>GitHub 登录 · CTAmap</title>
-</head>
-<body>
-  <main>
-    <h1>CTAmap GitHub 登录</h1>
-    <p id="auth-status" role="status" aria-live="polite">正在检查登录状态…</p>
-    <section id="logged-out-actions" hidden>
-      <p><a id="github-login" class="login-button" href="/api/auth/github?returnTo=%2Flogin%2F">使用 GitHub 登录</a></p>
-    </section>
-    <section id="logged-in-actions" hidden>
-      <p>当前账户：<strong id="auth-user"></strong></p>
-      <p><button id="logout-button" type="button">退出登录</button></p>
-      <p id="logout-status" role="status" aria-live="polite"></p>
-    </section>
-    <p><a id="back-home" href="/">返回旧站首页</a></p>
-  </main>
-  <script>
-    (function () {
-      var statusEl = document.getElementById('auth-status');
-      var userEl = document.getElementById('auth-user');
-      var loggedOutActions = document.getElementById('logged-out-actions');
-      var loggedInActions = document.getElementById('logged-in-actions');
-      var logoutButton = document.getElementById('logout-button');
-      var logoutStatus = document.getElementById('logout-status');
-      var loggedIn = false;
-
-      function renderUnavailable(message) {
-        loggedIn = false;
-        userEl.textContent = '';
-        logoutStatus.textContent = '';
-        loggedOutActions.hidden = true;
-        loggedInActions.hidden = true;
-        statusEl.textContent = message;
-      }
-      function renderLoggedOut() {
-        if (!loggedIn) logoutButton.disabled = false;
-        loggedIn = false;
-        userEl.textContent = '';
-        logoutStatus.textContent = '';
-        loggedOutActions.hidden = false;
-        loggedInActions.hidden = true;
-        statusEl.textContent = '未登录';
-      }
-      function renderLoggedIn(name) {
-        loggedIn = true;
-        userEl.textContent = name;
-        logoutStatus.textContent = '';
-        logoutButton.disabled = false;
-        loggedOutActions.hidden = true;
-        loggedInActions.hidden = false;
-        statusEl.textContent = '已登录：' + name;
-      }
-      function applySession(data) {
-        if (!data || !data.providers || !data.providers.github) {
-          renderUnavailable('GitHub 登录暂不可用');
-          return;
-        }
-        if (data.user && data.user.name) renderLoggedIn(data.user.name);
-        else renderLoggedOut();
-      }
-      function loadSession() {
-        return fetch('/api/auth/session', { credentials: 'same-origin' })
-          .then(function (r) {
-            if (!r.ok) throw new Error('session');
-            return r.json();
-          });
-      }
-      logoutButton.addEventListener('click', function () {
-        if (!loggedIn) return;
-        logoutButton.disabled = true;
-        logoutStatus.textContent = '正在退出…';
-        fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' })
-          .then(function (r) {
-            if (!r.ok) throw new Error('logout');
-            return r.json();
-          })
-          .then(function (data) {
-            if (!data || data.ok !== true) throw new Error('logout');
-            return loadSession().then(applySession);
-          })
-          .catch(function () {
-            // Keep the current logged-in account/state visible and explain failure.
-            logoutButton.disabled = false;
-            logoutStatus.textContent = '退出失败，请稍后重试';
-          });
-      });
-      loadSession()
-        .then(applySession)
-        .catch(function () { renderUnavailable('登录服务暂不可用'); });
-    })();
-  </script>
-</body>
-</html>
-"""
-
-
-
 class OverlayError(ValueError):
     """A safe, user-facing packaging error."""
 
@@ -862,9 +765,7 @@ def build(static_root, output, accounts, compat, *, worker_template=None, esbuil
                 raise OverlayError(f"old static asset changed during copy: {rel}")
         (publish / "_headers").write_bytes(merged_headers)
         (publish / "_redirects").write_bytes(merged_redirects)
-        login_bytes = LOGIN_HTML.encode("utf-8")
-        (publish / "login").mkdir(parents=True, exist_ok=True)
-        (publish / "login" / "index.html").write_bytes(login_bytes)
+        # Public login is retired: no login/index.html is generated.
         worker_target, worker_report = _bundle_worker(
             accounts_path, template_path, compat_path, esbuild_path, workdir,
             bindings=bindings,
@@ -877,8 +778,10 @@ def build(static_root, output, accounts, compat, *, worker_template=None, esbuil
                 continue
             if not (publish / rel).is_file() or _sha256_file(publish / rel) != digest:
                 raise OverlayError(f"old static asset is not byte-identical in output: {rel}")
-        if not (publish / "_worker.js").is_file() or not (publish / "login" / "index.html").is_file():
+        if not (publish / "_worker.js").is_file():
             raise OverlayError("overlay output is missing required files")
+        if "login/index.html" not in input_hashes and (publish / "login" / "index.html").exists():
+            raise OverlayError("overlay output unexpectedly contains a login page")
 
         if output_path.exists():
             output_path.rmdir()
@@ -913,7 +816,7 @@ def build(static_root, output, accounts, compat, *, worker_template=None, esbuil
             expected_added.append("_headers")
         if "_redirects" not in input_hashes:
             expected_added.append("_redirects")
-        expected_added.extend(["_worker.js", "login/index.html"])
+        expected_added.extend(["_worker.js"])
         if sorted(expected_added) != added_files:
             raise OverlayError(f"unexpected added files: {added_files}")
 
@@ -941,8 +844,8 @@ def build(static_root, output, accounts, compat, *, worker_template=None, esbuil
             "compat_route_map_lf_sha256": bindings["route_map"]["lf_sha256"],
             "compat_route_map_git_blob_sha1": bindings["route_map"]["git_blob_sha1"],
             **worker_report,
-            "login_page_sha256": _sha256_bytes(login_bytes),
-            "login_page_bytes": len(login_bytes),
+            "login_enabled": False,
+            "public_login_retired": True,
             "old_static_files": len(input_hashes) - len([r for r in CONFIG_FILES if r in input_hashes]),
             "old_static_manifest_sha256": _manifest_digest(input_hashes),
             "old_assets_unchanged": True,

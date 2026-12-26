@@ -278,6 +278,41 @@ def project_rings(rings):
     return out
 
 
+# Radius (viewBox units) of the marker drawn for units too small to keep a
+# visible outline at this scale, e.g. Macao (~0.05° across ≈ 1 px).
+MIN_MARKER_RADIUS = 1.6
+
+
+def marker_path(px, py):
+    """A small diamond centred on (px, py) so tiny units stay drawable."""
+    x, y = int(round(float(px))), int(round(float(py)))
+    r = MIN_MARKER_RADIUS
+    pts = [
+        (int(round(x + r)), y),
+        (x, int(round(y + r))),
+        (int(round(x - r)), y),
+        (x, int(round(y - r))),
+    ]
+    unique = []
+    for p in pts:
+        if p not in unique:
+            unique.append(p)
+    if len(unique) < 3:
+        return ""
+    x0, y0 = unique[0]
+    seg = ["M" + _join_nums((x0, y0))]
+    cx, cy = x0, y0
+    deltas = []
+    for x1, y1 in unique[1:]:
+        deltas.extend((x1 - cx, y1 - cy))
+        cx, cy = x1, y1
+    if not deltas:
+        return ""
+    seg.append("l" + _join_nums(deltas))
+    seg.append("Z")
+    return "".join(seg)
+
+
 def project_points(points):
     if not points:
         return []
@@ -295,7 +330,23 @@ def project_points(points):
 
 
 def is_carrier(props):
-    name = str(props.get("name", ""))
+    """True when a province row is a coverage carrier, not an administrative unit.
+
+    Mirrors ``tools/overview/build_overview._is_carrier`` exactly so home and
+    overview agree on the province code set for every year (DA4-009):
+
+    1. ``identity.isCarrier == True`` is authoritative.
+    2. Descriptive carrier names (``…覆盖`` / ``…待核`` / ``无省级归属…``) are
+       skipped, as on the front end.
+    3. A name that is *exactly* one marker word is a placeholder name, not a
+       carrier signal.
+    """
+    identity = props.get("identity")
+    if isinstance(identity, dict) and identity.get("isCarrier") is True:
+        return True
+    name = str(props.get("name") or "").strip()
+    if name in CARRIER_MARKERS:
+        return False
     return any(m in name for m in CARRIER_MARKERS)
 
 
@@ -456,15 +507,28 @@ def main():
             if gid not in path_cache:
                 # Full-resolution rings for the province silhouette, simplified.
                 raw_rings = []
+                largest_ring = None
+                largest_area = -1.0
                 for poly in poly_parts(u["geom"]):
                     outer = np.asarray(poly[0], dtype=np.float64)
                     area = abs(ring_area_signed(outer))
+                    if area > largest_area:
+                        largest_ring, largest_area = outer, area
                     if area < MIN_RING_AREA:
                         continue
                     cx, cy = float(outer[:, 0].mean()), float(outer[:, 1].mean())
                     if area < ISLAND_MAX_AREA * 0.2 and in_scs(cx, cy) and len(outer) <= 12:
                         continue
                     simp = rd(outer, args.tol)
+                    if len(simp) >= 4:
+                        simp[-1] = simp[0]
+                        raw_rings.append(simp)
+                if not raw_rings and largest_ring is not None:
+                    # Units smaller than MIN_RING_AREA (e.g. Macao, ~0.001 deg²)
+                    # would otherwise export an empty `path`, leaving an
+                    # undrawable unit in the 78-year list. Keep their largest
+                    # ring so every feature stays selectable and renderable.
+                    simp = rd(largest_ring, args.tol * 0.25)
                     if len(simp) >= 4:
                         simp[-1] = simp[0]
                         raw_rings.append(simp)
@@ -478,6 +542,34 @@ def main():
                     if xs
                     else None
                 )
+                if not path or (bbox and (bbox[2] - bbox[0] < 2 or bbox[3] - bbox[1] < 2)):
+                    # Last resort: the outline collapsed to (at most) one or two
+                    # viewBox units — a speck that is neither visible nor
+                    # reliably clickable. Draw a fixed-size diamond at the
+                    # unit's projected centre so every unit in the 78-year list
+                    # has a non-empty, visible `path`.
+                    centre = None
+                    if islands:
+                        # `islands` are lon/lat centroids; project them once more.
+                        x, y = to_px(np.array([islands[0][0]]), np.array([islands[0][1]]))
+                        centre = [float(x[0]), float(y[0])]
+                    elif largest_ring is not None:
+                        x, y = to_px(
+                            np.array([float(largest_ring[:, 0].mean())]),
+                            np.array([float(largest_ring[:, 1].mean())]),
+                        )
+                        centre = [float(x[0]), float(y[0])]
+                    if centre is not None:
+                        marker = marker_path(centre[0], centre[1])
+                        if marker:
+                            path = marker
+                            r = MIN_MARKER_RADIUS
+                            bbox = [
+                                round(centre[0] - r, 1),
+                                round(centre[1] - r, 1),
+                                round(centre[0] + r, 1),
+                                round(centre[1] + r, 1),
+                            ]
                 path_cache[gid] = (path, dots, bbox)
             path, dots, bbox = path_cache[gid]
 

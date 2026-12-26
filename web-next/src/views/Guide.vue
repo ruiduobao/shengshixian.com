@@ -38,7 +38,7 @@ const annualDocs = [
     <header class="guide-head">
       <h1>资料目录与使用说明</h1>
       <aside class="scope-note" aria-label="使用范围说明">
-        <p>本站年度数据统一为 CTAmap 团队修订公开版（1949–2026），为团队修订后的原始精度成果，几何保留原始顶点，不提供简化版；地图年份以页面目录及 <code>/api/years</code> 为准，可下载年份与范围以 <code>/api/files</code> 原生精度实际范围（<code>scope.availableYears</code> / 实际文件年份）为准，空范围不提供下载兜底。使用前请核对<a href="#notes">数据说明</a>与<a href="#citation">引用许可</a>。</p>
+        <p>本站年度数据统一为 CTAmap 团队修订公开版（1949–2026），为团队修订后的原始精度成果，几何保留原始顶点，不提供简化版；地图年份以页面目录为准，可下载年份与范围以页面实际提供范围为准，空范围不提供下载兜底。使用前请核对<a href="#notes">数据说明</a>与<a href="#citation">引用许可</a>。</p>
       </aside>
     </header>
 
@@ -141,7 +141,7 @@ const annualDocs = [
       <section class="year-block" aria-labelledby="catalog-years">
         <div class="year-block__head">
           <h3 id="catalog-years">年度资料 · 1949–2026（附旧站历史文档存档）</h3>
-          <p>本站年度资料范围为 1949–2026，统一采用 CTAmap 团队修订公开版，详情入口按 <code>/years/YYYY/</code> 提供（如 <a href="/years/1949/">1949 年</a>、<a href="/years/2026/">2026 年</a>），地图可选年份以页面目录及 <code>/api/years</code> 为准，下载可选年份与范围以 <code>/api/files</code> 原生精度实际范围为准，空范围不回退默认年份。下列年份链接仅为旧站历史年度文档存档，不属于本站公开版本范围。</p>
+          <p>本站年度资料范围为 1949–2026，统一采用 CTAmap 团队修订公开版，详情入口按 <code>/years/YYYY/</code> 提供（如 <a href="/years/1949/">1949 年</a>、<a href="/years/2026/">2026 年</a>），地图可选年份以页面目录为准，下载可选年份与范围以页面实际提供范围为准，空范围不回退默认年份。下列年份链接仅为旧站历史年度文档存档，不属于本站公开版本范围。</p>
         </div>
         <ul class="year-links">
           <li v-for="doc in annualDocs" :key="doc.year">
@@ -234,13 +234,10 @@ const annualDocs = [
           <h3>早期原生县面与网站分级参考层</h3>
           <p>
             <strong>1949 原生县面存在严重错位，不要将原生导出当作可用位置图层。</strong>
-            早期位置请用配套分级参考包
-            <code>CTAmap_1949_1979_R1_分级参考/</code>，例如
-            <code>1958/T1958_reference.gpkg</code>；逐年原生包位于
-            <code>CTAmap_1949_2026_R1_GPKG/</code>。以上路径为内部溯源资料名称（R1 仅作溯源标识，不是公开版本名）；本站公开版本统一为 CTAmap 团队修订公开版（1949–2026）。
+            早期位置请使用配套的分级参考数据包（例如 1958 年参考包）；逐年数据使用原精度年度包。本站公开版本统一为 CTAmap 团队修订公开版（1949–2026）。
           </p>
           <p>
-            网站的分级参考层（<code>reference</code>）经位置分级与筛选，用于展示与定位；原生导出层保留原始记录，可能含错位、NULL 几何与未复核属性。原生记录数与名录匹配数都不是行政单位统计。
+            网站的分级参考层经位置分级与筛选，用于展示与定位；原生导出层保留原始记录，可能含错位、空几何与未复核属性。原生记录数与名录匹配数都不是行政单位统计。
           </p>
           <p>
             1949–1979 年旧层属参考级，仍待逐界证实；早期同年强参照可能与伯克利同源，不能当作独立史证或认证结论。辅助点图层也非当年实测点，使用时须查看点类型、证据类型、来源年份与借用年限。
@@ -253,7 +250,7 @@ const annualDocs = [
             全部图层为 WGS 84 地理坐标（EPSG:4326），GCJ-02 加偏已反解去除。边界为研究性重建，不是法定勘界成果，不得用于行政裁决、权属认定或官方边界主张。
           </p>
           <p>
-            早期图层与部分年份可能存在位置错位、拓扑错误或属性误差；少量 NULL 几何按原样保留，不以空面或零面积面替代。使用前请在目标区域叠加核对，并在成果中说明所用版本与不确定性。
+            早期图层与部分年份可能存在位置错位、拓扑错误或属性误差；少量空几何按原样保留，不以空面或零面积面替代。使用前请在目标区域叠加核对，并在成果中说明所用版本与不确定性。
           </p>
         </article>
       </div>
@@ -266,7 +263,7 @@ const annualDocs = [
       </div>
 
       <p class="section__lead">
-        本站现行公开版本统一为 CTAmap 团队修订公开版（1949–2026），所有年份采用同一公开版本口径，地图年份以页面目录及 <code>/api/years</code> 为准，下载年份以 <code>/api/files</code> 原生精度实际范围为准，空范围无兜底。Zenodo 另行保留历史出版记录 v2.0（2000–2026）；该记录及其 CC BY 4.0 仅适用于旧记录覆盖内容，不替代本站现行版本，也不将其许可映射到现行团队版。
+        本站现行公开版本统一为 CTAmap 团队修订公开版（1949–2026），所有年份采用同一公开版本口径，地图年份以页面目录为准，下载年份以页面实际提供范围为准，空范围无兜底。Zenodo 另行保留历史出版记录 v2.0（2000–2026）；该记录及其 CC BY 4.0 仅适用于旧记录覆盖内容，不替代本站现行版本，也不将其许可映射到现行团队版。
       </p>
 
       <p class="link-line">
@@ -344,11 +341,18 @@ const annualDocs = [
 </template>
 
 <style scoped>
+/* 页面根：作为容器查询的查询容器（现代浏览器）。
+   不支持 container-type 的旧浏览器会忽略这两个属性，
+   响应式回退到本文件末尾 @supports not 内的视口媒体查询。 */
 .guide {
   max-width: 1080px;
   margin: 0 auto;
-  padding: clamp(40px, 5vw, 68px) 32px 96px;
-  color: var(--ink, #142f40);
+  /* 流式内边距：窄屏平滑收窄，不再依赖 720px 断点跳变；
+     桌面端取值与旧固定值一致（上 68 / 左右 32 / 下 96）。 */
+  padding: clamp(32px, 5vw, 68px) clamp(20px, 4vw, 32px) clamp(72px, 8vw, 96px);
+  color: var(--color-text);
+  container-type: inline-size;
+  container-name: guide;
 }
 
 .guide-head {
@@ -357,7 +361,7 @@ const annualDocs = [
   gap: 48px;
   align-items: end;
   padding-bottom: 32px;
-  border-bottom: 1px solid var(--line, #e3ded2);
+  border-bottom: 1px solid var(--color-border);
 }
 
 .guide-head h1 {
@@ -367,14 +371,15 @@ const annualDocs = [
   font-weight: 600;
   line-height: 1.16;
   letter-spacing: -0.015em;
+  text-wrap: balance;
 }
 
 .scope-note {
   padding: 4px 0 4px 18px;
-  border-left: 2px solid var(--teal, #087f78);
+  border-left: 2px solid var(--color-accent);
   font-size: 13px;
   line-height: 1.75;
-  color: var(--ink-soft, #3c5766);
+  color: var(--color-text-secondary);
 }
 
 .scope-note a {
@@ -393,7 +398,8 @@ const annualDocs = [
 .toc a {
   position: relative;
   padding-left: 13px;
-  color: var(--ink-soft, #3c5766);
+  color: var(--color-text-secondary);
+  text-underline-offset: 0.18em;
 }
 
 .toc a::before {
@@ -403,16 +409,22 @@ const annualDocs = [
   top: 0.72em;
   width: 5px;
   height: 1px;
-  background: var(--teal, #087f78);
+  background: var(--color-accent);
 }
 
 .toc a:hover {
-  color: var(--teal-deep, #05635e);
+  color: var(--color-accent-strong);
 }
 
 .section {
   margin-top: 54px;
-  scroll-margin-top: calc(var(--header-h, 72px) + 24px);
+  scroll-margin-top: calc(var(--header-h) + var(--space-6));
+}
+
+/* 锚点目标统一预留吸顶页头高度（#notes/#citation 为 .section；
+   #early-data 是 note--alert，单独补一条）。 */
+.note--alert {
+  scroll-margin-top: calc(var(--header-h) + var(--space-6));
 }
 
 .section__head {
@@ -420,7 +432,7 @@ const annualDocs = [
   align-items: baseline;
   gap: 14px;
   padding-bottom: 13px;
-  border-bottom: 1px solid var(--line, #e3ded2);
+  border-bottom: 1px solid var(--color-border);
 }
 
 .section__index {
@@ -428,7 +440,8 @@ const annualDocs = [
   font-size: 11.5px;
   font-weight: 600;
   letter-spacing: 0.1em;
-  color: var(--teal, #087f78);
+  /* 小号编号用加深一档的强调色，保证 ≥4.5:1（--color-accent 仅 4.62 且用于装饰/大字号）。 */
+  color: var(--color-accent-strong);
 }
 
 .section__head h2 {
@@ -437,6 +450,7 @@ const annualDocs = [
   font-size: clamp(24px, 2.6vw, 31px);
   font-weight: 600;
   line-height: 1.25;
+  text-wrap: balance;
 }
 
 .section__lead {
@@ -444,14 +458,14 @@ const annualDocs = [
   margin-top: 17px;
   font-size: 14.5px;
   line-height: 1.85;
-  color: var(--ink-soft, #3c5766);
+  color: var(--color-text-secondary);
 }
 
 .steps {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-  margin: 24px 0 0;
+  gap: var(--space-4);
+  margin: var(--space-6) 0 0;
   padding: 0;
   list-style: none;
 }
@@ -460,9 +474,11 @@ const annualDocs = [
   display: flex;
   flex-direction: column;
   padding: 21px 21px 23px;
-  border: 1px solid var(--line, #e3ded2);
-  border-top: 2px solid var(--ink, #142f40);
-  background: rgba(255, 255, 255, 0.62);
+  border: 1px solid var(--color-border);
+  border-top: 2px solid var(--color-text);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-soft);
 }
 
 .step h3 {
@@ -470,20 +486,22 @@ const annualDocs = [
   font-family: var(--font-serif);
   font-size: 18px;
   font-weight: 600;
+  text-wrap: balance;
 }
 
 .step p {
   flex: 1;
   font-size: 13.5px;
   line-height: 1.75;
-  color: var(--ink-soft, #3c5766);
+  color: var(--color-text-secondary);
 }
 
 .step a {
   margin-top: 13px;
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--teal-deep, #05635e);
+  color: var(--color-accent-strong);
+  text-underline-offset: 0.18em;
 }
 
 .catalog {
@@ -500,11 +518,12 @@ const annualDocs = [
   font-size: 17px;
   font-weight: 600;
   line-height: 1.4;
+  text-wrap: balance;
 }
 
 .catalog-group > h3 {
   padding-bottom: 8px;
-  border-bottom: 1px solid var(--line-strong, #cfc7b6);
+  border-bottom: 1px solid var(--color-border-strong);
 }
 
 .doc-list {
@@ -517,25 +536,33 @@ const annualDocs = [
   display: flex;
   flex-direction: column;
   padding: 11px 0;
-  border-bottom: 1px dotted var(--line-strong, #cfc7b6);
+  border-bottom: 1px dotted var(--color-border-strong);
 }
 
 .doc-list a {
   font-size: 14.5px;
   font-weight: 600;
   line-height: 1.5;
-  color: var(--ink, #142f40);
+  color: var(--color-text);
+  text-underline-offset: 0.18em;
 }
 
 .doc-list a:hover {
-  color: var(--teal-deep, #05635e);
+  color: var(--color-accent-strong);
+  text-decoration: underline;
+  text-decoration-color: currentColor;
+}
+
+.doc-list a:focus-visible {
+  text-decoration: underline;
+  text-decoration-color: currentColor;
 }
 
 .doc-list span {
   margin-top: 2px;
   font-size: 12.5px;
   line-height: 1.6;
-  color: var(--ink-muted, #6b7f8a);
+  color: var(--color-text-muted);
 }
 
 .year-block {
@@ -549,12 +576,13 @@ const annualDocs = [
   justify-content: space-between;
   gap: 6px 22px;
   padding-bottom: 8px;
-  border-bottom: 1px solid var(--line-strong, #cfc7b6);
+  border-bottom: 1px solid var(--color-border-strong);
 }
 
 .year-block__head p {
   font-size: 12px;
-  color: var(--ink-muted, #6b7f8a);
+  line-height: 1.7;
+  color: var(--color-text-muted);
 }
 
 .year-links {
@@ -569,21 +597,32 @@ const annualDocs = [
 .year-links a {
   display: block;
   padding: 7px 4px;
-  border: 1px solid var(--line, #e3ded2);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-control);
-  background: rgba(255, 255, 255, 0.55);
-  color: var(--ink-soft, #3c5766);
+  background: var(--color-surface-raised);
+  color: var(--color-text-secondary);
   font-size: 12.5px;
   line-height: 1.4;
   text-align: center;
   font-variant-numeric: tabular-nums;
-  transition: border-color 0.18s ease, background-color 0.18s ease, color 0.18s ease;
+  text-decoration: none;
+  transition:
+    border-color var(--duration-base) var(--ease-standard),
+    background-color var(--duration-base) var(--ease-standard),
+    color var(--duration-base) var(--ease-standard);
 }
 
 .year-links a:hover {
-  border-color: var(--teal, #087f78);
-  background: #ffffff;
-  color: var(--teal-deep, #05635e);
+  border-color: var(--color-accent);
+  background: var(--color-surface-raised);
+  color: var(--color-accent-strong);
+}
+
+/* 键盘聚焦：在全局 focus-visible 轮廓之外，再给年份格一点底色反馈，
+   轮廓本身由 base.css 统一提供（2px 青绿 + 2px 偏移），这里不重复画环。 */
+.year-links a:focus-visible {
+  background: var(--color-accent-wash);
+  border-color: var(--color-accent-strong);
 }
 
 .catalog-group--wide {
@@ -598,17 +637,22 @@ const annualDocs = [
 
 .notes {
   display: grid;
-  gap: 24px;
-  margin-top: 24px;
+  gap: var(--space-6);
+  margin-top: var(--space-6);
 }
 
 .note {
   padding-left: 18px;
-  border-left: 2px solid var(--line-strong, #cfc7b6);
+  border-left: 2px solid var(--color-border-strong);
 }
 
+/* 早期数据警示块：除左边框外再加一层极浅青绿底，
+   不只依赖颜色——标题与正文本身已含“严重错位/不要”等文字警示。 */
 .note--alert {
-  border-left-color: var(--teal, #087f78);
+  border-left-color: var(--color-accent);
+  background: var(--color-accent-wash);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  padding: 14px 18px 14px 18px;
 }
 
 .note h3 {
@@ -616,31 +660,37 @@ const annualDocs = [
   font-family: var(--font-serif);
   font-size: 17px;
   font-weight: 600;
+  text-wrap: balance;
 }
 
 .note p {
   max-width: 72ch;
   font-size: 14.5px;
   line-height: 1.88;
-  color: var(--ink-soft, #3c5766);
+  color: var(--color-text-secondary);
 }
 
 .note p + p {
   margin-top: 8px;
 }
 
+.note a {
+  text-underline-offset: 0.18em;
+}
+
 .note strong {
-  color: var(--ink, #142f40);
+  color: var(--color-text);
   font-weight: 600;
 }
 
 .note code {
   padding: 1px 4px;
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-xs);
-  background: rgba(20, 47, 64, 0.055);
+  background: var(--color-ink-wash);
   font-family: var(--font-mono);
   font-size: 0.88em;
-  color: var(--ink, #142f40);
+  color: var(--color-text);
   overflow-wrap: anywhere;
 }
 
@@ -648,12 +698,18 @@ const annualDocs = [
   margin-top: 14px;
   font-size: 13px;
   line-height: 1.8;
-  color: var(--ink-soft, #3c5766);
+  color: var(--color-text-secondary);
+}
+
+.link-line a {
+  overflow-wrap: anywhere;
+  text-underline-offset: 0.18em;
 }
 
 .link-line span {
   margin: 0 6px;
-  color: var(--line-strong, #cfc7b6);
+  /* 装饰性分隔点（aria-hidden），沿用旧版浅边线色，不参与文本对比。 */
+  color: var(--color-border-strong);
 }
 
 .subhead {
@@ -661,6 +717,7 @@ const annualDocs = [
   font-family: var(--font-serif);
   font-size: 16px;
   font-weight: 600;
+  text-wrap: balance;
 }
 
 .cite-list {
@@ -668,7 +725,7 @@ const annualDocs = [
   padding-left: 20px;
   font-size: 13.5px;
   line-height: 1.8;
-  color: var(--ink-soft, #3c5766);
+  color: var(--color-text-secondary);
 }
 
 .cite-list li {
@@ -678,14 +735,22 @@ const annualDocs = [
 }
 
 .cite-list li::marker {
-  color: var(--teal, #087f78);
+  color: var(--color-accent-strong);
+}
+
+.cite-list a {
+  overflow-wrap: anywhere;
+  text-underline-offset: 0.18em;
 }
 
 .license-box {
   margin-top: 22px;
   padding: 17px 20px;
-  border: 1px solid var(--line, #e3ded2);
-  background: rgba(255, 255, 255, 0.62);
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--color-accent-strong);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-soft);
 }
 
 .license-box__label {
@@ -693,14 +758,14 @@ const annualDocs = [
   font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.16em;
-  color: var(--ink-muted, #6b7f8a);
+  color: var(--color-text-muted);
 }
 
 .license-box p:last-child {
   max-width: 72ch;
   font-size: 13px;
   line-height: 1.8;
-  color: var(--ink-soft, #3c5766);
+  color: var(--color-text-secondary);
 }
 
 .feedback {
@@ -710,15 +775,16 @@ const annualDocs = [
 .feedback blockquote {
   margin: 0 0 14px;
   padding: 15px 18px;
-  border-left: 3px solid var(--teal, #087f78);
-  background: rgba(8, 127, 120, 0.045);
+  border-left: 3px solid var(--color-accent);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  background: var(--color-accent-wash);
 }
 
 .feedback p {
   max-width: 74ch;
   font-size: 13.5px;
   line-height: 1.85;
-  color: var(--ink-soft, #3c5766);
+  color: var(--color-text-secondary);
 }
 
 .feedback p + p {
@@ -730,10 +796,54 @@ const annualDocs = [
   margin-top: 12px;
   font-size: 12px;
   line-height: 1.7;
-  color: var(--ink-muted, #6b7f8a);
+  color: var(--color-text-muted);
 }
 
-@media (max-width: 860px) {
+.feedback__source a {
+  text-underline-offset: 0.18em;
+}
+
+/* 正文行内链接（段落 / 范围说明 / 引用 / 来源中的 <a>）默认加下划线，
+   不仅靠颜色区分链接与正文（WCAG 1.4.1）。导航目录、步骤卡片、文档链接列表、
+   年份格等自成区块的链接组不在此列——它们另有布局、字重、底色或箭头示能。
+   下划线与链接文字同用加深强调色（--color-accent-strong，纸面约 6.75:1）。 */
+.scope-note a,
+.year-block__head p a,
+.note p a,
+.link-line a,
+.cite-list a,
+.feedback__source a {
+  text-decoration: underline;
+  text-decoration-color: var(--color-accent-strong);
+  text-underline-offset: 0.18em;
+}
+
+.scope-note a:hover,
+.year-block__head p a:hover,
+.note p a:hover,
+.link-line a:hover,
+.cite-list a:hover,
+.feedback__source a:hover {
+  color: var(--color-accent-strong);
+  text-decoration-color: currentColor;
+}
+
+/* ---------- 现代 CSS 增强（带旧浏览器回退） ---------- */
+
+/* :has() 渐进增强：文档列表行在其链接被悬停或键盘聚焦时，整行泛起浅青绿底，
+   把“链接 + 说明文字”在视觉上归为一组，并强化键盘焦点的上下文。
+   不支持 :has() 的浏览器整条规则被忽略——链接变色与全局 focus-visible
+   轮廓仍然生效（即旧体验），不影响任何布局、内容与文本。 */
+.doc-list li:has(a:hover),
+.doc-list li:has(a:focus-visible) {
+  /* 只改底色，不动 padding/边框/尺寸，保证悬停与键盘聚焦时零布局位移。 */
+  background: var(--color-accent-wash);
+}
+
+/* 容器查询：组件/区块按页面根容器宽度自适应，而非视口宽度。
+   支持 container queries 的现代浏览器走这里；不支持时由文件末尾
+   @supports not 内的等价视口媒体查询兜底（规则与旧版一致）。 */
+@container guide (max-width: 860px) {
   .guide-head {
     grid-template-columns: 1fr;
     gap: 26px;
@@ -754,11 +864,7 @@ const annualDocs = [
   }
 }
 
-@media (max-width: 720px) {
-  .guide {
-    padding: 32px 20px 72px;
-  }
-
+@container guide (max-width: 720px) {
   .guide-head {
     padding-bottom: 26px;
   }
@@ -772,9 +878,83 @@ const annualDocs = [
   }
 }
 
+/* 旧浏览器回退：不支持容器查询（@container）时，沿用视口媒体查询。
+   注意：.guide 的流式 padding 已用 clamp() 平滑收窄，无需在此重复。 */
+@supports not (container-type: inline-size) {
+  @media (max-width: 860px) {
+    .guide-head {
+      grid-template-columns: 1fr;
+      gap: 26px;
+      align-items: start;
+    }
+
+    .steps {
+      grid-template-columns: 1fr;
+    }
+
+    .catalog {
+      grid-template-columns: 1fr;
+      gap: 30px;
+    }
+
+    .doc-list--rows {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  @media (max-width: 720px) {
+    .guide-head {
+      padding-bottom: 26px;
+    }
+
+    .section {
+      margin-top: 44px;
+    }
+
+    .year-links {
+      grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
+    }
+  }
+}
+
+/* 减少动态：本页仅年份格有颜色/边框过渡，显式关闭。
+   锚点平滑滚动与其余过渡由 base.css 全局 reduced-motion 兜底
+   （scroll-behavior: auto !important 作用于含 html 在内的所有元素）。 */
 @media (prefers-reduced-motion: reduce) {
   .year-links a {
     transition: none;
+  }
+}
+
+/* 高对比度偏好：令牌层已加深文本与边线；这里再确保警示/引用块
+   不只靠浅底色区分——给左边框保留系统可见色。 */
+@media (prefers-contrast: more) {
+  .note--alert,
+  .feedback blockquote,
+  .license-box {
+    border-left-width: 3px;
+  }
+}
+
+/* Windows 强制色（forced-colors）：透明 wash 会被系统忽略，
+   用语义系统色补齐边框/焦点，避免警示块与年份格边界消失。 */
+@media (forced-colors: active) {
+  .step,
+  .license-box,
+  .year-links a,
+  .note code {
+    border-color: ButtonText;
+  }
+
+  .note--alert,
+  .feedback blockquote {
+    border-left-color: Highlight;
+    background: Canvas;
+  }
+
+  .year-links a:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
   }
 }
 </style>

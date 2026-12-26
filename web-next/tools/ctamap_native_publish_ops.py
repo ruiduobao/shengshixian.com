@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Controlled operations candidate for CTAmap per-feature update activation.
 
-Baseline contract: canonical repository commit 13d7848 and the existing
+Baseline contract: <local-bare>/repo commit 13d7848 and the existing
 Python producer / JS consumer artifact schemas.  This tool only orchestrates
 an operator-side authenticated AWS CLI (R2 S3 API) against explicit local
 verified artifacts; it never reads, prints, stores or generates credentials and
@@ -2435,7 +2435,7 @@ def build_parser():
         sub.add_argument("--bucket", help="R2 bucket name (required)")
         sub.add_argument("--endpoint-url", help="https://<account_id>.r2.cloudflarestorage.com (required)")
         sub.add_argument("--aws-cli", default="aws", help="trusted aws CLI command (default: aws; may be JSON argv list)")
-        sub.add_argument("--work-dir", default="ctamap-work", help="existing temp directory for CLI scratch files")
+        sub.add_argument("--work-dir", default="<local-work>", help="existing temp directory for CLI scratch files")
         sub.add_argument("--command-timeout", type=float, default=60.0, help="per aws CLI call timeout seconds")
         sub.add_argument("--receipt-out", help="optional path to write JSON receipt")
 

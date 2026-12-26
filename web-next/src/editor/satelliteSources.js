@@ -5,6 +5,9 @@
 // 可选配置（构建时环境变量）：
 // - VITE_ENABLE_EOX=true：启用 EOxCloudless（本机 localhost 仍默认启用，保持原约定）
 // - VITE_ENABLE_ESRI_BASEMAPS=true：确认已获 Esri/ArcGIS 使用授权后启用 Esri 底图
+// - VITE_ENABLE_GEOVIS_BASEMAP=true：确认服务端已配置 BASEMAP_GEOVIS_TOKEN 且获授权后启用星图底图
+// - VITE_ENABLE_JILIN_BASEMAP=true：确认服务端已配置 BASEMAP_JILIN_MK/BASEMAP_JILIN_TK 且获授权后启用吉林底图
+// 星图/吉林默认隐藏：公开发布记录显示服务端未配置受信凭据时固定 503，避免用户选择后大量失败。
 const NASA_ATTRIBUTION = 'Imagery provided by NASA Global Imagery Browse Services (GIBS), NASA/GSFC/ESDIS.'
 const nasaUrl = (layer, z, x, y) =>
   `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/${layer}/default/2024-07-01/GoogleMapsCompatible_Level9/${z}/${y}/${x}.jpg`
@@ -107,9 +110,14 @@ const ATLAS_PRIMARY_SOURCES = [
   ATLAS_GOOGLE_SATELLITE,
   { ...ESRI_WORLD_IMAGERY, datum: 'wgs84', available: true },
   ATLAS_BING_SATELLITE,
-  { ...AMAP_SATELLITE, datum: 'gcj02', available: true },
-  ATLAS_GEOVIS_SATELLITE,
-  ATLAS_JILIN_SATELLITE
+  { ...AMAP_SATELLITE, datum: 'gcj02', available: true }
+]
+
+// 需要同站服务端注入凭据的图源：默认隐藏，只有显式配置构建时门禁才进入菜单。
+// 服务端凭据配置与授权情况以发布记录及服务端环境为准，本门禁不替代可用性探测。
+const ATLAS_SERVER_GATED_SOURCES = [
+  { source: ATLAS_GEOVIS_SATELLITE, envKey: 'VITE_ENABLE_GEOVIS_BASEMAP' },
+  { source: ATLAS_JILIN_SATELLITE, envKey: 'VITE_ENABLE_JILIN_BASEMAP' }
 ]
 
 const createEoxSources = () => [2024, 2018].map(year => ({
@@ -123,16 +131,8 @@ const createEoxSources = () => [2024, 2018].map(year => ({
 
 // OpenStreetMap：Referer 仅发送站点 origin；仅加载可视瓦片、不预取；依赖浏览器
 // HTTP 缓存（服务端 max-age/ETag），不加防缓存参数；署名链接到版权页。
+// 默认优先标准瓦片服务（对国内用户更可用），德国镜像保留为手动备选。
 const createOsmSources = () => [
-  {
-    id: 'osm-de',
-    label: 'OpenStreetMap 道路地图（德国镜像）',
-    attribution: '© OpenStreetMap contributors · OpenStreetMap Deutschland (CC BY-SA 2.0)',
-    attributionUrl: 'https://www.openstreetmap.org/copyright',
-    referrerPolicy: 'origin',
-    maxZoom: 19,
-    url: (z, x, y) => `https://tile.openstreetmap.de/${z}/${x}/${y}.png`
-  },
   {
     id: 'osm-standard',
     label: 'OpenStreetMap 道路地图（标准）',
@@ -141,6 +141,15 @@ const createOsmSources = () => [
     referrerPolicy: 'origin',
     maxZoom: 19,
     url: (z, x, y) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`
+  },
+  {
+    id: 'osm-de',
+    label: 'OpenStreetMap 道路地图（德国镜像）',
+    attribution: '© OpenStreetMap contributors · OpenStreetMap Deutschland (CC BY-SA 2.0)',
+    attributionUrl: 'https://www.openstreetmap.org/copyright',
+    referrerPolicy: 'origin',
+    maxZoom: 19,
+    url: (z, x, y) => `https://tile.openstreetmap.de/${z}/${x}/${y}.png`
   }
 ]
 
@@ -226,17 +235,22 @@ export function createEditorSatelliteSources({
   return [...primary, ...rest]
 }
 
-// Atlas 图源：沿用既有源列表与默认首项（本机 EOX / 线上 OSM，可继续关闭底图），
-// 再把用户指定且既有列表缺失的卫星源追加到菜单尾部，按 id 去重；不新增其它源，
-// 不改变编辑页工厂与默认行为。
+// Atlas 图源：沿用既有源列表与默认首项（本机 EOX / 线上 OSM 标准，可继续关闭底图），
+// 再把用户指定且既有列表缺失的卫星源追加到菜单尾部，按 id 去重；星图/吉林只有显式
+// 配置门禁后才追加，不改变编辑页工厂与默认行为。
 export function createAtlasSatelliteSources({
   hostname = globalThis.location?.hostname,
   env = import.meta.env
 } = {}) {
+  const enabled = name => env?.[name] === 'true' || env?.[name] === true
   const base = createSatelliteSources({ hostname, env })
   const seen = new Set(base.map(source => source.id))
   const added = ATLAS_PRIMARY_SOURCES.filter(source => !seen.has(source.id))
-  return [...base, ...added]
+  const gated = ATLAS_SERVER_GATED_SOURCES
+    .filter(({ envKey }) => enabled(envKey))
+    .map(({ source }) => source)
+    .filter(source => !seen.has(source.id))
+  return [...base, ...added, ...gated]
 }
 
 export const satelliteSources = createSatelliteSources()

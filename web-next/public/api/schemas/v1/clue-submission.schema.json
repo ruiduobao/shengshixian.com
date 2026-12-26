@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.shengshixian.com/api/schemas/v1/clue-submission.schema.json",
+  "title": "CTAmap Guest Private Clue Submission (v1)",
+  "description": "multipart/form-data fields for POST /api/clues. No login is needed, but top-level username, email and description are REQUIRED for every submission; email is used only for private reply contact and is never returned publicly. POST is same-origin only (send an Origin header matching the configured deployment origin when calling from a non-browser client; do not send a cross-site Sec-Fetch-Site). Success is 201 { id }; the private clue and any attachment are not listed publicly. Errors are { error }.",
+  "type": "object",
+  "required": ["username", "email", "description"],
+  "properties": {
+    "username": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "Contact display name (1–60 characters); same validation as the guest message username."
+    },
+    "email": {
+      "type": "string",
+      "maxLength": 254,
+      "description": "Private contact email (≤254 characters); never echoed in public responses."
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 20000,
+      "description": "Clue description (1–20000 characters, multiline)."
+    },
+    "source": { "type": "string", "maxLength": 4000 },
+    "year": { "type": "string", "pattern": "^[0-9]{4}$", "description": "Optional year 1949–2026." },
+    "level": { "type": "string", "enum": ["province", "prefecture", "county"] },
+    "province": { "type": "string", "maxLength": 300 },
+    "featureId": { "type": "string", "maxLength": 300 },
+    "name": { "type": "string", "maxLength": 600 },
+    "file": {
+      "type": "string",
+      "format": "binary",
+      "description": "Optional single attachment, ≤16 MiB. Accepted formats: ZIP, 7z, RAR, GeoJSON/JSON, GPKG, PDF, PNG, JPEG."
+    },
+    "publicRelease": { "type": "string", "enum": ["0", "1"], "description": "Set to 1 (or supply public content) to request a linked pending public projection; it is still reviewed before publication." },
+    "publicBody": { "type": "string", "maxLength": 5000, "description": "Public body (required when publicRelease=1)." },
+    "publicAuthor": { "type": "string", "maxLength": 120 },
+    "publicTime": { "type": "string", "maxLength": 120 },
+    "publicSource": { "type": "string", "maxLength": 1000 }
+  },
+  "additionalProperties": false
+}

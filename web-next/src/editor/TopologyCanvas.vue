@@ -23,7 +23,7 @@ const props = defineProps({
   mode: { type: String, default: 'select' },
   line: { type: Array, default: () => [] }
 })
-const emit = defineEmits(['select', 'operation', 'line'])
+const emit = defineEmits(['select', 'operation', 'line', 'a11y-model'])
 const svg = ref(null)
 const controlScale = ref(1)
 let resizeObserver
@@ -166,6 +166,13 @@ const shared = computed(() => {
   }
   return { incident, move, del, portions }
 })
+// 提供给表单/键盘替代路径的可编辑范围；与画布命中区使用同一份共享拓扑结果。
+const a11yModel = computed(() => ({
+  moveVertices: [...shared.value.move.values()].map(point => point.slice(0, 2)),
+  deleteVertices: [...shared.value.del.values()].map(point => point.slice(0, 2)),
+  insertEdges: shared.value.portions.map(edge => ({ start: edge.start.slice(0, 2), end: edge.end.slice(0, 2) }))
+}))
+watch(a11yModel, model => emit('a11y-model', model), { immediate: true })
 const vertices = computed(() => {
   const points = [...(props.mode === 'delete' ? shared.value.del : shared.value.move).values()]
   const grid = new Map(), gap = 28 / zoom.value
@@ -319,7 +326,7 @@ onBeforeUnmount(cancelInsert)
 </script>
 
 <template>
-  <svg ref="svg" class="topology-canvas" :class="{ 'has-satellite': satelliteEnabled && satelliteSource && SatelliteTiles }" viewBox="0 0 1000 600" role="application" aria-label="地图拓扑编辑画布" data-testid="topology-canvas" @wheel.prevent="wheel" @dblclick="doubleClick" @pointerdown="start($event)" @pointermove="move" @pointerup="finish($event)" @pointercancel="finish($event, true)" @lostpointercapture="finish($event, true)" @pointerleave="splitCursor = null; hoverFeature = ''; hoverVertex = ''">
+  <svg ref="svg" class="topology-canvas" :class="{ 'has-satellite': satelliteEnabled && satelliteSource && SatelliteTiles }" viewBox="0 0 1000 600" role="application" aria-label="地图拓扑编辑画布" tabindex="0" data-testid="topology-canvas" @wheel.prevent="wheel" @dblclick="doubleClick" @pointerdown="start($event)" @pointermove="move" @pointerup="finish($event)" @pointercancel="finish($event, true)" @lostpointercapture="finish($event, true)" @pointerleave="splitCursor = null; hoverFeature = ''; hoverVertex = ''">
     <g :transform="`translate(${pan.x} ${pan.y}) scale(${zoom})`">
       <component :is="SatelliteTiles" v-if="satelliteEnabled && satelliteSource && SatelliteTiles" :source="satelliteSource" :base="base" :zoom="zoom" :pan="pan" :opacity="satelliteOpacity" :viewport-width="W" :viewport-height="H" :screen-scale="1 / controlScale" style="pointer-events: none" @tile-error="onSatelliteError" />
       <path v-for="item in rendered" :key="item.key" :d="item.d" fill-rule="evenodd" class="topology-canvas__feature" :class="{ 'is-selected': item.id === selectedId, 'is-hovered': item.id === hoverFeature }" :data-feature-id="item.id" @pointerenter="hoverFeature = item.id" @pointerleave="hoverFeature = ''" @pointerdown.stop="start($event, 'feature', item.id)" />
@@ -371,6 +378,7 @@ onBeforeUnmount(cancelInsert)
 
 <style scoped>
 .topology-canvas { display: block; width: 100%; height: 100%; min-height: 300px; background: #eef4f7; touch-action: none; user-select: none; cursor: grab; }
+.topology-canvas:focus-visible { outline: 3px solid var(--teal, #087f78); outline-offset: -3px; }
 .topology-canvas:active { cursor: grabbing; }
 .topology-canvas__feature { fill: #dce8dc; stroke: #789289; stroke-width: 1.2; vector-effect: non-scaling-stroke; cursor: pointer; }
 .topology-canvas__feature.is-hovered { fill: #c6ded0; stroke: #326c61; stroke-width: 2; }

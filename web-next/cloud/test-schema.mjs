@@ -8,6 +8,8 @@ import { handleProposals } from './proposals.mjs';
 
 const schema = readFileSync(new URL('./schema.sql', import.meta.url), 'utf8');
 const migration004 = readFileSync(new URL('./migrations/004_upgrade_public_clues.sql', import.meta.url), 'utf8');
+const migration009 = readFileSync(new URL('./migrations/009_public_intake.sql', import.meta.url), 'utf8');
+const migration010 = readFileSync(new URL('./migrations/010_contribution_review.sql', import.meta.url), 'utf8');
 const origin = 'https://example.test';
 const accounts = [
   ['alice', 'user', 0, 'a', '2099-01-01T00:00:00.000Z'],
@@ -17,11 +19,27 @@ const accounts = [
 ];
 
 function binding(sql) {
-  return { prepare(query) { return { bind(...params) { return {
-    async first() { return sql.prepare(query).get(...params) ?? null; },
-    async all() { return { results: sql.prepare(query).all(...params) }; },
-    async run() { return sql.prepare(query).run(...params); },
-  }; } }; } };
+  return {
+    prepare(query) { return { bind(...params) { return {
+      query, params,
+      async first() { return sql.prepare(query).get(...params) ?? null; },
+      async all() { return { results: sql.prepare(query).all(...params) }; },
+      async run() { return sql.prepare(query).run(...params); },
+    }; } }; },
+    async batch(statements) {
+      const results = [];
+      sql.exec('BEGIN');
+      try {
+        for (const stmt of statements) {
+          const prepared = sql.prepare(stmt.query);
+          if (/^\s*(SELECT|PRAGMA|WITH)\b/i.test(stmt.query)) results.push({ success: true, results: prepared.all(...stmt.params) });
+          else results.push({ success: true, meta: { changes: Number(prepared.run(...stmt.params).changes) }, results: [] });
+        }
+        sql.exec('COMMIT');
+      } catch (error) { sql.exec('ROLLBACK'); throw error; }
+      return results;
+    },
+  };
 }
 function request(path, { who, body } = {}) {
   const headers = new Headers();
@@ -60,7 +78,9 @@ test('empty database: complete collaboration schema, idempotence, no fabricated 
       'web_proposals', 'web_rate_limits', 'web_review_events']);
     assert.equal(before.filter(x => x.type === 'trigger').length, 20);
     assert.deepEqual(await session(binding(sql), 'a'), { authenticated: false, role: null });
-    assert.equal((await proposal(binding(sql), '/api/proposals')).status, 401);
+    const anonymousProposals = await proposal(binding(sql), '/api/proposals');
+    assert.equal(anonymousProposals.status, 200);
+    assert.deepEqual(anonymousProposals.body, { proposals: [] });
     assert.equal(sql.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
   } finally { sql.close(); }
 });
@@ -126,35 +146,58 @@ test('existing editor accounts and collaboration data survive repeated migration
     }
     const editorSchema = objects(sql);
     sql.exec(schema);
+    sql.exec(migration009);
+    sql.exec(migration010);
     const db = binding(sql);
     assert.deepEqual(await session(db, 'a'), { authenticated: true, role: 'user' });
     assert.deepEqual(await session(db, 'r'), { authenticated: true, role: 'reviewer' });
     assert.deepEqual(await session(db, 'd'), { authenticated: false, role: null });
     assert.deepEqual(await session(db, 'e'), { authenticated: false, role: null });
+
+    // New guest submission convention: requires username/email and writes only
+    // the isolated pending queue; legacy formal columns/tables stay untouched.
     const data = { year: 1950, level: 'county', province: '110000', featureId: 'a1',
-      field: 'name', newValue: '新名称', reason: '依据', source: '来源' };
-    const created = await proposal(db, '/api/proposals', { who: 'a', body: data });
+      field: 'name', newValue: '新名称', reason: '依据', source: '来源',
+      username: '普通访客', email: 'guest@example.com' };
+    const created = await proposal(db, '/api/proposals', { body: data });
     assert.equal(created.status, 201, JSON.stringify(created.body));
-    const id = created.body.proposal.id;
-    assert.equal((await proposal(db, '/api/reviews', { who: 'a', body: { id, decision: 'accept', reason: '' } })).status, 403);
-    const reviewed = await proposal(db, '/api/reviews', { who: 'r', body: { id, decision: 'accept', reason: '' } });
+    assert.equal(typeof created.body.proposal.id, 'string');
+    assert.equal(created.body.proposal.status, 'pending');
+    assert.equal(sql.prepare('SELECT count(*) AS n FROM web_proposals').get().n, 0);
+    assert.equal(sql.prepare('SELECT count(*) AS n FROM web_proposal_baselines').get().n, 0);
+    assert.equal(sql.prepare('SELECT count(*) AS n FROM web_review_events').get().n, 0);
+    assert.equal(sql.prepare('SELECT count(*) AS n FROM contribution_items').get().n, 1);
+    const guestId = created.body.proposal.id;
+
+    // Legacy numeric review entries keep their authorization and audit flow.
+    const legacyId = sql.prepare(`INSERT INTO web_proposals(owner,year,level,province,feature_id,name,field,old_value,new_value,reason,source,status,dedupe_key,created_at)
+      VALUES('alice',1950,'county','110000','a1','原名称','note','旧备注','新备注','依据','来源','pending','legacy-note','2020-01-01') RETURNING id`).get().id;
+    assert.equal((await proposal(db, '/api/reviews', { who: 'a', body: { id: legacyId, decision: 'accept', reason: '' } })).status, 403);
+    assert.equal((await proposal(db, '/api/reviews', { who: 'a', body: { id: guestId, decision: 'accept', reason: '' } })).status, 403);
+    const reviewed = await proposal(db, '/api/reviews', { who: 'r', body: { id: legacyId, decision: 'accept', reason: '' } });
     assert.equal(reviewed.status, 200, JSON.stringify(reviewed.body));
     assert.equal(reviewed.body.proposal.status, 'accepted');
+    assert.equal((await proposal(db, '/api/reviews', { who: 'r', body: { id: guestId, decision: 'accept', reason: '' } })).status, 400);
+    assert.equal(sql.prepare('SELECT status FROM contribution_items WHERE id=?').get(guestId).status, 'pending');
     const before = objects(sql);
-    const proposalBefore = sql.prepare('SELECT * FROM web_proposals WHERE id=?').get(id);
-    const eventBefore = sql.prepare('SELECT * FROM web_review_events WHERE proposal_id=?').all(id);
+    const proposalBefore = sql.prepare('SELECT * FROM web_proposals WHERE id=?').get(legacyId);
+    const eventBefore = sql.prepare('SELECT * FROM web_review_events WHERE proposal_id=?').all(legacyId);
     sql.exec(schema);
     sql.exec(schema);
+    sql.exec(migration009);
+    sql.exec(migration010);
     assert.deepEqual(objects(sql), before);
     for (const item of editorSchema) assert.deepEqual(before.find(x => x.type === item.type && x.name === item.name), item);
-    assert.deepEqual(sql.prepare('SELECT * FROM web_proposals WHERE id=?').get(id), proposalBefore);
-    assert.deepEqual(sql.prepare('SELECT * FROM web_review_events WHERE proposal_id=?').all(id), eventBefore);
+    assert.deepEqual(sql.prepare('SELECT * FROM web_proposals WHERE id=?').get(legacyId), proposalBefore);
+    assert.deepEqual(sql.prepare('SELECT * FROM web_review_events WHERE proposal_id=?').all(legacyId), eventBefore);
+    assert.equal(sql.prepare('SELECT count(*) AS n FROM web_proposals').get().n, 1);
+    assert.equal(sql.prepare('SELECT status FROM contribution_items WHERE id=?').get(guestId).status, 'pending');
     assert.equal(sql.prepare('SELECT editor_note FROM proposals WHERE id=7').get().editor_note, 'preserve');
     assert.equal(sql.prepare("SELECT count(*) AS n FROM users WHERE editor_note='keep-user'").get().n, 4);
     assert.equal(sql.prepare("SELECT count(*) AS n FROM sessions WHERE editor_note='keep-session'").get().n, 4);
     assert.deepEqual(await session(db, 'r'), { authenticated: true, role: 'reviewer' });
     assert.equal((await proposal(db, '/api/reviews?status=accepted')).body.proposals.length, 1);
-    assert.throws(() => sql.prepare('DELETE FROM web_review_events WHERE proposal_id=?').run(id));
+    assert.throws(() => sql.prepare('DELETE FROM web_review_events WHERE proposal_id=?').run(legacyId));
     assert.equal(sql.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
   } finally { sql.close(); }
 });

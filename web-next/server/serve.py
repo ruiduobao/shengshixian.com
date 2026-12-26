@@ -5,15 +5,24 @@
 ----
 * 绑定 127.0.0.1；默认端口 8912（正式本地预览），同一脚本也可用 --port 8911
   启动开发数据服务。绝不监听公网地址。
-* 从本文件所在目录（server/）导入并按顺序调用同级的
-  catalog.py / proposals.py / search.py / review.py，其中每个模块暴露
+* 新架构（v4 免登录）：页面与全部业务写入（免登录访客用户名/邮箱提交编辑与
+  留言、受权审核、管理员终审）统一由 Node 本机代理
+  ``tools/preview-worker.mjs`` 调度的真实 ``cloud/worker.mjs`` 承载；本服务
+  在 8911 仅提供只读地图/年度数据源，由预览代理按 GET/HEAD 白名单转发。
+* 只从本文件所在目录（server/）导入并按顺序调用同级只读模块
+  catalog.py / search.py / native_features.py / topology.py，每个模块暴露
   ``handle(handler, path, query) -> bool``；query 为单值 dict[str, str]。
   模块文件后出现也能被延迟加载（无需重启）；--reload 可在模块变动后热重载。
+* 已退役：/login/ 公开登录页、/api/auth/*、普通账号会话（/api/session）、
+  旧 /api/proposals、/api/reviews、/api/clues*（含测试写入）、/api/admin*
+  与旧拓扑写入路由；均在本服务直接返回 404，不回落 legacy 镜像、不写库。
 * 新站只从 dist/ 提供以下页面与资源：
     /、/index.html
-    /atlas/、/download/、/edit/、/guide/、/review/、/compare/、/changes/、/login/（含无尾斜线与 /index.html）
+    /atlas/、/download/、/edit/、/guide/、/review/、/admin/、/compare/、/changes/、/clues/、/ai/（含无尾斜线与 /index.html）
     /changes/index.json、/changes/diffs/YYYY.json（新站静态事件/差异文件，直接 200，不做目录规范化重定向）
+    /relations/index.json、/relations/by-year/YYYY/XXXXXX.json（公开父属关系数据，来自显式外置根；配置根时必须提供匹配 sourceVersionId，缺失时 404）
     /years/YYYY/（直接 dist/years/YYYY/index.html，不做 SPA 兜底）
+    /img/years/YYYY/<name>.png（仅 dist 年度页实际引用的公开年度图；1999 澳门图固定字节/SHA 校验）
     /sitemap-years.xml、/favicon.*、/robots.txt、/sitemap.xml、/manifest*
     /assets/...（新站 dist/assets 优先；/assets/js、/assets/css 等旧站前缀优先 legacy）
 * 其余旧网址原样走 legacy/ 镜像：保留中文、尾斜线、原始 .html 形式与相对
@@ -34,9 +43,11 @@ from __future__ import annotations
 
 import argparse
 import errno
+import hashlib
 import html
 import importlib
 import importlib.util
+import io
 import json
 import mimetypes
 import os
@@ -52,6 +63,7 @@ import urllib.parse
 import uuid
 from datetime import datetime, timezone
 from email.utils import formatdate, parsedate_to_datetime
+from html.parser import HTMLParser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -63,23 +75,65 @@ LOOPBACK_HOST = "127.0.0.1"
 MAX_PATH_BYTES = 4096
 DEFAULT_MAX_BODY = 4 * 1024 * 1024
 PROBE_TIMEOUT = 0.6
-GITHUB_CALLBACK_PATH = "/api/auth/callback/github"
-GITHUB_LEGACY_CALLBACK_PATH = "/api/auth/github/callback"
-GITHUB_CALLBACK_PATHS = frozenset({GITHUB_CALLBACK_PATH, GITHUB_LEGACY_CALLBACK_PATH})
+# 退役 POST 在返回 404 前只做有界丢弃：不解码、不持久化、不等待大请求体。
+RETIRED_BODY_DISCARD_LIMIT = 64 * 1024
+RETIRED_BODY_DISCARD_TIMEOUT = 1.0
 
 SERVER_DIR_DEFAULT = Path(__file__).resolve().parent
 SITE_ROOT_DEFAULT = SERVER_DIR_DEFAULT.parent
+if str(SITE_ROOT_DEFAULT) not in sys.path:
+    sys.path.insert(0, str(SITE_ROOT_DEFAULT))
+import relations_reader  # noqa: E402
 
-# 模块导入顺序（依赖在前）与请求分发顺序（更具体的 API 在前）。
-MODULE_IMPORT_ORDER = ("accounts", "catalog", "proposals", "search", "review", "topology", "native_features")
-MODULE_CALL_ORDER = ("accounts", "native_features", "topology", "review", "search", "catalog", "proposals")
-QUERY_HANDLE_MODULES = frozenset({"accounts"})
+# 只加载只读数据模块（依赖在前）：accounts/clues/proposals/review 不再挂载。
+MODULE_IMPORT_ORDER = ("catalog", "search", "topology", "native_features")
+MODULE_CALL_ORDER = ("native_features", "topology", "search", "catalog")
 MODULE_RETRY_SECONDS = 2.0
 
 NEW_PAGE_NAMES = frozenset(
-    {"atlas", "download", "edit", "guide", "review", "compare", "changes", "login", "clues"}
+    {"atlas", "download", "edit", "guide", "review", "admin", "compare", "changes", "clues", "ai"}
 )
-PRIVATE_NEW_PAGE_NAMES = frozenset({"review", "login", "clues"})
+PRIVATE_NEW_PAGE_NAMES = frozenset({"edit", "review", "admin", "clues"})
+# 已退役的新站/旧站页面命名空间：显式 404，不进入 legacy 镜像。
+RETIRED_PAGE_NAMES = frozenset({"login"})
+# 已退役的 API：登录/账号会话、旧提案/审阅/留言/后台写入，本地只读数据服务
+# 不再提供实现；写入统一由 Node 预览 Worker（cloud/worker.mjs）承载。
+RETIRED_API_EXACT = frozenset(
+    {
+        "/api/auth",
+        "/api/session",
+        "/api/proposals",
+        "/api/reviews",
+        "/api/clues",
+        "/api/clues/public",
+        "/api/topology/reviews",
+        "/api/v1/contributions",
+        "/api/v1/review-queue",
+        "/api/owner-admin/session",
+        "/api/owner-admin/verify",
+        "/api/owner-admin/logout",
+        "/api/admin/messages",
+        "/api/admin/contributions",
+        "/__ctamap/clues/public/test-write",
+        "/__ctamap/clues/public/test-remove",
+    }
+)
+RETIRED_API_PREFIXES = (
+    "/api/auth/",
+    "/api/clues/",
+    "/api/proposals/",
+    "/api/reviews/",
+    "/api/admin/",
+    "/api/owner-admin/",
+    "/api/v1/contributions/",
+    "/api/v1/review-queue/",
+    "/__ctamap/clues/",
+)
+
+
+def _is_retired_api_path(path: str) -> bool:
+    route = path.rstrip("/") or "/"
+    return route in RETIRED_API_EXACT or route.startswith(RETIRED_API_PREFIXES)
 ROOT_WHITELIST = frozenset(
     {
         "/favicon.svg",
@@ -152,10 +206,22 @@ MIME_OVERRIDES = {
 _ENC_SLASH_RE = re.compile(r"%(?:2f|5c)", re.IGNORECASE)
 _BAD_ENC_RE = re.compile(r"%(?:00|0d|0a)", re.IGNORECASE)
 _YEAR_PATH_RE = re.compile(r"^/years/(\d{4})(?:/(.*))?$")
+_ANNUAL_IMAGE_PATH_RE = re.compile(
+    r"/img/years/([0-9]{4})/([A-Za-z0-9][A-Za-z0-9._-]*\.png)"
+)
 _CHANGES_DIFF_PATH_RE = re.compile(r"^/changes/diffs/(\d{4})\.json$")
+_RELATIONS_SHARD_RE = re.compile(r"^by-year/(\d{4})/(\d{6})\.json$")
 _DRIVE_RE = re.compile(r"^[A-Za-z]:")
 CHANGES_DIFF_FIRST_YEAR = 1950
 CHANGES_DIFF_LAST_YEAR = 2026
+ANNUAL_IMAGE_FIRST_YEAR = 1949
+ANNUAL_IMAGE_LAST_YEAR = 2026
+PINNED_ANNUAL_IMAGES = {
+    "img/years/1999/annual-1999-macau-820000-prefecture.png": {
+        "bytes": 320145,
+        "sha256": "1b9ad3c411187dbbdf657d5bceb93d6c19656bea11c412037ebe4ad9f1389e33",
+    },
+}
 
 
 # ---------------------------------------------------------------------------
@@ -307,15 +373,6 @@ class ModuleRegistry:
                     slot["last_error"] = None
                     self.log.write(f"[{_now_iso()}] module {name}: reloaded")
 
-    @staticmethod
-    def _query_module_matches(name: str, path: str) -> bool:
-        """新路由模块由 serve 控制 path：只在前缀命中时调用 handle(handler, query)。"""
-        if not isinstance(path, str):
-            return False
-        if name == "accounts":
-            return path == "/api/auth" or path.startswith("/api/auth/")
-        return True
-
     def dispatch(self, handler, path: str, query: dict[str, str]) -> str | None:
         """按 MODULE_CALL_ORDER 调用 handle；返回命中的模块名或 None。"""
         if self.disabled:
@@ -326,12 +383,7 @@ class ModuleRegistry:
             if module is None:
                 continue
             try:
-                if name in QUERY_HANDLE_MODULES:
-                    if not self._query_module_matches(name, path):
-                        continue
-                    handled = module.handle(handler, query)
-                else:
-                    handled = module.handle(handler, path, query)
+                handled = module.handle(handler, path, query)
             except (BrokenPipeError, ConnectionResetError):
                 handler.close_connection = True
                 return name
@@ -609,10 +661,34 @@ def _quote_path_for_location(path: str) -> str:
     return urllib.parse.quote(path, safe="/:@!$&'()*+,;=-._~")
 
 
-def _is_auth_path(path: str | None) -> bool:
-    return isinstance(path, str) and (
-        path == "/api/auth" or path.startswith("/api/auth/")
-    )
+class _AnnualImageReferences(HTMLParser):
+    """收集真实 <img src> / <a href>；注释与 script/style 文本不参与。"""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.refs: set[str] = set()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attribute = {"img": "src", "a": "href"}.get(tag)
+        if attribute is None:
+            return
+        for name, value in attrs:
+            if name == attribute and value is not None:
+                self.refs.add(value)
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.handle_starttag(tag, attrs)
+
+
+def _is_retired_route(path: str) -> str | None:
+    """返回退役原因（login/api），否则 None。"""
+    stripped = path.rstrip("/") or "/"
+    first = stripped.lstrip("/").split("/", 1)[0].lower()
+    if first in RETIRED_PAGE_NAMES:
+        return "login"
+    if _is_retired_api_path(stripped):
+        return "api"
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -640,13 +716,6 @@ class PreviewHandler(BaseHTTPRequestHandler):
         super().send_response(code, message)
 
     def send_header(self, keyword: str, value: str) -> None:
-        if _is_auth_path(getattr(self, "_ctamap_path", None)):
-            lower_key = keyword.lower()
-            # OAuth 回调 URL 携带 code/state；所有认证响应禁止缓存。
-            if lower_key == "cache-control":
-                value = "no-store"
-            elif lower_key == "pragma":
-                value = "no-cache"
         headers = getattr(self, "_ctamap_headers", None)
         if headers is not None:
             headers[keyword.lower()] = value
@@ -664,11 +733,6 @@ class PreviewHandler(BaseHTTPRequestHandler):
                 self.send_header("X-Frame-Options", "SAMEORIGIN")
             if "cross-origin-resource-policy" not in headers:
                 self.send_header("Cross-Origin-Resource-Policy", "same-origin")
-            if _is_auth_path(getattr(self, "_ctamap_path", None)):
-                if "cache-control" not in headers:
-                    self.send_header("Cache-Control", "no-store")
-                if "pragma" not in headers:
-                    self.send_header("Pragma", "no-cache")
             if "x-request-id" not in headers:
                 request_id = getattr(self, "request_id", None)
                 if request_id:
@@ -750,6 +814,28 @@ class PreviewHandler(BaseHTTPRequestHandler):
                 self._health()
                 return
 
+            # 已退役的登录页/账号与旧写入接口：本地只读服务明确 404，
+            # 不进入模块分发，也不回落 legacy 镜像。
+            retired = _is_retired_route(path)
+            if retired is not None:
+                self._ctamap_route = f"retired:{retired}"
+                if method == "POST":
+                    self.close_connection = True
+                    self._discard_declared_body(
+                        getattr(self, "_ctamap_body_length", 0),
+                        RETIRED_BODY_DISCARD_LIMIT,
+                        RETIRED_BODY_DISCARD_TIMEOUT,
+                    )
+                if retired == "login":
+                    self._error(404, "页面不存在", f"路径 {path} 已退役，不再提供公开登录页。")
+                else:
+                    self.send_error_json(
+                        404,
+                        "接口不存在",
+                        f"{path} 已退役；本地业务提交请使用新版 Worker 预览入口。",
+                    )
+                return
+
             # 所有动态/API 模块优先；它们自行决定是否接管路径。
             module_name = self.server.modules.dispatch(self, path, query)
             if module_name is not None:
@@ -781,6 +867,8 @@ class PreviewHandler(BaseHTTPRequestHandler):
             if self._route_new_page(path):
                 return
             if self._route_special(path):
+                return
+            if self._route_new_page_namespace(path):
                 return
             if self._route_assets(path):
                 return
@@ -836,21 +924,7 @@ class PreviewHandler(BaseHTTPRequestHandler):
             return False
         return True
 
-    def _is_oauth_callback_navigation(self) -> bool:
-        """仅 GET OAuth 回调的浏览器顶层导航允许来自外部站点的跳转。"""
-        if (getattr(self, "command", "") or "").upper() != "GET":
-            return False
-        path = getattr(self, "_ctamap_path", None)
-        if path not in GITHUB_CALLBACK_PATHS:
-            return False
-        mode = (self.headers.get("Sec-Fetch-Mode") or "").strip().lower()
-        dest = (self.headers.get("Sec-Fetch-Dest") or "").strip().lower()
-        return mode == "navigate" and dest == "document"
-
     def _check_cross_site(self) -> bool:
-        if self._is_oauth_callback_navigation():
-            # 回调依靠 state + 绑定 Cookie + PKCE 防护，不依赖同源 Origin。
-            return True
         site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
         if site == "cross-site":
             self._error_json(403, "拒绝跨站请求", "Sec-Fetch-Site 为 cross-site。")
@@ -944,17 +1018,75 @@ class PreviewHandler(BaseHTTPRequestHandler):
                 self.close_connection = True
         return True
 
-    def _drain_body(self, length: int) -> None:
-        """丢弃超大请求体（最多 16 MiB），便于客户端正常收到 413 响应。"""
-        remaining = min(max(0, length), 16 * 1024 * 1024)
+    def _discard_declared_body(self, length: int, max_bytes: int, timeout: float) -> None:
+        """有界丢弃已声明的原始请求体：不解码、不持久化，超上限/超时即停。
+
+        每次迭代只调用一次 ``read1``（至多一轮底层读取），并在读取前按
+        monotonic 截止时间收紧 socket 超时；若无法建立受限超时且不是
+        BytesIO 等内存流，则直接不读，避免退化为无界等待。
+        """
+        remaining = min(max(0, int(length)), max(0, int(max_bytes)))
+        if remaining <= 0:
+            return
+        reader = getattr(self, "rfile", None)
+        if reader is None:
+            return
+        read_once = getattr(reader, "read1", None)
+        in_memory = isinstance(reader, io.BytesIO)
+        if not callable(read_once):
+            if not in_memory:
+                return
+            read_once = reader.read
+        connection = getattr(self, "connection", None)
+        can_timeout = (
+            connection is not None
+            and hasattr(connection, "settimeout")
+            and hasattr(connection, "gettimeout")
+        )
+        previous = None
+        has_previous = False
+        if can_timeout:
+            try:
+                previous = connection.gettimeout()
+                has_previous = True
+            except OSError:
+                can_timeout = False
+        if not can_timeout and not in_memory:
+            return
         try:
+            deadline = time.monotonic() + max(0.0, float(timeout))
             while remaining > 0:
-                chunk = self.rfile.read(min(64 * 1024, remaining))
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    break
+                if can_timeout:
+                    try:
+                        connection.settimeout(left)
+                    except OSError:
+                        can_timeout = False
+                        if not in_memory:
+                            break
+                try:
+                    chunk = read_once(min(remaining, 8192))
+                except (OSError, ValueError):
+                    break
                 if not chunk:
                     break
                 remaining -= len(chunk)
-        except (OSError, ValueError):
-            pass
+        finally:
+            if has_previous:
+                try:
+                    connection.settimeout(previous)
+                except OSError:
+                    pass
+
+    def _drain_body(self, length: int) -> None:
+        """丢弃超大请求体（最多 16 MiB、1 秒），便于客户端正常收到 413 响应。"""
+        self._discard_declared_body(
+            length,
+            16 * 1024 * 1024,
+            RETIRED_BODY_DISCARD_TIMEOUT,
+        )
 
     def _decode_path(self, raw_path: str) -> str | None:
         if len(raw_path) > MAX_PATH_BYTES:
@@ -1101,6 +1233,8 @@ class PreviewHandler(BaseHTTPRequestHandler):
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <title>{status} {html.escape(title)} · CTAmap 本地预览</title>
 <style>
 :root {{ color-scheme: light; --paper:#f6f3e9; --panel:#fffdf6; --ink:#263831; --muted:#61736a; --green:#315f4c; --green-dark:#244735; --line:#d8ded2; }}
@@ -1122,7 +1256,7 @@ ul {{ padding-left:1.2rem; }}
 <p>{html.escape(detail)}</p>
 <p>请求路径：<code>{html.escape(request_path)}</code></p>
 <ul>
-<li>新站页面仅提供 <a href="/">/</a>、<a href="/atlas/">/atlas/</a>、<a href="/download/">/download/</a>、<a href="/edit/">/edit/</a>、<a href="/guide/">/guide/</a>、<a href="/review/">/review/</a>、<a href="/compare/">/compare/</a>、<a href="/changes/">/changes/</a>、<a href="/login/">/login/</a> 与 <code>/years/YYYY/</code>。</li>
+<li>新站页面仅提供 <a href="/">/</a>、<a href="/atlas/">/atlas/</a>、<a href="/download/">/download/</a>、<a href="/edit/">/edit/</a>、<a href="/guide/">/guide/</a>、<a href="/review/">/review/</a>、<a href="/admin/">/admin/</a>、<a href="/compare/">/compare/</a>、<a href="/changes/">/changes/</a>、<a href="/clues/">/clues/</a>、<a href="/ai/">/ai/</a> 与 <code>/years/YYYY/</code>。</li>
 <li>旧网址按原路径到 <code>legacy/</code> 镜像查找；未知路径不会回退到首页。</li>
 <li>当前状态：dist={html.escape(dist_state)}，legacy={html.escape(legacy_state)}；modules: {html.escape(module_state)}</li>
 </ul>
@@ -1133,11 +1267,13 @@ ul {{ padding-left:1.2rem; }}
 """
         data = page.encode("utf-8")
         self._ctamap_route = self._ctamap_route or "error"
+        page_headers = dict(extra_headers or {})
+        page_headers.setdefault("X-Robots-Tag", "noindex, nofollow")
         self._send_payload(
             status,
             data,
             "text/html; charset=utf-8",
-            extra_headers=extra_headers,
+            extra_headers=page_headers,
         )
 
     def _not_found(self, path: str) -> None:
@@ -1159,10 +1295,11 @@ ul {{ padding-left:1.2rem; }}
 
     def _redirect(self, status: int, location: str) -> None:
         body = (
-            "<!doctype html><meta charset=utf-8>"
-            f"<title>{status} 重定向</title>"
+            f'<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
+            f'<meta name="robots" content="noindex,nofollow">'
+            f"<title>{status} 重定向 · CTAmap</title></head><body>"
             f'<p>已重定向至 <a href="{html.escape(location, quote=True)}">'
-            f"{html.escape(location)}</a></p>"
+            f"{html.escape(location)}</a></p></body></html>"
         ).encode("utf-8")
         self._ctamap_route = self._ctamap_route or "redirect"
         self._send_payload(
@@ -1415,6 +1552,14 @@ ul {{ padding-left:1.2rem; }}
         )
         return True
 
+    def _route_new_page_namespace(self, path: str) -> bool:
+        """已知新站路由命名空间下的未知子路径不回落旧站，与 Worker 保持 404 一致。"""
+        first = path.strip("/").split("/", 1)[0]
+        if first not in NEW_PAGE_NAMES:
+            return False
+        self._error(404, "页面不存在", f"路径 {path} 不在站点公开范围内。")
+        return True
+
     def _metadata_consumer_diff_error(self, year: int):
         cfg_present = "CTAMAP_METADATA_CONSUMER_CONFIG" in os.environ
         sha_present = "CTAMAP_METADATA_CONSUMER_CONFIG_SHA256" in os.environ
@@ -1438,6 +1583,12 @@ ul {{ padding-left:1.2rem; }}
 
     def _route_special(self, path: str) -> bool:
         dist = self.server.dist_root
+
+        # /relations/ 是公开父属关系命名空间：只从显式外置根提供，
+        # 绝不读取 dist/legacy 中的同名文件，也不做 SPA 兜底或重定向。
+        if path == "/relations" or path.startswith("/relations/"):
+            self._route_relations(path)
+            return True
 
         # /changes/ 是新站命名空间：事件文件与差异清单只从 dist/changes/
         # 逐请求提供，绝不进入 legacy 镜像，也不做 SPA 兜底或目录重定向。
@@ -1464,6 +1615,11 @@ ul {{ padding-left:1.2rem; }}
                 f"dist/changes/ 中未提供 {path.lstrip('/')}。",
             )
             return True
+
+        # /img/years/ 是新站年度图命名空间：只从 dist/ 提供对应年度页
+        # 实际引用的公开年度图，绝不回退 legacy 镜像或提供陈旧同名图。
+        if path == "/img/years" or path.startswith("/img/years/"):
+            return self._route_annual_image(path)
 
         if path == "/sitemap-years.xml":
             return self._serve_dist_exact("sitemap-years.xml", route="sitemap-years")
@@ -1517,6 +1673,65 @@ ul {{ padding-left:1.2rem; }}
 
         return False
 
+    def _relations_store(self):
+        """Resolve explicit root + required version pin; fail closed on any config error."""
+        explicit_root = getattr(self.server, "relations_root", None)
+        explicit_version = getattr(self.server, "relations_source_version", None)
+        explicit_index_sha = getattr(self.server, "relations_index_sha256", None)
+        try:
+            config = relations_reader.resolve_config(
+                self.server.site_root,
+                root=explicit_root,
+                source_version=explicit_version,
+                index_sha256=explicit_index_sha,
+            )
+            if config is None:
+                return None
+        except relations_reader.RelationsDataError:
+            return None
+        key = (str(config.root), config.source_version, config.index_sha256 or "")
+        if getattr(self.server, "relations_store_key", None) != key:
+            self.server.relations_store = relations_reader.RelationStore(
+                config.root,
+                expected_version=config.source_version,
+                expected_index_sha256=config.index_sha256,
+            )
+            self.server.relations_store_key = key
+        return self.server.relations_store
+
+    def _route_relations(self, path: str) -> None:
+        rel = path[len("/relations/"):] if path.startswith("/relations/") else ""
+        if not rel or rel.endswith("/") or rel.startswith("/"):
+            self._error(404, "关系文件不存在", "公开父属关系文件不存在。")
+            return
+        store = self._relations_store()
+        if store is None:
+            # 未配置或数据根缺失时正常降级为 404，绝不回退 legacy/dist，也不暴露路径。
+            self._error(404, "关系数据暂不可用", "未配置或未找到公开父属关系数据根。")
+            return
+        try:
+            if rel == "index.json":
+                store.load_index()
+                resolved = store.index_path()
+                route = "relations-index"
+            else:
+                match = _RELATIONS_SHARD_RE.match(rel)
+                if not match:
+                    self._error(404, "关系文件不存在", "公开父属关系文件不存在。")
+                    return
+                year = int(match.group(1))
+                province = match.group(2)
+                resolved, _doc = store.load_shard(year, province)
+                route = f"relations:{year}/{province}"
+        except relations_reader.RelationsDataError:
+            self._error(404, "关系文件不存在", "公开父属关系文件不存在或未通过版本校验。")
+            return
+        self._serve_resolved(
+            resolved,
+            extra_headers={"X-CTAmap-Site": "next"},
+            route=route,
+        )
+
     def _serve_dist_exact(self, rel: str, route: str = "new-static") -> bool:
         dist = self.server.dist_root
         resolved, why = self._resolve_under(dist, rel)
@@ -1534,6 +1749,67 @@ ul {{ padding-left:1.2rem; }}
             resolved,
             extra_headers={"X-CTAmap-Site": "next"},
             route=route,
+        )
+        return True
+
+    def _route_annual_image(self, path: str) -> bool:
+        match = _ANNUAL_IMAGE_PATH_RE.fullmatch(path)
+        if match is None:
+            self._error(404, "年度图件不存在", "未提供该年度图件。")
+            return True
+        year = int(match.group(1))
+        if not (ANNUAL_IMAGE_FIRST_YEAR <= year <= ANNUAL_IMAGE_LAST_YEAR):
+            self._error(404, "年度图件不存在", "年度图件年份不在公开范围内。")
+            return True
+        dist = self.server.dist_root
+        page, _why = self._resolve_under(dist, f"years/{year}/index.html")
+        if page is None:
+            self._error(404, "年度图件不存在", "对应年度页不存在，不提供该图件。")
+            return True
+        try:
+            page_text = page.read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            self._error(404, "年度图件不存在", "对应年度页无法读取。")
+            return True
+        parser = _AnnualImageReferences()
+        try:
+            parser.feed(page_text)
+            parser.close()
+        except Exception:  # noqa: BLE001
+            self._error(404, "年度图件不存在", "对应年度页无法解析。")
+            return True
+        if path not in parser.refs:
+            self._error(404, "年度图件不存在", "该文件未被对应年度页引用。")
+            return True
+        rel = path.lstrip("/")
+        resolved, why = self._resolve_under(dist, rel)
+        if resolved is None:
+            if why == "forbidden":
+                self._error(403, "拒绝访问", "年度图件路径解析到 dist/ 之外。")
+            else:
+                self._error(404, "年度图件不存在", "dist/ 中未找到该年度图件。")
+            return True
+        pin = PINNED_ANNUAL_IMAGES.get(rel)
+        if pin is not None:
+            try:
+                raw = resolved.read_bytes()
+            except OSError:
+                self._error(404, "年度图件不存在", "年度图件无法读取。")
+                return True
+            if (
+                len(raw) != pin["bytes"]
+                or hashlib.sha256(raw).hexdigest() != pin["sha256"]
+            ):
+                self._error(
+                    404,
+                    "年度图件不存在",
+                    "年度图件未通过固定字节与 SHA-256 校验。",
+                )
+                return True
+        self._serve_resolved(
+            resolved,
+            extra_headers={"X-CTAmap-Site": "next"},
+            route=f"annual-image:{year}",
         )
         return True
 
@@ -1772,6 +2048,9 @@ class PreviewServer(ThreadingHTTPServer):
         modules: ModuleRegistry,
         log: LogSink,
         max_body: int,
+        relations_root: Path | None = None,
+        relations_source_version: str | None = None,
+        relations_index_sha256: str | None = None,
     ):
         self.site_root = site_root
         self.dist_root = dist_root
@@ -1779,6 +2058,11 @@ class PreviewServer(ThreadingHTTPServer):
         self.modules = modules
         self.log = log
         self.max_body = int(max_body)
+        self.relations_root = relations_root
+        self.relations_source_version = relations_source_version
+        self.relations_index_sha256 = relations_index_sha256
+        self.relations_store = None
+        self.relations_store_key = None
         self.legacy_comments = LegacyCommentsAdapter(site_root / "tools", log)
         self.aliases = RouteAliasTable(
             site_root / "compat" / "legacy-route-map.json", log
@@ -1852,6 +2136,22 @@ def build_parser() -> argparse.ArgumentParser:
         "--legacy", type=Path, default=None, help="旧站镜像目录（默认 <root>/legacy）"
     )
     parser.add_argument(
+        "--relations-root",
+        type=Path,
+        default=None,
+        help="公开父属关系显式数据根（含 index.json 与 by-year/；未配置时 /relations/ 404）",
+    )
+    parser.add_argument(
+        "--relations-source-version-id",
+        default=None,
+        help="配置 relations-root 时必填：公开父属关系 index sourceVersionId（64 位十六进制）",
+    )
+    parser.add_argument(
+        "--relations-index-sha256",
+        default=None,
+        help="可选：公开父属关系 index.json 的精确 SHA-256 pin（64 位十六进制）",
+    )
+    parser.add_argument(
         "--server-dir",
         type=Path,
         default=SERVER_DIR_DEFAULT,
@@ -1870,7 +2170,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="server/*.py 修改后自动重载模块（默认仅延迟加载缺失模块）",
     )
     parser.add_argument(
-        "--no-modules", action="store_true", help="不加载 catalog/proposals/search/review"
+        "--no-modules", action="store_true", help="不加载只读模块 catalog/search/topology/native_features"
     )
     parser.add_argument(
         "--max-body",
@@ -1955,6 +2255,9 @@ def main(argv: list[str] | None = None) -> int:
             modules=modules,
             log=log,
             max_body=args.max_body,
+            relations_root=args.relations_root,
+            relations_source_version=args.relations_source_version_id,
+            relations_index_sha256=args.relations_index_sha256,
         )
     except OSError as exc:
         state, health = _probe_service(args.port)

@@ -1,33 +1,33 @@
 /*
- * 提交线索页的同源 API 客户端。
+ * 留言板与线索提交页的同源 API 客户端（免登录，无需账号或会话）。
  *
  * 契约：
- *   GET  /api/auth/session -> { user: null | { id, name }, providers: { email, github } }
- *   GET  /api/clues        -> { items: [{ id, description, source, year, level, province,
- *                                         featureId, name, createdAt, status,
- *                                         file: null | { name, size }, reviewReason }] }
  *   GET  /api/clues/public -> 匿名公开投影 { items: [{ sourceKey, body, author,
- *                          time, source, parentSourceKey }], nextOffset }；
- *                          threads=1 时 limit/offset 按顶层线程分页，整条线程（含嵌套回复）同页返回
- *   POST /api/clues        multipart/form-data：description 必填，source/year/level/province/
- *                          featureId/name 可选，file 单个可选最大 16 MiB；
- *                          主动公开时附带 publicRelease/publicBody/publicAuthor/
- *                          publicTime/publicSource -> { id }
- *   GET  /api/clues/{id}/file -> 附件文件
- *   失败统一为 { error }。
+ *                          time, source, parentSourceKey }], nextOffset }
+ *                          author 为公开用户名；接口永不返回邮箱。
+ *                          threads=1 时 limit/offset 按顶层线程分页，
+ *                          整条线程（含管理员回复）同页返回。
+ *   POST /api/clues/public application/json：{ username, email, body, source?, sourceUrl? }
+ *                          username/email 必填，body 1–5000；成功 201 { sourceKey }
+ *   POST /api/clues        multipart/form-data：username/email/description 必填，
+ *                          source/year/level/province/featureId/name/file 可选，
+ *                          单个附件 ≤ 16 MiB；主动公开时附带 publicRelease/
+ *                          publicBody/publicAuthor/publicTime/publicSource -> 201 { id }
+ *   失败统一为 { error }，错误信息经清洗后返回。
  *
- * 响应经白名单归一化，不向页面透传未约定的内部字段。
+ * 响应经白名单归一化，不向页面透传未约定的内部字段；联系方式绝不写入 URL、
+ * 草稿、日志或公开投影模型。
  */
 
 import {
   MAX_FILE_BYTES,
   buildFormData,
   cleanText,
-  normalizeClueItems,
   normalizePublicClueList,
   sanitizeErrorText,
   validateAttachment,
   validateClueForm,
+  validateGuestContact,
   validatePublicFields,
   validatePublicMessage
 } from './contract.js'
@@ -44,7 +44,7 @@ export class ClueApiError extends Error {
 function resolveFetch(fetchImpl) {
   if (typeof fetchImpl === 'function') return (url, options) => fetchImpl(url, options)
   const globalFetch = typeof globalThis !== 'undefined' ? globalThis.fetch : null
-  if (typeof globalFetch === 'function') return (url, options) => globalThis.fetch(url, options)
+  if (typeof globalFetch === 'function') return (url, options) => globalFetch(url, options)
   throw new ClueApiError('当前浏览器不支持网络请求，请升级浏览器后重试。', { kind: 'network' })
 }
 
@@ -69,21 +69,18 @@ async function readBodyText(response) {
 
 function fallbackForStatus(status) {
   if (status === 400 || status === 422) return '提交内容有误，请检查后重试。'
-  if (status === 401 || status === 403) return '登录状态已失效，请重新登录后重试。'
-  if (status === 404) return '未找到线索服务接口，请确认服务已就绪。'
+  if (status === 401 || status === 403) return '请求未被接受，请稍后重试。'
+  if (status === 404) return '未找到留言或线索服务接口，请确认服务已就绪。'
   if (status === 405) return '接口不支持当前请求方式。'
   if (status === 413) return `附件过大，单个文件不能超过 ${Math.round(MAX_FILE_BYTES / 1024 / 1024)} MiB。`
   if (status === 415) return '附件格式不受支持，请上传 ZIP、7z、RAR、GeoJSON、GPKG、PDF、PNG 或 JPEG。'
   if (status === 429) return '操作过于频繁，请稍候再试。'
-  if (status === 503) {
-    return '登录与线索服务尚未配置或暂不可用，公开地图、数据查询与下载无需登录仍可使用。'
-  }
+  if (status === 503) return '留言与线索服务尚未配置或暂不可用，请稍后重试。'
   if (status >= 500) return '服务暂时不可用，请稍后重试。'
   return `请求未完成（HTTP ${status || '未知'}），请稍后重试。`
 }
 
 function kindForStatus(status, fallback) {
-  if (status === 401 || status === 403) return 'auth'
   if (status === 503) return 'unconfigured'
   if (status === 400 || status === 413 || status === 415 || status === 422) return fallback || 'validation'
   return fallback || 'http'
@@ -136,110 +133,6 @@ function networkError(message) {
   return new ClueApiError(message, { kind: 'network' })
 }
 
-/** 读取登录会话；只映射 user.id / user.name 与 providers 布尔值。 */
-export async function fetchAuthSession({ fetchImpl, signal } = {}) {
-  const doFetch = resolveFetch(fetchImpl)
-  let response
-  try {
-    response = await doFetch('/api/auth/session', {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      credentials: 'same-origin',
-      cache: 'no-store',
-      signal
-    })
-  } catch (error) {
-    if (isAbortError(error)) throw error
-    throw networkError('无法连接登录服务，请检查网络后重试。')
-  }
-  if (!response) throw new ClueApiError('登录服务未返回响应，请稍后重试。', { kind: 'invalid' })
-  if (response.status === 401 || response.status === 403) {
-    return { user: null, providers: { email: false, github: false } }
-  }
-  if (!response.ok) throw await errorFromResponse(response)
-
-  let data
-  try {
-    data = await parseSuccessJson(response)
-  } catch (error) {
-    if (error instanceof ClueApiError) throw error
-    throw new ClueApiError('登录服务返回了无法解析的内容，请稍后重试。', {
-      status: response.status,
-      kind: 'invalid'
-    })
-  }
-  if (!data || typeof data !== 'object' || Array.isArray(data)) {
-    throw new ClueApiError('登录服务返回的数据格式不正确，请稍后重试。', {
-      status: response.status,
-      kind: 'invalid'
-    })
-  }
-
-  let user = null
-  if (data.user !== null && data.user !== undefined) {
-    if (typeof data.user !== 'object' || Array.isArray(data.user)) {
-      throw new ClueApiError('登录服务返回的用户信息格式不正确，请稍后重试。', {
-        status: response.status,
-        kind: 'invalid'
-      })
-    }
-    const idRaw = data.user.id
-    if (
-      (typeof idRaw !== 'string' && typeof idRaw !== 'number') ||
-      !cleanText(idRaw, 160) ||
-      typeof data.user.name !== 'string'
-    ) {
-      throw new ClueApiError('登录服务返回的用户信息格式不正确，请稍后重试。', {
-        status: response.status,
-        kind: 'invalid'
-      })
-    }
-    user = {
-      id: cleanText(idRaw, 160),
-      name: cleanText(data.user.name, 120) || '已登录用户'
-    }
-  }
-
-  const rawProviders =
-    data.providers && typeof data.providers === 'object' && !Array.isArray(data.providers)
-      ? data.providers
-      : {}
-  const providers = {
-    email: rawProviders.email === true,
-    github: rawProviders.github === true
-  }
-  return { user, providers }
-}
-
-/** 读取本人提交记录；仅返回白名单字段。 */
-export async function listClues({ fetchImpl, signal } = {}) {
-  const doFetch = resolveFetch(fetchImpl)
-  let response
-  try {
-    response = await doFetch('/api/clues', {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      credentials: 'same-origin',
-      cache: 'no-store',
-      signal
-    })
-  } catch (error) {
-    if (isAbortError(error)) throw error
-    throw networkError('无法读取提交记录，请检查网络后重试。')
-  }
-  if (!response) throw new ClueApiError('提交记录服务未返回响应，请稍后重试。', { kind: 'invalid' })
-  if (!response.ok) throw await errorFromResponse(response)
-  const data = await parseSuccessJson(response)
-  const items = normalizeClueItems(data)
-  if (!items) {
-    throw new ClueApiError('提交记录返回的数据格式不正确，请稍后重试。', {
-      status: response.status,
-      kind: 'invalid'
-    })
-  }
-  return items
-}
-
 /** 读取匿名公开线索投影；支持 limit/offset 分页，threads=true 时按顶层线程分页。 */
 export async function listPublicClues({ limit, offset, threads = false, fetchImpl, signal } = {}) {
   const params = new URLSearchParams()
@@ -272,14 +165,14 @@ export async function listPublicClues({ limit, offset, threads = false, fetchImp
     })
   } catch (error) {
     if (isAbortError(error)) throw error
-    throw networkError('无法读取公开线索，请检查网络后重试。')
+    throw networkError('无法读取公开留言，请检查网络后重试。')
   }
-  if (!response) throw new ClueApiError('公开线索服务未返回响应，请稍后重试。', { kind: 'invalid' })
+  if (!response) throw new ClueApiError('公开留言服务未返回响应，请稍后重试。', { kind: 'invalid' })
   if (!response.ok) throw await errorFromResponse(response)
   const data = await parseSuccessJson(response)
   const list = normalizePublicClueList(data)
   if (!list) {
-    throw new ClueApiError('公开线索返回的数据格式不正确，请稍后重试。', {
+    throw new ClueApiError('公开留言返回的数据格式不正确，请稍后重试。', {
       status: response.status,
       kind: 'invalid'
     })
@@ -287,12 +180,22 @@ export async function listPublicClues({ limit, offset, threads = false, fetchImp
   return list
 }
 
-/** 直接发表公开留言；成功仅返回 { sourceKey }，不进入私有审核队列。 */
-export async function submitPublicMessage({ body, author = '', fetchImpl, signal } = {}) {
-  const check = validatePublicMessage({ body, author })
+/**
+ * 匿名发表公开留言：JSON 顶层必须包含 username / email / body。
+ * 成功仅返回 201 { sourceKey }；邮箱不会进入公开模型，也不承诺邮件已发送。
+ */
+export async function submitPublicMessage({ username, email, body, source = '', sourceUrl = '', fetchImpl, signal } = {}) {
+  const check = validatePublicMessage({ username, email, body, source, sourceUrl })
   if (!check.ok) {
     throw new ClueApiError(check.message || '请检查留言内容后重试。', { kind: 'validation' })
   }
+  const payload = {
+    username: check.data.username,
+    email: check.data.email,
+    body: check.data.body
+  }
+  if (check.data.source) payload.source = check.data.source
+  if (check.data.sourceUrl) payload.sourceUrl = check.data.sourceUrl
   const doFetch = resolveFetch(fetchImpl)
   let response
   try {
@@ -302,9 +205,9 @@ export async function submitPublicMessage({ body, author = '', fetchImpl, signal
         Accept: 'application/json',
         'Content-Type': 'application/json'
       },
-      credentials: 'same-origin',
+      credentials: 'omit',
       cache: 'no-store',
-      body: JSON.stringify({ body: check.data.body, author: check.data.author }),
+      body: JSON.stringify(payload),
       signal
     })
   } catch (error) {
@@ -324,11 +227,25 @@ export async function submitPublicMessage({ body, author = '', fetchImpl, signal
   return { sourceKey }
 }
 
-/** 提交一条线索；成功仅返回 { id }。 */
-export async function submitClue({ fields, file = null, publicFields = null, fetchImpl, signal } = {}) {
+/**
+ * 提交线索（默认私有，不展示列表或附件链接）：multipart 顶层必填 username/email/description。
+ * 成功仅返回 201 { id }；附件与联系方式不进入公开模型。
+ */
+export async function submitClue({
+  fields,
+  file = null,
+  publicFields = null,
+  contact = null,
+  fetchImpl,
+  signal
+} = {}) {
   const check = validateClueForm(fields || {})
   if (!check.ok) {
     throw new ClueApiError(check.message || '请检查填写内容后重试。', { kind: 'validation' })
+  }
+  const contactCheck = validateGuestContact(contact || {})
+  if (!contactCheck.ok) {
+    throw new ClueApiError(contactCheck.message || '请填写用户名与邮箱。', { kind: 'validation' })
   }
   if (file) {
     const fileCheck = validateAttachment(file)
@@ -343,14 +260,14 @@ export async function submitClue({ fields, file = null, publicFields = null, fet
     publicData = { ...publicCheck.data, release: true }
   }
 
-  const body = buildFormData(check.data, file || null, publicData)
+  const body = buildFormData(check.data, file || null, publicData, contactCheck.data)
   const doFetch = resolveFetch(fetchImpl)
   let response
   try {
     response = await doFetch('/api/clues', {
       method: 'POST',
       headers: { Accept: 'application/json' },
-      credentials: 'same-origin',
+      credentials: 'omit',
       cache: 'no-store',
       body,
       signal
@@ -371,12 +288,4 @@ export async function submitClue({ fields, file = null, publicFields = null, fet
     throw new ClueApiError('提交结果无法确认，请稍后重试。', { status: response.status, kind: 'invalid' })
   }
   return { id: cleanText(rawId, 160) }
-}
-
-/** 生成本人附件的同源下载地址。 */
-export function clueFileUrl(id) {
-  if (typeof id !== 'string' && typeof id !== 'number') return ''
-  const text = cleanText(id, 160)
-  if (!text) return ''
-  return `/api/clues/${encodeURIComponent(text)}/file`
 }

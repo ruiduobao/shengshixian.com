@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import worker from './worker.mjs';
@@ -210,12 +210,15 @@ const assetFiles = {
   '/changes/diffs/1950.json': '{"year":1950,"changes":[]}',
   '/changes/diffs/2026.json': '{"year":2026,"changes":[]}',
   '/changes/diffs/1949.json': '{"year":1949,"changes":[]}',
+  '/relations/index.json': '{"schema":"ctamap.public-parent-relation-index.v2","years":{}}',
+  '/relations/by-year/2026/110000.json': '{"schema":"ctamap.public-parent-relation.compact.v1"}',
   [['', 'home', 'readme.txt'].join('/')]: 'home',
   '/crowd/index.html': '<!doctype html><title>众包工作台</title>',
   '/pages/d35ae5/index.html': '<!doctype html><title>数据下载</title>',
   '/en/pages/d35ae5/index.html': '<!doctype html><title>Data Download</title>',
   '/blog/index.html': '<!doctype html><title>博客</title>',
   '/img/logo.png': 'PNGDATA',
+  '/img/years/1949/fig-1949-partition-timeline.png': 'PNGDATA-YEAR',
 };
 
 function makeEnv() {
@@ -245,15 +248,26 @@ function assertNoCors(response) {
   assert.equal(response.headers.get('access-control-allow-origin'), null);
 }
 
+// Anonymous public read routes now advertise a wildcard CORS surface (so
+// browser/agent callers can read them) plus a short shared-cache lifetime and
+// a strong ETag. Credentialed/private routes keep the no-store, no-CORS policy.
+function assertPublicRead(response) {
+  assert.equal(response.headers.get('access-control-allow-origin'), '*');
+  assert.notEqual(response.headers.get('access-control-allow-credentials'), 'true');
+  assert.match(response.headers.get('cache-control'), /^public, max-age=/);
+  assert.match(response.headers.get('content-type'), /^application\/json/);
+}
+
 test('years/catalog/features/search follow the local public API contract', async () => {
   const { env } = makeEnv();
 
   let res = await call(env, '/api/years');
   assert.equal(res.status, 200);
   assert.deepEqual(await json(res), { years: [2025, 2026] });
-  assert.equal(res.headers.get('cache-control'), 'no-store');
+  assertPublicRead(res);
+  assert.match(res.headers.get('cache-control'), /max-age=60/);
+  assert.ok(res.headers.get('etag'), 'public JSON must carry an ETag');
   assert.match(res.headers.get('content-type'), /^application\/json/);
-  assertNoCors(res);
 
   res = await call(env, '/api/catalog?year=2026');
   assert.equal(res.status, 200);
@@ -265,7 +279,7 @@ test('years/catalog/features/search follow the local public API contract', async
   assert.equal(catalog.inherited, false);
   assert.equal(Object.prototype.hasOwnProperty.call(catalog, 'revision'), false);
   assert.deepEqual(Object.keys(catalog.levels), ['province', 'prefecture', 'county']);
-  assertNoCors(res);
+  assertPublicRead(res);
 
   res = await call(env, '/api/catalog?year=2025');
   assert.equal(res.status, 404);
@@ -436,6 +450,23 @@ test('new site routes use env.ASSETS, legacy aliases preserve query, unknown pat
   res = await call(env, '/assets/app.js');
   assert.equal(res.status, 200);
 
+  // Public parent relations are allowlisted static assets; missing/invalid
+  // paths stay 404 and never fall back to the homepage or legacy mirror.
+  res = await call(env, '/relations/index.json');
+  assert.equal(res.status, 200);
+  assert.equal((await json(res)).schema, 'ctamap.public-parent-relation-index.v2');
+  assert.equal(res.headers.get('x-ctamap-site'), 'next');
+  res = await call(env, '/relations/by-year/2026/110000.json', { method: 'HEAD' });
+  assert.equal(res.status, 200);
+  res = await call(env, '/relations/by-year/2026/110000.json');
+  assert.equal(res.status, 200);
+  assert.equal((await json(res)).schema, 'ctamap.public-parent-relation.compact.v1');
+  for (const path of ['/relations', '/relations/', '/relations/index.json/',
+    '/relations/by-year/2026/999999.json', '/relations/by-year/2026/110000.JSON']) {
+    res = await call(env, path);
+    assert.equal(res.status, 404, path);
+  }
+
   // Simulated Cloudflare Pages ASSETS returns 308 for /index.html and
   // /dir/index.html. SPA entry points must still return 200 at their own URL
   // with no redirect, because the worker fetches the root directory asset.
@@ -452,11 +483,16 @@ test('new site routes use env.ASSETS, legacy aliases preserve query, unknown pat
   assert.ok(assets.calls.some((call) => call.path === '/years/'));
   assert.ok(assets.calls.some((call) => call.path === '/years/2026/'));
 
-  // Unknown paths must not SPA-fallback to the homepage.
+  // Unknown paths must not SPA-fallback to the homepage and return a styled, linked 404 page.
   for (const path of ['/__ctamap_compat_missing__/', '/archives/', '/nope', '/some/deep/path']) {
     res = await call(env, path);
     assert.equal(res.status, 404, path);
-    assert.equal((await res.text()).includes('id="app"'), false, path);
+    const html404 = await res.text();
+    assert.equal(html404.includes('id="app"'), false, path);
+    assert.match(html404, /<meta name="robots" content="noindex,nofollow">/);
+    assert.match(html404, /<meta name="viewport"/);
+    assert.match(html404, /<a href="\/">返回首页<\/a>/);
+    assert.equal(res.headers.get('x-robots-tag'), 'noindex, nofollow');
   }
   for (const path of ['/server/secret', '/legacy/index.html', '/dist/index.html', '/.env', '/src/main.js']) {
     assets.reset();
@@ -473,11 +509,247 @@ test('new site routes use env.ASSETS, legacy aliases preserve query, unknown pat
   assert.equal((await json(res)).error, '接口不存在');
 });
 
+test('discovery documents, static cache policy and public CORS/preflight', async () => {
+  const { env } = makeEnv();
+  // EXTEND the shared fixture with the new static/doc surfaces.
+  const docs = {
+    '/api/index.json': JSON.stringify({ name: 'CTAmap API' }),
+    '/api/openapi.json': JSON.stringify({ openapi: '3.1.0', info: { title: 'T', version: '1' }, paths: { '/api/years': {} } }),
+    '/api/schemas/v1/index.json': JSON.stringify({ schemas: [{ name: 'years', file: 'years.schema.json' }] }),
+    '/api/schemas/v1/years.schema.json': JSON.stringify({ $schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object' }),
+    '/llms.txt': '# CTAmap\n',
+    '/robots.txt': 'User-agent: *\nAllow: /\n',
+    '/sitemap.xml': '<urlset/>',
+    '/sitemap-pages.xml': '<urlset/>',
+    '/sitemap-data.xml': '<urlset/>',
+    '/overview/1949/province.json': '{"schema":"ctamap.overview.v1"}',
+    '/home/map/1949.json': '{"year":1949}',
+  };
+  for (const [key, body] of Object.entries(docs)) env.ASSETS.files.set(key, body);
+
+  // GET /api maps to the static index and self-describes machine docs.
+  let res = await call(env, '/api');
+  assert.equal(res.status, 200);
+  const index = await json(res);
+  assert.equal(index.name, 'CTAmap API');
+  assert.equal(index.openapi, '/api/openapi.json');
+  assert.equal(index.schemaIndex, '/api/schemas/v1/index.json');
+  assertPublicRead(res);
+  assert.equal(res.headers.get('cache-control'), 'public, max-age=300');
+
+  // /api/index.json is the same authored index and is listed in sitemap-data.xml.
+  res = await call(env, '/api/index.json');
+  assert.equal(res.status, 200);
+  assert.deepEqual(await json(res), { name: 'CTAmap API' });
+  assertPublicRead(res);
+
+  for (const path of ['/api/openapi.json', '/api/schemas/v1/index.json',
+    '/api/schemas/v1/years.schema.json']) {
+    res = await call(env, path);
+    assert.equal(res.status, 200, path);
+    assertPublicRead(res);
+    assert.match(res.headers.get('content-type'), /^application\/json/, path);
+  }
+  // Unknown schema/id stays a JSON 404 (never HTML, never 500).
+  res = await call(env, '/api/schemas/v1/nope.schema.json');
+  assert.equal(res.status, 404);
+  assert.equal((await json(res)).error, '接口文档不存在');
+  // POST to a doc path is rejected.
+  res = await call(env, '/api/openapi.json', { method: 'POST' });
+  assert.equal(res.status, 405);
+  assert.equal(res.headers.get('allow'), 'GET, HEAD, OPTIONS');
+
+  // New root files are served.
+  for (const path of ['/llms.txt', '/sitemap-pages.xml', '/sitemap-data.xml',
+    '/sitemap.xml', '/robots.txt']) {
+    res = await call(env, path);
+    assert.equal(res.status, 200, path);
+    assert.equal(res.headers.get('x-ctamap-site'), 'next', path);
+  }
+
+  // Generated data trees carry a long shared cache; hashed assets are immutable.
+  res = await call(env, '/home/map/1949.json');
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('cache-control'), /max-age=86400/);
+  res = await call(env, '/overview/1949/province.json');
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('cache-control'), /max-age=86400/);
+  res = await call(env, '/assets/app.js');
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+  // Non-hashed static (legacy cache) is left to Pages: no forced immutable.
+  res = await call(env, '/img/logo.png');
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('cache-control'), null);
+  // /img/years/* is immutable and identical for GET and HEAD (never duplicated).
+  const imgGet = await call(env, '/img/years/1949/fig-1949-partition-timeline.png');
+  const imgHead = await call(env, '/img/years/1949/fig-1949-partition-timeline.png', { method: 'HEAD' });
+  assert.equal(imgGet.status, 200);
+  assert.equal(imgHead.status, 200);
+  assert.equal(imgHead.body, null);
+  assert.equal(imgGet.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+  assert.equal(imgHead.headers.get('cache-control'), imgGet.headers.get('cache-control'));
+
+  // OPTIONS preflight on a public route -> 204 + wildcard CORS, no auth.
+  res = await call(env, '/api/years', { method: 'OPTIONS', headers: { Origin: 'https://agent.example' } });
+  assert.equal(res.status, 204);
+  assert.equal(res.headers.get('access-control-allow-origin'), '*');
+  assert.equal(res.headers.get('access-control-allow-methods'), 'GET, HEAD, OPTIONS');
+  assert.equal(res.headers.get('access-control-allow-credentials'), null);
+  // Public read endpoints that fall through to dedicated handlers preflight 204, not 405.
+  for (const path of ['/api/download', '/api/topology', '/api/index.json']) {
+    res = await call(env, path, { method: 'OPTIONS', headers: { Origin: 'https://agent.example' } });
+    assert.equal(res.status, 204, `${path} OPTIONS status`);
+    assert.equal(res.headers.get('access-control-allow-origin'), '*', path);
+    assert.equal(res.headers.get('access-control-allow-methods'), 'GET, HEAD, OPTIONS', path);
+  }
+  // Anonymous contributions POST preflight advertises POST and the write headers.
+  res = await call(env, '/api/v1/contributions', {
+    method: 'OPTIONS',
+    headers: { Origin: 'https://agent.example', 'Access-Control-Request-Method': 'POST' },
+  });
+  assert.equal(res.status, 204);
+  assert.equal(res.headers.get('access-control-allow-origin'), '*');
+  assert.equal(res.headers.get('access-control-allow-methods'), 'GET, HEAD, POST, OPTIONS');
+  assert.equal(res.headers.get('access-control-allow-headers'), 'Content-Type, Idempotency-Key');
+  // Private auth path keeps no CORS surface.
+  res = await call(env, '/api/auth/login', { method: 'OPTIONS', headers: { Origin: 'https://agent.example' } });
+  assert.equal(res.headers.get('access-control-allow-origin'), null);
+
+  // Credentialed request to a public route is never shared-cached and loses CORS.
+  res = await call(env, '/api/years', { headers: { Cookie: 'ctamap_session=x' } });
+  assert.equal(res.headers.get('access-control-allow-origin'), null);
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+});
+
+test('HEAD on public GET-only endpoints mirrors GET headers and drops the body', async () => {
+  const { env, data } = makeEnv();
+  // Public read routes that only implement GET must answer HEAD instead of
+  // 405, with the same status/CORS/cache/ETag surface and an empty body.
+  const routes = [
+    '/api/years', '/api/catalog?year=2026', '/api/search?year=2026&q=110101',
+    '/api/native-features-meta', '/api/clues/public',
+  ];
+  for (const path of routes) {
+    data.reset();
+    const get = await call(env, path);
+    const head = await call(env, path, { method: 'HEAD' });
+    assert.equal(head.status, get.status, `${path} HEAD status parity`);
+    assert.notEqual(head.status, 405, `${path} HEAD must not be 405`);
+    assert.equal(head.body, null, `${path} HEAD body`);
+    assert.equal(
+      head.headers.get('access-control-allow-origin'),
+      get.headers.get('access-control-allow-origin'),
+      `${path} HEAD CORS parity`,
+    );
+    assert.equal(
+      head.headers.get('cache-control'),
+      get.headers.get('cache-control'),
+      `${path} HEAD cache parity`,
+    );
+    assert.equal(head.headers.get('etag'), get.headers.get('etag'), `${path} HEAD ETag parity`);
+  }
+
+  // POST on a GET-only public read stays rejected.
+  let res = await call(env, '/api/years', { method: 'POST' });
+  assert.equal(res.status, 405, 'POST /api/years stays 405');
+  // Private routes are not HEAD-rewritten.
+  res = await call(env, '/api/auth/session', { method: 'HEAD' });
+  assert.equal(res.headers.get('access-control-allow-origin'), null);
+});
+
+test('/api/download and /api/topology allow anonymous cross-origin reads but stay no-store', async () => {
+  const { data, assets } = makeEnv();
+  const fx = nativeAnnualFixture();
+  for (const [key, bytes] of Object.entries(fx.bytesMap)) data.put(key, bytes);
+  data.put('native-annual/index.json', fx.index);
+  const env = { DATA: data, ASSETS: assets, NATIVE_ANNUAL_ENABLED: 'true' };
+
+  const get = await call(env, '/api/download?year=2026');
+  assert.equal(get.status, 200);
+  assert.equal(get.headers.get('access-control-allow-origin'), '*');
+  assert.equal(get.headers.get('cache-control'), 'no-store');
+  assert.equal(get.headers.get('access-control-allow-credentials'), null);
+
+  const head = await call(env, '/api/download?year=2026', { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get('access-control-allow-origin'), '*');
+  assert.equal(head.headers.get('cache-control'), 'no-store');
+
+  // Credentialed download keeps the private treatment (no wildcard CORS).
+  const credentialed = await call(env, '/api/download?year=2026', {
+    headers: { Cookie: 'ctamap_session=x' },
+  });
+  assert.equal(credentialed.status, 200);
+  assert.equal(credentialed.headers.get('access-control-allow-origin'), null);
+  assert.equal(credentialed.headers.get('cache-control'), 'no-store');
+});
+
+test('site security headers apply to HTML/JSON and HSTS only on the production domain', async () => {
+  const { env } = makeEnv();
+  // The public SPA shell carries exactly the documented hardening headers.
+  const res = await call(env, '/atlas/');
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(res.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+  assert.equal(res.headers.get('x-frame-options'), 'SAMEORIGIN');
+  assert.equal(res.headers.get('permissions-policy'), 'camera=(), microphone=(), geolocation=()');
+  // Preview/pages.dev and test origins must not be pinned by HSTS.
+  assert.equal(res.headers.get('strict-transport-security'), null, 'no HSTS on a non-prod host');
+
+  // A public JSON read keeps the same hardening set.
+  const api = await call(env, '/api/years');
+  assert.equal(api.headers.get('x-frame-options'), 'SAMEORIGIN');
+  assert.equal(api.headers.get('permissions-policy'), 'camera=(), microphone=(), geolocation=()');
+
+  // Public account auth is retired: /api/auth/* answers a JSON 404 (no login
+  // page, no session), so the shell hardening set applies unchanged.
+  const auth = await call(env, '/api/auth/session');
+  assert.equal(auth.status, 404, '/api/auth/session must be retired');
+  assert.equal(auth.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+
+  // HSTS applies on the canonical apex/www hosts only.
+  const apex = await worker.fetch(new Request('https://shengshixian.com/atlas/'), env, {});
+  const www = await worker.fetch(new Request('https://www.shengshixian.com/atlas/'), env, {});
+  const ceshi = await worker.fetch(new Request('https://ceshi.shengshixian.com/atlas/'), env, {});
+  const pages = await worker.fetch(new Request('https://abc123.shengshixian-ceshi.pages.dev/atlas/'), env, {});
+  for (const prod of [apex, www]) {
+    assert.equal(prod.headers.get('strict-transport-security'), 'max-age=31536000');
+  }
+  for (const preview of [ceshi, pages]) {
+    assert.equal(preview.headers.get('strict-transport-security'), null, preview.url);
+  }
+});
+
+test('public JSON ETag/304 short-circuits without changing small-route bodies', async () => {
+  const { env } = makeEnv();
+  const cold = await call(env, '/api/years');
+  assert.equal(cold.status, 200);
+  const etag = cold.headers.get('etag');
+  assert.match(etag, /^"[0-9a-f]{64}"$/);
+  const warm = await call(env, '/api/years', { headers: { 'If-None-Match': etag } });
+  assert.equal(warm.status, 304);
+  assert.equal(await warm.text(), '');
+  assert.equal(warm.headers.get('etag'), etag);
+  // Weak validators (W/"..") also match, per RFC 9110.
+  const weak = await call(env, '/api/years', { headers: { 'If-None-Match': `W/${etag}` } });
+  assert.equal(weak.status, 304);
+  // A stale validator still returns the full body.
+  const stale = await call(env, '/api/years', { headers: { 'If-None-Match': '"deadbeef"' } });
+  assert.equal(stale.status, 200);
+  assert.deepEqual(await json(stale), { years: [2025, 2026] });
+});
+
 function setupDatabase() {
   const sql = new DatabaseSync(':memory:');
   sql.exec(`CREATE TABLE users(id TEXT PRIMARY KEY, role TEXT, disabled INTEGER);
     CREATE TABLE sessions(hash TEXT PRIMARY KEY, user_id TEXT, expires_at TEXT);`);
   sql.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
+  // 010/011 add the unified guest contribution queue and guest messages; the
+  // guest-only proposal path writes through contribution-review.mjs.
+  for (const migration of ['010_contribution_review.sql', '011_guest_messages.sql']) {
+    sql.exec(readFileSync(new URL(`./migrations/${migration}`, import.meta.url), 'utf8'));
+  }
   const db = {
     prepare(query) {
       return {
@@ -490,8 +762,25 @@ function setupDatabase() {
         },
       };
     },
+    // D1 batch: run every bound statement in one transaction, mirroring the
+    // provider. Contribution enqueue requires this binding to exist.
+    async batch(statements) {
+      sql.exec('BEGIN');
+      try {
+        const results = [];
+        for (const statement of statements) {
+          const bound = statement && typeof statement.run === 'function' ? statement : null;
+          results.push(bound ? await bound.run() : { success: true });
+        }
+        sql.exec('COMMIT');
+        return results;
+      } catch (error) {
+        sql.exec('ROLLBACK');
+        throw error;
+      }
+    },
   };
-  const token = 'a'.repeat(43);
+  const token = randomBytes(32).toString('base64url');
   sql.prepare('INSERT INTO users VALUES(?,?,0)').run('alice', 'user');
   sql.prepare('INSERT INTO sessions VALUES(?,?,?)').run(
     createHash('sha256').update(token).digest('hex'), 'alice', '2099-01-01T00:00:00.000Z',
@@ -512,21 +801,32 @@ test('session.mjs and proposals.mjs are integrated via dynamic import with R2 fe
   };
   const cookie = { Cookie: `ctamap_session=${token}` };
 
+  // The public session probe is retired too: /api/session is a plain 404 in
+  // the public worker (no anonymous role, no legacy cookie identity).
   let res = await call(authEnv, '/api/session');
-  assert.equal(res.status, 200);
-  assert.deepEqual(await json(res), { authenticated: false, role: null });
+  assert.equal(res.status, 404);
   res = await call(authEnv, '/api/session', { headers: cookie });
-  assert.equal(res.status, 200);
-  assert.deepEqual(await json(res), { authenticated: true, role: 'user' });
+  assert.equal(res.status, 404);
   res = await call(authEnv, '/api/session', { method: 'POST' });
-  assert.equal(res.status, 405);
+  assert.equal(res.status, 404);
 
+  // Public login is retired: no auth routes exist any more.
+  for (const path of ['/api/auth/session', '/api/auth/email/start', '/api/auth/github']) {
+    res = await call(authEnv, path, { headers: cookie });
+    assert.equal(res.status, 404, `${path} must be retired`);
+  }
+
+  // Proposal reads: anonymous gets the accepted public projection, an old
+  // account session never gains owner/write scope.
   res = await call(authEnv, '/api/proposals');
-  assert.equal(res.status, 401);
-  res = await call(authEnv, '/api/proposals', { headers: cookie });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await json(res), { proposals: [] });
+  res = await call(authEnv, '/api/proposals?year=2026');
   assert.equal(res.status, 200);
   assert.deepEqual(await json(res), { proposals: [] });
 
+  // Submissions are guest-only: username + email are required, an old session
+  // cookie is ignored and never authorizes a write.
   const postProposal = (body, headers = {}) => call(authEnv, '/api/proposals', {
     method: 'POST',
     headers: { Origin: BASE, 'Content-Type': 'application/json', ...cookie, ...headers },
@@ -541,6 +841,8 @@ test('session.mjs and proposals.mjs are integrated via dynamic import with R2 fe
     newValue: '新东城',
     reason: '公开资料核对',
     source: '民政部公报',
+    username: '研究者甲',
+    email: 'guest@example.com',
   };
   data.reset();
   res = await postProposal(proposal);
@@ -577,7 +879,12 @@ test('session.mjs and proposals.mjs are integrated via dynamic import with R2 fe
   assert.deepEqual(await json(res), { proposals: [] });
   res = await call(authEnv, '/api/reviews?status=pending', { headers: cookie });
   assert.equal(res.status, 403);
-  assert.ok(sql.prepare('SELECT count(*) n FROM web_proposals').get().n >= 3);
+  // Guest submissions go to the unified queue, not web_proposals; an old
+  // account session never becomes an owner-scoped writer.
+  assert.equal(sql.prepare('SELECT count(*) n FROM web_proposals').get().n, 0);
+  assert.ok(sql.prepare('SELECT count(*) n FROM contribution_items').get().n >= 3);
+  const contacts = sql.prepare('SELECT username, email FROM contribution_contacts').all();
+  assert.ok(contacts.length >= 1 && contacts.every((c) => c.username && c.email));
   assert.ok(data.calls.includes(native.keys.county));
   assert.ok(data.calls.includes(native.keys.province));
   assert.equal(data.calls.some((key) => key.startsWith('packages/')), false);
@@ -594,12 +901,15 @@ test('proposal lookup rejects old package-only DATA without reading packages', a
   };
   const cookie = { Cookie: `ctamap_session=${token}` };
   data.reset();
+  // Guest submission (username + email) so validation reaches the catalog
+  // lookup instead of stopping at contact validation.
   const res = await call(authEnv, '/api/proposals', {
     method: 'POST',
     headers: { Origin: BASE, 'Content-Type': 'application/json', ...cookie },
     body: JSON.stringify({
       year: 2026, level: 'county', province: '110000', featureId: 'c-110101',
       field: 'name', newValue: '新东城', reason: '公开资料核对', source: '民政部公报',
+      username: '研究者乙', email: 'guest2@example.com',
     }),
   });
   assert.equal(res.status, 503);
@@ -609,6 +919,199 @@ test('proposal lookup rejects old package-only DATA without reading packages', a
   sql.close();
 });
 
+
+test('public account login is fully retired in the worker', async () => {
+  const { env } = makeEnv();
+  // Every legacy auth entry point answers a JSON 404, keeps no login page and
+  // no CORS surface.
+  for (const path of [
+    '/api/auth', '/api/auth/session', '/api/auth/email/start', '/api/auth/email/verify',
+    '/api/auth/logout', '/api/auth/github', '/api/auth/github/callback', '/api/auth/login',
+  ]) {
+    for (const method of ['GET', 'POST', 'OPTIONS']) {
+      const res = await call(env, path, {
+        method,
+        headers: { Origin: 'https://agent.example' },
+      });
+      assert.equal(res.status, 404, `${method} ${path} must be 404`);
+      assert.equal(res.headers.get('access-control-allow-origin'), null, `${method} ${path} CORS`);
+      assert.equal(
+        (res.headers.get('content-type') || '').startsWith('text/html'),
+        false,
+        `${method} ${path} must never answer a login page`,
+      );
+    }
+  }
+  // /login/ is no longer an SPA page: it 404s instead of rendering the shell.
+  const loginPage = await call(env, '/login/');
+  assert.equal(loginPage.status, 404, '/login/ must not serve the SPA shell');
+  assert.equal(loginPage.headers.get('x-ctamap-site'), null, '/login/ must not be a next page');
+  // The other SPA private pages still serve the shell with no-store.
+  for (const page of ['/review/', '/edit/', '/clues/']) {
+    const res = await call(env, page);
+    assert.equal(res.status, 200, `${page} shell`);
+    assert.equal(res.headers.get('cache-control'), 'no-store', `${page} no-store`);
+    assert.equal(res.headers.get('x-robots-tag'), 'noindex, nofollow', `${page} robots`);
+  }
+  // /admin/ stays behind the legacy owner guard (fail-closed without config).
+  const adminPage = await call(env, '/admin/');
+  assert.equal(adminPage.status, 503, '发布后台缺少配置时必须拒绝');
+  assert.equal(adminPage.headers.get('cache-control'), 'no-store');
+});
+
+test('protected review/admin mounts require their own dedicated bearer token', async () => {
+  const { env } = makeEnv();
+  const { db, sql } = setupDatabase();
+  const adminToken = randomBytes(32).toString('base64url');
+  const agentToken = randomBytes(32).toString('base64url');
+  const base = { ...env, DB: db, CTA_ADMIN_TOKEN: adminToken, CTA_REVIEW_AGENT_TOKEN: agentToken };
+  const admin = { Authorization: `Bearer ${adminToken}` };
+  const agent = { Authorization: `Bearer ${agentToken}` };
+
+  // Anonymous and cookie/old-session attempts never reach the queue.
+  for (const headers of [{}, { Cookie: 'ctamap_session=x' }, { 'X-Review-Token': adminToken }]) {
+    for (const path of ['/api/admin/contributions', '/api/admin/messages', '/api/v1/review-queue']) {
+      const res = await call(base, path, { headers });
+      assert.equal(res.status, 403, `${path} without bearer got ${res.status}`);
+      assert.equal(res.headers.get('access-control-allow-origin'), null, `${path} CORS`);
+      assert.equal(res.headers.get('cache-control'), 'no-store', `${path} no-store`);
+    }
+  }
+
+  // Admin token opens admin review routes; the agent token does not.
+  const adminOk = await call(base, '/api/admin/contributions', { headers: admin });
+  assert.equal(adminOk.status, 200, 'admin token opens the contribution queue');
+  assert.equal(adminOk.headers.get('cache-control'), 'no-store');
+  assert.equal(adminOk.headers.get('access-control-allow-origin'), null, 'review mounts keep no CORS');
+  const agentDenied = await call(base, '/api/admin/contributions', { headers: agent });
+  assert.equal(agentDenied.status, 403, 'agent token must not open the admin queue');
+  assert.equal(agentDenied.headers.get('access-control-allow-origin'), null);
+
+  // A misconfigured deployment fails closed for both roles.
+  const bare = { ...env, DB: db };
+  assert.equal((await call(bare, '/api/admin/contributions', { headers: admin })).status, 403);
+  assert.equal((await call(bare, '/api/v1/review-queue', { headers: agent })).status, 403);
+  assert.equal((await call(base, '/api/v1/review-queue', { headers: agent })).status, 200);
+  assert.equal((await call(base, '/api/v1/review-queue', { headers: admin })).status, 403);
+  const ownerEnv = { ...base, AUTH_ORIGIN: BASE, PUBLIC_ORIGIN: BASE,
+    OWNER_ADMIN_GITHUB_ID: '910000001', OWNER_ADMIN_PASSWORD: randomBytes(32).toString('base64url') };
+  for (const headers of [admin, agent]) {
+    for (const path of ['/admin/', '/api/admin/publish?status=all']) {
+      const denied = await call(ownerEnv, path, { headers });
+      assert.equal(denied.status, 401, `${path} requires separate owner authorization`);
+      assert.equal(denied.headers.get('access-control-allow-origin'), null);
+    }
+  }
+  sql.close();
+});
+
+test('guest submissions accept username+email and reject missing contact', async () => {
+  const { env, data } = makeEnv();
+  const { db, sql } = setupDatabase();
+  for (const [key, value] of Object.entries(nativeFeatureBulkFixture().entries)) data.put(key, value);
+  // Guest submissions enforce the configured site origin (PUBLIC_ORIGIN).
+  const guestEnv = { ...env, DB: db, PUBLIC_ORIGIN: BASE };
+  const origin = { Origin: BASE, 'Content-Type': 'application/json' };
+  const valid = {
+    year: 2026, level: 'county', province: '110000', featureId: 'c-110101',
+    field: 'name', newValue: '新东城', reason: '公开资料核对', source: '民政部公报',
+  };
+  // Missing username/email is 400. A `name` field is never an alias: a clue's
+  // `name` is a place name, so it must not become a person's handle.
+  for (const extra of [
+    {},
+    { email: 'g@example.com' },
+    { name: '北京市', email: 'g@example.com' },
+    { username: 'admin', email: 'g@example.com' },
+  ]) {
+    const res = await call(guestEnv, '/api/proposals', {
+      method: 'POST', headers: origin, body: JSON.stringify({ ...valid, ...extra }),
+    });
+    assert.equal(res.status, 400, `contact ${JSON.stringify(extra)} must be 400, got ${res.status}`);
+    assert.equal(res.headers.get('cache-control'), 'no-store', 'rejected guest POST must be no-store');
+  }
+  // A valid guest contact reaches the queue without a session.
+  const okContact = await call(guestEnv, '/api/proposals', {
+    method: 'POST', headers: origin,
+    body: JSON.stringify({ ...valid, username: '研究者丙', email: 'guest@example.com' }),
+  });
+  assert.equal(okContact.status, 201, `valid contact status ${okContact.status}`);
+  assert.equal(okContact.headers.get('cache-control'), 'no-store', 'guest POST must be no-store');
+  assert.equal(okContact.headers.get('access-control-allow-origin'), null);
+
+  // Public guest messages keep GET shared-cacheable and POST uncacheable.
+  const list = await call(guestEnv, '/api/clues/public');
+  assert.notEqual(list.headers.get('access-control-allow-origin'), null, 'public list keeps CORS');
+  const msgPost = await call(guestEnv, '/api/clues/public', {
+    method: 'POST', headers: origin,
+    body: JSON.stringify({ body: '留言内容', username: '留言者', email: 'm@example.com' }),
+  });
+  assert.equal(msgPost.status, 201);
+  assert.equal(msgPost.headers.get('cache-control'), 'no-store');
+  assert.equal(msgPost.headers.get('etag'), null);
+  assert.equal((await msgPost.text()).includes('m@example.com'), false);
+  sql.close();
+});
+
+test('regions keeps the public read contract and exposes paging headers cross-origin', async () => {
+  const { env, data } = makeEnv();
+  const native = nativeFeatureBulkFixture();
+  for (const [key, value] of Object.entries(native.entries)) data.put(key, value);
+  const res = await call(env, '/api/v1/regions?year=2026&level=county&province=110000', {
+    headers: { Origin: 'https://agent.example' },
+  });
+  assert.equal(res.status, 200, `regions status ${res.status}: ${await res.clone().text()}`);
+  assert.equal(res.headers.get('access-control-allow-origin'), '*');
+  assert.equal(res.headers.get('access-control-allow-credentials'), null);
+  assert.match(res.headers.get('cache-control') || '', /^public, max-age=/);
+  const expose = res.headers.get('access-control-expose-headers') || '';
+  for (const name of [
+    'X-CTAmap-Page-Complete', 'X-CTAmap-Page-Limit', 'X-CTAmap-Page-Matched',
+    'X-CTAmap-Page-Returned', 'X-CTAmap-Next-Cursor', 'Link',
+  ]) {
+    assert.ok(expose.includes(name), `regions must expose ${name}, got ${expose}`);
+  }
+  const pre = await call(env, '/api/v1/regions', { method: 'OPTIONS', headers: { Origin: 'https://agent.example' } });
+  assert.equal(pre.status, 204, 'regions OPTIONS');
+  assert.equal(pre.headers.get('access-control-allow-origin'), '*');
+  // HEAD is answered as GET with the same headers and no body.
+  const head = await call(env, '/api/v1/regions?year=2026&level=county&province=110000', { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(head.body, null);
+  assert.equal(head.headers.get('access-control-allow-origin'), '*');
+  // A credentialed request keeps the private no-store/no-CORS path.
+  const credentialed = await call(env, '/api/v1/regions?year=2026&level=county&province=110000', {
+    headers: { Cookie: 'ctamap_session=x' },
+  });
+  assert.equal(credentialed.headers.get('access-control-allow-origin'), null);
+  assert.equal(credentialed.headers.get('cache-control'), 'no-store');
+});
+
+test('events stays fail-closed and never leaks CORS on an error', async () => {
+  const { env } = makeEnv();
+  // No event fixtures in this harness: the handler must fail closed (503)
+  // rather than claim "no events", and errors carry no CORS surface.
+  const res = await call(env, '/api/v1/events?year=2026');
+  assert.equal(res.status, 503);
+  assert.equal(res.headers.get('access-control-allow-origin'), null);
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+  // HEAD-as-GET parity for the public route.
+  const head = await call(env, '/api/v1/events?year=2026', { method: 'HEAD' });
+  assert.equal(head.status, 503);
+});
+
+test('public CORS expose list advertises regions paging and event version headers', () => {
+  const source = readFileSync(new URL('./worker.mjs', import.meta.url), 'utf8');
+  const exposeMatch = /const PUBLIC_CORS_EXPOSE = \[([\s\S]*?)\]\.join/.exec(source);
+  assert.ok(exposeMatch, 'PUBLIC_CORS_EXPOSE must be declared');
+  const block = exposeMatch[1];
+  for (const name of [
+    'X-CTAmap-Page-Complete', 'X-CTAmap-Page-Matched', 'X-CTAmap-Page-Returned',
+    'X-CTAmap-Next-Cursor', 'Link', 'X-CTAmap-Event-Mode', 'X-CTAmap-Event-Index-Version',
+  ]) {
+    assert.ok(block.includes(`'${name}'`), `PUBLIC_CORS_EXPOSE must include ${name}`);
+  }
+});
 
 function nativeFeatureBulkFixture() {
   const sha = (v) => createHash('sha256').update(v).digest('hex');
@@ -958,6 +1461,22 @@ test('/api/features and /api/topology use native-features, never packaged simpli
   ]);
   assert.equal(data.calls.some((key) => key.startsWith('packages/')), false);
   assert.ok(data.calls.includes(fx.keys.shard));
+  assertPublicRead(res);
+  assert.equal(res.headers.get('cache-control'), 'public, max-age=30, stale-while-revalidate=120');
+  const featuresEtag = res.headers.get('etag');
+  assert.match(featuresEtag, /^"[^"]+"$/);
+  const featuresWarm = await call(env, '/api/features?year=2026&level=county&province=110000', {
+    headers: { 'If-None-Match': featuresEtag },
+  });
+  assert.equal(featuresWarm.status, 304);
+  assert.equal(await featuresWarm.text(), '');
+  assert.equal(featuresWarm.headers.get('etag'), featuresEtag);
+  const featuresPrivate = await call(env, '/api/features?year=2026&level=county&province=110000', {
+    headers: { Cookie: 'ctamap_session=x' },
+  });
+  assert.equal(featuresPrivate.status, 200);
+  assert.equal(featuresPrivate.headers.get('access-control-allow-origin'), null);
+  assert.equal(featuresPrivate.headers.get('cache-control'), 'no-store');
 
   // Without native root: explicit 404 not_built, never fall back to packages.
   const oldOnly = new FakeR2({
@@ -1104,14 +1623,20 @@ test('progressive native stream route keeps ETag/304/cancel contract', async () 
   const cold = await call(fx.env, path);
   assert.equal(cold.status, 200);
   const revision = cold.headers.get('x-ctamap-immutable-revision');
-  assert.ok(revision && revision.endsWith('.rev:0'));
+  const rootVersion = cold.headers.get('x-ctamap-root-version');
+  assert.match(rootVersion || '', /^[0-9a-f]{64}$/);
+  assert.ok(revision && new RegExp(`^${rootVersion}\\.[0-9a-f]{64}$`).test(revision));
+  assert.equal(revision.includes('2026'), false, 'opaque revision must not expose scope/pins');
   assert.equal(cold.headers.get('etag'), `"${revision}"`);
-  assert.match(cold.headers.get('x-ctamap-root-version') || '', /^[0-9a-f]{64}$/);
   const text = await cold.text();
   assert.match(text, /"catalogueOnlyIds":\["p-110000"\].*"features":\[\n/s);
   const parsed = JSON.parse(text);
   assert.equal(parsed.features.length, 2);
   assert.deepEqual(parsed.catalogueOnlyIds, ['p-110000']);
+  for (const key of ['rootIndexSha256', 'manifestSha256', 'fullScopeRegistrySha256', 'baselineDependency']) {
+    assert.equal(Object.prototype.hasOwnProperty.call(parsed, key), false, `public body leaked ${key}`);
+    assert.equal(text.includes(`"${key}"`), false, `public body leaked ${key}`);
+  }
 
   fx.data.reset();
   const warm = await call(fx.env, path, { headers: { 'If-None-Match': `"${revision}"` } });
@@ -1144,6 +1669,15 @@ test('worker native meta: scoped route exposes year-index counts without geometr
   fx.data.reset();
   const scoped = await call(fx.env, '/api/native-features-meta?year=2026&level=province');
   assert.equal(scoped.status, 200);
+  assertPublicRead(scoped);
+  const scopedEtag = scoped.headers.get('etag');
+  assert.match(scopedEtag, /^"[^"]+"$/);
+  const scopedWarm = await call(fx.env, '/api/native-features-meta?year=2026&level=province', {
+    headers: { 'If-None-Match': scopedEtag },
+  });
+  assert.equal(scopedWarm.status, 304);
+  assert.equal(await scopedWarm.text(), '');
+  assert.equal(scopedWarm.headers.get('access-control-allow-origin'), '*');
   const body = await scoped.json();
   assert.equal(body.levelCounts.year, 2026);
   assert.equal(body.levelCounts.province, 2);

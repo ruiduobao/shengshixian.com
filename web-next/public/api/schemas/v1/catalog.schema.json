@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.shengshixian.com/api/schemas/v1/catalog.schema.json",
+  "title": "CTAmap Year Catalog",
+  "description": "Public per-year catalog returned by GET /api/catalog?year=YYYY. Describes which province-level scopes exist for the requested year and their per-scope feature counts and bounding boxes. The `levels` object is intentionally open (loosely described): a level key maps to an array of scope entries. Internal build metadata such as `revision` is stripped from the public response.",
+  "type": "object",
+  "required": ["year", "levels"],
+  "properties": {
+    "year": {
+      "type": "integer",
+      "minimum": 1949,
+      "maximum": 2026,
+      "description": "Layer year. A layer year YYYY represents the state of YYYY-01-01 00:00 (i.e. end of YYYY-1); 1949 is an observation exception (please see /guide/)."
+    },
+    "sourceYear": {
+      "type": "integer",
+      "minimum": 1949,
+      "maximum": 2026,
+      "description": "Underlying source snapshot year when a catalog year is served from a neighbouring snapshot."
+    },
+    "inherited": {
+      "type": "boolean",
+      "description": "True when this catalog was derived from another year's snapshot."
+    },
+    "levels": {
+      "type": "object",
+      "description": "Map of level name (province | prefecture | county) to an array of scope entries. The member key set is open; only the documented level names are expected.",
+      "propertyNames": {
+        "description": "Level name, e.g. province, prefecture, county.",
+        "type": "string"
+      },
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/scope"
+        }
+      }
+    },
+    "units": {
+      "type": "array",
+      "description": "Optional legacy alias sometimes present for backward compatibility; prefer `levels`.",
+      "items": {
+        "$ref": "#/$defs/scope"
+      }
+    }
+  },
+  "$defs": {
+    "scope": {
+      "type": "object",
+      "description": "One province-level scope entry (one six-digit province code) for a given level.",
+      "required": ["code"],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[0-9]{6}$",
+          "description": "Six-digit province code."
+        },
+        "name": {
+          "type": ["string", "null"],
+          "description": "Province name."
+        },
+        "count": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "Number of features in this scope for this level."
+        },
+        "bbox": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "array",
+              "description": "WGS84 envelope [minLon, minLat, maxLon, maxLat] in EPSG:4326 degrees.",
+              "minItems": 4,
+              "maxItems": 4,
+              "items": { "type": "number" }
+            }
+          ]
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}

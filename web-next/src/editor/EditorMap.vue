@@ -1,10 +1,12 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import {
+  MAX_EDITABLE_POSITIONS,
   buildPreviewGeometry,
   createView,
   geometryBbox,
-  geometryToPath
+  geometryToPath,
+  probeGeometryStructure
 } from './useGeometry'
 
 /*
@@ -54,7 +56,31 @@ let listenersAttached = false
 let dragStarted = false
 let pressStart = null
 
-const view = computed(() => createView(props.fitGeometry || props.geometry, VIEW_W, VIEW_H, PAD))
+function probeGeometryCandidates(candidates) {
+  const seen = new Set()
+  let fallback = probeGeometryStructure(null, MAX_EDITABLE_POSITIONS)
+  for (const geometry of candidates) {
+    if (!geometry || typeof geometry !== 'object' || seen.has(geometry)) continue
+    seen.add(geometry)
+    const probe = probeGeometryStructure(geometry, MAX_EDITABLE_POSITIONS)
+    if (probe.exceeded) return probe
+    if (probe.positionCount > fallback.positionCount) fallback = probe
+  }
+  return fallback
+}
+
+// 先做零拷贝结构探测；超过上限的巨型几何跳过完整 SVG path / bbox / createView。
+const geometryProbe = computed(() => probeGeometryCandidates([
+  props.geometry,
+  props.fitGeometry,
+  props.originalGeometry
+]))
+const geometryOversized = computed(() => geometryProbe.value.exceeded)
+
+const view = computed(() => {
+  if (geometryOversized.value) return null
+  return createView(props.fitGeometry || props.geometry, VIEW_W, VIEW_H, PAD)
+})
 
 const contextPaths = computed(() => {
   if (!view.value) return []
@@ -68,6 +94,7 @@ const contextPaths = computed(() => {
     if (rendered >= MAX_CONTEXT) break
     const properties = item && item.properties ? item.properties : {}
     if (currentId && String(properties.featureId || '') === currentId) continue
+    if (probeGeometryStructure(item && item.geometry, MAX_EDITABLE_POSITIONS).exceeded) continue
     const featureBox = geometryBbox(item && item.geometry)
     if (!featureBox) continue
     if (
@@ -93,7 +120,7 @@ const contextPaths = computed(() => {
 })
 
 const componentPaths = computed(() => {
-  if (!view.value || !props.geometry) return []
+  if (geometryOversized.value || !view.value || !props.geometry) return []
   const source =
     props.geometry.type === 'Polygon'
       ? [props.geometry.coordinates]
@@ -110,7 +137,7 @@ const componentPaths = computed(() => {
 })
 
 const originalPath = computed(() => {
-  if (!props.editable || !props.originalGeometry) return ''
+  if (geometryOversized.value || !props.editable || !props.originalGeometry || !view.value) return ''
   return geometryToPath(props.originalGeometry, view.value)
 })
 
@@ -181,7 +208,7 @@ function roundCoordinate(value) {
 }
 
 const selectedRing = computed(() => {
-  if (!props.editable || !props.geometry || !view.value) return null
+  if (geometryOversized.value || !props.editable || !props.geometry || !view.value) return null
   const geometry = props.geometry
   const polygonIndex = Number.isInteger(props.componentIndex) ? props.componentIndex : 0
   const ringIndex = Number.isInteger(props.ringIndex) ? props.ringIndex : 0
@@ -992,8 +1019,20 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="editor-map__stage">
+      <div
+        v-if="geometryOversized"
+        class="editor-map__degraded"
+        role="status"
+        data-testid="editor-map-degraded"
+      >
+        <p>巨型几何已降级为只读查看</p>
+        <span>
+          几何包含 {{ geometryProbe.positionCount }} 个坐标点，超过在线编辑上限 {{ MAX_EDITABLE_POSITIONS }}；
+          已跳过完整 SVG 路径与逐点统计，属性仍可只读查看，边界修改请前往原精度拓扑编辑器。
+        </span>
+      </div>
       <svg
-        v-if="view"
+        v-else-if="view"
         ref="svgRef"
         class="editor-map__svg"
         :viewBox="`0 0 ${VIEW_W} ${VIEW_H}`"
@@ -1099,7 +1138,8 @@ onBeforeUnmount(() => {
       <div v-if="feature" class="editor-map__chip">
         <span class="editor-map__chip-name">{{ featureName }}</span>
         <span v-if="featureCode" class="editor-map__chip-code">{{ featureCode }}</span>
-        <span v-if="editable" class="editor-map__chip-badge">完整几何 · 仅建议</span>
+        <span v-if="geometryOversized" class="editor-map__chip-badge">只读降级</span>
+        <span v-else-if="editable" class="editor-map__chip-badge">完整几何 · 仅建议</span>
       </div>
 
       <div v-if="view" class="editor-map__legend">
@@ -1387,6 +1427,33 @@ onBeforeUnmount(() => {
 
 .editor-map__empty span {
   font-size: 13px;
+}
+
+.editor-map__degraded {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 280px;
+  aspect-ratio: 1000 / 620;
+  padding: 24px;
+  text-align: center;
+  background: #f7f3e9;
+  color: var(--ink-muted);
+}
+
+.editor-map__degraded p {
+  font-family: var(--font-serif);
+  font-size: 17px;
+  color: var(--ink-soft);
+}
+
+.editor-map__degraded span {
+  max-width: 560px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--ink-muted);
 }
 
 .editor-map__chip {

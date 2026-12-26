@@ -4,6 +4,18 @@
 import { authenticate } from './session.mjs';
 import { independentReviewer } from './review-identity.mjs';
 import { featureBaselineHash, featureIdentityHash } from './topology-core.mjs';
+import { readContact } from './guest-access.mjs';
+import { enqueueContribution } from './contribution-review.mjs';
+import { isDisplayOnlyPrefecture } from '../src/atlas/displayCarriers.js';
+
+// The verified 212 display-only prefecture carriers are presentation fill
+// faces, never real administrative units. Editor submissions may not edit
+// their attributes/geometry directly; data issues stay reportable through
+// public guest messages or the independent /api/v1/contributions intake.
+const DISPLAY_ONLY_EDIT_ERROR = '该地级辅助面仅用于展示，不能作为真实行政区属性、几何或拓扑直接编辑；如有数据问题，请通过公开留言或独立 /api/v1/contributions 提交建议';
+function rejectDisplayOnlyPrefectureTarget(year, level, featureId) {
+  if (isDisplayOnlyPrefecture({ year, level, featureId })) fail(400, DISPLAY_ONLY_EDIT_ERROR);
+}
 
 const enc = new TextEncoder();
 // Reserve space for SQLite record headers, integer fields, and later review metadata.
@@ -74,14 +86,30 @@ async function hasAdminPublishReservation(db, kind, id) {
   }
 }
 
-function sourceCheck(request, env) {
+function sourceConfig(env) {
   let configured;
   try { configured = new URL(env.PUBLIC_ORIGIN); } catch { fail(503, '服务来源未配置'); }
   if (configured.protocol !== 'https:' || configured.origin !== env.PUBLIC_ORIGIN || configured.username || configured.password) fail(503, '服务来源配置无效');
+  return configured;
+}
+function sourceCheck(request, env) {
+  const configured = sourceConfig(env);
   if (new URL(request.url).origin !== configured.origin) fail(403, '请求来源无效');
   const origin = request.headers.get('Origin');
   const referer = request.headers.get('Referer');
   if (origin !== configured.origin) fail(403, '请求来源无效');
+  if (referer) { try { if (new URL(referer).origin !== configured.origin) fail(403, '请求来源无效'); } catch { fail(403, '请求来源无效'); } }
+  if (['cross-site', 'same-site'].includes((request.headers.get('Sec-Fetch-Site') || '').toLowerCase())) fail(403, '请求来源无效');
+}
+// Guest writes carry no credentials, so external Agents may submit without an
+// Origin header. The configured site origin, optional Origin/Referer and
+// browser cross-site metadata are still enforced.
+function guestSourceCheck(request, env) {
+  const configured = sourceConfig(env);
+  if (new URL(request.url).origin !== configured.origin) fail(403, '请求来源无效');
+  const origin = request.headers.get('Origin');
+  const referer = request.headers.get('Referer');
+  if (origin !== null && origin !== configured.origin) fail(403, '请求来源无效');
   if (referer) { try { if (new URL(referer).origin !== configured.origin) fail(403, '请求来源无效'); } catch { fail(403, '请求来源无效'); } }
   if (['cross-site', 'same-site'].includes((request.headers.get('Sec-Fetch-Site') || '').toLowerCase())) fail(403, '请求来源无效');
 }
@@ -121,7 +149,7 @@ function geometry(s) {
   return JSON.stringify({ type: obj.type, coordinates: obj.coordinates });
 }
 function validate(d) {
-  keys(d, ['year','level','province','featureId','field','newValue','reason','source']);
+  keys(d, ['year','level','province','featureId','field','newValue','reason','source','username','email']);
   const year = yearValue(d.year), id = featureId(d.featureId);
   if (!['province','prefecture','county'].includes(d.level) || typeof d.province !== 'string' || !/^\d{6}$/.test(d.province.trim()) || !['name','code','note','geometry'].includes(d.field)) fail(400, '目标或字段无效');
   let value;
@@ -136,22 +164,36 @@ function result(r, privateView) {
   if (r.field === 'geometry') { p.geometryVerified=false; p.geometryWarning='几何改动未完成完整拓扑核验，仅供参考，未并入研究基线。'; }
   return p;
 }
-async function limit(db, subject) {
-  const window = Math.floor(Date.now()/3600000);
-  const row = await db.prepare(`INSERT INTO web_rate_limits(subject,window,count) VALUES(?,?,1) ON CONFLICT(subject,window) DO UPDATE SET count=count+1 WHERE count<8 RETURNING count`).bind(subject,window).first();
-  if (!row) fail(429, '提交过于频繁，请稍后再试');
-}
-async function posting(request, env, db, account) {
-  if (!['authenticated','turnstile'].includes(env.PROPOSALS_POSTING_MODE)) fail(503, '提交服务未配置');
-  await limit(db, account.id);
-  if (env.PROPOSALS_POSTING_MODE === 'turnstile') {
-    const token = request.headers.get('X-Turnstile-Token');
-    if (!env.TURNSTILE_SECRET || !env.TURNSTILE_HOSTNAMES) fail(503, '验证服务未配置');
-    if (!token || token.length > 2048) fail(403, '需要人机验证');
-    let data; try { const response = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method:'POST', body:new URLSearchParams({ secret:env.TURNSTILE_SECRET, response:token }), signal:AbortSignal.timeout(5000) }); if (!response.ok) throw Error(); data=await response.json(); } catch { fail(503, '验证服务暂不可用'); }
-    const hosts = env.TURNSTILE_HOSTNAMES.split(',').map(x => x.trim());
-    if (data.success !== true || data.action !== 'ctamap_proposal' || !hosts.includes(data.hostname) || data.hostname !== new URL(env.PUBLIC_ORIGIN).hostname) fail(403, '人机验证失败');
+// Guest submissions are unauthenticated and intentionally have no new public
+// rate limit. Contact validation and the isolated pending queue own abuse
+// controls (dedupe/idempotency) instead; legacy account limits never apply.
+function contactOf(d) {
+  let contact;
+  try { contact = readContact(d); }
+  catch (error) {
+    fail(400, error?.status === 400 && typeof error.message === 'string' && error.message
+      ? error.message.slice(0, 200) : '联系信息无效');
   }
+  if (!contact || typeof contact !== 'object' || Array.isArray(contact)
+    || typeof contact.username !== 'string' || !contact.username
+    || typeof contact.email !== 'string' || !contact.email) {
+    fail(400, '联系信息无效');
+  }
+  return { username: contact.username, email: contact.email };
+}
+function requestIdempotencyKey(request) {
+  const raw = request.headers.get('Idempotency-Key');
+  if (raw === null) return null;
+  const key = raw.trim();
+  if (!key || key.length > 128 || /[\x00-\x1f\x7f]/.test(key)) fail(400, 'Idempotency-Key 无效');
+  return key;
+}
+function enqueueFailure(error) {
+  const status = Number.isInteger(error?.status) && error.status >= 400 && error.status < 600
+    ? error.status : 503;
+  const message = typeof error?.message === 'string' && error.message
+    ? error.message.slice(0, 200) : '提案提交服务暂不可用';
+  return new HttpError(status, message);
 }
 // History contains only values that are safe to expose as plain text.
 const historyName = value => typeof value === 'string' && value.length <= 120 && /^[\p{Script=Han}A-Za-z0-9\s（）()·._-]+$/u.test(value) && !/[\r\n\t]/.test(value) ? value : null;
@@ -167,9 +209,33 @@ function historySource(value) {
     return url.href;
   } catch { return null; }
 }
+const PUBLIC_FIELD_VALUE = (field, value) => field === 'code' ? historyCode(value) : field === 'name' ? historyName(value) : null;
+function publicAcceptedProposal(r) {
+  return {
+    id: r.id, year: r.year, level: r.level, province: r.province, featureId: r.feature_id,
+    name: historyName(r.name), field: r.field,
+    oldValue: PUBLIC_FIELD_VALUE(r.field, r.old_value),
+    newValue: PUBLIC_FIELD_VALUE(r.field, r.new_value),
+    status: 'accepted', source: historySource(r.source),
+    createdAt: r.created_at, reviewedAt: r.reviewed_at,
+    ...(r.field === 'geometry' ? { geometryVerified: false } : {}),
+  };
+}
+// Public de-privatized read of already-accepted legacy records for one
+// year/feature. New isolated-queue submissions are never official accepted
+// records until adopted through the guarded publication flow.
+async function publicAcceptedList(db, q) {
+  const where = ["status='accepted'"], args = [];
+  if (q.has('year')) { where.push('year=?'); args.push(yearValue(q.get('year'))); }
+  if (q.has('featureId')) { where.push('feature_id=?'); args.push(featureId(q.get('featureId'))); }
+  if (!args.length) return json({ proposals: [] });
+  const rows = await db.prepare(`SELECT id,year,level,province,feature_id,name,field,old_value,new_value,source,created_at,reviewed_at FROM web_proposals WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT 1000`).bind(...args).all();
+  return json({ proposals: rows.results.map(publicAcceptedProposal) });
+}
 async function list(request, db, account, reviews) {
   const q = new URL(request.url).searchParams;
   for (const k of q.keys()) if (!['status','year','featureId','history','cursor'].includes(k) || q.getAll(k).length !== 1 || (!reviews && ['status','history','cursor'].includes(k))) fail(400, '查询参数无效');
+  if (!reviews && !account) return publicAcceptedList(db, q);
   const status = reviews ? (q.get('status') || 'pending') : null;
   if (reviews && !['pending','accepted','rejected','all'].includes(status)) fail(400, 'status 无效');
   const history = q.has('history');
@@ -189,8 +255,8 @@ async function list(request, db, account, reviews) {
     const page = rows.results.slice(0,1000);
     return json({ history: page.map(r => ({ id:r.id, year:r.year, level:r.level, province:r.province,
       featureId:r.feature_id, name:historyName(r.name), field:r.field,
-      oldValue:r.field === 'code' ? historyCode(r.old_value) : r.field === 'name' ? historyName(r.old_value) : null,
-      newValue:r.field === 'code' ? historyCode(r.new_value) : r.field === 'name' ? historyName(r.new_value) : null,
+      oldValue: PUBLIC_FIELD_VALUE(r.field, r.old_value),
+      newValue: PUBLIC_FIELD_VALUE(r.field, r.new_value),
       source:historySource(r.source), createdAt:r.created_at, reviewedAt:r.reviewed_at,
       ...(r.field === 'geometry' ? {status:'accepted',geometryVerified:false} : {}) })),
       nextCursor: rows.results.length > 1000 ? page[page.length-1].id : null });
@@ -336,10 +402,14 @@ async function verifyApprovalBaseline(db, row, lookupFeature) {
 }
 
 async function create(request, env, db, account, lookupFeature) {
-  if (!account) fail(401, '请先登录');
-  sourceCheck(request, env);
-  const d = validate(await body(request,4000000));
-  await posting(request,env,db,account);
+  guestSourceCheck(request, env);
+  const raw = await body(request,4000000);
+  const contact = contactOf(raw);
+  const d = validate(raw);
+  // Match exact server scope year/level + original featureId; same-code or
+  // same-name ordinary features never match.
+  rejectDisplayOnlyPrefectureTarget(d.year, d.level, d.featureId);
+  const idempotencyKey = requestIdempotencyKey(request);
   if (typeof lookupFeature !== 'function') fail(503, '目录暂不可用');
   let feature; try { feature = await lookupFeature(d.year,d.level,d.province,d.featureId); } catch { fail(503, '目录暂不可用'); }
   if (feature === null) fail(404, '目标要素不存在');
@@ -352,58 +422,50 @@ async function create(request, env, db, account, lookupFeature) {
   const old = (d.field === 'name' || d.field === 'code') ? baseline.effectiveOld : rawOld;
   const dedupe=await hash(JSON.stringify([d.year,d.level,d.province,d.featureId,d.field,d.newValue]));
   const createdAt = new Date().toISOString();
-  const values=[account.id,d.year,d.level,d.province,d.featureId,name,d.field,old,d.newValue,d.reason,d.source,dedupe,createdAt];
-  checkProposalRow(values);
-  const proposalSql = `INSERT INTO web_proposals(owner,year,level,province,feature_id,name,field,old_value,new_value,reason,source,dedupe_key,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`;
-  let row;
-  if (typeof db.batch === 'function') {
-    // D1 batch() executes the pending proposal and its immutable baseline in
-    // one transaction, so a baseline/migration failure rolls back both rows.
-    const proposalStmt = db.prepare(proposalSql).bind(...values);
-    const baselineStmt = db.prepare(`INSERT INTO web_proposal_baselines(
-      proposal_id,base_ref,base_identity_ref,base_source,base_precision,base_root_version,base_active_version,
-      base_geo_version,base_attr_version,created_at
-    ) SELECT id,?,?,?,?,?,?,?,?,? FROM web_proposals
-      WHERE owner=? AND dedupe_key=? AND status='pending' ORDER BY id DESC LIMIT 1`)
-      .bind(baseline.baseRef, baseline.identityRef, baseline.baseSource, baseline.basePrecision,
-        baseline.baseRootVersion, baseline.baseActiveVersion, baseline.baseGeoVersion, baseline.baseAttrVersion,
-        createdAt, account.id, dedupe);
-    let results;
-    try { results = await db.batch([proposalStmt, baselineStmt]); }
-    catch (error) {
-      if (String(error).includes('UNIQUE constraint failed')) fail(409, '已存在相同内容的待审议提案');
-      throw error;
-    }
-    if (Array.isArray(results) && results.some((entry) => entry && entry.success === false)) {
-      throw new Error('batch statement failed');
-    }
-    const first = Array.isArray(results) ? results[0] : null;
-    row = Array.isArray(first?.results) ? first.results[0] : null;
-    const second = Array.isArray(results) ? results[1] : null;
-    const baselineChanges = second && second.meta && second.meta.changes !== undefined
-      ? Number(second.meta.changes) : null;
-    if (!row || (baselineChanges !== null && !(baselineChanges > 0))) {
-      if (row && row.id != null) {
-        try { await db.prepare('DELETE FROM web_proposals WHERE id=? AND status=?').bind(row.id, 'pending').run(); } catch { /* orphan pending has no baseline and fails closed on accept */ }
-      }
-      throw new Error('batch baseline insert failed');
-    }
-  } else {
-    try { row = await db.prepare(proposalSql).bind(...values).first(); }
-    catch (e) { if (String(e).includes('UNIQUE constraint failed')) fail(409, '已存在相同内容的待审议提案'); throw e; }
-    try {
-      await db.prepare(`INSERT INTO web_proposal_baselines(
-        proposal_id,base_ref,base_identity_ref,base_source,base_precision,base_root_version,base_active_version,
-        base_geo_version,base_attr_version,created_at
-      ) VALUES(?,?,?,?,?,?,?,?,?,?)`)
-        .bind(row.id, baseline.baseRef, baseline.identityRef, baseline.baseSource, baseline.basePrecision,
-          baseline.baseRootVersion, baseline.baseActiveVersion, baseline.baseGeoVersion, baseline.baseAttrVersion, createdAt).run();
-    } catch (error) {
-      try { await db.prepare('DELETE FROM web_proposals WHERE id=? AND status=?').bind(row.id, 'pending').run(); } catch { /* orphan pending has no baseline and stays history-only on accept */ }
-      throw error;
-    }
-  }
-  return json({proposal:result(row,true)},201);
+  // Retain the approved old value/version binding and the modified value for
+  // human review. Submissions never write formal proposal/review overlay tables.
+  const queuedBaseline = {
+    oldValue: old,
+    baseRef: baseline.baseRef,
+    identityRef: baseline.identityRef,
+    baseSource: baseline.baseSource,
+    basePrecision: baseline.basePrecision,
+    baseRootVersion: baseline.baseRootVersion,
+    baseActiveVersion: baseline.baseActiveVersion,
+    baseGeoVersion: baseline.baseGeoVersion,
+    baseAttrVersion: baseline.baseAttrVersion,
+  };
+  const evidence = [{ title: d.source }];
+  checkProposalRow([contact.username, contact.email, d.year, d.level, d.province, d.featureId,
+    name, d.field, old, d.newValue, d.reason, d.source, dedupe, createdAt,
+    JSON.stringify(queuedBaseline), JSON.stringify(evidence)]);
+  let queued;
+  try {
+    queued = await enqueueContribution(db, {
+      kind: d.field === 'geometry' ? 'geometry' : 'attribute',
+      username: contact.username,
+      email: contact.email,
+      origin: 'editor',
+      target: { year: d.year, level: d.level, province: d.province, featureId: d.featureId },
+      ...(d.field === 'geometry' ? {} : { field: d.field }),
+      newValue: d.newValue,
+      reason: d.reason,
+      evidence,
+      baseline: queuedBaseline,
+      dedupeKey: dedupe,
+      idempotencyKey,
+    });
+  } catch (error) { throw enqueueFailure(error); }
+  if (!queued || typeof queued !== 'object' || typeof queued.id !== 'string' || !queued.id
+    || queued.status !== 'pending') fail(503, '提案服务返回无效');
+  const proposal = {
+    id: queued.id, year: d.year, level: d.level, province: d.province, featureId: d.featureId,
+    name, field: d.field, oldValue: old, newValue: d.newValue,
+    status: 'pending', reason: d.reason, source: d.source,
+    createdAt: typeof queued.createdAt === 'string' && queued.createdAt ? queued.createdAt : createdAt,
+  };
+  if (d.field === 'geometry') { proposal.geometryVerified=false; proposal.geometryWarning='几何改动未完成完整拓扑核验，仅供参考，未并入研究基线。'; }
+  return json({proposal},201);
 }
 async function review(request, env, db, account, lookupFeature) {
   if (!account || !['reviewer','admin'].includes(account.role)) fail(403, '需要审阅权限');
@@ -459,10 +521,13 @@ export async function handleProposals(request, env, lookupFeature) {
     let account=null;
     try { account=await authenticate(request,env,env.DB); }
     catch (error) {
-      // The accepted list is public; a bad cookie or auth outage must not block it.
-      const publicAccepted=request.method==='GET' && path==='/api/reviews' &&
-        url.searchParams.getAll('status').length===1 && url.searchParams.get('status')==='accepted';
-      if (!publicAccepted) throw error;
+      // Public reads (accepted list and target-filtered proposals) and guest
+      // submissions do not depend on old client credentials.
+      const publicRead = request.method==='GET' && (path==='/api/proposals'
+        || (path==='/api/reviews'
+          && url.searchParams.getAll('status').length===1 && url.searchParams.get('status')==='accepted'));
+      const guestWrite = request.method==='POST' && path==='/api/proposals';
+      if (!publicRead && !guestWrite) throw error;
     }
     if (request.method==='GET') return await list(request,env.DB,account,path==='/api/reviews');
     return path==='/api/proposals' ? await create(request,env,env.DB,account,lookupFeature) : await review(request,env,env.DB,account,lookupFeature);

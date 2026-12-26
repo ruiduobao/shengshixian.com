@@ -1694,6 +1694,94 @@ def full_zip_crc_check(zip_path):
     return report
 
 
+def _small_parts_by_id(zip_path, payload_bytes, year, layer, checker):
+    """Parse and validate the writer's SHP compatibility manifest.
+
+    tools/annual_formats.py may drop rings GDAL misclassifies as holes and keeps
+    the complete original geometry in ``<base>_small_parts.json``. The schema and
+    the legitimacy rules here mirror qa/check_annual_formats.py so this pipeline
+    accepts exactly the documents the official checker accepts, and nothing more.
+    """
+    from shapely.geometry import shape
+    try:
+        payload = json.loads(payload_bytes.decode("utf-8-sig"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise AssertionError(f"{zip_path.name}: invalid small parts manifest: {exc}")
+    parts = payload.get("parts") if isinstance(payload, dict) else None
+    if (not isinstance(payload, dict) or payload.get("year") != year or
+            payload.get("level") != layer or not isinstance(parts, list) or not parts):
+        raise AssertionError(f"{zip_path.name}: invalid small parts manifest header")
+    by_id = {}
+    for part in parts:
+        if (not isinstance(part, dict) or set(part) != {"featureId", "geometry", "removed"} or
+                not isinstance(part.get("featureId"), str) or not part["featureId"] or
+                part["featureId"] in by_id):
+            raise AssertionError(f"{zip_path.name}: invalid small parts residual record")
+        removed = part.get("removed")
+        if (not isinstance(removed, list) or not removed or
+                any(item not in ("exterior", "hole") for item in removed)):
+            raise AssertionError(f"{zip_path.name}: invalid small parts removed ring list")
+        geometry = part.get("geometry")
+        if checker is not None:
+            try:
+                checker.check_geojson_geometry(geometry, "small parts geometry")
+            except ValueError as exc:
+                raise AssertionError(f"{zip_path.name}: invalid small parts geometry: {exc}")
+        by_id[part["featureId"]] = {"geometry": shape(geometry),
+                                    "removed": list(removed)}
+    return by_id
+
+
+def _validate_small_parts_restore(zip_path, fid, actual, residual):
+    """Accept a sidecar substitution only for genuinely collapsed rings.
+
+    Every ring the manifest declares removed must be an actual ring of the
+    restored original geometry, absent from the SHP readback, and degenerate
+    (< 1e-14 deg2). Nothing else may differ between the SHP and the original.
+    This is the same rule qa/check_annual_formats.py applies.
+    """
+    import shapely
+    from shapely.geometry import Polygon
+    restored = residual["geometry"]
+    declared = residual["removed"]
+    if _geom_state(restored) != "GEOMETRY" or restored.geom_type not in ("Polygon", "MultiPolygon"):
+        raise AssertionError(f"{zip_path.name}: small parts geometry unusable for {fid}")
+    if actual is None or _geom_state(actual) != "GEOMETRY":
+        raise AssertionError(f"{zip_path.name}: small parts need SHP geometry for {fid}")
+
+    def same_ring(a, b):
+        return bool(shapely.equals_exact(shapely.normalize(a), shapely.normalize(b), 0.0))
+
+    original_parts = [restored] if restored.geom_type == "Polygon" else list(restored.geoms)
+    actual_parts = [actual] if actual.geom_type == "Polygon" else list(actual.geoms)
+    unused = list(actual_parts)
+    removed = []
+    for polygon in original_parts:
+        match = next((i for i, candidate in enumerate(unused)
+                      if same_ring(polygon.exterior, candidate.exterior)), None)
+        if match is None:
+            if Polygon(polygon.exterior).area >= 1e-14:
+                raise AssertionError(f"{zip_path.name}: small parts removed normal exterior for {fid}")
+            removed.append("exterior")
+            continue
+        candidate = unused.pop(match)
+        holes = list(candidate.interiors)
+        for ring in polygon.interiors:
+            hit = next((i for i, hole in enumerate(holes) if same_ring(ring, hole)), None)
+            if hit is None:
+                if Polygon(ring).area >= 1e-14:
+                    raise AssertionError(f"{zip_path.name}: small parts removed normal hole for {fid}")
+                removed.append("hole")
+            else:
+                holes.pop(hit)
+        if holes:
+            raise AssertionError(f"{zip_path.name}: small parts added or changed holes for {fid}")
+    if unused:
+        raise AssertionError(f"{zip_path.name}: small parts added or changed parts for {fid}")
+    if not removed or sorted(removed) != sorted(declared):
+        raise AssertionError(f"{zip_path.name}: small parts removed ring declaration mismatch for {fid}")
+
+
 def restore_layer_archive(zip_path, fmt, year, layer, checker=None,
                           archive_obj=None, crc_report=None):
     """Parse normal ZIP package and restore all feature states by featureId.
@@ -1709,9 +1797,11 @@ def restore_layer_archive(zip_path, fmt, year, layer, checker=None,
     suffix = {"shp": ".shp", "kml": ".kml", "geojson": ".geojson"}[fmt]
     member = base + suffix
     sidecar_name = f"{base}_geometry_states.json"
+    small_parts_name = f"{base}_small_parts.json"
     needed = {member} if fmt == "geojson" else {member, sidecar_name}
     if fmt == "shp":
         needed.update({base + ext for ext in (".shp", ".shx", ".dbf", ".prj", ".cpg")})
+        needed.add(small_parts_name)
     own_archive = archive_obj is None
     archive = zipfile.ZipFile(zip_path) if own_archive else archive_obj
     try:
@@ -1780,8 +1870,23 @@ def restore_layer_archive(zip_path, fmt, year, layer, checker=None,
                 if fid in native:
                     raise AssertionError(f"{zip_path.name}: duplicate native SHP featureId {fid}")
                 native[fid] = {"props": props, "geometry": actual}
+            small_parts = {}
+            if small_parts_name in names:
+                small_parts = _small_parts_by_id(zip_path, cached[small_parts_name], year,
+                                                 layer, checker)
+                unknown = set(small_parts) - set(native)
+                if unknown:
+                    raise AssertionError(f"{zip_path.name}: small parts reference missing SHP "
+                                         f"features {sorted(unknown)[:5]}")
+                for fid in small_parts:
+                    state = sidecar_by_id[fid]["geometryState"] if fid in sidecar_by_id else None
+                    if state != "GEOMETRY":
+                        raise AssertionError(f"{zip_path.name}: small parts feature {fid} is not "
+                                             f"GEOMETRY in the geometry sidecar")
             restored = []
             recovered = 0
+            small_restored = 0
+            small_ids = []
             for fid, item in sidecar_by_id.items():
                 state = item["geometryState"]
                 expected = _canonical_props(item["properties"])
@@ -1800,7 +1905,18 @@ def restore_layer_archive(zip_path, fmt, year, layer, checker=None,
                     else:
                         if _geom_state(actual) != "GEOMETRY":
                             raise AssertionError(f"{zip_path.name}: SHP sidecar declares GEOMETRY without geometry {fid}")
-                        geometry = actual
+                        residual = small_parts.get(fid)
+                        if residual is None:
+                            geometry = actual
+                        else:
+                            # GDAL collapsed a degenerate ring; the writer kept the
+                            # original geometry in <base>_small_parts.json. Restore it
+                            # only if the difference is exactly the declared collapsed
+                            # rings, then let the caller compare against the source.
+                            _validate_small_parts_restore(zip_path, fid, actual, residual)
+                            geometry = residual["geometry"]
+                            small_restored += 1
+                            small_ids.append(fid)
                 else:
                     recovered += 1
                     if state == "NULL":
@@ -1814,14 +1930,20 @@ def restore_layer_archive(zip_path, fmt, year, layer, checker=None,
                                  "source": "shp-native" if fid in native else "shp-sidecar"})
             if set(native) - set(sidecar_by_id):
                 raise AssertionError(f"{zip_path.name}: native SHP rows missing in sidecar")
+            if small_restored != len(small_parts):
+                raise AssertionError(f"{zip_path.name}: small parts not fully applied")
             return {"rows": restored, "nativeReaderRows": len(native),
                     "sidecarRecoveredRows": recovered, "geometryStatePreserved": True,
+                    "smallPartsRestoredRows": small_restored,
+                    "smallPartsRestoredFeatureIds": small_ids,
                     "nativeReadback": {"reader": "GDAL/OGR Shapefile", "rows": len(native),
                                        "geometryMergesEmptyAndNull": True,
                                        "losslessWithoutSidecar": False},
                     "sidecarRecovery": {"performed": True, "recoveredRows": recovered,
                                         "allEightFieldsBound": True,
-                                        "statesFromSidecar": True},
+                                        "statesFromSidecar": True,
+                                        "smallPartsPerformed": bool(small_restored),
+                                        "smallPartsRestoredRows": small_restored},
                     **crc_meta}
         if fmt == "kml":
             xml_by_id = {}
@@ -1913,6 +2035,8 @@ def verify_layer_archive(checker, zip_path, fmt, year, layer, records, geoms,
     return {"features": len(rows), "restoredRows": len(rows),
             "nativeRows": restored.get("nativeReaderRows", restored.get("xmlPlacemarks", len(rows))),
             "sidecarRecoveredRows": restored.get("sidecarRecoveredRows", 0),
+            "smallPartsRestoredRows": restored.get("smallPartsRestoredRows", 0),
+            "smallPartsRestoredFeatureIds": restored.get("smallPartsRestoredFeatureIds", []),
             "fullZipCrcChecked": restored.get("fullZipCrcChecked"),
             "fullZipCrcAllMembersOk": restored.get("fullZipCrcAllMembersOk"),
             "fullZipCrcMemberCount": restored.get("fullZipCrcMemberCount")}

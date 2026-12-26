@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.shengshixian.com/api/schemas/v1/contribution-response.schema.json",
+  "title": "CTAmap Contribution Response (v1)",
+  "description": "Public receipt/list item for POST /api/v1/contributions, GET /api/v1/contributions/{id} and items of GET /api/v1/contributions. A submitted contribution always starts pending and is inert: it never touches published data. Public status values are pending, triaged, adopted, rejected; triaged means reviewed but NOT published, and adopted only follows real publication. Contact (username/email), evidence, baseline, dedupe/idempotency keys and reviewer metadata are never returned by public routes. 201 marks a new pending receipt; 200 marks an idempotent replay (idempotentReplay: true); 409 duplicate/idempotency_conflict carries {code, existingId} (see error.schema.json).",
+  "type": "object",
+  "required": ["id", "status"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "description": "Server-assigned contribution identifier used for later lookups."
+    },
+    "status": {
+      "type": "string",
+      "enum": ["pending", "triaged", "adopted", "rejected"],
+      "description": "pending is the only status a new submission can have; triaged means reviewed but not published; adopted only after real publication; rejected means declined."
+    },
+    "field": { "type": ["string", "null"], "enum": ["name", "code", "note", null] },
+    "target": { "$ref": "contribution-request.schema.json#/$defs/target" },
+    "newValue": { "type": "string" },
+    "reason": { "type": "string" },
+    "agent": {
+      "type": ["string", "null"],
+      "description": "Normalized agent label (e.g. \"name (model) version\") or null. A submitted agent object is collapsed into this string; the original object is not echoed."
+    },
+    "createdAt": { "type": "string", "format": "date-time" },
+    "idempotentReplay": {
+      "type": "boolean",
+      "description": "True when a POST replayed an existing record for the same Idempotency-Key (HTTP 200)."
+    }
+  },
+  "additionalProperties": false
+}

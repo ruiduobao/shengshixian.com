@@ -24,6 +24,8 @@
 // explicit { offset, length } range so a small range never buffers the whole
 // package. Only the small index document is read with arrayBuffer().
 
+import { sanitizePublicMessage } from './public-errors.mjs';
+
 const FIRST_YEAR = 1949;
 const LAST_YEAR = 2026;
 const YEAR_COUNT = LAST_YEAR - FIRST_YEAR + 1; // 78 years
@@ -942,7 +944,7 @@ export async function handleNativeAnnual(request, env) {
       const extra = { ...(error.extra || {}) };
       if (error.status === 405) extra.Allow = extra.Allow || 'GET, HEAD';
       return jsonResponse({
-        error: error.message, code: error.code, precision: PRECISION,
+        error: sanitizePublicMessage(error.message, '原生年度数据服务暂不可用'), code: error.code, precision: PRECISION,
       }, error.status, extra);
     }
     return jsonResponse({

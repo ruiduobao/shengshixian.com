@@ -2,6 +2,8 @@
 // published layer links lives in the independent D1 binding env.MAP_CATALOG.
 // Native availability/status remains owned by the existing native-meta route;
 // this module never reads R2 objects, auth sessions, or published local state.
+import { publicErrorPayload } from './public-errors.mjs';
+
 const ROUTE = '/api/map-catalog';
 const RESPONSE_SCHEMA = 'ctamap.map-catalog.v1';
 const RECORD_ID = 22179207;
@@ -219,9 +221,17 @@ export async function handleMapCatalog(request, env = {}) {
   } catch (error) {
     const known = error instanceof MapCatalogError;
     const status = known ? error.status : 503;
-    const message = known ? error.message : '地图目录服务暂不可用';
     const extra = known ? (error.extra || {}) : {};
-    return jsonResponse({ error: message }, status, method, extra);
+    let internalCode = 'unavailable';
+    if (known) {
+      if (status === 400) internalCode = 'invalid_request';
+      else if (status === 404) internalCode = 'not_found';
+      else if (status === 405) internalCode = 'method_not_allowed';
+      else if (status === 503 && /状态无效|数据无效|层数据无效|尚未初始化/.test(error.message)) {
+        internalCode = 'corrupt';
+      }
+    }
+    return jsonResponse(publicErrorPayload(internalCode, status), status, method, extra);
   }
 }
 

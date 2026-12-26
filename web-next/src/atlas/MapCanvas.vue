@@ -1,9 +1,8 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { project } from './geo.js'
 import { maritimeSegments, maritimePaths } from './maritime.js'
-import AtlasBasemap from './AtlasBasemap.vue'
-import { atlasSatelliteSources } from '../editor/satelliteSources.js'
+import { createLabelRecordCache, createUnitMetaCache, DEFAULT_FILLS, layoutLabels, partitionMapItems, unitFillFor } from './mapRender.js'
 
 /* PURE_FIT_START */
 const FIT_PADDING = 1.12
@@ -77,9 +76,17 @@ const props = defineProps({
   nameOverrides: { type: Object, default: null }
 })
 
-const emit = defineEmits(['select', 'hover', 'viewport-change'])
+const emit = defineEmits(['select', 'drill', 'hover', 'viewport-change'])
 
-const FILLS = ['#e9e3d5', '#e5dece', '#ede7da', '#e7e0d1', '#ebe4d5', '#e3dccb']
+const FILLS = DEFAULT_FILLS
+const LEVEL_ARIA = { province: '省级', prefecture: '地级', county: '县级' }
+
+// 仅为填色的地级辅助载体：保留原色与填图能力，稳定排到正常面之前（SVG 先绘于下层），
+// 不参与鼠标/键盘/双击/悬停/标签/普通区划 ARIA 与焦点命中；正常面的交互、几何、顺序不变。
+// 识别走 mapRender.partitionMapItems（内部调共享 displayCarriers.isDisplayOnlyPrefecture）。
+const renderSplit = computed(() => partitionMapItems(props.items))
+const carrierItems = computed(() => renderSplit.value.carriers)
+const interactiveItems = computed(() => renderSplit.value.interactive)
 
 const rootEl = ref(null)
 const size = reactive({ w: 0, h: 0 })
@@ -114,6 +121,62 @@ const minW = computed(() => baseFitW.value / 16)
 const maxW = computed(() => baseFitW.value * 1.15)
 const unitPerPx = computed(() => (size.w > 0 ? view.w / size.w : 1))
 
+// 标签记录缓存：键为视野快照，值为“不含选中/悬停”的要素记录（投影/文本/小面判定只算一次）。
+// 同一视野内悬停或选中变化只重跑轻量判定与碰撞消解，不重复投影、取名与重建记录。
+const labelCache = createLabelRecordCache({ maxEntries: 8 })
+// 标签布局按帧合并：拖动/滚轮连续改变视野时，每帧最多重算一次，避免逐事件同步全量布局。
+const labelState = shallowRef({ labels: [] })
+let labelFrame = null
+let labelDirty = false
+
+function computeLabels() {
+  if (!bounds.value) {
+    labelState.value = { labels: [] }
+    return
+  }
+  const state = layoutLabels({
+    items: interactiveItems.value,
+    width: size.w,
+    height: size.h,
+    viewMinX: viewMinX.value,
+    viewMinY: viewMinY.value,
+    viewW: view.w,
+    viewH: viewH.value,
+    baseFitW: baseFitW.value,
+    selectedId: props.selectedId,
+    hoverId: props.hoverId,
+    nameOverrides: props.nameOverrides,
+    cache: labelCache
+  })
+  labelState.value = { labels: state.labels }
+}
+
+function flushLabels() {
+  labelFrame = null
+  if (!labelDirty) return
+  labelDirty = false
+  computeLabels()
+}
+
+function scheduleLabels() {
+  labelDirty = true
+  if (labelFrame !== null) return
+  if (typeof requestAnimationFrame === 'function') {
+    labelFrame = requestAnimationFrame(flushLabels)
+  } else {
+    labelFrame = setTimeout(flushLabels, 16)
+  }
+}
+
+function cancelLabels() {
+  if (labelFrame !== null) {
+    if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(labelFrame)
+    else clearTimeout(labelFrame)
+    labelFrame = null
+  }
+  labelDirty = false
+}
+
 // 十段线投影包围盒（用于全国初始适配纳入完整范围）。
 const maritimeBounds = computed(() => {
   let minX = Infinity
@@ -135,10 +198,10 @@ const maritimeBounds = computed(() => {
   return { minX, minY, maxX, maxY, w: maxX - minX, h: maxY - minY }
 })
 
-// 全国视图判定：优先采用显式 national prop，否则按要素是否覆盖多省推断。
+// 全国视图判定：优先采用显式 national prop，否则按真实可交互要素是否覆盖多省推断。
 const isNationalView = computed(() => {
   if (typeof props.national === 'boolean') return props.national
-  return isNationalItemList(props.items)
+  return isNationalItemList(interactiveItems.value)
 })
 
 // 适配用包围盒：全国视图并入十段线投影范围；省/单区视图保持场景包围盒不变。
@@ -229,10 +292,10 @@ function scheduleViewportEmit() {
   }, wait)
 }
 
-const selectedItem = computed(() => props.items.find((item) => item.id === props.selectedId) || null)
+const selectedItem = computed(() => interactiveItems.value.find((item) => item.id === props.selectedId) || null)
 const hoveredItem = computed(() => {
   if (!props.hoverId || props.hoverId === props.selectedId) return null
-  return props.items.find((item) => item.id === props.hoverId) || null
+  return interactiveItems.value.find((item) => item.id === props.hoverId) || null
 })
 
 const BASEMAP_ERROR_DISCONNECTED = '网络已断开，底图暂不可用；区划仍可正常查看。'
@@ -241,13 +304,48 @@ const BASEMAP_ERROR_FAILED = '底图瓦片加载失败，请检查网络或切�
 
 const basemapOpen = ref(false)
 const basemapEnabled = ref(false)
-const basemapSourceId = ref(atlasSatelliteSources[0]?.id || '')
+const basemapSourceId = ref('')
 const basemapOpacity = ref(0.75)
 const basemapError = ref('')
-const basemapSource = computed(() =>
-  atlasSatelliteSources.find((source) => source.id === basemapSourceId.value) || atlasSatelliteSources[0] || null
+// 底图组件与图源列表只在用户勾选“启用底图”时加载，避免 Atlas 首屏下发卫星底图代码。
+const basemapSources = ref([])
+const basemapComponent = shallowRef(null)
+const basemapLoading = ref(false)
+const basemapLoadError = ref('')
+let basemapModulesPromise = null
+const basemapSource = computed(() => {
+  const sources = basemapSources.value
+  return sources.find((source) => source.id === basemapSourceId.value) || sources[0] || null
+})
+const basemapActive = computed(() =>
+  basemapEnabled.value && Boolean(basemapSource.value) && Boolean(basemapComponent.value)
 )
-const basemapActive = computed(() => basemapEnabled.value && Boolean(basemapSource.value))
+
+function loadBasemapModules() {
+  if (basemapModulesPromise) return basemapModulesPromise
+  basemapLoading.value = true
+  basemapLoadError.value = ''
+  basemapModulesPromise = Promise.all([
+    import('./AtlasBasemap.vue'),
+    import('../editor/satelliteSources.js')
+  ]).then(([componentModule, sourcesModule]) => {
+    const sources = Array.isArray(sourcesModule.atlasSatelliteSources) ? sourcesModule.atlasSatelliteSources : []
+    basemapComponent.value = componentModule.default || null
+    basemapSources.value = sources
+    if (!basemapSourceId.value && sources.length) basemapSourceId.value = sources[0].id
+    basemapLoading.value = false
+    return true
+  }).catch(() => {
+    basemapModulesPromise = null
+    basemapComponent.value = null
+    basemapSources.value = []
+    basemapLoading.value = false
+    basemapLoadError.value = '底图模块加载失败，请稍后重试；区划仍可正常查看。'
+    basemapEnabled.value = false
+    return false
+  })
+  return basemapModulesPromise
+}
 
 function isOffline() {
   return typeof navigator !== 'undefined' && navigator.onLine === false
@@ -255,6 +353,9 @@ function isOffline() {
 
 watch([basemapSourceId, basemapEnabled], () => {
   basemapError.value = ''
+})
+watch(basemapEnabled, (enabled) => {
+  if (enabled) loadBasemapModules()
 })
 
 function onBasemapError(error) {
@@ -273,15 +374,39 @@ function onWindowOnline() {
 }
 
 function fillFor(item) {
-  const text = String(item.code || item.id || '')
-  let hash = 0
-  for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) >>> 0
-  return FILLS[hash % FILLS.length]
+  return unitMetaOf(item).fill
+}
+
+// 单元呈现缓存：填充色、ARIA 文案与 style 对象按 items 引用缓存，
+// 悬停/选中切换时不再逐要素重复散列、取色与拼接（渲染输出与原来完全一致）。
+const unitMeta = createUnitMetaCache()
+
+function describeUnit(item) {
+  const name = String(item?.name || item?.label || '').trim()
+  const code = String(item?.code || '').trim()
+  const levelName = LEVEL_ARIA[item?.level] || ''
+  const aria = [name, levelName, code ? `代码 ${code}` : ''].filter(Boolean).join('，')
+  const fill = unitFillFor(item, FILLS)
+  return { fill, aria, style: { '--unit-fill': fill } }
+}
+
+function unitMetaOf(item) {
+  const meta = unitMeta.get(props.items, describeUnit)
+  return meta.get(item) || describeUnit(item)
+}
+
+function unitStyle(item) {
+  return unitMetaOf(item).style
+}
+
+function unitAriaLabel(item) {
+  return unitMetaOf(item).aria
 }
 
 function fit() {
   const b = bounds.value
   if (!b || !size.w || !size.h) return
+  flushPendingDrag()
   const target = fitBounds.value || b
   let nextW = NaN
   let nextCx = NaN
@@ -326,6 +451,7 @@ function clampWidth(w) {
 
 function zoomAt(px, py, factor) {
   if (!bounds.value || !Number.isFinite(px) || !Number.isFinite(py)) return
+  flushPendingDrag()
   const nextW = clampWidth(view.w * factor)
   if (Math.abs(nextW - view.w) < 1e-6) return
   const ratio = nextW / view.w
@@ -356,9 +482,10 @@ function svgPointFromClient(clientX, clientY) {
 }
 
 function focusOn(id) {
-  const item = props.items.find((entry) => entry.id === id)
+  const item = interactiveItems.value.find((entry) => entry.id === id)
   const b = bounds.value
   if (!item || !b || !size.w || !size.h) return
+  flushPendingDrag()
   const bw = Math.max(item.bbox[2] - item.bbox[0], b.w / 14)
   const bh = Math.max(item.bbox[3] - item.bbox[1], b.h / 14)
   const target = Math.max(bw * 2.7, bh * aspect.value * 2.7, baseFitW.value / 8)
@@ -371,6 +498,7 @@ function focusOn(id) {
 
 function onWheel(event) {
   if (!bounds.value) return
+  flushPendingDrag()
   const point = svgPointFromClient(event.clientX, event.clientY)
   if (!point) return
   let delta = event.deltaY
@@ -401,10 +529,12 @@ function onPointerDown(event) {
   if (pointers.size >= 2) return
   const el = rootEl.value
   if (!el) return
+  flushPendingDrag()
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
   addWindowListeners()
   if (pointers.size === 1) {
     dragStart = { x: event.clientX, y: event.clientY, cx: view.cx, cy: view.cy }
+    lastDragClient = null
     gesture = { type: 'pan' }
     moved = false
   } else if (pointers.size === 2) {
@@ -428,7 +558,52 @@ function onPointerDown(event) {
 function onPointerMove(event) {
   if (!pointers.has(event.pointerId)) return
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+  lastDragClient = { x: event.clientX, y: event.clientY }
 
+  if (gesture && gesture.type === 'pinch' && pointers.size >= 2) {
+    dragDirty = true
+    scheduleDragFrame()
+    return
+  }
+
+  if (gesture && gesture.type === 'pan' && dragStart && size.w > 0 && size.h > 0) {
+    const dx = event.clientX - dragStart.x
+    const dy = event.clientY - dragStart.y
+    if (!moved && Math.abs(dx) + Math.abs(dy) > 3) {
+      moved = true
+      dragging.value = true
+      emit('hover', '')
+    }
+    if (moved) {
+      dragDirty = true
+      scheduleDragFrame()
+    }
+  }
+}
+
+// 拖动/捏合视图更新按帧合并：同一帧内多次 pointermove 只应用最后一次状态，
+// 计算式与逐事件版本逐字一致（均从 dragStart/gesture 绝对值求出），最终视图不变。
+let dragFrame = null
+let dragDirty = false
+let lastDragClient = null
+
+function scheduleDragFrame() {
+  if (dragFrame !== null) return
+  if (typeof requestAnimationFrame === 'function') dragFrame = requestAnimationFrame(applyDragFrame)
+  else dragFrame = setTimeout(applyDragFrame, 16)
+}
+
+function cancelDragFrame() {
+  if (dragFrame === null) return
+  if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(dragFrame)
+  else clearTimeout(dragFrame)
+  dragFrame = null
+}
+
+function applyDragFrame() {
+  dragFrame = null
+  if (!dragDirty) return
+  dragDirty = false
   if (gesture && gesture.type === 'pinch' && pointers.size >= 2) {
     const [a, b] = [...pointers.values()]
     const dist = Math.hypot(a.x - b.x, a.y - b.y)
@@ -446,35 +621,36 @@ function onPointerMove(event) {
     }
     return
   }
-
-  if (gesture && gesture.type === 'pan' && dragStart && size.w > 0 && size.h > 0) {
-    const dx = event.clientX - dragStart.x
-    const dy = event.clientY - dragStart.y
-    if (!moved && Math.abs(dx) + Math.abs(dy) > 3) {
-      moved = true
-      dragging.value = true
-      emit('hover', '')
-    }
-    if (moved) {
-      view.cx = dragStart.cx - dx * (view.w / size.w)
-      view.cy = dragStart.cy - dy * (viewH.value / size.h)
-      isFitted = false
-      clampView()
-    }
+  if (gesture && gesture.type === 'pan' && dragStart && size.w > 0 && size.h > 0 && moved && lastDragClient) {
+    const dx = lastDragClient.x - dragStart.x
+    const dy = lastDragClient.y - dragStart.y
+    view.cx = dragStart.cx - dx * (view.w / size.w)
+    view.cy = dragStart.cy - dy * (viewH.value / size.h)
+    isFitted = false
+    clampView()
   }
+}
+
+function flushPendingDrag() {
+  if (!dragDirty) return
+  cancelDragFrame()
+  applyDragFrame()
 }
 
 function onPointerUp(event) {
   if (!pointers.has(event.pointerId)) return
+  flushPendingDrag()
   pointers.delete(event.pointerId)
   if (pointers.size === 0) {
     gesture = null
     dragStart = null
+    lastDragClient = null
     dragging.value = false
     removeWindowListeners()
   } else if (pointers.size === 1) {
     const [only] = [...pointers.values()]
     dragStart = { x: only.x, y: only.y, cx: view.cx, cy: view.cy }
+    lastDragClient = null
     gesture = { type: 'pan' }
   }
 }
@@ -483,18 +659,91 @@ function onPointerLeave() {
   if (pointers.size === 0 && props.hoverId) emit('hover', '')
 }
 
-function onPathClick(id) {
+// 单击与双击区分：单击延后极短窗口确认不是双击；双击取消待选并发出下钻事件，
+// 路径自身阻止默认事件，避免地图双击放大与单击选择冲突；空白处仍由根节点双击放大。
+const CLICK_CONFIRM_MS = 240
+let clickTimer = null
+let pendingSelectId = ''
+
+function clearPendingClick() {
+  if (clickTimer) {
+    clearTimeout(clickTimer)
+    clickTimer = null
+  }
+  pendingSelectId = ''
+}
+
+function onPathClick(id, event) {
   if (moved) return
-  emit('select', id)
+  const detail = Number(event?.detail || 1)
+  if (detail > 1 && pendingSelectId === id) {
+    clearPendingClick()
+    return
+  }
+  clearPendingClick()
+  pendingSelectId = id
+  clickTimer = setTimeout(() => {
+    clickTimer = null
+    const pending = pendingSelectId
+    pendingSelectId = ''
+    if (pending) emit('select', pending)
+  }, CLICK_CONFIRM_MS)
+}
+
+function onPathDblClick(id, event) {
+  if (moved) return
+  if (event && typeof event.preventDefault === 'function') event.preventDefault()
+  clearPendingClick()
+  emit('drill', id)
 }
 
 function onBackgroundClick() {
   if (moved) return
+  clearPendingClick()
   emit('select', '')
+}
+
+function onUnitFocus(id) {
+  if (!dragging.value) emit('hover', id)
+}
+
+function onUnitKeydown(event, item) {
+  if (event.defaultPrevented) return
+  if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
+    event.preventDefault()
+    event.stopPropagation()
+    clearPendingClick()
+    emit('select', item.id)
+    return
+  }
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    clearPendingClick()
+    emit('select', '')
+    emit('hover', '')
+    return
+  }
+  const navKeys = ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End']
+  if (!navKeys.includes(event.key)) return
+  // 键盘移动只在真实可交互区划间循环，跳过仅填色辅助载体。
+  const units = [...(rootEl.value?.querySelectorAll('.map__units .unit:not(.unit--display-only)') || [])]
+  if (!units.length) return
+  const current = units.indexOf(event.currentTarget)
+  const base = current < 0 ? 0 : current
+  let next = base
+  if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (base + 1) % units.length
+  else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (base - 1 + units.length) % units.length
+  else if (event.key === 'Home') next = 0
+  else if (event.key === 'End') next = units.length - 1
+  event.preventDefault()
+  event.stopPropagation()
+  units[next]?.focus()
 }
 
 function onDblClick(event) {
   if (!bounds.value) return
+  flushPendingDrag()
   const point = svgPointFromClient(event.clientX, event.clientY)
   if (!point) return
   zoomAt(point[0], point[1], 1 / 1.8)
@@ -504,6 +753,7 @@ function onKeydown(event) {
   if (!bounds.value) return
   // 仅地图画布自身获得焦点时处理快捷键，避免干扰底图控件/输入框键盘操作。
   if (event.target && event.target !== rootEl.value) return
+  flushPendingDrag()
   const step = view.w * 0.12
   let handled = true
   if (event.key === 'ArrowLeft') view.cx -= step
@@ -514,6 +764,7 @@ function onKeydown(event) {
   else if (event.key === '-' || event.key === '_') zoomAt(view.cx, view.cy, 1.33)
   else if (event.key === 'Home' || event.key === '0') fit()
   else if (event.key === 'Escape') {
+    clearPendingClick()
     emit('select', '')
     emit('hover', '')
   } else handled = false
@@ -559,98 +810,13 @@ const graticulePath = computed(() => {
   return d
 })
 
-const labels = computed(() => {
-  if (!size.w || !size.h || !bounds.value) return []
-  const W = size.w
-  const H = size.h
-  const minX = viewMinX.value
-  const minY = viewMinY.value
-  const w = view.w
-  const h = viewH.value
-  const zoom = baseFitW.value / w
-  const unit = w / W
-  const candidates = []
-
-  for (const item of props.items) {
-    if (!item.centroid) continue
-    const selected = item.id === props.selectedId
-    const hovered = item.id === props.hoverId
-    let visible = selected || hovered
-    if (!visible) {
-      if (item.level === 'province') visible = zoom >= 0.82 || props.items.length <= 40
-      else if (item.level === 'prefecture') visible = zoom >= 1.45 || (props.items.length <= 22 && zoom >= 0.95)
-      else visible = zoom >= 2.4 || (props.items.length <= 30 && zoom >= 0.98)
-    }
-    if (!visible) continue
-    const sx = ((item.centroid[0] - minX) / w) * W
-    const sy = ((item.centroid[1] - minY) / h) * H
-    if (sx < -60 || sx > W + 60 || sy < -30 || sy > H + 30) continue
-    if (!selected && !hovered) {
-      const sw = ((item.bbox[2] - item.bbox[0]) / w) * W
-      const sh = ((item.bbox[3] - item.bbox[1]) / h) * H
-      if (item.level !== 'province' && sw < 30 && sh < 16) continue
-    }
-    let text = item.label || item.name
-    if (props.nameOverrides && props.nameOverrides[item.id]) {
-      text = String(props.nameOverrides[item.id])
-    }
-    text = String(text || '').trim()
-    if (!text) continue
-    candidates.push({
-      item,
-      text,
-      selected,
-      hovered,
-      sx,
-      sy,
-      priority: selected ? 3 : hovered ? 2 : 1,
-      area: item.area
-    })
-  }
-
-  candidates.sort((a, b) => (b.priority - a.priority) || (b.area - a.area))
-  const placed = []
-  const result = []
-  for (const candidate of candidates) {
-    const fontPx = candidate.selected ? 13 : candidate.hovered ? 12 : 11
-    const textWidth = candidate.text.length * fontPx * 1.04 + 6
-    const textHeight = fontPx + 6
-    const box = [
-      candidate.sx - textWidth / 2,
-      candidate.sy - textHeight / 2,
-      candidate.sx + textWidth / 2,
-      candidate.sy + textHeight / 2
-    ]
-    if (!candidate.selected && !candidate.hovered) {
-      let overlaps = false
-      for (const other of placed) {
-        if (!(box[2] < other[0] || box[0] > other[2] || box[3] < other[1] || box[1] > other[3])) {
-          overlaps = true
-          break
-        }
-      }
-      if (overlaps) continue
-    }
-    placed.push(box)
-    result.push({
-      id: candidate.item.id,
-      x: candidate.item.centroid[0],
-      y: candidate.item.centroid[1],
-      text: candidate.text,
-      fontSize: fontPx * unit,
-      halo: 2.6 * unit,
-      selected: candidate.selected,
-      hovered: candidate.hovered
-    })
-  }
-  return result
-})
+const labels = computed(() => labelState.value.labels)
 
 const revisionMarkers = computed(() => {
   if (!props.showRevisions || !props.revisedIds || typeof props.revisedIds.has !== 'function') return []
   const ids = props.revisedIds
   const out = []
-  for (const item of props.items) {
+  for (const item of interactiveItems.value) {
     if (ids.has(item.id) && item.centroid) {
       out.push({ id: item.id, x: item.centroid[0], y: item.centroid[1] })
     }
@@ -693,6 +859,24 @@ watch(
   () => scheduleViewportEmit()
 )
 
+// 标签只在“视野/尺寸/要素集合/选中/悬停/改名”变化时重算，并按帧合并。
+watch(
+  [
+    () => size.w,
+    () => size.h,
+    () => view.cx,
+    () => view.cy,
+    () => view.w,
+    baseFitW,
+    () => bounds.value,
+    () => props.items,
+    () => props.selectedId,
+    () => props.hoverId,
+    () => props.nameOverrides
+  ],
+  () => scheduleLabels()
+)
+
 function applySize() {
   const el = rootEl.value
   if (!el) return
@@ -706,6 +890,7 @@ onMounted(() => {
   const el = rootEl.value
   if (!el) return
   applySize()
+  computeLabels()
   if (typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver(() => applySize())
     resizeObserver.observe(el)
@@ -716,6 +901,12 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  clearPendingClick()
+  cancelLabels()
+  cancelDragFrame()
+  dragDirty = false
+  labelCache.clear()
+  unitMeta.clear()
   if (viewportTimer) {
     clearTimeout(viewportTimer)
     viewportTimer = null
@@ -731,7 +922,11 @@ onBeforeUnmount(() => {
   dragStart = null
 })
 
-defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
+function focusCanvas() {
+  rootEl.value?.focus?.()
+}
+
+defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit, focusCanvas })
 </script>
 
 <template>
@@ -740,7 +935,8 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
     class="map"
     :class="{ 'is-dragging': dragging, 'is-empty': !bounds, 'has-basemap': basemapActive }"
     role="application"
-    aria-label="行政区划地图，可拖拽平移、滚轮缩放、点击选择区划"
+    aria-label="行政区划地图，可拖拽平移、滚轮缩放、点击或按 Enter 选择区划"
+    aria-describedby="map-canvas-instructions"
     tabindex="0"
     @wheel.prevent="onWheel"
     @pointerdown="onPointerDown"
@@ -748,10 +944,15 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
     @dblclick="onDblClick"
     @keydown="onKeydown"
   >
-    <svg class="map__svg" :viewBox="viewBox" preserveAspectRatio="xMidYMid meet" aria-hidden="true" @click="onBackgroundClick">
+    <span class="map__sr" role="img" :aria-label="`行政区划地图图形，共 ${interactiveItems.length} 个可交互区划单元`"></span>
+    <p id="map-canvas-instructions" class="map__sr">
+      使用方向键平移地图，加号或减号缩放，0 或 Home 复位；按 Tab 聚焦区划，方向键切换区划，Enter 或空格选择区划，Escape 取消选择。
+    </p>
+    <svg class="map__svg" :viewBox="viewBox" preserveAspectRatio="xMidYMid meet" @click="onBackgroundClick">
       <g v-if="bounds" class="map__layer">
-        <AtlasBasemap
-          v-if="basemapActive && basemapSource"
+        <component
+          :is="basemapComponent"
+          v-if="basemapActive && basemapSource && basemapComponent"
           :source="basemapSource"
           :opacity="basemapOpacity"
           :cx="view.cx"
@@ -762,24 +963,45 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
           :viewport-height="size.h"
           @tile-error="onBasemapError"
         />
-        <path class="map__graticule" :d="graticulePath" vector-effect="non-scaling-stroke" />
+        <path class="map__graticule" :d="graticulePath" vector-effect="non-scaling-stroke" aria-hidden="true" />
         <g class="map__units">
           <path
-            v-for="item in items"
+            v-for="item in carrierItems"
             :key="item.id"
+            v-memo="[item]"
+            :d="item.d"
+            class="unit unit--display-only"
+            :style="unitStyle(item)"
+            fill-rule="evenodd"
+            vector-effect="non-scaling-stroke"
+            aria-hidden="true"
+            pointer-events="none"
+          />
+          <path
+            v-for="item in interactiveItems"
+            :key="item.id"
+            v-memo="[item, item.id === selectedId, item.id === hoverId]"
             :d="item.d"
             class="unit"
             :class="{
               'is-selected': item.id === selectedId,
               'is-hover': item.id === hoverId && item.id !== selectedId
             }"
-            :style="{ '--unit-fill': fillFor(item) }"
+            :style="unitStyle(item)"
+            :aria-label="unitAriaLabel(item)"
+            :aria-pressed="item.id === selectedId ? 'true' : 'false'"
+            role="button"
+            tabindex="0"
             fill-rule="evenodd"
             vector-effect="non-scaling-stroke"
             @pointerenter="onEnter(item.id)"
             @pointerleave="onLeave(item.id)"
-            @click.stop="onPathClick(item.id)"
-          />
+            @focus="onUnitFocus(item.id)"
+            @blur="onLeave(item.id)"
+            @keydown="onUnitKeydown($event, item)"
+            @click.stop="onPathClick(item.id, $event)"
+            @dblclick.stop.prevent="onPathDblClick(item.id, $event)"
+          ><title>{{ unitAriaLabel(item) }}</title></path>
         </g>
 
         <g v-if="showRevisions && revisionItems.length" class="map__revisions" aria-hidden="true">
@@ -843,6 +1065,7 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
           <text
             v-for="label in labels"
             :key="label.id"
+            v-memo="[label.id, label.x, label.y, label.text, label.fontSize, label.halo, label.selected, label.hovered]"
             :x="label.x"
             :y="label.y"
             :font-size="label.fontSize"
@@ -890,13 +1113,14 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
       <div v-if="basemapOpen" id="atlas-basemap-panel" class="basemap__panel" role="group" aria-label="底图设置">
         <div class="basemap__body" role="group" aria-label="底图">
           <label class="basemap__row basemap__check" title="开启或关闭地图底图">
-            <input v-model="basemapEnabled" type="checkbox" :disabled="!atlasSatelliteSources.length" aria-label="启用底图" />
+            <input v-model="basemapEnabled" type="checkbox" :disabled="basemapLoading" aria-label="启用底图" />
             <span>启用底图</span>
           </label>
           <label class="basemap__row">
             <span>图源</span>
             <select v-model="basemapSourceId" aria-label="底图图源" :title="basemapSource?.label || ''">
-              <option v-for="source in atlasSatelliteSources" :key="source.id" :value="source.id">{{ source.label }}</option>
+              <option v-if="!basemapSources.length" value="" disabled>{{ basemapLoading ? '正在加载底图…' : '勾选后加载图源' }}</option>
+              <option v-for="source in basemapSources" :key="source.id" :value="source.id">{{ source.label }}</option>
             </select>
           </label>
           <label class="basemap__row basemap__range">
@@ -911,7 +1135,7 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
             />
           </label>
           <small class="basemap__note">底图仅作地理参考，不代表历史界线。</small>
-          <small v-if="basemapError" class="basemap__error" role="status">{{ basemapError }}</small>
+          <small v-if="basemapError || basemapLoadError" class="basemap__error" role="status">{{ basemapLoadError || basemapError }}</small>
         </div>
       </div>
 
@@ -931,10 +1155,10 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
       </p>
 
       <p
-        v-if="basemapError && !basemapOpen"
+        v-if="(basemapError || basemapLoadError) && !basemapOpen"
         class="basemap__credit basemap__error basemap__error--inline"
         role="status"
-      >{{ basemapError }}</p>
+      >{{ basemapLoadError || basemapError }}</p>
     </div>
 
     <div v-if="scaleInfo" class="map__scale" aria-hidden="true">
@@ -976,6 +1200,18 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
   shape-rendering: geometricPrecision;
 }
 
+.map__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .map__layer {
   pointer-events: visiblePainted;
 }
@@ -1013,12 +1249,17 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
 
 .unit {
   fill: var(--unit-fill, #e8e2d4);
-  stroke: #fbfaf6;
-  stroke-width: 0.85;
+  stroke: #8c826d;
+  stroke-width: 0.9;
   stroke-linejoin: round;
   pointer-events: auto;
   cursor: pointer;
   transition: fill 0.13s ease, stroke 0.13s ease, fill-opacity 0.13s ease;
+}
+
+/* 仅为填色的地级辅助载体：只保留原色填图并排在正常面下方，不接收鼠标/键盘/悬停/焦点。 */
+.unit--display-only {
+  pointer-events: none;
 }
 
 .map.has-basemap .unit {
@@ -1035,6 +1276,12 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit })
   fill: #bfe0da;
   stroke: #05635e;
   stroke-width: 1.3;
+}
+
+.unit:focus-visible {
+  outline: none;
+  stroke: #05635e;
+  stroke-width: 1.8;
 }
 
 .map.has-basemap .unit.is-hover {

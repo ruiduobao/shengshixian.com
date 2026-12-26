@@ -1,0 +1,558 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.shengshixian.com/api/schemas/v1/regions.schema.json",
+  "title": "CTAmap Administrative Region Query Response (v1)",
+  "description": "Response of GET /api/v1/regions (and its error shape). Every request pins exactly one (year, level, province) scope of the published native root; results are filtered and paginated in memory over that bounded scope. code compares only the literal six-digit code on that year's record; q is a case-insensitive substring of name (or exact featureId), not identity resolution. format=json returns attribute envelopes without geometry; format=geojson returns a FeatureCollection with original coordinates; format=csv returns UTF-8 BOM CSV. Download availability is NOT asserted here (availability=unverified): resolve it through /api/files. catalogueOnly=true 表示公开名录登记成员：即使 geometryAvailable=true（存在轮廓），也不得据此定位、不得当作真实边界；positioningStatus 为 catalogue-only、unavailable、display-only 时 positioningForbidden=true，positioningAuthorized 在所有状态下恒为 false。positioningStatus 为四态：source-geometry、catalogue-only、display-only、unavailable（positioning.states 同序）；判定优先级为 catalogue-only > 缺图 unavailable > display-only > source-geometry。display-only 标记覆盖同版 1980–1989、1997 年已核实的 212 个地级辅助面，仅在同一年、同一层级（prefecture）、同一 featureId 精确匹配时生效；未标记的轮廓仍需结合当年来源核实。该标记记录的几何可读、可供展示，但不得用于真实行政区划定位或当作真实边界。",
+  "type": "object",
+  "required": [
+    "ok"
+  ],
+  "properties": {
+    "ok": {
+      "type": "boolean"
+    },
+    "schema": {
+      "const": "ctamap.regions.response.v1"
+    },
+    "route": {
+      "const": "/api/v1/regions"
+    },
+    "error": {
+      "type": "string"
+    },
+    "code": {
+      "type": "string"
+    },
+    "retryable": {
+      "type": "boolean"
+    },
+    "capability": {
+      "type": "object",
+      "description": "Honest download capability pointer; per-year availability is unverified and must be resolved via /api/files.",
+      "properties": {
+        "endpoint": {
+          "const": "/api/download"
+        },
+        "discover": {
+          "type": "string"
+        },
+        "index": {
+          "const": "/api/files"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "formats": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "gpkg",
+              "shp",
+              "kml",
+              "geojson"
+            ]
+          }
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "maritime",
+              "county",
+              "prefecture",
+              "province"
+            ]
+          }
+        },
+        "note": {
+          "type": "string"
+        },
+        "availability": {
+          "const": "unverified"
+        },
+        "verifiedBy": {
+          "const": "/api/files"
+        },
+        "layerHint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "query": {
+      "type": "object",
+      "properties": {
+        "year": {
+          "type": "integer",
+          "minimum": 1949,
+          "maximum": 2026
+        },
+        "level": {
+          "type": "string",
+          "enum": [
+            "province",
+            "prefecture",
+            "county"
+          ]
+        },
+        "province": {
+          "type": "string"
+        },
+        "code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "q": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "featureId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "json",
+            "geojson",
+            "csv"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "additionalProperties": true
+    },
+    "scope": {
+      "type": "object",
+      "description": "Echo of the pinned scope: year, level, province and whether it is a single province or the nationwide province scope.",
+      "properties": {
+        "year": {
+          "type": "integer"
+        },
+        "level": {
+          "type": "string",
+          "enum": [
+            "province",
+            "prefecture",
+            "county"
+          ]
+        },
+        "province": {
+          "type": "string"
+        },
+        "provinceScope": {
+          "type": "string",
+          "enum": [
+            "single-province",
+            "nationwide-province"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "dataScope": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Verified native root scope identifier from the published contract (if any)."
+    },
+    "precision": {
+      "const": "native"
+    },
+    "rootVersion": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Published native root version; cursors are bound to it."
+    },
+    "fullCoverage": {
+      "type": "boolean"
+    },
+    "partial": {
+      "type": "boolean"
+    },
+    "nationwideForYear": {
+      "type": "boolean"
+    },
+    "coverage": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": true
+    },
+    "overlay": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": true
+    },
+    "selectedFeature": {
+      "type": "boolean"
+    },
+    "duplicateCodes": {
+      "type": "array",
+      "description": "Codes that occur more than once inside the selected scope (listed up to 20); each affected row also carries duplicateCode=true.",
+      "items": {
+        "type": "object",
+        "required": [
+          "code",
+          "count"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 2
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "duplicateCodeListingComplete": {
+      "type": "boolean"
+    },
+    "page": {
+      "type": "object",
+      "required": [
+        "limit",
+        "returned",
+        "complete",
+        "nextCursor",
+        "order"
+      ],
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "offsetStart": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "matched": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "nextCursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "order": {
+          "const": "code-then-featureId"
+        }
+      },
+      "additionalProperties": false
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "notices": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "regions": {
+      "type": "array",
+      "description": "Present for format=json (default). No geometry; geometryAvailable says whether the row has geometry in the published root.",
+      "items": {
+        "type": "object",
+        "required": [
+          "schema",
+          "featureId",
+          "code",
+          "name",
+          "level",
+          "provinceCode",
+          "provinceName",
+          "year",
+          "kind",
+          "catalogueOnly",
+          "duplicateCode",
+          "geometryAvailable",
+          "codeSource",
+          "positioningStatus",
+          "positioningForbidden",
+          "positioningAuthorized"
+        ],
+        "properties": {
+          "schema": {
+            "const": "ctamap.region.v1"
+          },
+          "featureId": {
+            "type": "string"
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "province",
+              "prefecture",
+              "county"
+            ]
+          },
+          "provinceCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provinceName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "year": {
+            "type": "integer",
+            "minimum": 1949,
+            "maximum": 2026
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "catalogueOnly": {
+            "type": "boolean"
+          },
+          "duplicateCode": {
+            "type": "boolean"
+          },
+          "geometryAvailable": {
+            "type": "boolean"
+          },
+          "codeSource": {
+            "const": "record"
+          },
+          "positioningStatus": {
+            "type": "string",
+            "enum": [
+              "source-geometry",
+              "catalogue-only",
+              "display-only",
+              "unavailable"
+            ],
+            "description": "Four-state positioning decision; positioning.states uses the same order: source-geometry, catalogue-only, display-only, unavailable. Precedence: catalogue-only > missing-geometry unavailable > display-only > source-geometry. catalogue-only (catalogue member; outline or null) is never permission; unavailable means no geometry that year; display-only covers the 212 verified prefecture auxiliary faces for 1980–1989 and 1997 and applies only on an exact same-year, same-level, same-featureId match; unmarked outlines still need verification against the source for that year. Only source-geometry is not forbidden, and it still grants no positioning authorization."
+          },
+          "positioningForbidden": {
+            "type": "boolean",
+            "description": "true when positioning must not be used: catalogue-only, unavailable (missing geometry) or display-only. Only source-geometry is not forbidden, and it still grants no positioning authorization."
+          },
+          "positioningAuthorized": {
+            "type": "boolean",
+            "const": false,
+            "description": "Always false in every state: this API never grants real administrative positioning or boundary authority."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "type": {
+      "const": "FeatureCollection",
+      "description": "Present for format=geojson."
+    },
+    "features": {
+      "type": "array",
+      "description": "Present for format=geojson; original coordinates are passed through verbatim.",
+      "items": {
+        "type": "object",
+        "required": [
+          "type",
+          "id",
+          "properties",
+          "geometry"
+        ],
+        "properties": {
+          "type": {
+            "const": "Feature"
+          },
+          "id": {
+            "type": "string"
+          },
+          "properties": {
+            "type": "object",
+            "required": [
+              "featureId",
+              "code",
+              "name",
+              "level",
+              "provinceCode",
+              "provinceName",
+              "year",
+              "kind",
+              "catalogueOnly",
+              "duplicateCode"
+            ],
+            "additionalProperties": true,
+            "properties": {
+              "positioningStatus": {
+                "type": "string",
+                "enum": [
+                  "source-geometry",
+                  "catalogue-only",
+                  "display-only",
+                  "unavailable"
+                ]
+              },
+              "positioningForbidden": {
+                "type": "boolean"
+              },
+              "positioningAuthorized": {
+                "type": "boolean",
+                "const": false
+              }
+            }
+          },
+          "geometry": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "catalogueOnlyIds": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "geometryPrecision": {
+      "const": "original-source-coordinates"
+    },
+    "positioning": {
+      "type": "object",
+      "description": "Envelope-level positioning summary over the matched rows. positioning.counts is an object with keys source-geometry, catalogue-only, display-only and unavailable. positioning.displayOnlyCount is a sibling of positioning.counts (NOT a key inside counts) and equals positioning.counts['display-only']; positioning.catalogueOnlyCount equals positioning.counts['catalogue-only']; positioning.noGeometryCount equals positioning.counts['unavailable']. positioning.noGeometryCount is an unavailable-state count, NOT the raw geometry:null row count: in the 1954 Jiangsu county example (114 rows), 11 rows are catalogue-only (9 still have an outline, 2 have geometry:null) and 103 are source-geometry; because catalogue-only takes precedence, the 2 geometry-less rows stay in catalogue-only, so positioning.counts['catalogue-only']=11, positioning.counts['unavailable']=0, positioning.noGeometryCount=0, positioning.counts['display-only']=0 and positioning.displayOnlyCount=0 (raw geometry:null rows = 2). display-only covers the 212 verified prefecture auxiliary faces (1980–1989, 1997); unmarked outlines still need verification against that year's sources. forbiddenIds lists up to 20 ids whose state forbids positioning; forbiddenIdsComplete says whether the list is complete; positioningAuthorizedCount is always 0.",
+      "properties": {
+        "states": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "source-geometry",
+              "catalogue-only",
+              "unavailable",
+              "display-only"
+            ]
+          },
+          "description": "States in response order: source-geometry, catalogue-only, display-only, unavailable."
+        },
+        "counts": {
+          "type": "object",
+          "properties": {
+            "source-geometry": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "catalogue-only": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "display-only": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "unavailable": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Rows whose positioningStatus is unavailable (non-catalogue-only rows with no geometry that year); equal to positioning.noGeometryCount. Raw geometry:null rows that are catalogue-only are counted under catalogue-only instead."
+            }
+          },
+          "additionalProperties": true,
+          "description": "Counts by positioningStatus key: source-geometry, catalogue-only, display-only, unavailable. displayOnlyCount is NOT a key here; it is a sibling field at positioning.displayOnlyCount."
+        },
+        "displayOnlyCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Sibling of positioning.counts (not inside counts); numerically equal to positioning.counts['display-only']."
+        },
+        "positioningForbiddenCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Count of rows in catalogue-only, display-only or unavailable states (all non-source-geometry states)."
+        },
+        "positioningAuthorizedCount": {
+          "type": "integer",
+          "minimum": 0,
+          "const": 0,
+          "description": "Always 0."
+        },
+        "catalogueOnlyCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Equal to positioning.counts['catalogue-only']."
+        },
+        "noGeometryCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Equal to positioning.counts['unavailable']: an unavailable-state count, NOT the raw geometry:null row count (1954 Jiangsu: 2 raw geometry:null rows are catalogue-only, so noGeometryCount=0)."
+        },
+        "forbiddenIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "forbiddenIdsComplete": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}

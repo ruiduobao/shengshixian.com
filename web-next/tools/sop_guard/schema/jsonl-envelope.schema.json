@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ctamap.sop-guard.jsonl-envelope.schema.v1",
+  "title": "Hash-chained append-only JSONL envelope (IssueBoard / ScreenshotRegister / SourcePinRegistry / AuditLedger)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["seq", "prev", "payload", "sha256"],
+  "properties": {
+    "seq": {"type": "integer", "minimum": 1, "description": "1-based contiguous line number"},
+    "prev": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "sha256 of the previous envelope; '0'*64 for the first line"
+    },
+    "payload": {"type": "object"},
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "sha256(canonical_json({seq, prev, payload}))"
+    }
+  },
+  "x-rules": [
+    "Append-only: no update/delete API exists; the file is never truncated or rewritten.",
+    "Every append re-verifies the entire chain and checks the file size grew by exactly the appended bytes (single-writer assumption).",
+    "Tampered payload, chain break, sequence gap, missing trailing newline or concurrent size change all fail closed before any write."
+  ]
+}

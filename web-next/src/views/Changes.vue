@@ -1,7 +1,10 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import ChangeMap from '../components/ChangeMap.vue'
+import EventProvenance from '../components/EventProvenance.vue'
+import PublicPropertyList from '../components/PublicPropertyList.vue'
 import RevisionTimeline from '../components/RevisionTimeline.vue'
+import { pickPublicProperties, PUBLIC_FEATURE_FIELDS } from '../atlas/publicProperties.js'
 
 const props = defineProps({
   embedded: { type: Boolean, default: false },
@@ -10,6 +13,33 @@ const props = defineProps({
   mapProvince: { type: String, default: '' }
 })
 const emit = defineEmits(['locate'])
+
+// 仅本地构建、回环地址和本地测试服务均显式开启时显示；普通构建不会请求清单。
+const LOCAL_RESEARCH_ERRATA_BUILD = import.meta.env.VITE_LOCAL_RESEARCH_ERRATA === '1'
+const LOCAL_RESEARCH_ERRATA_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]'])
+const localResearchErrataLink = ref('')
+let localResearchErrataController = null
+let localResearchErrataMounted = true
+
+async function checkLocalResearchErrata() {
+  if (!LOCAL_RESEARCH_ERRATA_BUILD || typeof window === 'undefined' ||
+      window.location.protocol !== 'http:' || !LOCAL_RESEARCH_ERRATA_HOSTS.has(window.location.hostname)) return
+  localResearchErrataController = new AbortController()
+  try {
+    const response = await fetch('/research-errata/manifest.json', {
+      cache: 'no-store', credentials: 'omit', signal: localResearchErrataController.signal
+    })
+    if (!response.ok || response.headers.get('X-Local-Test-Mode') !== 'on') return
+    const manifest = await response.json()
+    if (localResearchErrataMounted && manifest && manifest.mode === 'local-test' &&
+        manifest.local_test_only === true && manifest.loopback_only === true &&
+        manifest.publish_allowed === false && manifest.entry_route === '/research-errata/') {
+      localResearchErrataLink.value = '/research-errata/'
+    }
+  } catch {
+    // 未启用、不可用或卸载均保持关闭。
+  }
+}
 
 const PAGE_SIZE = 8
 const LEVELS = ['province', 'prefecture', 'county']
@@ -60,17 +90,10 @@ function readQuery() {
 
 function normalizeObject(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
-  return {
-    ...raw,
-    featureId: textOf(raw.featureId),
-    code: textOf(raw.code),
-    name: textOf(raw.name),
-    level: textOf(raw.level),
-    provinceCode: textOf(raw.provinceCode),
-    provinceName: textOf(raw.provinceName),
-    year: textOf(raw.year),
-    kind: textOf(raw.kind)
-  }
+  const picked = pickPublicProperties(raw)
+  const object = {}
+  for (const field of PUBLIC_FEATURE_FIELDS) object[field] = textOf(picked[field])
+  return object
 }
 
 function normalizeItem(raw) {
@@ -78,7 +101,6 @@ function normalizeItem(raw) {
   const id = textOf(raw.id)
   if (!id) return null
   return {
-    ...raw,
     id,
     year: textOf(raw.year),
     title: textOf(raw.title),
@@ -490,14 +512,7 @@ const sideCards = computed(() => {
     const located = Boolean(object && validLocator(object))
     const indexName = event[side.indexName]
     const indexCode = event[side.indexCode]
-    const meta = []
-    if (object) {
-      if (object.year) meta.push({ label: '年份', value: `${object.year} 年` })
-      const level = levelLabel(object.level)
-      if (level) meta.push({ label: '层级', value: level })
-      const province = [object.provinceName, object.provinceCode].filter(Boolean).join(' · ')
-      if (province) meta.push({ label: '省份', value: province })
-    }
+    const properties = object ? pickPublicProperties(object) : {}
     let notice = ''
     if (!object) {
       notice = indexName || indexCode
@@ -520,7 +535,7 @@ const sideCards = computed(() => {
         ? (object.name || indexName || '未提供名称')
         : '未定位对象',
       displayCode: object ? (object.code || indexCode || '') : '',
-      meta,
+      properties,
       notice,
       indexNote: !object && (indexName || indexCode)
         ? [indexName, indexCode].filter(Boolean).join(' · ')
@@ -558,22 +573,6 @@ const compareNote = computed(() => {
     return '前后年份的省份或层级不同，请分别查看各年的地图。'
   }
   return ''
-})
-
-const sourceParts = computed(() => {
-  const source = selected.value?.source || ''
-  if (!source) return []
-  const parts = []
-  const pattern = /https?:\/\/[^\s，。；、）】"'<>]+/g
-  let lastIndex = 0
-  let match
-  while ((match = pattern.exec(source))) {
-    if (match.index > lastIndex) parts.push({ text: source.slice(lastIndex, match.index) })
-    parts.push({ text: match[0], href: match[0] })
-    lastIndex = match.index + match[0].length
-  }
-  if (lastIndex < source.length) parts.push({ text: source.slice(lastIndex) })
-  return parts
 })
 
 const copyLabel = computed(() => {
@@ -1070,12 +1069,15 @@ watch(() => props.active, (isActive, wasActive) => {
 })
 
 onMounted(() => {
+  checkLocalResearchErrata()
   if (props.embedded) window.addEventListener('popstate', onPopState)
   if (mode.value === 'diffs') loadDiff()
   else loadHistory()
 })
 
 onBeforeUnmount(() => {
+  localResearchErrataMounted = false
+  localResearchErrataController?.abort()
   window.removeEventListener('popstate', onPopState)
   historySequence += 1
   diffSequence += 1
@@ -1090,6 +1092,15 @@ onBeforeUnmount(() => {
     <header v-if="!embedded" class="page-header">
       <h1>区划变更</h1>
     </header>
+
+    <div v-if="localResearchErrataLink" class="local-research-errata" role="note">
+      <span class="local-research-errata-scope">本地测试模式 · 仅本机回环 · 独立于公开事件索引</span>
+      <a
+        class="local-research-errata-link"
+        :href="localResearchErrataLink"
+        aria-label="研究勘误（本地测试独立入口，不计入公开事件索引）"
+      >研究勘误</a>
+    </div>
 
     <div class="mode-tabs" role="tablist" aria-label="查看内容">
       <button
@@ -1328,7 +1339,7 @@ onBeforeUnmount(() => {
                     >{{ pageItem.value }}</button>
                   </template>
                 </div>
-                <span class="page-compact" aria-hidden="true">{{ currentPage }} / {{ totalPages }}</span>
+                <span class="page-compact">{{ currentPage }} / {{ totalPages }}</span>
                 <button
                   type="button"
                   :disabled="currentPage >= totalPages"
@@ -1387,11 +1398,7 @@ onBeforeUnmount(() => {
                   部分历史线索尚待核对，请以原始公文为准。
                 </p>
 
-                <section class="source-box" :aria-label="isDiffMode ? '差异说明' : '公文依据'">
-                  <span class="section-kicker">{{ isDiffMode ? '差异说明' : '公文依据' }}</span>
-                  <p v-if="sourceParts.length"><template v-for="(part, index) in sourceParts" :key="index"><a v-if="part.href" :href="part.href" target="_blank" rel="noopener noreferrer">{{ part.text }}</a><template v-else>{{ part.text }}</template></template></p>
-                  <p v-else class="muted">{{ isDiffMode ? '未提供差异说明。' : '未提供公文依据。' }}</p>
-                </section>
+                <EventProvenance :event="selected" :view="isDiffMode ? 'diffs' : 'history'" />
 
                 <div class="map-wrap">
                   <ChangeMap :event="selected" v-on="embedded ? { locate: forwardLocate } : {}" />
@@ -1424,18 +1431,13 @@ onBeforeUnmount(() => {
                         </span>
                       </div>
 
-                      <dl v-if="card.meta.length" class="object-meta">
-                        <template v-for="row in card.meta" :key="row.label">
-                          <dt>{{ row.label }}</dt>
-                          <dd>{{ row.value }}</dd>
-                        </template>
-                      </dl>
-
-                      <details v-if="card.object?.featureId || card.displayCode" class="object-details">
-                        <summary>代码与定位信息</summary>
-                        <div v-if="card.displayCode">代码：<code>{{ card.displayCode }}</code></div>
-                        <div v-if="card.object?.featureId">要素 ID：<code>{{ card.object.featureId }}</code></div>
-                      </details>
+                      <PublicPropertyList
+                        v-if="card.object"
+                        class="object-properties"
+                        :properties="card.properties"
+                        label="公开属性"
+                        :show-heading="false"
+                      />
 
                       <p v-if="!card.located" class="object-notice">
                         {{ card.notice }}
@@ -1510,7 +1512,46 @@ onBeforeUnmount(() => {
   max-width: 1240px;
   margin: 0 auto;
   padding: 32px 32px 80px;
-  color: var(--ink);
+  color: var(--color-text);
+}
+
+.local-research-errata {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px dashed var(--color-accent);
+  border-radius: 8px;
+  background: #f2fbf9;
+  color: var(--color-text-muted);
+  font-size: 12.5px;
+}
+
+.local-research-errata-scope {
+  overflow-wrap: anywhere;
+}
+
+.local-research-errata-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--color-accent-strong);
+  color: var(--color-accent-contrast);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.local-research-errata-link:hover {
+  text-decoration: underline;
+}
+
+.local-research-errata-link:focus-visible {
+  outline: 2px solid var(--color-accent-strong);
+  outline-offset: 2px;
 }
 
 .page-header {
@@ -1530,7 +1571,7 @@ onBeforeUnmount(() => {
   display: flex;
   gap: 4px;
   margin-bottom: 20px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--color-border);
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -1549,7 +1590,7 @@ onBeforeUnmount(() => {
   border: 0;
   border-bottom: 2px solid transparent;
   background: transparent;
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
   font: inherit;
   font-size: 14px;
   font-weight: 600;
@@ -1559,12 +1600,12 @@ onBeforeUnmount(() => {
 }
 
 .mode-tab:hover {
-  color: var(--ink);
+  color: var(--color-text);
 }
 
 .mode-tab.active {
-  color: var(--teal-deep);
-  border-bottom-color: var(--teal);
+  color: var(--color-accent-strong);
+  border-bottom-color: var(--color-accent);
 }
 
 .tab-count {
@@ -1575,14 +1616,14 @@ onBeforeUnmount(() => {
   padding: 0 6px;
   border-radius: 10px;
   background: #edf3f0;
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
   font-size: 11px;
   font-weight: 600;
 }
 
 .mode-tab.active .tab-count {
   background: #dff0ec;
-  color: var(--teal-deep);
+  color: var(--color-accent-strong);
 }
 
 .filters {
@@ -1591,9 +1632,9 @@ onBeforeUnmount(() => {
   align-items: end;
   gap: 12px;
   padding: 16px 18px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--color-border);
   border-radius: 10px;
-  background: #fff;
+  background: var(--color-surface-raised);
   box-shadow: var(--shadow-soft);
 }
 
@@ -1606,7 +1647,7 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: var(--teal-deep);
+  color: var(--color-accent-strong);
   font-size: 12px;
   font-weight: 600;
   list-style: none;
@@ -1631,7 +1672,7 @@ onBeforeUnmount(() => {
   padding: 1px 6px;
   border-radius: 999px;
   background: #eef7f4;
-  color: var(--teal-deep);
+  color: var(--color-accent-strong);
   font-size: 10px;
   font-weight: 600;
 }
@@ -1663,13 +1704,13 @@ onBeforeUnmount(() => {
 
 .detail-technical {
   margin-top: 8px;
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
   font-size: 11px;
   line-height: 1.6;
 }
 
 .detail-technical summary {
-  color: var(--teal-deep);
+  color: var(--color-accent-strong);
   font-weight: 600;
   cursor: pointer;
 }
@@ -1702,7 +1743,7 @@ onBeforeUnmount(() => {
 }
 
 .field > span {
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -1716,7 +1757,7 @@ onBeforeUnmount(() => {
   border: 1px solid #d9e2dd;
   border-radius: 6px;
   background: #fbfcfa;
-  color: var(--ink);
+  color: var(--color-text);
   font: inherit;
   font-size: 13px;
   transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
@@ -1724,10 +1765,17 @@ onBeforeUnmount(() => {
 
 .field select:focus,
 .field input:focus {
-  outline: none;
-  border-color: var(--teal);
-  background: #fff;
-  box-shadow: 0 0 0 3px rgba(8, 127, 120, 0.1);
+  border-color: var(--color-accent);
+  background: var(--color-surface-raised);
+}
+
+/* 键盘焦点必须可见：旧规则在 :focus 上 outline:none 且仅留 0.1 透明光晕，
+   键盘用户看不到焦点。改为 :focus-visible 统一描边（与 ui/UiSelect 一致），
+   鼠标点击文本框仍会进入 focus-visible（文本输入始终需要指示），不影响布局。 */
+.field select:focus-visible,
+.field input:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-focus-ring);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .search-box {
@@ -1758,8 +1806,8 @@ onBeforeUnmount(() => {
   padding: 0 14px;
   border: 1px solid #d9e2dd;
   border-radius: 6px;
-  background: #fff;
-  color: var(--teal-deep);
+  background: var(--color-surface-raised);
+  color: var(--color-accent-strong);
   font: inherit;
   font-size: 12px;
   font-weight: 600;
@@ -1781,7 +1829,7 @@ onBeforeUnmount(() => {
   border-left: 2px solid #c58a3e;
   border-radius: 0 6px 6px 0;
   background: #fcf8f0;
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
   font-size: 12px;
   line-height: 1.7;
 }
@@ -1811,7 +1859,7 @@ onBeforeUnmount(() => {
   border-left: 2px solid #c58a3e;
   border-radius: 0 6px 6px 0;
   background: #fcf8f0;
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
   font-size: 12px;
   line-height: 1.7;
   overflow-wrap: anywhere;
@@ -1829,12 +1877,12 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 12px;
   margin: 17px 2px 10px;
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
   font-size: 12px;
 }
 
 .results-bar strong {
-  color: var(--ink);
+  color: var(--color-text);
   font-size: 13px;
   font-weight: 700;
 }
@@ -1848,9 +1896,9 @@ onBeforeUnmount(() => {
 
 .list-panel {
   padding: 10px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--color-border);
   border-radius: 10px;
-  background: #fff;
+  background: var(--color-surface-raised);
   box-shadow: var(--shadow-soft);
   scroll-margin-top: calc(var(--header-h) + 16px);
 }
@@ -1885,7 +1933,7 @@ onBeforeUnmount(() => {
 .event-card.selected {
   border-color: #b9dad2;
   background: #f0f8f5;
-  box-shadow: inset 3px 0 0 var(--teal);
+  box-shadow: inset 3px 0 0 var(--color-accent);
 }
 
 .event-card-top {
@@ -1909,7 +1957,7 @@ onBeforeUnmount(() => {
 
 .year-chip {
   background: #e3f1ed;
-  color: var(--teal-deep);
+  color: var(--color-accent-strong);
   font-weight: 700;
   letter-spacing: 0.02em;
 }
@@ -1934,7 +1982,7 @@ onBeforeUnmount(() => {
 .event-card > strong {
   display: -webkit-box;
   overflow: hidden;
-  color: var(--ink);
+  color: var(--color-text);
   font-family: var(--font-serif);
   font-size: 16px;
   font-weight: 600;
@@ -1950,7 +1998,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 7px;
-  color: var(--ink-soft);
+  color: var(--color-text-secondary);
   font-size: 12px;
   line-height: 1.5;
 }
@@ -2017,8 +2065,8 @@ onBeforeUnmount(() => {
   padding: 0 10px;
   border: 1px solid #dce6e1;
   border-radius: 5px;
-  background: #fff;
-  color: var(--ink-soft);
+  background: var(--color-surface-raised);
+  color: var(--color-text-secondary);
   font: inherit;
   font-size: 11px;
   font-weight: 600;
@@ -2029,7 +2077,7 @@ onBeforeUnmount(() => {
 .pagination button:hover:not(:disabled) {
   border-color: #bcd8d1;
   background: #f3f9f6;
-  color: var(--teal-deep);
+  color: var(--color-accent-strong);
 }
 
 .pagination button:disabled {
@@ -2049,9 +2097,9 @@ onBeforeUnmount(() => {
 }
 
 .page-numbers button[aria-current="page"] {
-  border-color: var(--teal);
-  background: var(--teal);
-  color: #fff;
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-accent-contrast);
 }
 
 .page-ellipsis {
@@ -2062,7 +2110,7 @@ onBeforeUnmount(() => {
 
 .page-compact {
   display: none;
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
   font-size: 12px;
   white-space: nowrap;
 }
@@ -2074,9 +2122,9 @@ onBeforeUnmount(() => {
 .detail-panel {
   min-width: 0;
   padding: 24px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--color-border);
   border-radius: 10px;
-  background: #fff;
+  background: var(--color-surface-raised);
   box-shadow: var(--shadow-soft);
   scroll-margin-top: calc(var(--header-h) + 16px);
 }
@@ -2101,7 +2149,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   gap: 7px;
   margin-bottom: 10px;
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
   font-size: 11px;
 }
 
@@ -2117,19 +2165,19 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   gap: 6px 10px;
   margin-top: 7px;
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
   font-size: 13px;
 }
 
 .detail-change {
-  color: var(--ink-soft);
+  color: var(--color-text-secondary);
 }
 
 .detail-sub code {
   padding: 1px 6px;
   border-radius: 4px;
   background: #f2f8f6;
-  color: var(--teal-deep);
+  color: var(--color-accent-strong);
   font-family: var(--font-mono);
   font-size: 12px;
 }
@@ -2151,8 +2199,8 @@ onBeforeUnmount(() => {
   padding: 0 13px;
   border: 1px solid #cfe2dc;
   border-radius: 6px;
-  background: #fff;
-  color: var(--teal-deep);
+  background: var(--color-surface-raised);
+  color: var(--color-accent-strong);
   font: inherit;
   font-size: 12px;
   font-weight: 600;
@@ -2172,46 +2220,18 @@ onBeforeUnmount(() => {
 
 .copy-status {
   min-height: 16px;
-  color: var(--teal-deep);
+  color: var(--color-accent-strong);
   font-size: 11px;
   text-align: right;
-}
-
-.source-box {
-  margin-top: 14px;
-  padding: 13px 16px;
-  border: 1px solid #e3ebe4;
-  border-left: 3px solid var(--teal);
-  border-radius: 8px;
-  background: #f8faf7;
 }
 
 .section-kicker {
   display: block;
   margin-bottom: 4px;
-  color: var(--teal-deep);
+  color: var(--color-accent-strong);
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.14em;
-}
-
-.source-box p {
-  color: var(--ink-soft);
-  font-size: 13px;
-  line-height: 1.75;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-
-.source-box p.muted {
-  color: var(--ink-muted);
-}
-
-.source-box a {
-  color: var(--teal-deep);
-  text-decoration: underline;
-  text-decoration-color: #a8d0c8;
-  text-underline-offset: 2px;
 }
 
 .map-wrap {
@@ -2238,7 +2258,7 @@ onBeforeUnmount(() => {
 
 .section-heading > p {
   max-width: 320px;
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
   font-size: 11px;
   line-height: 1.6;
 }
@@ -2281,7 +2301,7 @@ onBeforeUnmount(() => {
 }
 
 .object-card.after .side-marker {
-  background: var(--teal);
+  background: var(--color-accent);
 }
 
 .object-card-head > div {
@@ -2292,7 +2312,7 @@ onBeforeUnmount(() => {
 .object-tag {
   display: block;
   margin-bottom: 2px;
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.1em;
@@ -2310,7 +2330,7 @@ onBeforeUnmount(() => {
   padding: 2px 7px;
   border-radius: 999px;
   background: #e6f3ef;
-  color: var(--teal-deep);
+  color: var(--color-accent-strong);
   font-size: 10px;
   font-weight: 600;
   line-height: 1.5;
@@ -2325,9 +2345,15 @@ onBeforeUnmount(() => {
 .object-code {
   display: inline-block;
   margin-top: 4px;
-  color: var(--teal-deep);
+  color: var(--color-accent-strong);
   font-family: var(--font-mono);
   font-size: 11px;
+}
+
+.object-properties {
+  margin-top: 11px;
+  padding-top: 10px;
+  border-top: 1px dashed #e6ece6;
 }
 
 .object-meta {
@@ -2347,19 +2373,19 @@ onBeforeUnmount(() => {
 
 .object-meta dd {
   margin: 0;
-  color: var(--ink-soft);
+  color: var(--color-text-secondary);
   overflow-wrap: anywhere;
 }
 
 .object-details {
   margin-top: 10px;
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
   font-size: 11px;
   line-height: 1.6;
 }
 
 .object-details summary {
-  color: var(--teal-deep);
+  color: var(--color-accent-strong);
   cursor: pointer;
 }
 
@@ -2378,8 +2404,8 @@ onBeforeUnmount(() => {
   padding: 6px 8px;
   border: 1px solid #d9e2dd;
   border-radius: 6px;
-  background: #fff;
-  color: var(--ink);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
   font: inherit;
 }
 
@@ -2395,7 +2421,7 @@ onBeforeUnmount(() => {
 .index-note {
   display: block;
   margin-top: 4px;
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
   font-size: 11px;
 }
 
@@ -2413,7 +2439,7 @@ onBeforeUnmount(() => {
   padding: 0 10px;
   border: 1px solid #d6e5df;
   border-radius: 5px;
-  color: var(--teal-deep);
+  color: var(--color-accent-strong);
   font-size: 12px;
   font-weight: 600;
 }
@@ -2438,13 +2464,13 @@ onBeforeUnmount(() => {
 
 .compare-entry strong {
   display: block;
-  color: var(--ink);
+  color: var(--color-text);
   font-size: 13px;
 }
 
 .compare-entry p {
   margin-top: 2px;
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
   font-size: 12px;
   line-height: 1.6;
 }
@@ -2456,16 +2482,16 @@ onBeforeUnmount(() => {
   min-height: 36px;
   padding: 0 14px;
   border-radius: 6px;
-  background: var(--teal);
-  color: #fff;
+  background: var(--color-accent);
+  color: var(--color-accent-contrast);
   font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
 }
 
 .primary-link:hover {
-  background: var(--teal-deep);
-  color: #fff;
+  background: var(--color-accent-strong);
+  color: var(--color-accent-contrast);
 }
 
 .detail-empty {
@@ -2476,7 +2502,7 @@ onBeforeUnmount(() => {
   border: 1px dashed #d9e3dd;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.5);
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
   font-size: 13px;
   line-height: 1.8;
   text-align: center;
@@ -2484,18 +2510,18 @@ onBeforeUnmount(() => {
 
 .state-card {
   padding: 48px 24px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--color-border);
   border-radius: 10px;
-  background: #fff;
+  background: var(--color-surface-raised);
   box-shadow: var(--shadow-soft);
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
   font-size: 13px;
   text-align: center;
 }
 
 .state-card h2 {
   margin-bottom: 6px;
-  color: var(--ink);
+  color: var(--color-text);
   font-size: 20px;
 }
 
@@ -2511,7 +2537,7 @@ onBeforeUnmount(() => {
   margin: 0 auto 14px;
   border-radius: 50%;
   background: #eff6f3;
-  color: var(--teal);
+  color: var(--color-accent);
   font-size: 18px;
 }
 
@@ -2520,7 +2546,7 @@ onBeforeUnmount(() => {
   height: 26px;
   margin: 0 auto 12px;
   border: 2px solid #dcebe6;
-  border-top-color: var(--teal);
+  border-top-color: var(--color-accent);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
@@ -2531,8 +2557,8 @@ onBeforeUnmount(() => {
   padding: 0 14px;
   border: 1px solid #cfe2dc;
   border-radius: 6px;
-  background: #fff;
-  color: var(--teal-deep);
+  background: var(--color-surface-raised);
+  color: var(--color-accent-strong);
   font: inherit;
   font-size: 12px;
   font-weight: 600;
@@ -2554,7 +2580,7 @@ onBeforeUnmount(() => {
   border-left: 2px solid #c58a3e;
   border-radius: 0 6px 6px 0;
   background: #fcf8f0;
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
   font-size: 12px;
   line-height: 1.7;
 }
@@ -2753,8 +2779,8 @@ onBeforeUnmount(() => {
   padding: 0 10px;
   border: 1px solid #d6e5df;
   border-radius: 5px;
-  background: #fff;
-  color: var(--teal-deep);
+  background: var(--color-surface-raised);
+  color: var(--color-accent-strong);
   font: inherit;
   font-size: 12px;
   font-weight: 600;

@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.shengshixian.com/api/schemas/v1/clues-public.schema.json",
+  "title": "CTAmap Public Clues",
+  "description": "Response of GET /api/clues/public: paginated accepted public messages. Only accepted rows appear; private rows never cross this boundary.",
+  "type": "object",
+  "required": ["items", "nextOffset"],
+  "properties": {
+    "items": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/item" }
+    },
+    "nextOffset": {
+      "type": ["integer", "null"],
+      "description": "Offset for the next page, or null when exhausted."
+    }
+  },
+  "$defs": {
+    "item": {
+      "type": "object",
+      "properties": {
+        "sourceKey": { "type": "string" },
+        "body": { "type": "string" },
+        "author": { "type": ["string", "null"] },
+        "time": { "type": ["string", "null"] },
+        "source": { "type": ["string", "null"] },
+        "sourceUrl": { "type": ["string", "null"], "description": "Always null in anonymous responses." },
+        "parentSourceKey": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

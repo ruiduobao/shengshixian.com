@@ -655,7 +655,7 @@
   "R1 1983 annual change document: 清江市 322201 撤销",
   "国务院政府信息公开目录（2005年）PDF第50页：https://www.gov.cn/zhengce/pdfFile/2005_PDF.pdf#page=50（国函〔2005〕52号，2005-06-15，自贡市部分行政区划）",
   "公开转载国函〔2005〕52号正文：https://www.055110.com/law/1/27636.html（第一条自流井区与七乡镇）",
-  "qa/modern/errata_zigong4_peryear.json（R1 已核 52号；excluded 320302/320323 41号属徐州）"
+  "<local-research>/论文/CTAmap/CTAmap_1949_2026_R1/qa/modern/errata_zigong4_peryear.json（R1 已核 52号；excluded 320302/320323 41号属徐州）"
  ],
  "note": "脱敏版本证据；在 v5 afterimage（bfd6dfdb，含 14 条既有修正含太原 33 号）仅追加 modern-EVT-2021-004 的 raw year 2021->2022 预审修正（link 前），使正常 link_changes 重链为 before=T2021 bcb9d43b / after=T2022 236ccecf；不改 eventId/source/批准公布/实施字段，不全局改其他条目或省级信息；不含原始数据、真实库或新增本机绝对路径。",
  "stacking_r2": {

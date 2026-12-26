@@ -59,7 +59,7 @@ const distanceMeters = ([lon1, lat1], [lon2, lat2]) => {
 console.log('[Atlas] 保持既有行为')
 {
   const prod = createSatelliteSources({ hostname: 'ctamap.example', env: {} })
-  check(ids(prod).join(',') === 'osm-de,osm-standard,nasa-modis-terra,nasa-modis-aqua', 'Atlas 生产默认仍为 osm-de 起首且不含 Esri')
+  check(ids(prod).join(',') === 'osm-standard,osm-de,nasa-modis-terra,nasa-modis-aqua', 'Atlas 生产默认以 osm-standard 起首且不含 Esri')
   const local = createSatelliteSources({ hostname: '127.0.0.1', env: {} })
   check(ids(local)[0] === 'eox-s2cloudless-2024', 'Atlas 本机回环默认仍为 EOX 2024')
   const withEsri = createSatelliteSources({ hostname: 'ctamap.example', env: { VITE_ENABLE_ESRI_BASEMAPS: 'true' } })
@@ -138,16 +138,28 @@ console.log('[Atlas /atlas/] 既有默认保留 + 六源指定模板（无密钥
   const prod = createAtlasSatelliteSources({ hostname: 'ctamap.example', env: {} })
   const local = createAtlasSatelliteSources({ hostname: '127.0.0.1', env: {} })
   const prodIds = ids(prod)
-  check(prod[0].id === 'osm-de' && prod[1].id === 'osm-standard', 'Atlas 线上默认仍沿用既有 OSM 首项顺序')
+  check(prod[0].id === 'osm-standard' && prod[1].id === 'osm-de', 'Atlas 线上默认优先标准 OSM，德国镜像降为备选')
   check(local[0].id === 'eox-s2cloudless-2024', 'Atlas 本机默认仍沿用既有 EOX 2024')
-  check(prodIds.slice(0, 4).join(',') === 'osm-de,osm-standard,nasa-modis-terra,nasa-modis-aqua', '既有 OSM/NASA 源原样保留')
+  check(prodIds.slice(0, 4).join(',') === 'osm-standard,osm-de,nasa-modis-terra,nasa-modis-aqua', '既有 OSM/NASA 源保留且标准 OSM 优先')
   check(local.some(source => source.id === 'eox-s2cloudless-2018'), '本机既有 EOX 2018 保留')
-  for (const id of ['google-satellite', 'esri-world-imagery', 'bing-satellite', 'amap-satellite', 'geovis-satellite', 'jilin-satellite']) {
+  for (const id of ['google-satellite', 'esri-world-imagery', 'bing-satellite', 'amap-satellite']) {
     check(prodIds.includes(id), `Atlas 菜单含指定源 ${id}`)
     const source = prod.find(item => item.id === id)
     check(source && typeof source.url === 'function' && source.available !== false, `${id} 无需密钥即可点击`)
     check(!/token|mk=|tk=|key=|secret/i.test(source.url(5, 10, 20)), `${id} URL 不含鉴权参数/密钥`)
   }
+  check(!prodIds.includes('geovis-satellite') && !prodIds.includes('jilin-satellite'), 'Atlas 默认隐藏未配服务端凭据的星图/吉林源')
+  const gatedProd = createAtlasSatelliteSources({
+    hostname: 'ctamap.example',
+    env: { VITE_ENABLE_GEOVIS_BASEMAP: 'true', VITE_ENABLE_JILIN_BASEMAP: 'true' }
+  })
+  const gatedIds = ids(gatedProd)
+  check(gatedIds.includes('geovis-satellite') && gatedIds.includes('jilin-satellite'), '显式配置门禁后 Atlas 菜单保留星图/吉林手动源')
+  const gatedNonTrue = createAtlasSatelliteSources({
+    hostname: 'ctamap.example',
+    env: { VITE_ENABLE_GEOVIS_BASEMAP: '1', VITE_ENABLE_JILIN_BASEMAP: 'yes' }
+  })
+  check(!ids(gatedNonTrue).includes('geovis-satellite') && !ids(gatedNonTrue).includes('jilin-satellite'), '非 true 的配置值不会放行星图/吉林源')
   const google = prod.find(source => source.id === 'google-satellite')
   check(google.url(3, 4, 5) === 'https://mt0.google.com/vt/lyrs=s&hl=en&x=4&y=5&z=3', 'Atlas Google 使用 mt0 HTTPS 与 hl=en 模板')
   const esri = prod.find(source => source.id === 'esri-world-imagery')
@@ -159,10 +171,14 @@ console.log('[Atlas /atlas/] 既有默认保留 + 六源指定模板（无密钥
   const amap = prod.find(source => source.id === 'amap-satellite')
   check(amap.url(3, 4, 5) === 'https://webst01.is.autonavi.com/appmaptile?style=6&x=4&y=5&z=3', 'Atlas 高德沿用 style=6 原地址')
   check(amap.datum === 'gcj02', 'Atlas 高德标记 gcj02 仅在显示采样层对齐')
-  const geovis = prod.find(source => source.id === 'geovis-satellite')
-  const jilin = prod.find(source => source.id === 'jilin-satellite')
+  const geovis = gatedProd.find(source => source.id === 'geovis-satellite')
+  const jilin = gatedProd.find(source => source.id === 'jilin-satellite')
   check(geovis.url(6, 7, 8) === '/api/basemap/geovis/6/7/8', 'Atlas 星图走同站 /api/basemap/geovis/{z}/{x}/{y}')
   check(jilin.url(6, 7, 8) === '/api/basemap/jilin/6/7/8', 'Atlas 吉林走同站 /api/basemap/jilin/{z}/{x}/{y}')
+  check(geovis.attribution.includes('Geovis') && geovis.label.includes('星图'), '星图手动源保留署名与标签')
+  check(jilin.attribution.includes('Jilin') && jilin.label.includes('吉林'), '吉林手动源保留署名与标签')
+  const withEox = createAtlasSatelliteSources({ hostname: 'ctamap.example', env: { VITE_ENABLE_EOX: 'true' } })
+  check(ids(withEox).includes('eox-s2cloudless-2024'), '在线显式 EOX 门禁仍单独生效')
   const withEsri = createAtlasSatelliteSources({ hostname: 'ctamap.example', env: { VITE_ENABLE_ESRI_BASEMAPS: 'true' } })
   check(ids(withEsri).filter(id => id === 'esri-world-imagery').length === 1, 'Esri 按 id 去重不重复')
   const editor = createEditorSatelliteSources({ hostname: 'ctamap.example', env: {} })

@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.shengshixian.com/api/schemas/v1/clue-message-request.schema.json",
+  "title": "CTAmap Guest Public Message Request (v1)",
+  "description": "JSON body for POST /api/clues/public. No login or account is needed, but top-level username and email are REQUIRED for every guest submission; username is shown publicly, email is used only for private reply contact and is never returned by any public endpoint. POST is same-origin only: browsers send Origin automatically, non-browser clients must send an Origin header matching the configured deployment origin (and must not send a cross-site Sec-Fetch-Site). Success is 201 { sourceKey }; errors are { error }.",
+  "type": "object",
+  "required": ["username", "email", "body"],
+  "properties": {
+    "username": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "Public display name (1–60 characters). Must not contain control characters, be email-shaped, or impersonate the project/staff (e.g. 官方/管理员/CTAmap/admin/root)."
+    },
+    "email": {
+      "type": "string",
+      "maxLength": 254,
+      "description": "Private contact email (≤254 characters, valid address shape). Never echoed in public responses; stored only for reply contact."
+    },
+    "body": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 5000,
+      "description": "Message text (1–5000 characters)."
+    },
+    "source": {
+      "type": "string",
+      "maxLength": 1000,
+      "description": "Optional source description."
+    },
+    "sourceUrl": {
+      "type": "string",
+      "maxLength": 2000,
+      "description": "Optional source URL; never echoed in anonymous list responses (anonymous sourceUrl is always null)."
+    }
+  },
+  "additionalProperties": false
+}

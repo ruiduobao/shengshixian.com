@@ -1,0 +1,224 @@
+# CTAmap · 中国时序行政区划地图集
+
+> 1949–2026 逐年县级行政区划地图与数据的开放接口：公开只读端点无鉴权、无 UA/来源门槛，无需注册 / 登录 / OAuth。公开留言与贡献提案同样免登录，但每次提交都必须填写顶层 `username`（1–60 字符）与 `email`（≤254 字符）。**`username` 会作为公开留言的 `author` 公开展示；`email` 仅用于必要时的回复联系，始终私密**，不会出现在任何公开响应、公开留言或列表、URL 或日志中。坐标系 WGS84 / EPSG:4326。
+
+**先确认当前 origin 与已发布能力**：请以你实际访问的部署 origin 为准（自建/预览/镜像部署请把域名替换为你自己的 origin）。调用前先探测：`GET {origin}/api` 是否返回 JSON（而不是 HTML 或 404），再确认 `GET {origin}/api/openapi.json` 是否已发布；任一入口不可用时，说明该部署尚未上线本版机器入口，不要照抄示例请求。规范域正维护、`ceshi` 测试域可能仍为旧版，**不要假定测试域与本版同一套 API**。数据范围（可用年份、可下载年份、覆盖率）一律以接口实时返回为准，本文所列数字仅为示例，不要假设固定数量。旧文档中的账号登录 / OAuth 登录已退役，请勿再调用任何登录路径。
+
+**接口存在 ≠ 当前部署已绑定业务依赖**：索引或文档中列出的接口需要部署侧配置对应的 D1 `DB`、R2 `DATA`、`ASSETS` 等绑定；**访客写入（留言、线索、贡献、编辑/拓扑提案）仅在部署配置 D1 `DB` 时接受**。未配置依赖时，有效读取或访客写入返回 503（如 `intake_unavailable`、`review_unavailable`、`unavailable`），不会入队或假装成功；无效内容可在访问绑定前返回 400；审核 Agent 凭据缺失、无效或角色不符返回 403 `review_auth_required`（先于 DB 绑定检查）。不得因错误响应自动携带 Cookie、Bearer 令牌、身份或凭据重试其他主机（规范域、测试域、镜像等）；只对当前 origin 按契约处理。`/api` 索引中的 `docs`、`llmsTxt`、`openapi`、`schemaIndex` 为同源根相对路径；规范域仅作规范标识，schema `$id` 保持稳定，Schema 索引另给同源根相对 `url` 供直接 fetch。
+
+## 机器可读入口（先读这些）
+
+- `GET /api`（规范域识别用 https://www.shengshixian.com ；实际调用换成你的 ORIGIN）：公开端点索引（与 `/api/index.json` 同一份；服务端自动补全 `openapi` 与 `schemaIndex`）。
+- `GET /api/openapi.json`：OpenAPI 3.1 完整定义（参数、响应、错误码与示例）。
+- `GET /api/schemas/v1/index.json`：JSON Schema 2020-12 清单（按 `$id` 可直接取单份 schema）。
+- `/llms.txt`（本文件）与 `/ai/`（AI 使用文档）。
+- `/sitemap-data.xml`：稳定机器可读入口的站点地图。
+- `GET /changes/index.json` 与 `GET /changes/diffs/{year}.json`（1950–2026）：区划变更与逐年快照差异的稳定静态 JSON。
+
+## 快速开始（请先把 ORIGIN 换成本次访问的部署 origin）
+
+```bash
+# 0) 先确认该部署已上线本版机器入口（返回 JSON 才继续）
+ORIGIN="${ORIGIN:?请先设置当前部署的 origin}"
+curl -s -o /dev/null -w '%{http_code} %{content_type}\n' "$ORIGIN/api"
+curl -s -o /dev/null -w '%{http_code} %{content_type}\n' "$ORIGIN/api/openapi.json"
+
+# 1) 可用图层年份
+curl -s "$ORIGIN/api/years"
+
+# 2) 年度省级目录（每省要素数与 WGS84 外包框）
+curl -s "$ORIGIN/api/catalog?year=2024"
+
+# 3) 按名称或六位编码检索（建议始终显式传 year；最多 50 条）
+curl -s "$ORIGIN/api/search?q=朝阳区&year=2024"
+curl -s "$ORIGIN/api/search?q=110105&year=2024"
+
+# 4) 取单县原生精度 GeoJSON（按 featureId 取单要素；或按 year+level+province 取整省）
+curl -s "$ORIGIN/api/native-features?year=2024&level=county&province=110000&featureId=<FEATURE_ID>"
+
+# 5) 发生在某地区的事件（按六位代码 / 名称 / featureId / 省 / 年份）
+curl -s "$ORIGIN/api/v1/events?code=511900&limit=20"
+curl -s "$ORIGIN/api/v1/events?name=巴中地区"
+
+# 6) 可下载年份 / 格式清单（以实时返回为准）
+curl -s "$ORIGIN/api/files"
+
+# 7) 下载（示例；年份与格式是否可用以 /api/files 为准）
+curl -L -o CTAmap_1999.gpkg "$ORIGIN/api/download?year=1999"
+curl -L -o province_1999.zip "$ORIGIN/api/download?year=1999&format=shp&layer=province"
+```
+
+## 公开只读端点（GET / HEAD，无鉴权）
+
+- `GET /api/years`：已发布地图图层的年份数组 `{ "years": [...] }`。
+- `GET /api/catalog?year=YYYY`：年度目录；`levels` 下按 `province`/`prefecture`/`county` 列出省级范围 `code`、`name`、`count`、`bbox`（`year` 必填）。
+- `GET /api/search?q=&year=`：`code` 精确匹配或 `name` 子串匹配；8 个公开字段；最多 50 条。**建议显式传 `year`**：省略 `year` 时优先用全历史索引，若不可用会返回 503，不要假定回退到某年。
+- `GET /api/native-features?year=&level=&province=&featureId=&version=`：原生精度 GeoJSON FeatureCollection；`province` 为六位省级代码，`province` 层级可用 `all`（局部覆盖根会拒绝并返回 409）；`featureId` 取单要素；`version` 为可选 64 位小写十六进制更新版本。
+- `GET /api/features`：`/api/native-features` 的等价兼容别名。
+- `GET /api/native-features-meta?year=&level=`：契约元数据；`year` 与 `level` 须同时提供或同时省略；带 `year`+`level` 时返回 `bboxScopes`（省级 WGS84 外包框）与 `levelCounts`/`catalogueOnly`/`scope000000` 计数。
+- `GET /api/map-catalog?year=&level=`：外部已发布（Zenodo）图层元数据与下载链接。
+- `GET /api/files`（可加 `?year=YYYY`）：实际已发布下载的年份与格式清单，可能远少于地图年份。
+- `GET /api/download?year=&format=&layer=`：流式下载年度整包或单图层；`format` 取 `gpkg`（缺省）|`shp`|`kml`|`geojson`；`layer` 取 `maritime`|`county`|`prefecture`|`province`；支持 `Range`/`If-Range`。
+- `GET /api/v1/regions?year=&level=&province=`：行政区划查询（必填 `year`/`level`/`province`；可选 `code`、`q`、`featureId`、`format=json|geojson|csv`、`limit`、`cursor`）；一个请求固定一个范围，`duplicateCode` 标注同码多记录。
+- `GET /api/v1/events`：已公开区划变更事件查询；参数 `code`、`name`、`featureId`、`province`、`level`、`type`、`year`、`fromYear`、`toYear`、`limit`、`cursor`（至少一个区域/时间选择器）。
+- `GET /api/clues/public`：公开留言（仅已采纳），`limit`（1–100，默认 20）/`offset`/`threads=1` 分页，响应 `{items, nextOffset}`；`author` 为公开用户名，`email` 永不返回，匿名响应 `sourceUrl` 恒为 `null`。
+- `GET /api/reviews?status=accepted`：已采纳属性修订公开列表（仅 `status=accepted` 匿名可读）。
+- `GET /api/topology?year=&level=&province=`：叠加已采纳拓扑修订的要素集合（只读 GET）；`province` 在 `province` 层级必须为 `all`，其余层级用六位省级代码。
+- `GET /api`、`GET /api/openapi.json`、`GET /api/schemas/v1/index.json`：机器可读索引、OpenAPI 3.1、JSON Schema 清单。
+- `GET /changes/index.json` 与 `GET /changes/diffs/{year}.json`（1950–2026）：区划变更与逐年快照差异的稳定静态 JSON。
+
+公开只读端点支持 `CORS`（`Access-Control-Allow-Origin: *`，`OPTIONS` 预检 204）与 `HEAD`（同状态/头部、无响应体）；小型 JSON 带强 `ETag`/`Cache-Control: public, max-age=60`（文档 300；要素 30），`/api/download` 与 `/api/topology` 为 `no-store`。带 `Cookie`/`Authorization` 的请求不返回 ACAO 且 `no-store`。
+
+## 代码、层级、年份、featureId 与别名口径
+
+- **省/地/县层级与代码**：`level` 取 `province`（省级）|`prefecture`（地级）|`county`（县级）。`code` 为六位行政区划码，未知时为 `null`；`provinceCode` 为所属省级六位代码（`000000` 为载体范围），`provinceName` 为其名称。**禁止**把现代六位码前缀派生成历史代码；代码只在对应 `year` 的公开记录中按字面值有效。
+- **featureId**：要素的稳定标识（1–256 字符）；`/api/native-features?...&featureId=` 可取单要素，`/api/v1/events?featureId=` 查该绑定侧的事件，`POST /api/v1/contributions` 的 `target.featureId` 用于定位提案对象。不要从名称或代码推算 `featureId`。
+- **别名**：`/api/features` 是 `/api/native-features` 的等价接口别名；地名没有模糊/自动别名表，`/api/search` 对 `name` 做子串匹配，`/api/v1/events?name=` 对公开记录中出现的当前名、`beforeName`、`afterName` 及已绑定快照名做精确匹配（如历史名「巴中地区」与今名「巴中市」可命中同一条事件，结果用 `match.nameMatch`/`match.nameMatches` 标明来自 `before-declared`/`after-declared` 等）。
+- **年份**：图层 `year=YYYY` 表示 **YYYY-01-01 00:00** 的状态（即 YYYY−1 年末）。例：2026 图层即 2025-12-31 状态。**1949 例外**：建国初期分区名义快照，日期口径待核，不宜与其他年份直接比较。
+- **同码异地**：同一六位代码在不同年份可能对应不同归属/地域，因此不要只用 `code` 跨年拼接；必须同时带 `year`、`level`、`province` 与 `featureId`。`/api/v1/events` 明确区分 `before`（`year-1` 快照）与 `after`（`year` 快照）及 `sideYears`，一个代码可能只匹配 `before-bound`/`after-bound`/`before-declared`/`after-declared` 的某一侧。
+- **地理范围**：`/api/catalog` 的 `bbox` 与 `/api/native-features-meta` 的 `bboxScopes` 给出省级 WGS84 外包框；没有任意点/多边形查询参数。要按地区取子集，用 `year`+`level`+`province`（或再加 `featureId`）调用 `/api/native-features`，或下载年度包后本地裁剪。
+
+## 行政区划查询（GET /api/v1/regions）
+
+回答「某年、某层级、某省范围内有哪些已发布行政区划单位，及其公开属性/原始坐标几何」。每次请求固定一个 `(year, level, province)` 范围，直接读已发布原生根，不合成几何、不补面。
+
+```bash
+# 列表（json，无几何）；分页用 page.nextCursor
+curl -s "$ORIGIN/api/v1/regions?year=2024&level=county&province=110000&limit=20"
+
+# 原始坐标 GeoJSON
+curl -s "$ORIGIN/api/v1/regions?year=2024&level=county&province=110000&format=geojson" -o beijing_2024_county.geojson
+
+# 属性 CSV（UTF-8 BOM，固定列）
+curl -s "$ORIGIN/api/v1/regions?year=2024&level=county&province=110000&format=csv" -o beijing_2024_county.csv
+```
+
+- 必填参数：`year`（1949–2026）、`level`（`province|prefecture|county`）、`province`（六位省级代码；仅 `level=province` 时可用 `all`）。可选：`code`（六位数字，按当年度记录字面代码精确匹配，不做前缀/派生）、`q`（1–64 字符，对 `name` 做大小写不敏感子串匹配，也接受完整 `featureId` 精确匹配；这是文本检索，不是身份解析）、`featureId`（精确，不含 `/`、空白）、`format`（`json` 默认 | `geojson` | `csv`）、`limit`（1–100，默认 20）、`cursor`（上一页 `page.nextCursor`）。未知/重复参数 400 `invalid_request`。
+- 身份与同码：`code` 只匹配该年记录六位字面值；同一 `(year, level, province)` 内一个代码可能对应多条记录（覆盖载体或历史重复），全部逐条返回，行内 `duplicateCode: true`，响应 `duplicateCodes:[{code,count}]`（最多列 20 条，`duplicateCodeListingComplete` 说明是否完整）。名录成员标记为 `catalogueOnly: true`，保留原有轮廓或 `null`。没有自动别名表；历史名/今名走 `/api/v1/events?name=` 或按年份检索。
+- `format=json`：返回 `regions[]`，每项含 `schema:"ctamap.region.v1"`、`featureId`、`code`、`name`、`level`、`provinceCode`、`provinceName`、`year`、`kind`、`catalogueOnly`、`duplicateCode`、`geometryAvailable`、`codeSource:"record"`，以及 `positioningStatus`（`source-geometry|catalogue-only|unavailable|display-only`）、`positioningForbidden`、`positioningAuthorized`（恒为 `false`）；不含几何。
+- **`catalogueOnly` 与 `positioningStatus` 四态**：`catalogueOnly:true` 表示公开名录登记成员；**即使 `geometryAvailable:true`（该年仍附有轮廓），也不得据此定位、不得当作真实边界**。`positioningStatus` 为四态：`source-geometry`、`catalogue-only`、`display-only`、`unavailable`（`positioning.states` 同序）；判定优先级为 `catalogue-only` > 缺图 `unavailable` > `display-only` > `source-geometry`。该标记覆盖同版 1980–1989、1997 年已核实的 212 个地级辅助面。未标记的轮廓仍需结合当年来源核实。`display-only` 仅在同一年、同一层级（prefecture）、同一 `featureId` 精确匹配时生效；其几何可读、可供展示，但**不得用于真实行政区划定位或当作真实边界**（`positioningForbidden:true`、`positioningAuthorized:false`）。`catalogue-only`（名录成员）与 `unavailable`（该年无几何）优先于 `display-only`；名录成员即使 `geometryAvailable:true`，也不得用于定位或当作真实边界。`source-geometry` 仅表示该年度存在原始坐标，**不授予任何定位或边界授权**；`positioningAuthorized` 在所有状态下恒为 `false`。
+- **封套计数与 1954 江苏示例**：封套 `positioning` 的计数层级：`positioning.counts` 是对象，含 `source-geometry`、`catalogue-only`、`display-only`、`unavailable` 四个键；`positioning.displayOnlyCount` 与 `positioning.counts` 同级（不在 `counts` 内），其数值等于 `positioning.counts['display-only']`；`positioning.catalogueOnlyCount` 等于 `positioning.counts['catalogue-only']`，`positioning.noGeometryCount` 等于 `positioning.counts['unavailable']`，`positioning.positioningForbiddenCount` 为四态中非 `source-geometry` 的总数，`positioningAuthorizedCount` 恒为 0。**`positioning.noGeometryCount` 是 `unavailable` 状态计数，不是原始 `geometry:null` 行数**：1954 江苏县级 114 行中，11 行为 `catalogue-only`（9 行仍带轮廓、2 行 `geometry:null`），103 行为 `source-geometry`；因 `catalogue-only` 优先，这 2 条无几何仍计入 `catalogue-only`，故该范围 `positioning.counts['catalogue-only']=11`、`positioning.counts['unavailable']=0`、`positioning.noGeometryCount=0`、`positioning.counts['display-only']=0`、`positioning.displayOnlyCount=0`（原始无几何行数为 2）。封套另含 `matched`、`states`、`forbiddenIds`（最多 20 条）与 `forbiddenIdsComplete`。
+- `format=geojson`：返回 `FeatureCollection`（`features[].geometry` 逐字保留原始坐标，不抽稀/不量化；`properties` 含 8 个公开字段、`catalogueOnly`、`duplicateCode` 与 3 个定位字段；`geometryPrecision:"original-source-coordinates"`）。
+- `format=csv`：`text/csv; charset=utf-8`（带 BOM、CRLF、`Content-Disposition` 附件），固定 14 列 `featureId,code,name,level,provinceCode,provinceName,year,kind,catalogueOnly,geometryAvailable,duplicateCode,positioningStatus,positioningForbidden,positioningAuthorized`，并对以 `= + - @` 开头的单元格做公式注入防护；CSV 页同样带 `X-CTAmap-Next-Cursor` 与 `Link: <...cursor=...>; rel="next"`。
+- 分页与版本：结果按 `(code, featureId)` 稳定排序；`page` 含 `limit/offsetStart/returned/matched/complete/nextCursor/order`，`complete:false` 表示还有下一页（单页非全量）。所有格式的响应头都带 `X-CTAmap-Page-Limit`、`X-CTAmap-Page-Returned`、`X-CTAmap-Page-Matched`、`X-CTAmap-Page-Complete`、`X-CTAmap-Next-Cursor` 与 `Link`（仅还有下一页时）；另有 `X-CTAmap-Root-Version`、`X-CTAmap-Precision: native`、`X-CTAmap-Data-Scope`、`X-CTAmap-Regions-Schema`。`cursor` 绑定查询条件与 `rootVersion`；查询或数据版本变化后旧 cursor 返回 400 `invalid_request`（regions 的游标错误统一映射为 `invalid_request`），请从第一页重查。
+- 范围与错误：一次只读一个 `(year, level, province)` 范围，读取上限 64 MiB；超限返回 413 `too_large`；局部覆盖根不支持 `province=all` 等返回 409 `partial_coverage_nationwide_unavailable`；其余按 400 `invalid_request` / 404 `not_found` / 405 `method_not_allowed`（`Allow: GET, HEAD`）/ 503 `unavailable` 或 `corrupt`。下载只给能力指路（`capability.availability:"unverified"`）：以 `/api/files` 实时返回为准，不在此断言某年可下载。
+
+## 事件查询（GET /api/v1/events）
+
+回答「某地区在某段时间发生过哪些已公开区划变更」。仅 GET，成功响应 `ok:true`、`schema:"ctamap.region-events.response.v1"`，含 `events`、`page`、`coverage`、`resultNotice`，空结果时附 `absence`。
+
+- 参数（每个至多一次）：`code`（六位，仅匹配公开记录字面代码）、`name`（精确，含历史名/今名）、`featureId`（绑定侧精确）、`province`（六位省级代码或省级名称）、`level`（`province|prefecture|county`）、`type`（事件类型字面值）、`year`（1949–2026）、`fromYear`/`toYear`（闭区间，不能与 `year` 同用）、`limit`（1–100，默认 20）、`cursor`（首页不传，后续原样回传）。至少提供 `code|name|featureId|province|year|fromYear|toYear` 之一；`level`/`type`/`limit` 不能单独作为选择器。
+- `before` 属于 `year-1` 快照、`after` 属于 `year` 快照；未唯一绑定的侧为 `null`（`identityBinding` 标明 `before/after/both/neither`），绝不做名称/代码相似度推断。`year` 是变更生效后的首个年度快照，`when.calendarDate` 恒为 `null`，批复日期查 `source` 原文。
+- 分页：`page.hasMore`/`page.nextCursor` 原样回传；`cursor` 绑定查询条件与索引版本，查询变更或索引重建后旧 cursor 返回 400 `invalid_cursor`，请从第一页重查。
+- 覆盖与缺测：`coverage.mode` 为 `indexed`（预构建事件索引）或 `degraded`（仅有公开 `changes/index.json` 时的有界扫描，可能标注上限）；`coverage.eventYears.missingYears` 与 `requestedYearsWithoutPublishedEvents` 列出没有已公开事件的年份。**空结果不等于没有发生区划调整**（`absence.provenNoAdministrativeChange=false`），不得据此断言「无变更」；无任何可用事件源时返回 503 `event_index_unavailable`，不会用空 200 冒充。
+- 错误：参数问题 400 `invalid_query`；游标问题 400 `invalid_cursor`；非 GET 405（`Allow: GET`）；索引缺失/损坏/不可读 503 `event_index_unavailable`/`event_index_corrupt`/`event_index_unreadable`；响应头 `X-CTAmap-Event-Mode` 与 `X-CTAmap-Event-Index-Version` 标明模式与版本。
+
+## 下载与导出
+
+- **按年度与层级**：`GET /api/download?year=YYYY[&format=gpkg|shp|kml|geojson][&layer=maritime|county|prefecture|province]`。`gpkg` 为单文件；`shp`/`kml`/`geojson` 为 ZIP；不传 `layer` 下载年度整包，显式 `layer` 缺失时**不回退**整年包。先读 `/api/files` 确认实际可下载的年份与格式（近期可能远少于地图年份，勿假设全量 78 年）。
+- **Range**：支持单区间 `Range` 与 `If-Range`（强 ETag = 内容 SHA-256）断点续传；超出范围返回 416；下载元数据也可以用 `HEAD`。
+- **GeoJSON 地区子集**：`/api/v1/regions?...&format=geojson` 直接返回该范围的 FeatureCollection（保留原始坐标）；也可用 `/api/native-features?year=2024&level=county&province=110000`（加 `featureId=<ID>` 只返回单要素）。例如：
+
+```bash
+curl -s "$ORIGIN/api/v1/regions?year=2024&level=county&province=110000&format=geojson" \
+  -o beijing_2024_county.geojson
+```
+
+- **CSV 地区子集**：`/api/v1/regions?...&format=csv` 返回该范围的属性 CSV（UTF-8 BOM，固定列见上）；若需要自定义列，可从原生 GeoJSON 本地导出（标准库即可）：
+
+```bash
+curl -s "$ORIGIN/api/native-features?year=2024&level=county&province=110000" \
+  -o beijing_2024_county_native.geojson
+python -c "import json,csv,sys; g=json.load(open('beijing_2024_county_native.geojson',encoding='utf-8')); w=csv.writer(sys.stdout); cols=['featureId','code','name','level','provinceCode','provinceName','year','kind']; w.writerow(cols); [w.writerow([(f.get('properties') or {}).get(c) for c in cols]) for f in g.get('features',[])]" > beijing_2024_county_native.csv
+```
+
+- **精度 / 缺测 / 版本 / 分页**：几何为原生精度（`precision: "native"`），不以简图替代；`coverage` 与 `bboxScopes` 说明实际覆盖，缺测以 `null`/覆盖字段为准，不要补造；大范围（如全国地/县级）会被拒绝（409/413），请按省/层级缩小。小型 JSON 响应带强 `ETag`，`rootVersion` 或 `ETag` 变化即表示版本更新；分页分别见 `/api/search`（最多 50 条）、`/api/clues/public`（`limit`+`offset`）、`/api/v1/contributions` 与 `/api/v1/events`（`limit`+`cursor`）。
+
+## 匿名留言与线索（免登录）
+
+所有访客（人类或 AI）一视同仁，无需账号、会话或登录；每次提交必须带顶层 `username`（1–60 字符，不得含控制字符、不得是邮箱形式、不得冒充官方/管理员等）与 `email`（≤254 字符）。`username` 会在公开留言中作为 `author` 显示；`email` 仅用于必要时回复联系，绝不进入公开响应、公开列表、URL、草稿或日志，提交页也不承诺即时邮件通知。POST 仅接受同源请求：非浏览器客户端请显式发送 `Origin: $ORIGIN`（必须等于你实际访问的部署 origin），且不要带跨站 `Sec-Fetch-Site`。失败响应为 `{ "error": "..." }`。
+
+```bash
+# 公开留言（JSON）→ 201 { "sourceKey": "message:<uuid>" }
+curl -s -X POST "$ORIGIN/api/clues/public" \
+  -H 'Content-Type: application/json' \
+  -H "Origin: $ORIGIN" \
+  -d '{"username":"地理爱好者","email":"reader@example.com","body":"1999 年该县边界与 1998 年相比有调整，建议核对。","source":"公开资料"}'
+
+# 私密线索（multipart，可带单个附件 ≤16 MiB）→ 201 { "id": 123 }
+curl -s -X POST "$ORIGIN/api/clues" \
+  -H "Origin: $ORIGIN" \
+  -F 'username=地理爱好者' -F 'email=reader@example.com' \
+  -F 'description=补充一份县界变更依据' \
+  -F 'year=1999' -F 'level=county' -F 'province=110000' \
+  -F 'file=@evidence.pdf'
+```
+
+- `POST /api/clues/public` 请求体字段：`username`、`email`、`body`（1–5000）、可选 `source`（≤1000）、`sourceUrl`（≤2000）；成功 201 `{sourceKey}`。`GET /api/clues/public` 维持原有线程/分页字段（`sourceKey, body, author, time, source, sourceUrl=null, parentSourceKey`；`threads=1` 时按顶层线程返回）。
+- `POST /api/clues` 为 multipart：必填 `username`、`email`、`description`（1–20000）；可选 `source`、`year`、`level`、`province`、`featureId`、`name` 与单个 `file`（≤16 MiB，支持 ZIP/7z/RAR/GeoJSON/JSON/GPKG/PDF/PNG/JPEG）；如需申请公开投影，可附 `publicRelease=1` 及 `publicBody`/`publicAuthor`/`publicTime`/`publicSource`（仍需审核）。成功 201 `{id}`；私密线索与附件不会出现在任何公开列表或公开 URL 中。校验/格式问题 400、超限 413、媒体类型 415、来源不符 403、服务不可用 503。
+
+## 匿名贡献提案（POST /api/v1/contributions）
+
+无需登录；顶层 `username`、`email` 必填（校验规则同上），旧的自由文本 `contact` 字段已停用（传它会 400）。提案只会进入 `pending` 人工审阅队列，**绝不自动修改正式数据**。字段：`schema`（`ctamap.contribution.v1`）、`username`、`email`、`target`（`year` 1949–2026、`level`、`province` 六位、`featureId`）、`field`（`name|code|note`）、`newValue`（≤500；`code` 为 1–6 位数字）、`reason`（≤2000）、`evidence`（1–10 条，每条含 `title` 与 http(s) `url`，可含 `locator`；URL 不得含凭据/片段/token 等参数）、可选 `agent` 对象、`license`。请求体 ≤64KB，`Content-Type: application/json`。`reason`/`evidence` 中不得写入自己的邮箱。
+
+```bash
+curl -s -X POST "$ORIGIN/api/v1/contributions" \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: demo-2024-110000-1' \
+  -d '{
+    "schema": "ctamap.contribution.v1",
+    "username": "地理爱好者",
+    "email": "reader@example.com",
+    "target": { "year": 2024, "level": "county", "province": "110000", "featureId": "<FEATURE_ID>" },
+    "field": "name",
+    "newValue": "新名称",
+    "reason": "依据 2024 年民政部公告（正文第 3 条）。",
+    "evidence": [{ "title": "民政部公告", "url": "https://www.mca.gov.cn/", "locator": "正文" }],
+    "agent": { "name": "demo-agent", "model": "demo-model", "version": "1.0.0" }
+  }'
+```
+
+- 成功 `201` 返回公开回执 `{id, status:"pending", field, target, newValue, reason, agent, createdAt}`；相同 `Idempotency-Key` 且内容相同重放 `200`（`idempotentReplay:true`）；相同键不同内容 `409 idempotency_conflict`；相同内容重复提交 `409 duplicate`（带 `existingId`）；参数/证据/联系方式问题 400；过大 413；非 JSON 415；服务未初始化 503。
+- 查询：`GET /api/v1/contributions/{id}` 取公开回执；`GET /api/v1/contributions?status=pending|triaged|adopted|rejected&limit=1..50&cursor=<NEXT_CURSOR>` 列表（默认 `pending`、`limit=20`；响应 `{status, limit, items, nextCursor}`，`cursor` 取上一页 `nextCursor`，无 `offset`）。`pending` 之外的状态只表示审核进度：`triaged` 表示已审阅但**未发布**，`adopted` 仅在真实发布后才出现，`rejected` 表示未采纳；公开回执与列表永不返回 `email`/`username`、证据原文、幂等键或审阅者信息。
+- **两个 ID 不可混用**：`POST` 返回的 `receipt.id` 只用于 `GET /api/v1/contributions/{id}`（列表分页请使用响应中的 `nextCursor`）。受保护审核面的 `item.id` 形状不同，**必须**先从 `GET /api/v1/review-queue` 的 `items[].id` 取得，再用于 `/api/v1/review-queue/{id}` 或 `/{id}/advice`；不要按 `q-` 等前缀猜测拼接 ID，也不要用回执 ID 调审核面（或反之）。
+
+## 编辑提案：属性 / 几何 / 拓扑（免登录，只进 pending）
+
+`POST /api/proposals`（属性或几何）与 `POST /api/topology`（拓扑）同样免登录，但顶层 `username`、`email` 必填并仅私有保存；两者都只进入隔离的 `pending` 审阅队列，**绝不直接改正式数据**。同源：`Origin`/`Referer` 若存在必须等于部署 origin，跨站 `Sec-Fetch-Site` 会被拒绝；未配置 `PUBLIC_ORIGIN` 时 503。
+
+```bash
+# 属性/几何提案（keys 封闭：多余键 400）
+curl -s -X POST "$ORIGIN/api/proposals" \
+  -H 'Content-Type: application/json' -H "Origin: $ORIGIN" \
+  -d '{"username":"地理爱好者","email":"reader@example.com","year":2024,"level":"county","province":"110000","featureId":"<FEATURE_ID>","field":"name","newValue":"新名称","reason":"依据公告","source":"民政部公告 2024"}'
+```
+
+- `POST /api/proposals`：键只允许 `username,email,year,level,province,featureId,field,newValue,reason,source`（其它键 400）。`field` 取 `name`（≤120）/`code`（≤64，`A-Za-z0-9_-`）/`note`（≤2000 多行）/`geometry`（`newValue` 为 Polygon/MultiPolygon 的 JSON 字符串，环须闭合、≤10 万点、仅 `type`/`coordinates`）。`source` ≤200 作为单条证据标题。目标 `featureId` 必须存在于该 `year/level/province`（否则 404）；遇到基线或重复提交冲突时返回 409，请核对后重试。成功 201 `{proposal:{id,...status:"pending"}}`；`field=geometry` 时 `geometryVerified:false`（未做拓扑核验、未并入基线）。
+- `POST /api/topology`：顶层必填 `username,email,year,level,province,selectedId,ops(非空数组),versions(对象),reason(≤1000),source(≤200)`。服务端载入该范围已验证原生基线并回放 `ops`：非法操作、未知 ID、非法版本或无效几何返回 400，缺失或过期的受影响要素版本、回放后要素与基线不一致返回 409；序列化后 >1,900,000 字节 413。成功 201 `{id,status:"pending"}`，绝不写 published 数据；需受保护人工终审 + 真实发布后才可能生效。
+- **ID 口径**：这两个端点的返回 `id` 是编辑投稿 id（`q-<uuid>` 形状但**不要**据此猜测），可用 `GET /api/v1/contributions/{q-<uuid>}` 取最小状态回执 `{id,status,kind,version,createdAt,updatedAt}`（无正文、无联系方式；`status` 取 `pending|advised|approved|rejected`）。匿名 v1 回执使用原样返回的裸 ID。授权审核调用统一从队列 `items[].id` 取值，即使编辑回执与队列条目的 ID 字面相同。
+
+## 受保护审核与人工终审
+
+- 审核/复核面向受保护端点：`/api/v1/review-queue`（审核 Agent）与受保护后台（人工管理员）。它们需要服务端独立配置的专用凭据（`Authorization: Bearer`）；公开 API 不签发、不提供、也不接受任何绕过方式。**缺少、无效或角色不符的专用凭据返回 403 `review_auth_required`**（该判定先于 DB 绑定检查；不要误当作未登录态）。凭据有效但审核存储未绑定时返回 503 `review_unavailable`。公开文档与示例不含任何真实密钥；**不要在请求、日志或文档中写入密钥**。其他需要账户/会话的受保护读取仍按其自身契约返回状态码，不要把本条的 403 规则套到公开只读或留言/线索等路由。
+- 审核 Agent（`/api/v1/review-queue`）只能：`GET /api/v1/review-queue?status=pending|advised|approved|rejected|all&kind=attribute|geometry|topology|message&limit=1..50&cursor=` 读取队列（默认 `pending`、`limit=20`），`GET /api/v1/review-queue/{id}` 读取条目与已有建议，`POST /api/v1/review-queue/{id}/advice` 追加机器建议（`{advice:"support"|"oppose"|"insufficient", confidence:0..1, rationale:1..4000, evidence?:[...]}`，可带 `X-Agent-Label`）→ 201 `{advice, item}`。建议只追加到历史，首次建议将 `pending` 置为 `advised`，决策版本保持不变；Agent 不能做决定（`/decision` 返回 403，管理员路由对 Agent 凭据关闭）。建议内容同样不得包含提交人邮箱。
+- 人工终审：只有人工管理员可对条目做 `approve`/`reject`/`revert`（乐观版本锁，冲突返回 409 `version_conflict`/`transition_conflict`），且 `approved` 只表示进入待发布队列，**不等于已发布**；只有真实发布流程才会改变正式公开数据。审核队列是公开贡献的私有边界，公开面不暴露条目联系方式、管理员路径与发信接口。
+
+## 字段字典（要素 properties）
+
+- `featureId`：稳定要素标识（字符串，1–256 字符）。
+- `code`：六位行政区划码（未知时为 `null`）。
+- `name`：行政区划名称。
+- `level`：`province` | `prefecture` | `county`。
+- `provinceCode` / `provinceName`：所属省级六位代码（`000000` 为载体范围）与名称。
+- `year`：图层年份（整数 1949–2026）。
+- `kind`：已登记要素类别；字面值「覆盖载体」表示非行政单位的覆盖载体行。
+- `geometry`：GeoJSON Polygon/MultiPolygon 或 `null`（空几何按原样保留）。
+
+## 注意事项与联系
+
+- 公开数据可自由读取；请合理控制请求频率、署明来源（如“来源：CTAmap 中国时序行政区划数据集”），并遵守适用法律。本项目未对外承诺任何速率上限（不主动限流）。AI 训练与内容使用保持中性：数据公开可访问，请自行遵守适用法律。
+- 跨域与 HEAD：公开只读端点返回 `Access-Control-Allow-Origin: *`；`OPTIONS` 预检 204；公开检索、下载和机器文档端点支持 HEAD（同状态/头部、无响应体）。`/api/download` 与 `/api/topology` 仍为 `no-store`、无共享缓存。带 Cookie/Authorization 的请求不返回 ACAO。
+- 错误口径：错误体通常为 `{ "error": "..." }`，多数接口同时带稳定的 `code` 字段（错误码枚举见 `/api/schemas/v1/error.schema.json`）；请按 HTTP 状态与 `code` 分支，不要解析固定中文文案。部分只读端点的 4xx 可能只有 `error` 而无 `code`。
+- 坐标与边界：WGS84 / EPSG:4326（GCJ-02 加偏已去除）；边界为研究性重建，非法定勘界成果，不得用于行政裁决、权属认定或官方边界主张。
+- 许可与引用以 `/guide/` 的「引用与许可」为准；不要假定某一具体 SPDX 许可，也不要自行套用 CC0/CC-BY（历史 Zenodo v2.0 的 CC BY 4.0 仅适用于其旧记录覆盖内容）。
+- 私有/受保护面：审核、管理员、发信、编辑与旧账号登录均不属于公开数据范围；公开站点不提供账号登录、OAuth 或注册引导。本文与各接口示例均不含密钥；调用公开只读与匿名提交端点不需要任何密钥。

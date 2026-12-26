@@ -49,6 +49,137 @@ class HarnessError(RuntimeError):
     pass
 
 
+# Artifacts the isolated scenarios depend on.  ``required`` artifacts abort the
+# run when absent (nothing works without the shell/assets); ``optional``
+# artifacts only downgrade the dependent assertions to explicit skips with an
+# actionable hint, so a stale/partial dist never looks like a product bug.
+DIST_ARTIFACTS = {
+    "shell": {
+        "paths": ("index.html",),
+        "required": True,
+        "hint": "run `npm run build:web` before the e2e instance",
+    },
+    "assets": {
+        "paths": ("assets",),
+        "required": True,
+        "kind": "dir",
+        "hint": "run `npm run build:web` before the e2e instance",
+    },
+    "year_pages": {
+        "paths": ("years/2018/index.html",),
+        "required": False,
+        "hint": "annual static pages missing; run `npm run build:pages`",
+    },
+    "changes_index": {
+        "paths": ("changes/index.json",),
+        "required": False,
+        "hint": "changes index missing; run the changes build + `npm run build:web`",
+    },
+    "sitemap": {
+        "paths": ("sitemap.xml",),
+        "required": False,
+        "hint": "sitemap not generated yet (guide/data docs pending)",
+    },
+    "llms": {
+        "paths": ("llms.txt",),
+        "required": False,
+        "hint": "public/llms.txt not generated yet (docs pending)",
+    },
+    "openapi": {
+        "paths": ("api/openapi.json",),
+        "required": False,
+        "hint": "openapi discovery document not published yet (worker/docs pending)",
+    },
+    "overview": {
+        "paths": ("overview",),
+        "required": False,
+        "kind": "dir",
+        "hint": "overview payloads not generated yet (data pending)",
+    },
+    "home_map": {
+        "paths": ("home/map/index.json",),
+        "required": False,
+        "hint": "homepage map assets not generated yet (data pending)",
+    },
+}
+
+
+def _artifact_present(dist: Path, spec) -> bool:
+    base = dist / spec["paths"][0]
+    if spec.get("kind") == "dir":
+        return base.is_dir()
+    return base.is_file()
+
+
+def dist_inventory(dist: Path) -> dict:
+    """Return per-artifact presence plus actionable hints for missing pieces."""
+    if isinstance(dist, str):
+        dist = Path(dist)
+    result = {"dist": str(dist), "artifacts": {}, "missing_required": [], "missing_optional": []}
+    for name, spec in DIST_ARTIFACTS.items():
+        present = _artifact_present(dist, spec)
+        result["artifacts"][name] = {
+            "present": present,
+            "required": spec["required"],
+            "paths": list(spec["paths"]),
+            "hint": spec["hint"],
+        }
+        if not present:
+            key = "missing_required" if spec["required"] else "missing_optional"
+            result[key].append(name)
+    return result
+
+
+def dist_staleness(dist: Path, root: Path) -> list[str]:
+    """Cheap freshness probe: does dist predate the current front-end sources?
+
+    A stale dist makes the e2e run test yesterday's bundle instead of today's
+    refactor (e.g. Home's hero-note copy).  We cannot rebuild here, so we only
+    surface a warning with the offending source mtime.
+    """
+    if isinstance(dist, str):
+        dist = Path(dist)
+    if isinstance(root, str):
+        root = Path(root)
+    try:
+        bundle = dist / "assets"
+        if not bundle.is_dir():
+            return []
+        artifacts = [p for p in bundle.iterdir() if p.suffix in (".js", ".css")]
+        if not artifacts:
+            return []
+        newest_dist = max(p.stat().st_mtime for p in artifacts)
+    except OSError:
+        return []
+    watched = [
+        root / "src" / "views" / "Home.vue",
+        root / "src" / "App.vue",
+        root / "src" / "style.css",
+        root / "src" / "styles",
+    ]
+    newer = []
+    for source in watched:
+        try:
+            if source.is_dir():
+                stamp = max(p.stat().st_mtime for p in source.rglob("*") if p.is_file())
+            elif source.is_file():
+                stamp = source.stat().st_mtime
+            else:
+                continue
+        except (OSError, ValueError):
+            continue
+        if stamp > newest_dist:
+            newer.append(source)
+    if not newer:
+        return []
+    names = ", ".join(str(p.relative_to(root)) for p in newer)
+    return [
+        f"dist/ looks stale: {names} newer than the built assets.  "
+        "The e2e run tests the old bundle, not the current sources; rebuild "
+        "(`npm run build:web`) before trusting scenario results."
+    ]
+
+
 def _safe_repr(value):  # noqa: D401 - tiny helper used by __repr__
     return "<redacted>" if value else "<empty>"
 
@@ -94,6 +225,7 @@ class IsolatedSite:
         keep_temp: bool = False,
         reuse_base_url: str | None = None,
         review_token: str | None = None,
+        strict_artifacts: bool = False,
     ):
         self.root = Path(root).resolve()
         self.dist = Path(dist).resolve() if dist else self.root / "dist"
@@ -110,6 +242,8 @@ class IsolatedSite:
         self._token = ""
         self._guard_before = {}
         self._owns_server = self.reuse_base_url is None
+        self.strict_artifacts = bool(strict_artifacts)
+        self._inventory: dict | None = None
         self.logs = []
 
     # -- token handling ---------------------------------------------------
@@ -129,6 +263,29 @@ class IsolatedSite:
             return self.reuse_base_url
         return f"http://127.0.0.1:{self.port}"
 
+    # -- artifact inventory ----------------------------------------------
+    @property
+    def inventory(self) -> dict:
+        """Cached dist artifact presence map (see :data:`DIST_ARTIFACTS`)."""
+        if self._inventory is None:
+            self._inventory = dist_inventory(self.dist)
+        return self._inventory
+
+    def has_artifact(self, name: str) -> bool:
+        return bool(self.inventory["artifacts"].get(name, {}).get("present"))
+
+    def missing_hints(self) -> list[str]:
+        hints = []
+        for key in ("missing_required", "missing_optional"):
+            for name in self.inventory[key]:
+                spec = self.inventory["artifacts"][name]
+                prefix = "REQUIRED" if spec["required"] else "optional"
+                hints.append(f"[{prefix}] dist/{'/'.join(spec['paths'])} - {spec['hint']}")
+        return hints
+
+    def staleness_warnings(self) -> list[str]:
+        return dist_staleness(self.dist, self.root)
+
     # -- lifecycle --------------------------------------------------------
     def start(self):
         if not self._owns_server:
@@ -142,9 +299,11 @@ class IsolatedSite:
             return self
 
         if not (self.dist / "index.html").is_file():
+            missing = "; ".join(self.missing_hints()) or "dist/index.html"
             raise HarnessError(
                 f"dist not built: missing {self.dist / 'index.html'} "
-                "(build the site first; this harness never edits/bakes sources)"
+                "(build the site first; this harness never edits/bakes sources). "
+                f"Missing/hint: {missing}"
             )
         serve_py = self.root / "server" / "serve.py"
         if not serve_py.is_file():
@@ -484,7 +643,9 @@ LAYOUT_JS = r"""
     }
     return false;
   };
-  const controls = [...document.querySelectorAll('a[href], button, input:not([type="hidden"]), select, textarea, [role="button"], [role="tab"], [role="slider"]')].filter(vis);
+  // 地图要素以 SVG path 暴露 role=button 供键盘/读屏访问；其几何由地图数据决定，
+  // 不按 HTML 控件的固定像素目标/视口/兄弟重叠规则约束（也不改几何）。
+  const controls = [...document.querySelectorAll('a[href], button, input:not([type="hidden"]), select, textarea, [role="button"], [role="tab"], [role="slider"]')].filter(el => vis(el) && !(el instanceof SVGElement));
   for (const el of controls) {
     const r = el.getBoundingClientRect();
     if ((r.right > vw + 2 || r.left < -2) && !hasScrollableAncestor(el)) {
@@ -603,12 +764,17 @@ def json_safe(value):
 # ---------------------------------------------------------------------------
 
 
+class ScenarioSkip(Exception):
+    """Raised by a scenario to mark a dependency-missing skip (not a failure)."""
+
+
 class ScenarioResult:
     def __init__(self, name: str):
         self.name = name
         self.status = "pending"  # pass | fail | skip
         self.steps: list[str] = []
         self.error: str | None = None
+        self.skip_reason: str | None = None
         self.screenshot: str | None = None
         self.extra_screenshots: list[str] = []
         self.checks: list[dict] = []
@@ -632,6 +798,7 @@ class ScenarioResult:
             "name": self.name,
             "status": self.status,
             "error": self.error,
+            "skip_reason": self.skip_reason,
             "repro_steps": self.steps,
             "failure_screenshot": self.screenshot,
             "screenshots": self.extra_screenshots,

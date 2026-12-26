@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.shengshixian.com/api/schemas/v1/index.json",
+  "title": "CTAmap API JSON Schema Index (v1)",
+  "description": "Machine index of the JSON Schema (2020-12) documents describing CTAmap public API payloads. Each entry keeps a stable canonical $id (https://www.shengshixian.com/...) for identification only, and also provides a same-origin root-relative url (/api/schemas/v1/<file>) that can be fetched directly from the current deployment origin. Canonical hosts are identifiers, not fetch targets; do not redirect credentials or schema requests to another host based on them. Contact details (username/email) are request-only and are never part of any public response schema.",
+  "version": "1",
+  "updated": "2026-12-27",
+  "schemas": [
+    {
+      "name": "catalog",
+      "file": "catalog.schema.json",
+      "$id": "https://www.shengshixian.com/api/schemas/v1/catalog.schema.json",
+      "describes": "GET /api/catalog?year=",
+      "url": "/api/schemas/v1/catalog.schema.json"
+    },
+    {
+      "name": "feature-collection",
+      "file": "feature-collection.schema.json",
+      "$id": "https://www.shengshixian.com/api/schemas/v1/feature-collection.schema.json",
+      "describes": "GET /api/native-features, /api/features, /api/topology",
+      "url": "/api/schemas/v1/feature-collection.schema.json"
+    },
+    {
+      "name": "search",
+      "file": "search.schema.json",
+      "$id": "https://www.shengshixian.com/api/schemas/v1/search.schema.json",
+      "describes": "GET /api/search?q=&year=",
+      "url": "/api/schemas/v1/search.schema.json"
+    },
+    {
+      "name": "years",
+      "file": "years.schema.json",
+      "$id": "https://www.shengshixian.com/api/schemas/v1/years.schema.json",
+      "describes": "GET /api/years",
+      "url": "/api/schemas/v1/years.schema.json"
+    },
+    {
+      "name": "files",
+      "file": "files.schema.json",
+      "$id": "https://www.shengshixian.com/api/schemas/v1/files.schema.json",
+      "describes": "GET /api/files",
+      "url": "/api/schemas/v1/files.schema.json"
+    },
+    {
+      "name": "map-catalog",
+      "file": "map-catalog.schema.json",
+      "$id": "https://www.shengshixian.com/api/schemas/v1/map-catalog.schema.json",
+      "describes": "GET /api/map-catalog?year=&level=",
+      "url": "/api/schemas/v1/map-catalog.schema.json"
+    },
+    {
+      "name": "events",
+      "file": "events.schema.json",
+      "$id": "https://www.shengshixian.com/api/schemas/v1/events.schema.json",
+      "describes": "GET /api/v1/events",
+      "url": "/api/schemas/v1/events.schema.json"
+    },
+    {
+      "name": "regions",
+      "file": "regions.schema.json",
+      "$id": "https://www.shengshixian.com/api/schemas/v1/regions.schema.json",
+      "describes": "GET /api/v1/regions (json, geojson, csv; one mandatory year/level/province scope)",
+      "url": "/api/schemas/v1/regions.schema.json"
+    },
+    {
+      "name": "clues-public",
+      "file": "clues-public.schema.json",
+      "$id": "https://www.shengshixian.com/api/schemas/v1/clues-public.schema.json",
+      "describes": "GET /api/clues/public",
+      "url": "/api/schemas/v1/clues-public.schema.json"
+    },
+    {
+      "name": "clue-message-request",
+      "file": "clue-message-request.schema.json",
+      "$id": "https://www.shengshixian.com/api/schemas/v1/clue-message-request.schema.json",
+      "describes": "POST /api/clues/public request body (username+email required)",
+      "url": "/api/schemas/v1/clue-message-request.schema.json"
+    },
+    {
+      "name": "clue-submission",
+      "file": "clue-submission.schema.json",
+      "$id": "https://www.shengshixian.com/api/schemas/v1/clue-submission.schema.json",
+      "describes": "POST /api/clues multipart fields (username+email+description required; file <=16 MiB)",
+      "url": "/api/schemas/v1/clue-submission.schema.json"
+    },
+    {
+      "name": "reviews",
+      "file": "reviews.schema.json",
+      "$id": "https://www.shengshixian.com/api/schemas/v1/reviews.schema.json",
+      "describes": "GET /api/reviews?status=accepted",
+      "url": "/api/schemas/v1/reviews.schema.json"
+    },
+    {
+      "name": "contribution-request",
+      "file": "contribution-request.schema.json",
+      "$id": "https://www.shengshixian.com/api/schemas/v1/contribution-request.schema.json",
+      "describes": "POST /api/v1/contributions request body (username+email required)",
+      "url": "/api/schemas/v1/contribution-request.schema.json"
+    },
+    {
+      "name": "contribution-response",
+      "file": "contribution-response.schema.json",
+      "$id": "https://www.shengshixian.com/api/schemas/v1/contribution-response.schema.json",
+      "describes": "POST/GET /api/v1/contributions public receipt and list item",
+      "url": "/api/schemas/v1/contribution-response.schema.json"
+    },
+    {
+      "name": "review-queue",
+      "file": "review-queue.schema.json",
+      "$id": "https://www.shengshixian.com/api/schemas/v1/review-queue.schema.json",
+      "describes": "Protected /api/v1/review-queue list/detail/advice payloads (dedicated reviewer authorization; no public contact fields)",
+      "url": "/api/schemas/v1/review-queue.schema.json"
+    },
+    {
+      "name": "proposal-editor",
+      "file": "proposal-editor.schema.json",
+      "$id": "https://www.shengshixian.com/api/schemas/v1/proposal-editor.schema.json",
+      "describes": "POST /api/proposals editor attribute/geometry proposal (username+email required)",
+      "url": "/api/schemas/v1/proposal-editor.schema.json"
+    },
+    {
+      "name": "topology-submission",
+      "file": "topology-submission.schema.json",
+      "$id": "https://www.shengshixian.com/api/schemas/v1/topology-submission.schema.json",
+      "describes": "POST /api/topology topology proposal (ops + versions + selectedId; username+email required)",
+      "url": "/api/schemas/v1/topology-submission.schema.json"
+    },
+    {
+      "name": "error",
+      "file": "error.schema.json",
+      "$id": "https://www.shengshixian.com/api/schemas/v1/error.schema.json",
+      "describes": "Error envelope for all endpoints",
+      "url": "/api/schemas/v1/error.schema.json"
+    }
+  ]
+}

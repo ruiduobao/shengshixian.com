@@ -105,7 +105,7 @@ function deniedPage(result) {
   if (status === 503) text = '认证服务暂不可用';
   else if (status === 401) text = '需要管理员登录';
   else if (status === 429) text = '请求过于频繁，请稍后再试';
-  return new Response(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${status} · CTAmap</title></head><body><h1>${text}</h1></body></html>`, {
+  return new Response(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${status} · CTAmap</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#faf9f5;color:#142f40;font:16px/1.7 "Noto Sans SC","Microsoft YaHei",sans-serif}main{width:min(560px,100%);padding:32px;border:1px solid #e3ded2;border-radius:12px;background:#fff}h1{margin:0 0 8px;font-size:1.6rem}p{margin:0 0 14px;color:#3c5766}a{color:#05635e}</style></head><body><main><p>访问受限</p><h1>${text}</h1><p>此页面仅对授权的管理员账号开放。</p><p><a href="/">返回首页</a></p></main></body></html>`, {
     status,
     headers: {
       'Content-Type': 'text/html; charset=utf-8',

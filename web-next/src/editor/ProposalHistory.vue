@@ -1,14 +1,14 @@
 <script setup>
 /*
- * 提案历史与状态展示（只读）。
- * 数据来自 GET /api/proposals?year=&featureId=，按服务端返回顺序展示。
+ * 提案历史与状态展示（只读，匿名可见）。
+ * 数据来自 GET /api/proposals?year=&featureId=：未登录时服务端只返回已采纳记录，
+ * 因此这里展示的是「已采纳修订历史」；本人待审提案的进度以提交回执为准。
  */
 
 const props = defineProps({
   proposals: { type: Array, default: () => [] },
   loading: { type: Boolean, default: false },
-  error: { type: String, default: '' },
-  cloudMode: { type: Boolean, default: false }
+  error: { type: String, default: '' }
 })
 
 defineEmits(['refresh'])
@@ -112,10 +112,10 @@ function proposalReason(proposal) {
   <section class="history panel" aria-labelledby="history-title">
     <header class="history__head">
       <div>
-        <p class="panel__kicker">提交记录</p>
+        <p class="panel__kicker">已采纳修订</p>
         <h2 id="history-title">本要素修订历史</h2>
         <p class="history__sub">
-          提交后先进入{{ cloudMode ? '云端' : '本机' }}待复核队列，状态与记录在此汇总；不写回原始数据。
+          这里只显示已采纳的公开修订记录；匿名提交时的待审提案进度请看提交回执，审核通过前不写回原始数据。
         </p>
       </div>
       <button class="btn btn--small" type="button" :disabled="loading" @click="$emit('refresh')">
@@ -123,7 +123,7 @@ function proposalReason(proposal) {
       </button>
     </header>
 
-    <p v-if="loading && !proposals.length" class="history__state">正在读取提案历史…</p>
+    <p v-if="loading && !proposals.length" class="history__state">正在读取已采纳修订…</p>
 
     <div v-else-if="error" class="history__state history__state--error" role="alert">
       <span>{{ error }}</span>
@@ -131,7 +131,7 @@ function proposalReason(proposal) {
     </div>
 
     <p v-else-if="!proposals.length" class="history__state history__state--empty">
-      该要素尚无修订提案。提交后会在此显示状态与历史记录。
+      该要素暂无已采纳的修订。你的匿名提案提交后可在回执中查看状态。
     </p>
 
     <ol v-else class="history__list">

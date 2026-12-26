@@ -189,9 +189,13 @@ class YearPagesTest(unittest.TestCase):
             for p in (self.dist / "years").rglob("*")
             if p.is_file()
         )
-        expected = sorted(f"years/{y}/index.html" for y in YEARS)
+        expected = sorted([*(f"years/{y}/index.html" for y in YEARS), "years/index.html"])
         self.assertEqual(files, expected)
         self.assertTrue((self.dist / "sitemap-years.xml").is_file())
+        index = (self.dist / "years" / "index.html").read_text(encoding="utf-8")
+        self.assertIn(f'<link rel="canonical" href="{SITE_ORIGIN}/years/">', index)
+        for year in YEARS:
+            self.assertIn(f'href="/years/{year}/"', index)
 
     def test_existing_sitemap_and_assets_untouched(self):
         self.assertEqual(
@@ -215,6 +219,10 @@ class YearPagesTest(unittest.TestCase):
             self.assertEqual(
                 (Path(a) / "years" / "1949" / "index.html").read_bytes(),
                 (Path(b) / "years" / "1949" / "index.html").read_bytes(),
+            )
+            self.assertEqual(
+                (Path(a) / "years" / "index.html").read_bytes(),
+                (Path(b) / "years" / "index.html").read_bytes(),
             )
             self.assertEqual(
                 (Path(a) / "sitemap-years.xml").read_bytes(),
@@ -277,8 +285,9 @@ class YearPagesTest(unittest.TestCase):
             got = tuple(r2[year][level] for level in LEVELS)
             self.assertEqual(got, want, f"{year} R2 行数")
             page = self.pages[year]
-            self.assertIn("R2 下载与 R1 展示差异", page)
-            self.assertIn("R2_CARRIER_PATCH", page)
+            self.assertIn("下载版本与本页展示差异", page)
+            self.assertNotIn("R1 展示", page)
+            self.assertNotIn("R2_CARRIER_PATCH", page)
             text = _text_of(page)
             for value in want:
                 self.assertIn(str(value), text)
@@ -286,7 +295,7 @@ class YearPagesTest(unittest.TestCase):
         self.assertIn("5 处", text1995)
         self.assertIn("占位码 0", text1995)
         text2026 = _text_of(self.pages[2026])
-        self.assertIn("本年不在 R2 修正范围内", text2026)
+        self.assertIn("本年不在下载修正范围内", text2026)
 
     def test_grade_reference_and_early_exception(self):
         text1949 = _text_of(self.pages[1949])
@@ -327,6 +336,9 @@ class YearPagesTest(unittest.TestCase):
             descriptions.add(desc)
             self.assertIn(f'name="keywords"', page)
             self.assertIn(f'<meta property="og:url" content="{canonical}">', page)
+            self.assertIn('<meta property="og:locale" content="zh_CN">', page)
+            self.assertIn(f'<meta name="twitter:title" content="{html.escape(title, quote=True)}">', page)
+            self.assertIn(f'<meta name="twitter:description" content="{html.escape(desc, quote=True)}">', page)
             # JSON-LD 可解析且 URL 一致
             ld = re.search(
                 r'<script type="application/ld\+json">(.*?)</script>', page, re.S
@@ -502,6 +514,7 @@ class YearPagesTest(unittest.TestCase):
             rc = byp.main(["--dist", str(out)])
             self.assertEqual(rc, 0)
             self.assertEqual(len(list((out / "years").glob("*/index.html"))), 78)
+            self.assertTrue((out / "years" / "index.html").is_file())
             self.assertTrue((out / "sitemap-years.xml").is_file())
 
     # ---- 不向用户暴露内伶仃岛专项说明、标识与文件名后缀 ----
@@ -653,6 +666,12 @@ class YearPagesTest(unittest.TestCase):
             self.assertEqual(rc, 0)
             pages = sorted((root / "years").glob("*/index.html"))
             self.assertEqual([p.parent.name for p in pages], ["1949", "1950"])
+            self.assertTrue((root / "years" / "index.html").is_file())
+            index_html = (root / "years" / "index.html").read_text(encoding="utf-8")
+            self.assertIn('href="/years/1949/"', index_html)
+            self.assertIn('href="/years/1950/"', index_html)
+            self.assertNotIn('href="/years/1951/"', index_html)
+            self.assertIn(f'<link rel="canonical" href="{SITE_ORIGIN}/years/">', index_html)
             self.assertTrue((root / "sitemap-years.xml").is_file())
             self.assertFalse((root / "years" / "1951").exists())
             # 不修改公开根目录中的原始数据
@@ -756,6 +775,9 @@ class YearPagesTest(unittest.TestCase):
                 self.assertIn("#087f78", page)
             for secret in ("earlymerge", "分级参考", "证据等级", "原生记录", "快照"):
                 self.assertNotIn(secret, page1950)
+            # 公开年度页使用读者口径“年初时点”，保留 1950-01-01 时点信息。
+            self.assertIn("1950 年年初时点", page1950)
+            self.assertIn("1950-01-01", page1950)
 
             # 翻年只链接公开年份
             self.assertIn('href="/years/1950/"', page1949)
@@ -785,6 +807,10 @@ class YearPagesTest(unittest.TestCase):
                 sorted(p.parent.name for p in (out / "years").glob("*/index.html")),
                 ["1949", "1950"],
             )
+            index_html = (out / "years" / "index.html").read_text(encoding="utf-8")
+            self.assertIn('href="/years/1949/"', index_html)
+            self.assertIn('href="/years/1950/"', index_html)
+            self.assertNotIn('href="/years/1951/"', index_html)
             self.assertFalse((root / "years").exists())
             self.assertFalse((root / "sitemap-years.xml").exists())
 
@@ -910,7 +936,16 @@ class YearPagesTest(unittest.TestCase):
             self.assertIn("&lt;script&gt;alert(&quot;prov&quot;)&lt;/script&gt;", page)
             self.assertEqual(page.count("<script"), 1)
             self.assertIn('id="stat-county" data-count="2"', page)
-            self.assertIn("公开下载索引中暂无本年条目", page)
+            # 现行公开年度页只在公开 map/files 合同明确纳入年份时渲染下载条目；
+            # 本 fixture 没有合同和下载索引，应准确说明“未纳入公开下载合同”并指向动态总页，
+            # 而不是把“未读取到索引”说成“索引中暂无本年条目”。前端缺失年份口径见
+            # Home.vue（暂未开放下载/当前可下载年份）与 Downloads.vue（该年份暂不提供下载链接）。
+            self.assertIn("2026 年当前未纳入公开下载合同，本页不提供 2026 年专属下载入口。", page)
+            self.assertIn("构建时未提供可靠公开 map/files 合同，本页仅保留动态地图总页与下载总页入口。", page)
+            self.assertIn('data-files-available="false"', page)
+            self.assertIn('data-contract-present="false"', page)
+            self.assertNotIn("公开下载索引中暂无本年条目", page)
+            self.assertNotIn("/api/download?year=2026", page)
 
             # 校验目录年份不匹配会拒绝
             self._write_json(
@@ -1292,7 +1327,7 @@ class PublicProductWordingTest(unittest.TestCase):
 
 
 class NativeStatsPublicTest(unittest.TestCase):
-    """Native records_total/catalogueOnly/scope breakdown replaces legacy catalog counts."""
+    """Native record counts and catalogue-only breakdown replace legacy catalog counts."""
 
     PINS = {
         "manifest": "1" * 64,
@@ -1386,8 +1421,8 @@ class NativeStatsPublicTest(unittest.TestCase):
             self.assertIn("id=\"stat-prefecture\" data-count=\"10\"", p1949)
             self.assertIn("id=\"stat-county\" data-count=\"135\"", p1949)
             self.assertIn('data-count="135" data-catalogue-only="6" data-stats-source="native-index"', p1949)
-            self.assertIn("其中仅名录（catalogueOnly）6 条", p1949)
-            self.assertIn("原生原始精度索引 records_total", p1949)
+            self.assertIn("其中仅名录 6 条", p1949)
+            self.assertIn("原生原始精度索引记录数", p1949)
             self.assertIn("旧公开目录统计为历史统计口径", p1949)
             self.assertIn("县级 135", p1949)
             self.assertIn("地级 10", p1949)
@@ -1397,7 +1432,7 @@ class NativeStatsPublicTest(unittest.TestCase):
             self.assertNotIn("/atlas/?year=1949", p1949)
             self.assertNotIn("/download/?year=1949", p1949)
             # scope 000000 appears in others, 1949 county row uses native 125 not catalog 120
-            self.assertIn("<code>000000</code>：地级 1 条、县级 1 条", p1949)
+            self.assertIn("未归入省级载体的记录：地级 1 条、县级 1 条", p1949)
             self.assertIn("河北省</span><code>130000</code></span><span class=\"prov-count\">地级 <b>8</b></span><span class=\"prov-count\">县级 <b>125</b>", p1949)
             # 1950 native county 131 differs from old catalog 130
             self.assertIn("县级 131", p1950)
@@ -1425,7 +1460,7 @@ class NativeStatsPublicTest(unittest.TestCase):
             for page in pages:
                 self.assertIn("id=\"stat-county\" data-count=\"131\"", page)
                 self.assertIn("县级 131", page)
-                self.assertIn("原生原始精度索引 records_total", page)
+                self.assertIn("原生原始精度索引记录数", page)
             self.assertNotIn('data-contract-present="true"', pages[0])
             self.assertIn('data-contract-present="true"', pages[2])
 
@@ -1527,6 +1562,634 @@ class NativeProvinceNameLookupRegressionTest(unittest.TestCase):
         self.assertNotIn("外层级名称不可借", page)
         self.assertIn('<span class="prov-name"><code>710000</code></span>', page)
         self.assertEqual(page.count("710000</code></span>"), 1)
+
+
+class PublicYearCopyCleanupTest(unittest.TestCase):
+    """Public year page/card copy omits internal markers while retaining public facts."""
+
+    INTERNAL_MARKERS = (
+        "catalogueOnly",
+        "catalog_only",
+        "000000",
+        "R1/R2",
+        "R2_CARRIER_PATCH",
+        "data-image-sha256",
+        "SHA-256",
+        "packages/",
+        "downloads/index.json",
+        "mzsj 路径",
+        "共享现代十段线",
+    )
+
+    @staticmethod
+    def _text(page: str) -> str:
+        return _text_of(page)
+
+    @staticmethod
+    def _public_data(year: int) -> dict:
+        return {
+            "year": year, "sourceYear": year, "inherited": False,
+            "display": {"province": 1, "prefecture": 1, "county": 1},
+            "provinces": [{"code": "110000", "name": "北京市", "link": True,
+                           "prefecture": 1, "county": 1}],
+            "others": [{"code": "000000", "name": "", "link": False,
+                        "prefecture": 1, "county": 1}],
+            "downloads": [{"year": year, "name": f"ctamap_{year}_public.gpkg",
+                           "url": f"/downloads/ctamap_{year}_public.gpkg",
+                           "bytes": 2048, "version": "R1"}],
+        }
+
+    @staticmethod
+    def _local_data(year: int) -> dict:
+        return {
+            "year": year, "display": {"province": 1, "prefecture": 1, "county": 1},
+            "native": {"province": 1, "prefecture": 1, "county": 1},
+            "provinces": [{"code": "110000", "name": "北京市", "link": True,
+                           "prefecture": 1, "county": 1}],
+            "others": [{"code": "000000", "name": "", "link": False,
+                        "prefecture": 1, "county": 1}],
+            "snapshot": f"{year}-01-01", "edition": "earlymerge R6 frozen R5 reference",
+            "quality": "reference", "evidence_status": "reference", "basis": "jan1_snapshot",
+            "notes": "", "annex_events": 0, "annex_verified": 0, "annex_pending": 0,
+            "grade": None, "r2": {"province": 1, "prefecture": 1, "county": 1},
+            "downloads": [{"year": year, "name": f"ctamap_{year}_public.gpkg",
+                           "url": f"/downloads/ctamap_{year}_public.gpkg",
+                           "bytes": 2048, "version": "R2"}],
+            "sourceYear": year, "inherited": False,
+        }
+
+    def test_public_and_local_render_no_internal_copy_markers(self):
+        contract = {
+            "schema": "ctamap.public-availability-contract.v1",
+            "map": {"years": [1995, 2006, 2010]},
+            "files": {"availableYears": [1995, 2006, 2010], "downloadsEnabled": True},
+        }
+        for year in (1995, 2006, 2010):
+            local = byp.render_year_html(self._local_data(year), [self._local_data(year)], contract)
+            public = byp.render_public_year_html(self._public_data(year), [self._public_data(year)], contract)
+            for name, page in (("local", local), ("public", public)):
+                self.assertNotIn("data-image-sha256", page, f"{name} {year}")
+                self.assertNotIn("SHA-256", page, f"{name} {year}")
+                self.assertNotIn("R2_CARRIER_PATCH", page, f"{name} {year}")
+                for marker in self.INTERNAL_MARKERS:
+                    self.assertNotIn(marker, self._text(page), f"{name} {year} text {marker}")
+        self.assertIn("下载版本与本页展示差异", local)
+        self.assertIn("定向修正版", local)
+        self.assertIn("版本 原生参考版", public)
+        self.assertIn("下载版本与本页展示差异", byp.render_year_html(self._local_data(2020), [self._local_data(2020)], contract))
+
+    def test_public_content_cards_have_no_internal_markers(self):
+        import glob
+        for path_name in sorted(glob.glob(str(byp.YEAR_PAGE_CONTENT_DIR / "*.json"))):
+            raw = json.loads(Path(path_name).read_text(encoding="utf-8"))
+            fields = [raw.get("title", ""), " ".join(raw.get("paragraphs", [])),
+                      raw.get("figure", {}).get("alt", ""), raw.get("figure", {}).get("aria_label", ""),
+                      " ".join(raw.get("figure", {}).get("captions", [])),
+                      " ".join(str(x) for x in raw.get("sources", [])),
+                      " ".join(raw.get("required_page_text", []))]
+            blob = " ".join(fields)
+            for marker in self.INTERNAL_MARKERS:
+                self.assertNotIn(marker, blob, f"{raw.get('year')} {marker}")
+
+    def test_content_cards_normalize_plaintext_http_sources(self):
+        """xzqh.mca.gov.cn only serves plaintext HTTP, so every card must render
+        text-only citations for it (no http:// link) while keeping provenance."""
+        cards = byp._load_year_page_content_cards()
+        offenders = []
+        for year, card in sorted(cards.items()):
+            blob = json.dumps(card, ensure_ascii=False)
+            if "http://" in blob:
+                offenders.append(year)
+        self.assertEqual(offenders, [], f"cards still contain plaintext http://: {offenders}")
+
+        # A raw source url for the unreachable host is stripped and annotated.
+        raw = {"schema": byp.YEAR_PAGE_CONTENT_SCHEMA, "year": 2000,
+               "section_id": "s", "title": "t", "paragraphs": ["<p>x</p>"],
+               "figure": {}, "sources": [
+                   {"text": "民政部变更情况", "url": "http://xzqh.mca.gov.cn/description?dcpid=2000"}]}
+        norm = byp._normalize_year_content_card(raw, name="2000.json")
+        self.assertNotIn("url", norm["sources"][0])
+        self.assertIn("dcpid=2000", norm["sources"][0]["text"])
+        self.assertIn(byp.XZQH_WITHHELD_NOTE, norm["sources"][0]["text"])
+
+        # An inline platform URL is rewritten text-only; the source file is untouched.
+        inline = {"schema": byp.YEAR_PAGE_CONTENT_SCHEMA, "year": 2011,
+                  "section_id": "s", "title": "t", "paragraphs": ["<p>x</p>"],
+                  "figure": {}, "sources": [
+                      {"text": "第七项（http://xzqh.mca.gov.cn/description?dcpid=2011，未载日期/文号）"}]}
+        norm_inline = byp._normalize_year_content_card(inline, name="2011.json")
+        self.assertNotIn("http://", norm_inline["sources"][0]["text"])
+        self.assertIn("dcpid=2011", norm_inline["sources"][0]["text"])
+        self.assertIn("http://xzqh.mca.gov.cn", inline["sources"][0]["text"])
+
+    def test_content_card_rejects_new_plaintext_http(self):
+        raw = {"schema": byp.YEAR_PAGE_CONTENT_SCHEMA, "year": 2012,
+               "section_id": "s", "title": "t",
+               "paragraphs": ["<p>见 http://example.org/x</p>"], "figure": {},
+               "sources": [{"text": "来源"}]}
+        with self.assertRaises(ValueError):
+            byp._normalize_year_content_card(raw, name="2012.json")
+
+    def test_2002_card_cites_2001_change_year_not_2002_dcpid(self):
+        cards = byp._load_year_page_content_cards()
+        sources = cards[2002]["sources"]
+        text = " ".join(str(s) for s in sources)
+        self.assertIn("dcpid=2001", text)
+        self.assertNotIn("dcpid=2002", text)
+        self.assertIn("2001 年", text)
+
+
+
+class YearPageBuildInputsAndTransformTest(unittest.TestCase):
+    """Build input checks and local/public 1999 Macau fixed-figure contract."""
+
+    @staticmethod
+    def _public_data(year=1999):
+        return {
+            "year": year, "sourceYear": year, "inherited": False,
+            "display": {"province": 1, "prefecture": 1, "county": 1},
+            "provinces": [{"code": "820000", "name": "澳门地区", "link": True,
+                           "prefecture": 1, "county": 1}],
+            "others": [],
+            "downloads": [],
+        }
+
+    @staticmethod
+    def _local_data(year=1999):
+        return {
+            "year": year, "display": {"province": 1, "prefecture": 1, "county": 1},
+            "native": {"province": 1, "prefecture": 1, "county": 1},
+            "provinces": [{"code": "820000", "name": "澳门地区", "link": True,
+                           "prefecture": 1, "county": 1}],
+            "others": [], "snapshot": f"{year}-01-01", "edition": "R1", "quality": "research",
+            "evidence_status": "verified", "basis": "", "notes": "",
+            "annex_events": 0, "annex_verified": 0, "annex_pending": 0,
+            "grade": None, "r2": None, "downloads": [], "sourceYear": year, "inherited": False,
+        }
+
+    def test_build_input_validation_passes_and_1999_pin_matches_file(self):
+        byp.validate_build_inputs()
+        png = byp.PUBLIC_ASSETS_DIR / "img/years/1999/annual-1999-macau-820000-prefecture.png"
+        self.assertEqual(hashlib.sha256(png.read_bytes()).hexdigest(), byp.MACAU_1999_FIGURE_SHA256)
+        self.assertEqual(png.stat().st_size, byp.MACAU_1999_FIGURE_BYTES)
+
+    def test_write_fails_closed_before_output_when_public_inputs_missing(self):
+        with tempfile.TemporaryDirectory(prefix="ctamap_missing_assets_") as tmp:
+            base = Path(tmp)
+            empty_public = base / "public"
+            empty_public.mkdir()
+            out = base / "out"
+            with mock.patch.object(byp, "PUBLIC_ASSETS_DIR", empty_public):
+                with self.assertRaisesRegex(RuntimeError, "build input"):
+                    byp.write_public_outputs([self._public_data(1999)], out, None)
+            self.assertFalse(out.exists())
+
+    def test_1999_macau_media_asset_missing_or_tampered_is_rejected(self):
+        original_png = (byp.PUBLIC_ASSETS_DIR / "img/years/1999/annual-1999-macau-820000-prefecture.png").read_bytes()
+        meta_bytes = (byp.ANNUAL_MEDIA_1999_DIR / byp.MACAU_1999_META_FILE).read_bytes()
+        spec_bytes = (byp.ANNUAL_MEDIA_1999_DIR / byp.MACAU_1999_DELTA_SPEC_FILE).read_bytes()
+        with tempfile.TemporaryDirectory(prefix="ctamap_macau_asset_") as tmp:
+            base = Path(tmp)
+            media_dir = base / "media"
+            media_dir.mkdir()
+            (media_dir / byp.MACAU_1999_META_FILE).write_bytes(meta_bytes)
+            (media_dir / byp.MACAU_1999_DELTA_SPEC_FILE).write_bytes(spec_bytes)
+            public_dir = base / "public"
+            png = public_dir / "img/years/1999/annual-1999-macau-820000-prefecture.png"
+            png.parent.mkdir(parents=True)
+            with mock.patch.object(byp, "ANNUAL_MEDIA_1999_DIR", media_dir), mock.patch.object(
+                byp, "PUBLIC_ASSETS_DIR", public_dir
+            ):
+                with self.assertRaisesRegex(RuntimeError, "build input missing"):
+                    byp._load_1999_macau_fragment()
+                png.write_bytes(b"x" * byp.MACAU_1999_FIGURE_BYTES)
+                with self.assertRaisesRegex(RuntimeError, "SHA-256 mismatch"):
+                    byp._load_1999_macau_fragment()
+                png.write_bytes(original_png)
+                fragment = byp._load_1999_macau_fragment()["fragment"]
+                self.assertIn(byp.MACAU_1999_FIGURE_ID, fragment)
+                self.assertIn(f'data-image-sha256="{byp.MACAU_1999_FIGURE_SHA256}"', fragment)
+                self.assertEqual(hashlib.sha256(png.read_bytes()).hexdigest(), byp.MACAU_1999_FIGURE_SHA256)
+
+    def test_1999_pages_embed_macau_figure_with_pinned_sha(self):
+        contract = {
+            "schema": "ctamap.public-availability-contract.v1",
+            "map": {"years": [1999]},
+            "files": {"availableYears": [1999], "downloadsEnabled": True},
+        }
+        public_page = byp.render_public_year_html(self._public_data(1999), [self._public_data(1999)], contract)
+        local_page = byp.render_year_html(self._local_data(1999), [self._local_data(1999)], contract)
+        for page in (public_page, local_page):
+            self.assertEqual(page.count(f'id="{byp.MACAU_1999_FIGURE_ID}"'), 1)
+            self.assertIn("/img/years/1999/annual-1999-macau-820000-prefecture.png", page)
+            self.assertIn(f'data-image-sha256="{byp.MACAU_1999_FIGURE_SHA256}"', page)
+            self.assertIn(f'SHA256 <code>{byp.MACAU_1999_FIGURE_SHA256}</code>', page)
+            self.assertIn('width="1440" height="1080"', page)
+            self.assertIn("1999 年相关图件", page)
+            self.assertIn("/api/download?year=1999&amp;format=gpkg", page)
+            self.assertIn("/atlas/?year=1999", page)
+
+    def test_write_local_and_public_outputs_emit_1999_fixed_figure_and_index(self):
+        contract = {
+            "schema": "ctamap.public-availability-contract.v1",
+            "map": {"years": [1999]},
+            "files": {"availableYears": [1999], "downloadsEnabled": True},
+        }
+        with tempfile.TemporaryDirectory(prefix="ctamap_1999_outputs_") as tmp:
+            base = Path(tmp)
+            local_out = base / "local"
+            public_out = base / "public"
+            local_result = byp.write_outputs([self._local_data(1999)], local_out, contract)
+            public_result = byp.write_public_outputs([self._public_data(1999)], public_out, contract)
+            self.assertTrue(Path(local_result["index"]).is_file())
+            self.assertTrue(Path(public_result["index"]).is_file())
+            for out, public_mode in ((local_out, False), (public_out, True)):
+                index = (out / "years" / "index.html").read_text(encoding="utf-8")
+                self.assertIn('href="/years/1999/"', index)
+                self.assertEqual('data-page-mode="public"' in index, public_mode)
+                page = (out / "years" / "1999" / "index.html").read_text(encoding="utf-8")
+                self.assertEqual(page.count(f'id="{byp.MACAU_1999_FIGURE_ID}"'), 1)
+                self.assertIn(f'data-image-sha256="{byp.MACAU_1999_FIGURE_SHA256}"', page)
+                self.assertIn("澳门地区", page)
+                self.assertIn("/api/download?year=1999", page)
+
+    def test_years_index_html_escapes_and_lists_only_built_years(self):
+        page = byp.render_years_index_html([self._public_data(1950), self._public_data(1949)], public_mode=True)
+        self.assertEqual(page.count('href="/years/1949/"'), 1)
+        self.assertEqual(page.count('href="/years/1950/"'), 1)
+        self.assertNotIn('href="/years/1951/"', page)
+        self.assertIn('data-page-mode="public"', page)
+        self.assertIn(f'<link rel="canonical" href="{SITE_ORIGIN}/years/">', page)
+        self.assertIn('name="robots" content="index,follow"', page)
+        with self.assertRaises(ValueError):
+            byp.render_years_index_html([])
+
+
+class AnnualMediaPublicTest(unittest.TestCase):
+    """Synthetic multi-figure annual media manifest coverage (public mode)."""
+
+    @staticmethod
+    def _write_json(path: Path, obj):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(obj, ensure_ascii=False), encoding="utf-8")
+
+    @staticmethod
+    def _sha(data: bytes) -> str:
+        return hashlib.sha256(data).hexdigest()
+
+    def _public_data(self, year=1950):
+        return {
+            "year": year, "sourceYear": year, "inherited": False,
+            "display": {"province": 1, "prefecture": 1, "county": 1},
+            "provinces": [{"code": "110000", "name": "北京市", "link": True,
+                           "prefecture": 1, "county": 1}],
+            "others": [], "downloads": [], "figures": [],
+        }
+
+    def _write_catalog(self, root: Path, year: int):
+        self._write_json(
+            root / "packages" / str(year) / "catalog.json",
+            {
+                "year": year, "sourceYear": year, "inherited": False,
+                "levels": {
+                    "province": [{"code": "110000", "name": "北京市", "count": 1}],
+                    "prefecture": [{"code": "110000", "name": "北京市", "count": 1}],
+                    "county": [{"code": "110000", "name": "北京市", "count": 2}],
+                },
+            },
+        )
+
+    def _figure(self, year, rel_path, data, role, license_status="public-license-verified", **extra):
+        fig = {
+            "path": rel_path,
+            "bytes": len(data),
+            "sha256": self._sha(data),
+            "source_sha256": self._sha(data),
+            "dataset_file": f"datasets/{year}-{role}.gpkg",
+            "dataset_sha256": self._sha(f"dataset-{year}-{role}".encode("utf-8")),
+            "source_year": year,
+            "comparison_kind": "year-start-timeline",
+            "figure_role": role,
+            "width": 8,
+            "height": 6,
+            "alt": f"{role} alt <x> & \"q\"",
+            "caption": f"{role} caption <b> &",
+            "license": "CC BY 4.0 & test license",
+            "license_status": license_status,
+            "evidence_sha256": self._sha(f"evidence-{year}-{role}".encode("utf-8")),
+            "evidence_label": f"evidence/{year}-{role}.json",
+            "release_ready": True,
+        }
+        fig.update(extra)
+        return fig
+
+    def test_public_build_multi_figure_manifest_outputs_assets_and_fallback(self):
+        with tempfile.TemporaryDirectory(prefix="ctamap_annual_media_") as tmp:
+            base = Path(tmp)
+            root = base / "public"
+            out = base / "out"
+            self._write_catalog(root, 1950)
+            self._write_catalog(root, 1951)
+            self._write_json(root / "downloads" / "index.json", {"files": []})
+            data_a = b"\x89PNG\r\n\x1a\nsynthetic-1950-a"
+            data_b = b"\x89PNG\r\n\x1a\nsynthetic-1950-b"
+            top_ds_sha = self._sha(b"dataset-1950-shared")
+            fig_a = self._figure(
+                1950, "assets/fig-a.png", data_a, "overview",
+                dataset_sha256=top_ds_sha, release_ready=True,
+            )
+            fig_a.pop("dataset_file")
+            fig_b = self._figure(
+                1950, "assets/nested/fig-b.png", data_b, "timeline",
+                license_status="approved-public", release_ready=False,
+                dataset_sha256=top_ds_sha, dataset_file="datasets/1950-b.gpkg",
+            )
+            assets = {
+                "assets/fig-a.png": data_a,
+                "assets/nested/fig-b.png": data_b,
+            }
+            for rel, raw in assets.items():
+                target = root / "packages" / "1950" / Path(*rel.split("/"))
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(raw)
+            self._write_json(
+                root / "packages" / "1950" / "media.json",
+                {
+                    "schema": "ctamap.annual_media.v1",
+                    "year": 1950,
+                    "release_ready": False,
+                    "dataset": {"file": "datasets/1950-all.gpkg", "sha256": top_ds_sha},
+                    "figures": [fig_a, fig_b],
+                },
+            )
+            with mock.patch.object(byp, "validate_build_inputs", lambda: None):
+                result = byp.build_public(root, out)
+
+            self.assertEqual(result["pages"], 2)
+            self.assertEqual(result["mediaAssets"], 2)
+            year_dir = out / "years" / "1950"
+            files = sorted(
+                p.relative_to(out).as_posix()
+                for p in year_dir.rglob("*") if p.is_file()
+            )
+            self.assertEqual(
+                files,
+                [
+                    "years/1950/assets/fig-a.png",
+                    "years/1950/assets/nested/fig-b.png",
+                    "years/1950/index.html",
+                    "years/1950/media.json",
+                ],
+            )
+            for rel, raw in assets.items():
+                target = year_dir / Path(*rel.split("/"))
+                self.assertEqual(target.read_bytes(), raw)
+                self.assertEqual(self._sha(target.read_bytes()), self._sha(raw))
+
+            manifest = json.loads((year_dir / "media.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["schema"], "ctamap.annual_media.v1")
+            self.assertEqual(manifest["year"], 1950)
+            self.assertIs(manifest["release_ready"], False)
+            self.assertEqual(len(manifest["figures"]), 2)
+            self.assertEqual(manifest["figures"][0]["dataset_file"], "datasets/1950-all.gpkg")
+            self.assertEqual(manifest["figures"][0]["source_sha256"], self._sha(data_a))
+            self.assertEqual(manifest["figures"][1]["license_status"], "approved-public")
+            manifest_text = (year_dir / "media.json").read_text(encoding="utf-8")
+            self.assertNotIn(str(root), manifest_text)
+            self.assertNotIn("packages/1950/assets", manifest_text)
+
+            page = (year_dir / "index.html").read_text(encoding="utf-8")
+            self.assertEqual(page.count('class="figure-wrap"'), 2)
+            self.assertEqual(page.count('id="annual-media-figures"'), 1)
+            self.assertIn(f'data-image-sha256="{self._sha(data_a)}"', page)
+            self.assertIn(f'data-source-image-sha256="{self._sha(data_a)}"', page)
+            self.assertIn(f'data-dataset-sha256="{top_ds_sha}"', page)
+            self.assertIn('data-license-status="public-license-verified"', page)
+            self.assertIn('data-license-status="approved-public"', page)
+            self.assertIn('data-release-ready="true"', page)
+            self.assertIn('data-release-ready="false"', page)
+            self.assertIn('src="./assets/fig-a.png"', page)
+            self.assertIn('src="./assets/nested/fig-b.png"', page)
+            self.assertIn("overview alt &lt;x&gt; &amp; &quot;q&quot;", page)
+            self.assertIn("timeline caption &lt;b&gt; &amp;", page)
+            self.assertIn("CC BY 4.0 &amp; test license", page)
+            self.assertIn(
+                f'<link rel="canonical" href="{SITE_ORIGIN}/years/1950/">', page
+            )
+            self.assertNotIn('data-source-sha256="', page)
+            self.assertNotIn(str(root), page)
+            self.assertIn("/* annual-media-mobile-wrap */", page)
+            self.assertIn("overflow-wrap:anywhere;word-break:break-word", page)
+
+            page_1951 = (out / "years" / "1951" / "index.html").read_text(encoding="utf-8")
+            self.assertNotIn("annual-media-figures", page_1951)
+            self.assertNotIn('class="figure-wrap"', page_1951)
+            self.assertNotIn("./assets/", page_1951)
+            self.assertFalse((out / "years" / "1951" / "media.json").exists())
+            self.assertFalse((out / "years" / "1951" / "assets").exists())
+
+    def test_fixed_baseline_figures_remain_without_media_manifest(self):
+        page_1949 = byp.render_public_year_html(self._public_data(1949), [self._public_data(1949)])
+        self.assertIn('id="year-figures"', page_1949)
+        self.assertIn(byp.FIG_1949_PATH, page_1949)
+        self.assertNotIn("annual-media-figures", page_1949)
+
+        page_2006 = byp.render_public_year_html(self._public_data(2006), [self._public_data(2006)])
+        self.assertIn("fig-2006-jiangyuan-220625", page_2006)
+        self.assertIn(byp.FIG_2006_PATH, page_2006)
+        self.assertIn("2006 年江源县", page_2006)
+
+        page_2010 = byp.render_public_year_html(self._public_data(2010), [self._public_data(2010)])
+        self.assertIn("fig-2010-luxi-mangshi-533103", page_2010)
+        self.assertIn(byp.FIG_2010_PATH, page_2010)
+        self.assertIn("2010 年潞西市", page_2010)
+
+        synthetic_fragment = (
+            f'<figure id="{byp.MACAU_1999_FIGURE_ID}" '
+            f'data-image-sha256="{byp.MACAU_1999_FIGURE_SHA256}">'
+            '<a href="/img/years/1999/annual-1999-macau-820000-prefecture.png">'
+            '<img src="/img/years/1999/annual-1999-macau-820000-prefecture.png" '
+            'width="1440" height="1080" '
+            f'data-image-sha256="{byp.MACAU_1999_FIGURE_SHA256}"></a></figure>'
+        )
+        with mock.patch.object(
+            byp, "_load_1999_macau_fragment",
+            return_value={"fragment": synthetic_fragment},
+        ) as load_fragment:
+            page_1999 = byp.render_public_year_html(self._public_data(1999), [self._public_data(1999)])
+        load_fragment.assert_called_once()
+        self.assertEqual(page_1999.count(f'id="{byp.MACAU_1999_FIGURE_ID}"'), 1)
+        self.assertIn("/img/years/1999/annual-1999-macau-820000-prefecture.png", page_1999)
+        self.assertIn(f'data-image-sha256="{byp.MACAU_1999_FIGURE_SHA256}"', page_1999)
+        self.assertNotIn("annual-media-figures", page_1999)
+
+    def test_public_media_rejects_unlicensed_tampered_and_escaped_inputs(self):
+        data = b"\x89PNG\r\n\x1a\nsynthetic-negative"
+
+        def run_case(mutate, pattern):
+            with tempfile.TemporaryDirectory(prefix="ctamap_annual_media_neg_") as tmp:
+                base = Path(tmp)
+                root = base / "public"
+                out = base / "out"
+                self._write_catalog(root, 1950)
+                self._write_json(root / "downloads" / "index.json", {"files": []})
+                fig = self._figure(1950, "assets/fig-a.png", data, "overview")
+                manifest = {
+                    "schema": "ctamap.annual_media.v1",
+                    "year": 1950,
+                    "release_ready": False,
+                    "figures": [fig],
+                }
+                asset = root / "packages" / "1950" / "assets" / "fig-a.png"
+                asset.parent.mkdir(parents=True, exist_ok=True)
+                asset.write_bytes(data)
+                mutate(manifest, root, asset)
+                self._write_json(root / "packages" / "1950" / "media.json", manifest)
+                with mock.patch.object(byp, "validate_build_inputs", lambda: None):
+                    with self.assertRaisesRegex(RuntimeError, pattern):
+                        byp.build_public(root, out)
+                self.assertFalse(out.exists())
+
+        cases = [
+            (lambda m, r, a: m["figures"][0].update(license_status="license_unconfirmed"), "未公开清权"),
+            (lambda m, r, a: m["figures"][0].update(license_status="internal-only-unlicensed"), "未公开清权"),
+            (lambda m, r, a: m["figures"][0].update(path="assets/../escape.png"), "assets"),
+            (lambda m, r, a: m["figures"][0].update(path="https://example.org/x.png"), "站内相对路径"),
+            (lambda m, r, a: m["figures"][0].update(source_sha256="0" * 64), "source_sha256"),
+            (lambda m, r, a: m["figures"][0].update(source_image_sha256="1" * 64), "source_image_sha256"),
+            (lambda m, r, a: m["figures"][0].update(dataset_sha256=m["figures"][0]["sha256"]), "同源数据 SHA"),
+            (lambda m, r, a: m.update(dataset={"file": "datasets/x.gpkg", "sha256": "2" * 64}), "顶层 dataset.sha256"),
+            (lambda m, r, a: m["figures"][0].update(bytes=len(data) + 1), "字节数"),
+            (lambda m, r, a: a.write_bytes(data + b"tamper"), "字节数与清单不一致"),
+            (lambda m, r, a: m.update(schema="bad"), "schema"),
+            (lambda m, r, a: m.update(year=1951), "年份不匹配"),
+            (lambda m, r, a: m.update(dataset_file=None, figures=[dict(m["figures"][0], dataset_file=None)]), "dataset_file"),
+            (lambda m, r, a: m["figures"].append(dict(m["figures"][0])), "重复"),
+        ]
+        for index, (mutate, pattern) in enumerate(cases):
+            with self.subTest(case=index):
+                run_case(mutate, pattern)
+
+    def test_public_78_year_architecture_with_media_only_on_one_year(self):
+        with tempfile.TemporaryDirectory(prefix="ctamap_annual_78_year_") as tmp:
+            base = Path(tmp)
+            root = base / "public"
+            out = base / "out"
+            for year in YEARS:
+                self._write_catalog(root, year)
+            self._write_json(root / "downloads" / "index.json", {"files": []})
+            data = b"\x89PNG\r\n\x1a\nsynthetic-2026"
+            fig = self._figure(2026, "assets/fig-a.png", data, "overview")
+            target = root / "packages" / "2026" / "assets" / "fig-a.png"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            self._write_json(
+                root / "packages" / "2026" / "media.json",
+                {
+                    "schema": "ctamap.annual_media.v1",
+                    "year": 2026,
+                    "release_ready": True,
+                    "figures": [fig],
+                },
+            )
+            synthetic_1999 = (
+                f'<figure id="{byp.MACAU_1999_FIGURE_ID}" '
+                f'data-image-sha256="{byp.MACAU_1999_FIGURE_SHA256}">'
+                '<img src="/img/years/1999/annual-1999-macau-820000-prefecture.png" '
+                'width="1440" height="1080"></figure>'
+            )
+            with mock.patch.object(byp, "validate_build_inputs", lambda: None), mock.patch.object(
+                byp, "_load_1999_macau_fragment", return_value={"fragment": synthetic_1999}
+            ):
+                result = byp.build_public(root, out)
+            self.assertEqual(result["pages"], 78)
+            self.assertEqual(result["mediaAssets"], 1)
+            self.assertEqual(len(list((out / "years").glob("*/index.html"))), 78)
+            index_html = (out / "years" / "index.html").read_text(encoding="utf-8")
+            self.assertEqual(index_html.count('href="/years/'), 78)
+            sitemap = (out / "sitemap-years.xml").read_text(encoding="utf-8")
+            self.assertEqual(sitemap.count("<loc>"), 78)
+            self.assertEqual(sitemap.count(f"{SITE_ORIGIN}/years/2026/"), 1)
+            for year in YEARS:
+                page = (out / "years" / str(year) / "index.html").read_text(encoding="utf-8")
+                if year == 2026:
+                    self.assertIn('class="figure-wrap"', page)
+                    self.assertIn('src="./assets/fig-a.png"', page)
+                    self.assertEqual(
+                        (out / "years" / "2026" / "assets" / "fig-a.png").read_bytes(),
+                        data,
+                    )
+                else:
+                    self.assertNotIn("annual-media-figures", page)
+                    self.assertFalse((out / "years" / str(year) / "media.json").exists())
+
+    def test_public_media_render_rejects_non_public_license(self):
+        fig = self._figure(1950, "assets/fig-a.png", b"x", "overview")
+        fig["license_status"] = "license_unconfirmed"
+        with self.assertRaisesRegex(ValueError, "未公开清权"):
+            byp._render_public_figures({"year": 1950, "figures": [fig]})
+
+
+class YearPageWebpSiblingTest(unittest.TestCase):
+    """<picture>/WebP 兄弟文件：只在存在、更小、尺寸匹配时才启用。"""
+
+    def _fake_webp(self, tmp: Path, name: str, width: int, height: int) -> Path:
+        # Minimal RIFF/WEBP with a VP8L chunk carrying canvas dimensions; the
+        # builder only parses structure, never pixels.
+        bits = (width - 1) | ((height - 1) << 14)
+        vp8l = b"VP8L" + (5).to_bytes(4, "little") + b"\x2f" + bits.to_bytes(4, "little")
+        body = b"WEBP" + vp8l
+        data = b"RIFF" + len(body).to_bytes(4, "little") + body
+        path = tmp / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return path
+
+    def _fake_png(self, tmp: Path, name: str, size: int) -> Path:
+        path = tmp / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * max(0, size - 8))
+        return path
+
+    def test_absent_webp_leaves_page_without_picture(self):
+        self.assertEqual(byp._picture_open("/img/years/9999/absent.png", width=2000, height=1248), ("", ""))
+        self.assertEqual(byp._webp_sibling("/img/years/9999/absent.png"), None)
+
+    def test_webp_must_be_smaller_and_dimension_matched(self):
+        with tempfile.TemporaryDirectory(prefix="ctamap_webp_neg_") as tmp:
+            root = Path(tmp)
+            with mock.patch.object(byp, "PUBLIC_ASSETS_DIR", root):
+                self._fake_png(root, "img/years/2026/a.png", 400)
+                self._fake_webp(root, "img/years/2026/a.webp", 2000, 1248)
+                ok = byp._webp_sibling("/img/years/2026/a.png", width=2000, height=1248)
+                self.assertIsNotNone(ok)
+                self.assertEqual(ok["src"], "/img/years/2026/a.webp")
+                # Larger WebP than the PNG is refused.
+                self._fake_png(root, "img/years/2026/b.png", 8)
+                self._fake_webp(root, "img/years/2026/b.webp", 2000, 1248)
+                self.assertIsNone(byp._webp_sibling("/img/years/2026/b.png", width=2000, height=1248))
+                # Dimension mismatch is refused.
+                self._fake_png(root, "img/years/2026/c.png", 400)
+                self._fake_webp(root, "img/years/2026/c.webp", 1000, 500)
+                self.assertIsNone(byp._webp_sibling("/img/years/2026/c.png", width=2000, height=1248))
+                # Non-/img/years paths are never considered.
+                self.assertIsNone(byp._webp_sibling("/assets/logo.png"))
+
+    def test_picture_wraps_only_the_img(self):
+        with tempfile.TemporaryDirectory(prefix="ctamap_webp_pos_") as tmp:
+            root = Path(tmp)
+            with mock.patch.object(byp, "PUBLIC_ASSETS_DIR", root):
+                self._fake_png(root, "img/years/2026/a.png", 400)
+                self._fake_webp(root, "img/years/2026/a.webp", 2000, 1248)
+                pic_open, pic_close = byp._picture_open("/img/years/2026/a.png", width=2000, height=1248)
+                self.assertIn('type="image/webp"', pic_open)
+                self.assertIn('srcset="/img/years/2026/a.webp"', pic_open)
+                self.assertEqual(pic_close, "</picture>")
+
+                # With no webp sibling under this asset root, 1949 stays PNG-only.
+                page = byp._render_1949_figure()
+                self.assertNotIn("<picture>", page)
+                self.assertIn('src="/img/years/1949/fig-1949-partition-timeline.png"', page)
 
 
 if __name__ == "__main__":

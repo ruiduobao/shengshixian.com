@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.shengshixian.com/api/schemas/v1/map-catalog.schema.json",
+  "title": "CTAmap Published Map Catalog",
+  "description": "Response of GET /api/map-catalog?year=&level=. Public metadata for externally published (Zenodo) layer links. It never reads local published state.",
+  "type": "object",
+  "required": ["schema", "record_id", "doi", "layers"],
+  "properties": {
+    "schema": { "const": "ctamap.map-catalog.v1" },
+    "record_id": { "type": "integer" },
+    "doi": { "type": "string", "format": "uri" },
+    "source_sha256": { "type": "string", "description": "Singleton source pin; hex digest." },
+    "layers": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/layer" }
+    }
+  },
+  "$defs": {
+    "layer": {
+      "type": "object",
+      "required": ["year", "level", "format", "filename", "url", "bytes"],
+      "properties": {
+        "year": { "type": "integer", "minimum": 1949, "maximum": 2026 },
+        "level": { "type": "string", "enum": ["province", "prefecture", "county"] },
+        "format": { "type": "string", "enum": ["gpkg"] },
+        "filename": { "type": "string" },
+        "url": { "type": "string", "format": "uri" },
+        "bytes": { "type": "integer", "minimum": 1 },
+        "record_md5": { "type": "string" }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}

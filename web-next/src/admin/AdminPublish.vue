@@ -132,7 +132,7 @@ function setGateFromError(error) {
   clearSensitive()
   if (error instanceof AdminApiError && error.kind === 'login') {
     gate.value = 'login'
-    gateMessage.value = error.message || '请先登录管理员账号。'
+    gateMessage.value = error.message || '管理员权限不足。'
     return
   }
   if (error instanceof AdminApiError && error.kind === 'owner') {
@@ -550,10 +550,10 @@ onBeforeUnmount(() => {
       </section>
 
       <section v-else-if="gate === 'login'" class="admin-gate" role="alert">
-        <h2>请先登录管理员账号</h2>
-        <p>{{ gateMessage || '请先登录管理员 GitHub 账号；前端不按用户名或显示名猜测权限。' }}</p>
+        <h2>权限不足</h2>
+        <p>{{ gateMessage || '未检测到有效的管理员授权。发布后台不提供公开登录，请通过服务端配置的管理员凭据访问。' }}</p>
         <p class="admin-note">公开地图、数据查询与下载无需登录，仍可照常使用。</p>
-        <a class="admin-btn primary" :href="`/login/?returnTo=${encodeURIComponent('/admin/')}`">去登录</a>
+        <a class="admin-btn" href="/review/">去独立审阅台</a>
       </section>
 
       <section v-else-if="gate === 'owner'" class="admin-gate" role="alert">
@@ -589,7 +589,7 @@ onBeforeUnmount(() => {
             <button type="submit" class="admin-btn primary" :disabled="unlocking">
               {{ unlocking ? '验证中…' : '验证并进入后台' }}
             </button>
-            <a class="admin-link" :href="`/login/?returnTo=${encodeURIComponent('/admin/')}`">更换账号登录</a>
+            <a class="admin-link" href="/review/">去独立审阅台</a>
           </div>
         </form>
       </section>
@@ -599,7 +599,7 @@ onBeforeUnmount(() => {
         <p>{{ gateMessage || '无法连接管理后台服务，请稍后重试。' }}</p>
         <div class="admin-actions-row">
           <button type="button" class="admin-btn primary" @click="bootstrap">重试</button>
-          <a class="admin-link" :href="`/login/?returnTo=${encodeURIComponent('/admin/')}`">去登录</a>
+          <a class="admin-link" href="/review/">去独立审阅台</a>
         </div>
       </section>
 

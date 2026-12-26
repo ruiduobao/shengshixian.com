@@ -192,15 +192,39 @@ test('保留已有 Worker 会话：非公开模式回退 users/sessions，公开
 test('提案接口使用 Access 身份，不依赖 users/sessions，且审阅白名单生效', async () => {
   const sql = new DatabaseSync(':memory:');
   sql.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
-  const db = { prepare(query) { return { bind(...params) { return {
+  sql.exec(readFileSync(new URL('./migrations/009_public_intake.sql', import.meta.url), 'utf8'));
+  sql.exec(readFileSync(new URL('./migrations/010_contribution_review.sql', import.meta.url), 'utf8'));
+  const wrap = (query, params) => ({
+    query, params,
     async first() { return sql.prepare(query).get(...params) ?? null; },
     async all() { return { results: sql.prepare(query).all(...params) }; },
     async run() { return sql.prepare(query).run(...params); },
-  }; } }; } };
+  });
+  const db = {
+    prepare(query) { return { bind(...params) { return wrap(query, params); } }; },
+    async batch(statements) {
+      const results = [];
+      sql.exec('BEGIN');
+      try {
+        for (const stmt of statements) {
+          const prepared = sql.prepare(stmt.query);
+          if (/^\s*(SELECT|PRAGMA|WITH)\b/i.test(stmt.query)) results.push({ success: true, results: prepared.all(...stmt.params) });
+          else results.push({ success: true, meta: { changes: Number(prepared.run(...stmt.params).changes) }, results: [] });
+        }
+        sql.exec('COMMIT');
+      } catch (error) { sql.exec('ROLLBACK'); throw error; }
+      return results;
+    },
+  };
   const issuer = 'https://team-integration.cloudflareaccess.com';
-  const env = { DB: db, PUBLIC_ORIGIN: 'https://example.test', PROPOSALS_POSTING_MODE: 'authenticated', ...envFor(issuer) };
+  const env = { DB: db, PUBLIC_ORIGIN: 'https://example.test', ...envFor(issuer) };
   const calls = stubJwks(issuer);
-  const proposal = { year: 1950, level: 'county', province: '110000', featureId: 'a1', field: 'name', newValue: '新名称', reason: '私人理由', source: '私人来源' };
+  const proposal = {
+    year: 1950, level: 'county', province: '110000', featureId: 'a1',
+    field: 'name', newValue: '新名称', reason: '私人理由', source: '私人来源',
+    username: '普通访客', email: 'guest@example.com',
+  };
+  const emailId = email => `email:${createHash('sha256').update(`email\0${email}`).digest('hex')}`;
 
   async function call(path, token, { method = 'GET', body, accessCookie: signedCookie } = {}) {
     const headers = new Headers();
@@ -217,12 +241,19 @@ test('提案接口使用 Access 身份，不依赖 users/sessions，且审阅白
   const bob = jwt({ iss: issuer, email: 'bob@example.com', sub: 'bob-sub' });
   const reviewer = jwt({ iss: issuer, email: 'REVIEWER@example.com', sub: 'reviewer-sub' });
 
+  // Guest submission requires no login and writes only the isolated queue.
   let r = await call('/api/proposals', null, { method: 'POST', body: proposal });
-  assert.equal(r.status, 401);
-  r = await call('/api/proposals', alice, { method: 'POST', body: proposal });
-  assert.equal(r.status, 201);
-  const id = r.data.proposal.id;
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.equal(typeof r.data.proposal.id, 'string');
+  assert.equal(r.data.proposal.status, 'pending');
+  const queueId = r.data.proposal.id;
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM web_proposals').get().n, 0);
+  assert.equal(sql.prepare('SELECT status FROM contribution_items WHERE id=?').get(queueId).status, 'pending');
 
+  // Legacy review entries still resolve owner/reviewer identity via Access.
+  const id = sql.prepare(`INSERT INTO web_proposals(owner,year,level,province,feature_id,name,field,old_value,new_value,reason,source,status,dedupe_key,created_at)
+    VALUES(?,1950,'county','110000','a1','原名称','note','旧备注','审后备注','依据','私人来源','pending','legacy-session','2020-01-01') RETURNING id`)
+    .get(emailId('alice@example.com')).id;
   assert.equal((await call('/api/proposals', bob)).data.proposals.length, 0);
   assert.equal((await call('/api/proposals', alice)).data.proposals.length, 1);
   assert.equal((await call('/api/reviews?status=pending', alice)).status, 403);
@@ -230,8 +261,10 @@ test('提案接口使用 Access 身份，不依赖 users/sessions，且审阅白
 
   r = await call('/api/reviews', alice, { method: 'POST', body: { id, decision: 'accept', reason: '越权' } });
   assert.equal(r.status, 403);
+  assert.equal((await call('/api/reviews', reviewer, { method: 'POST', body: { id: queueId, decision: 'accept', reason: '队列' } })).status, 400);
+  assert.equal(sql.prepare('SELECT status FROM contribution_items WHERE id=?').get(queueId).status, 'pending');
   r = await call('/api/reviews', reviewer, { method: 'POST', body: { id, decision: 'accept', reason: '同意' } });
-  assert.equal(r.status, 200);
+  assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal(r.data.proposal.status, 'accepted');
 
   r = await call('/api/reviews?status=accepted', null);
@@ -246,13 +279,15 @@ test('提案接口使用 Access 身份，不依赖 users/sessions，且审阅白
   const standalone = await handleSession(request('/api/session', { accessCookie: reviewer }), env);
   assert.deepEqual(await standalone.json(), { authenticated: true, role: 'reviewer' });
 
-  // Public accepted GET remains available even when Access configuration breaks.
+  // Public accepted/proposal reads remain available even when Access breaks.
   env.ACCESS_ISSUER = 'broken';
   r = await call('/api/reviews?status=accepted', null, { accessCookie: 'invalid.cookie.token' });
   assert.equal(r.status, 200);
   assert.equal(r.data.proposals.length, 1);
   assert.equal(Object.hasOwn(r.data.proposals[0], 'reason'), false);
-  assert.equal((await call('/api/proposals', null, { accessCookie: reviewer })).status, 503);
+  r = await call('/api/proposals', null, { accessCookie: reviewer });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.data.proposals, []);
 
   // A JWKS outage also cannot block the public accepted list.
   env.ACCESS_ISSUER = 'https://team-outage.cloudflareaccess.com';
@@ -261,5 +296,7 @@ test('提案接口使用 Access 身份，不依赖 users/sessions，且审阅白
   r = await call('/api/reviews?status=accepted', null, { accessCookie: outageToken });
   assert.equal(r.status, 200);
   assert.equal(r.data.proposals.length, 1);
-  assert.equal((await call('/api/proposals', null, { accessCookie: outageToken })).status, 503);
+  r = await call('/api/proposals', null, { accessCookie: outageToken });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.data.proposals, []);
 });

@@ -1,0 +1,27 @@
+# CTAmap · 中国时序行政区划地图集
+# 公开数据面允许所有爬虫与 AI 抓取；以下仅屏蔽受保护的管理/审阅/编辑与私密提交入口。
+# 注意：/api/clues/public、/api/reviews?status=accepted、/api/v1/events、/api/v1/regions 等是公开数据，不在此列。
+
+User-agent: *
+Allow: /
+
+# 受保护的评审/管理入口（需服务端专用授权，公开面不签发凭据）
+Disallow: /api/admin/
+Disallow: /api/owner-admin/
+Disallow: /api/v1/review-queue
+
+# 受保护的编辑/提案/审阅入口（写入或需权限；公开只读数据仍通过 /api/* 开放）
+# 公开留言保持可读：Allow 置于其父级 Disallow 之前，兼容“最长匹配”与“先匹配先赢”的解析器。
+Allow: /api/clues/public
+Disallow: /api/proposals
+Disallow: /api/clues/owner-notifications/
+Disallow: /api/clues/
+Disallow: /edit/
+Disallow: /review/
+Disallow: /admin/
+
+# 站点地图
+Sitemap: https://www.shengshixian.com/sitemap.xml
+Sitemap: https://www.shengshixian.com/sitemap-years.xml
+Sitemap: https://www.shengshixian.com/sitemap-pages.xml
+Sitemap: https://www.shengshixian.com/sitemap-data.xml

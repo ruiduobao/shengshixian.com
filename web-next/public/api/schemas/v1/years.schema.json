@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.shengshixian.com/api/schemas/v1/years.schema.json",
+  "title": "CTAmap Years",
+  "description": "Response of GET /api/years: the years for which map layers are currently published. Treat the returned set as the live source of truth; do not assume a fixed count.",
+  "type": "object",
+  "required": ["years"],
+  "properties": {
+    "years": {
+      "type": "array",
+      "items": { "type": "integer", "minimum": 1949, "maximum": 2026 },
+      "description": "Sorted list of available layer years."
+    }
+  },
+  "additionalProperties": false
+}

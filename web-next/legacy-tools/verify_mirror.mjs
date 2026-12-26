@@ -71,10 +71,25 @@ function existsLocal(urlPath) {
 const missing = [];
 const externalHosts = new Map();
 const htmlLocalRefs = new Set();
+// Plaintext http:// resources in an HTTPS-served mirror cause mixed content.
+// apply_legacy_fixes.mjs upgrades confirmed HTTPS-capable hosts; anything left
+// is surfaced here so an unverified host is visible instead of silent.
+const mixedContent = new Map(); // host -> { count, pages:Set }
 const attrRe = /\b(?:href|src|data-src|poster|action)\s*=\s*["']([^"']+)["']/gi;
 const absRe = /https?:\/\/([^\s"'<>)\\]+)/gi;
+const httpRe = /http:\/\/([^\s"'<>)\\]+)/gi;
 const cssUrlRe = /url\(\s*["']?([^"')]+)["']?\s*\)/gi;
 const cssImportRe = /@import\s+["']([^"']+)["']/gi;
+
+function recordMixed(file, ref) {
+  let host = '';
+  try { host = new URL(ref).hostname; } catch { return; }
+  if (!host || host === 'www.w3.org' || host === 'www.sitemaps.org') return;
+  if (!mixedContent.has(host)) mixedContent.set(host, { count: 0, pages: new Set() });
+  const entry = mixedContent.get(host);
+  entry.count += 1;
+  entry.pages.add(file);
+}
 
 function recordExternal(ref) {
   try {
@@ -89,9 +104,9 @@ function checkRef(file, ref) {
   if (!r || r.startsWith('#') || /^(data|mailto|tel|javascript):/i.test(r)) return;
   if (/^https?:\/\//i.test(r)) { recordExternal(r); return; }
   if (r.startsWith('//')) { recordExternal(`https:${r}`); return; }
-  let resolved = r;
   let baseDir = path.posix.dirname(file);
   if (baseDir === '.') baseDir = '';
+  let resolved; // eslint-disable-line prefer-const
   if (r.startsWith('/')) {
     resolved = r;
   } else {
@@ -134,6 +149,12 @@ for (const f of files) {
     let m;
     absRe.lastIndex = 0;
     while ((m = absRe.exec(text))) recordExternal(m[0]);
+  }
+  if (f.endsWith('.html') || f.endsWith('.css')) {
+    const text = fs.readFileSync(abs, 'utf8');
+    httpRe.lastIndex = 0;
+    let m;
+    while ((m = httpRe.exec(text))) recordMixed(f, `http://${m[1]}`);
   }
 }
 
@@ -183,6 +204,14 @@ const report = {
   localRefsResolved: htmlLocalRefs.size,
   brokenLocalRefs: missing,
   externalHosts: Object.fromEntries([...externalHosts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 25)),
+  mixedContent: {
+    hosts: Object.fromEntries(
+      [...mixedContent.entries()]
+        .sort((a, b) => b[1].count - a[1].count)
+        .map(([host, entry]) => [host, { count: entry.count, pages: entry.pages.size }]),
+    ),
+    total: [...mixedContent.values()].reduce((sum, entry) => sum + entry.count, 0),
+  },
   provenance,
 };
 
@@ -192,6 +221,12 @@ console.log(`assets: ${JSON.stringify(report.assetCounts)}`);
 console.log(`resolved local refs: ${report.localRefsResolved}`);
 console.log(`broken local refs: ${missing.length}`);
 for (const m of missing.slice(0, 30)) console.log(`  MISSING ${m.file} -> ${m.ref}`);
+if (report.mixedContent.total > 0) {
+  console.log(`mixed content (http:// on an HTTPS page): ${report.mixedContent.total}`);
+  for (const [host, entry] of Object.entries(report.mixedContent.hosts)) {
+    console.log(`  MIXED ${host} x${entry.count} on ${entry.pages} page(s)`);
+  }
+}
 if (provenance) {
   console.log(`provenance: overlapping=${provenance.overlapping}, onlyInMirror=${provenance.onlyInMirror.length}, onlyInSource=${provenance.onlyInSource.length}, changedAfterCopy=${provenance.changedAfterCopy.length}`);
   for (const f of provenance.onlyInMirror.slice(0, 20)) console.log(`  onlyInMirror: ${f}`);

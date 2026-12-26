@@ -716,7 +716,47 @@ test('Worker 兼容与静默契约：纯 ESM/WebCrypto、固定官方目标、�
     'TENCENT_SES_VERSION',
     'sendTencentSesOtp',
     'sendTencentSesOwnerNotice',
+    'signTencentSesRequest',
     'tencentSesConfigured',
     'tencentSesProviderSelected',
   ].sort());
+});
+
+test('共用 TC3 签名导出：固定 SES 目标/头部、确定性签名且不泄漏密钥', async () => {
+  const { signTencentSesRequest } = mailModule;
+  assert.equal(typeof signTencentSesRequest, 'function');
+  const timestamp = 1_766_000_000; // fixed Unix seconds => deterministic output
+  const args = {
+    secretId: 'synthetic-id-not-a-secret',
+    secretKey: 'synthetic-key-not-a-secret',
+    region: 'ap-guangzhou',
+    payload: { FromEmailAddress: 'noreply@example.test', Destination: ['to@example.test'] },
+    timestamp,
+  };
+  const first = await signTencentSesRequest(args);
+  const second = await signTencentSesRequest(args);
+  assert.deepEqual(first, second, 'same input must produce the same signature');
+  assert.equal(first.url, 'https://ses.tencentcloudapi.com/');
+  assert.equal(first.headers['X-TC-Action'], 'SendEmail');
+  assert.equal(first.headers['X-TC-Version'], '2020-10-02');
+  assert.equal(first.headers['X-TC-Region'], 'ap-guangzhou');
+  assert.equal(first.headers['X-TC-Timestamp'], String(timestamp));
+  assert.equal(first.headers['Content-Type'], 'application/json; charset=utf-8');
+  assert.equal(first.headers['User-Agent'], 'CTAmap');
+  assert.equal(first.headers.Accept, 'application/json');
+  assert.match(first.headers.Authorization, /^TC3-HMAC-SHA256 Credential=synthetic-id-not-a-secret\/\d{4}-\d{2}-\d{2}\/ses\/tc3_request, SignedHeaders=content-type;host, Signature=[0-9a-f]{64}$/);
+  assert.equal(JSON.parse(first.body).Destination[0], 'to@example.test');
+
+  const serialized = JSON.stringify(first);
+  assert.equal(serialized.includes('synthetic-key-not-a-secret'), false, 'secret key is never returned');
+
+  // A different timestamp changes the date scope and the signature.
+  const later = await signTencentSesRequest({ ...args, timestamp: timestamp + 86_400 });
+  assert.notEqual(later.headers['X-TC-Timestamp'], first.headers['X-TC-Timestamp']);
+  assert.notEqual(later.headers.Authorization, first.headers.Authorization);
+
+  // Invalid input fails closed without network access.
+  await assert.rejects(signTencentSesRequest({ ...args, payload: '' }));
+  await assert.rejects(signTencentSesRequest({ ...args, timestamp: 0 }));
+  await assert.rejects(signTencentSesRequest({ ...args, timestamp: 1.5 }));
 });

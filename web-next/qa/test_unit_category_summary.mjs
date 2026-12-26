@@ -23,6 +23,8 @@ import {
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const COMPONENT = path.join(HERE, '..', 'src', 'components', 'UnitCountSummary.vue')
 const componentSource = fs.readFileSync(COMPONENT, 'utf8')
+const DOWNLOADS = path.join(HERE, '..', 'src', 'views', 'Downloads.vue')
+const downloadsSource = fs.readFileSync(DOWNLOADS, 'utf8')
 
 function catMap(summary) {
   return Object.fromEntries(summary.categories.map((item) => [item.label, item.count]))
@@ -194,6 +196,56 @@ test('switch anti-stale: loading/error clear prior numbers; changing year/level/
   assert.equal(getUnitSummary({ year: 2026, level: 'county', scope: 'all' }).normalCount, 2845)
 })
 
+
+test('1985 Beijing county: only registered carrier kind 覆盖载体 becomes special; matches frozen 19/1 total 20', () => {
+  const rows = []
+  const add = (code, name, kind) => rows.push(feature({ code, name, kind, level: 'county', provinceCode: '110000', provinceName: '北京市', year: 1985 }))
+  for (const [code, name] of [['110101', '东城区'], ['110102', '西城区'], ['110103', '崇文区'], ['110104', '宣武区'], ['110105', '朝阳区'], ['110106', '丰台区'], ['110107', '石景山区'], ['110108', '海淀区'], ['110109', '门头沟区'], ['110110', '燕山区']]) add(code, name, '区')
+  for (const [code, name] of [['110221', '昌平县'], ['110222', '顺义县'], ['110223', '通县'], ['110224', '大兴县'], ['110225', '房山县'], ['110226', '平谷县'], ['110227', '怀柔县'], ['110228', '密云县'], ['110229', '延庆县']]) add(code, name, '县')
+  add('110000', '北京市市辖区', '覆盖载体')
+  const got = summarizeUnitFeatures(rows, { level: 'county', year: 1985 })
+  assert.equal(got.total, 20)
+  assert.equal(got.normalCount, 19)
+  assert.equal(got.specialCount, 1)
+  assert.deepEqual(catMap(got), { 县: 9, 区: 10 })
+  const expected = getUnitSummary({ year: 1985, level: 'county', scope: '110000' })
+  assert.equal(expected.ok, true)
+  assert.equal(expected.normalCount, got.normalCount)
+  assert.equal(expected.specialCount, got.specialCount)
+  assert.equal(expected.total, got.total)
+})
+
+test('carrier-kind counterexample: blank kind without the registered carrier marker is NOT mechanically special', () => {
+  const unknownBlank = feature({ code: '110299', name: '某待核县', kind: '', level: 'county', provinceCode: '110000', year: 1985 })
+  const result = classifyUnitFeature(unknownBlank, 'county')
+  assert.equal(result.special, false)
+  assert.equal(result.category, '未分类')
+  assert.equal(result.reason, 'unclassified')
+  const carrier = classifyUnitFeature(feature({ code: '110000', name: '北京市市辖区', kind: '覆盖载体', level: 'county', provinceCode: '110000', year: 1985 }), 'county')
+  assert.equal(carrier.special, true)
+  assert.equal(carrier.reason, 'county-nonadmin')
+})
+
+test('1985 normalized Beijing list still matches static summary for every county scope', () => {
+  const rows = []
+  for (let i = 0; i < 9; i += 1) rows.push(feature({ code: `1102${21 + i}`, name: `县${i}`, kind: '县', level: 'county', provinceCode: '110000', year: 1985 }))
+  for (let i = 0; i < 10; i += 1) rows.push(feature({ code: `1101${11 + i}`, name: `区${i}`, kind: '区', level: 'county', provinceCode: '110000', year: 1985 }))
+  rows.push(feature({ code: '110000', name: '北京市市辖区', kind: '覆盖载体', level: 'county', provinceCode: '110000', year: 1985 }))
+  const got = summarizeUnitFeatures(rows, { level: 'county', year: 1985 })
+  const expected = getUnitSummary({ year: 1985, level: 'county', scope: '110000' })
+  assert.deepEqual([got.total, got.normalCount, got.specialCount], [expected.total, expected.normalCount, expected.specialCount])
+})
+
+test('normal year 1990 Beijing county stays 18/0 with no carrier row', () => {
+  const rows = []
+  for (let i = 0; i < 8; i += 1) rows.push(feature({ code: `1102${24 + i}`, name: `县${i}`, kind: '县', level: 'county', provinceCode: '110000', year: 1990 }))
+  for (let i = 0; i < 10; i += 1) rows.push(feature({ code: `1101${10 + i}`, name: `区${i}`, kind: '市辖区', level: 'county', provinceCode: '110000', year: 1990 }))
+  const got = summarizeUnitFeatures(rows, { level: 'county', year: 1990 })
+  assert.deepEqual([got.total, got.normalCount, got.specialCount], [18, 18, 0])
+  const expected = getUnitSummary({ year: 1990, level: 'county', scope: '110000' })
+  assert.deepEqual([got.total, got.normalCount, got.specialCount], [expected.total, expected.normalCount, expected.specialCount])
+})
+
 test('component contract: expected props exist, no internal identifiers or raw html injection', () => {
   assert.match(componentSource, /year:\s*\{\s*type:\s*\[Number,\s*String\],\s*required:\s*true/)
   assert.match(componentSource, /level:\s*\{\s*type:\s*String,\s*default:\s*'all'/)
@@ -204,3 +256,14 @@ test('component contract: expected props exist, no internal identifiers or raw h
   assert.match(componentSource, /特殊面/)
   assert.match(componentSource, /不计入法定单位/)
 })
+
+test('Downloads chunk: summary component is lazy-loaded instead of statically bundling 790KB data', () => {
+  assert.doesNotMatch(downloadsSource, /import\s+UnitCountSummary\s+from/)
+  assert.doesNotMatch(downloadsSource, /from\s+['"]\.\.\/components\/UnitCountSummary\.vue['"]/)
+  assert.match(
+    downloadsSource,
+    /typeof defineAsyncComponent === 'function'[\s\S]*?defineAsyncComponent\(\(\) => import\('\.\.\/components\/UnitCountSummary\.vue'\)\)/
+  )
+  assert.match(downloadsSource, /<UnitCountSummary[\s\S]*?:year="selectedYear"/)
+})
+

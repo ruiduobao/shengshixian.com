@@ -1,0 +1,295 @@
+{
+  "name": "CTAmap 公开数据 API",
+  "version": "1.1",
+  "updated": "2026-12-27",
+  "description": "中国时序行政区划地图集（1949–2026）公开只读 API、公开留言与免登录贡献提案接口。公开只读端点无鉴权、无 UA/来源门槛；公开站点不提供账号登录、OAuth 或注册。留言与贡献提交免登录，但每次提交必须提供顶层 username（1–60 字符）与 email（≤254 字符）；联系方式仅用于必要时的回复联系，不会出现在任何公开响应中。坐标系 WGS84（EPSG:4326）。数据范围以实时接口返回为准。接口存在不等于当前部署已绑定业务库：未配置依赖时有效读取/访客写入可返回 503，无效内容可返回 400，审核 Agent 凭据缺失/无效/角色不符返回 403 review_auth_required；不得因错误响应自动携带身份或凭据重试其他主机。",
+  "canonicalOrigin": "https://www.shengshixian.com",
+  "testOrigin": "https://ceshi.shengshixian.com",
+  "docs": "/ai/",
+  "llmsTxt": "/llms.txt",
+  "openapi": "/api/openapi.json",
+  "schemaIndex": "/api/schemas/v1/index.json",
+  "authentication": {
+    "publicRead": "anonymous",
+    "guestSubmit": "anonymous; top-level username and email are required on every submission",
+    "accountLogin": "retired (no public login/OAuth/registration)",
+    "protectedReview": "dedicated server-side Authorization: Bearer credential; not issued or exposed publicly; missing, invalid or role-mismatched credential returns 403 review_auth_required on /api/v1/review-queue* (gate runs before any DB binding). Other protected read surfaces keep their own status contract."
+  },
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/api/years",
+      "summary": "当前已发布图层的年份列表（按升序）。",
+      "public": true,
+      "schema": "/api/schemas/v1/years.schema.json"
+    },
+    {
+      "method": "GET",
+      "path": "/api/catalog?year=YYYY",
+      "summary": "某年份按层级的省级目录（要素数、WGS84 外包框）。",
+      "public": true,
+      "schema": "/api/schemas/v1/catalog.schema.json"
+    },
+    {
+      "method": "GET",
+      "path": "/api/search?q=NAME&year=YYYY",
+      "summary": "按编码或名称检索要素（最多 50 条，8 个公开字段；建议显式传 year）。",
+      "public": true,
+      "schema": "/api/schemas/v1/search.schema.json"
+    },
+    {
+      "method": "GET",
+      "path": "/api/native-features?year=YYYY&level=L&province=P",
+      "summary": "原生精度 GeoJSON FeatureCollection；可选 featureId/version。",
+      "public": true,
+      "schema": "/api/schemas/v1/feature-collection.schema.json",
+      "alias": "/api/features"
+    },
+    {
+      "method": "GET",
+      "path": "/api/native-features-meta?year=YYYY&level=L",
+      "summary": "要素元数据与省级 WGS84 外包框（可选计数）。",
+      "public": true,
+      "schema": "/api/schemas/v1/feature-collection.schema.json"
+    },
+    {
+      "method": "GET",
+      "path": "/api/map-catalog?year=YYYY&level=L",
+      "summary": "外部发布（Zenodo）图层元数据与下载链接。",
+      "public": true,
+      "schema": "/api/schemas/v1/map-catalog.schema.json"
+    },
+    {
+      "method": "GET",
+      "path": "/api/files",
+      "summary": "实际已发布下载的年份与格式（可能远少于地图年份；以实时返回为准）。",
+      "public": true,
+      "schema": "/api/schemas/v1/files.schema.json"
+    },
+    {
+      "method": "GET",
+      "path": "/api/download?year=YYYY&format=gpkg|shp|kml|geojson&layer=...",
+      "summary": "流式下载年度整包或单图层；支持 Range 断点续传。",
+      "public": true,
+      "schema": "/api/schemas/v1/files.schema.json"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/regions?year=YYYY&level=L&province=P",
+      "summary": "行政区划查询：必填 year/level/province；可选 code（六位字面值）、q（名称子串）、featureId、format(json|geojson|csv)、limit、cursor。",
+      "public": true,
+      "schema": "/api/schemas/v1/regions.schema.json"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/events?code=&name=&featureId=&province=&level=&type=&year=&fromYear=&toYear=&limit=&cursor=",
+      "summary": "已公开区划变更事件查询；至少一个区域/时间选择器；name 为精确匹配（含历史名/今名）；cursor 绑定查询与索引版本。",
+      "public": true,
+      "schema": "/api/schemas/v1/events.schema.json"
+    },
+    {
+      "method": "GET",
+      "path": "/api/clues/public",
+      "summary": "公开留言（仅已采纳）；支持 limit/offset/threads 分页；永不返回 email，匿名 sourceUrl 恒为 null。",
+      "public": true,
+      "schema": "/api/schemas/v1/clues-public.schema.json"
+    },
+    {
+      "method": "POST",
+      "path": "/api/clues/public",
+      "summary": "匿名提交公开留言（JSON；username/email 必填，body 1–5000；需同源 Origin）→ 201 {sourceKey}。",
+      "public": true,
+      "schema": "/api/schemas/v1/clue-message-request.schema.json"
+    },
+    {
+      "method": "POST",
+      "path": "/api/clues",
+      "summary": "匿名提交私密线索（multipart；username/email/description 必填，可选 file ≤16 MiB；需同源 Origin）→ 201 {id}。",
+      "public": true,
+      "schema": "/api/schemas/v1/clue-submission.schema.json"
+    },
+    {
+      "method": "GET",
+      "path": "/api/reviews?status=accepted",
+      "summary": "已采纳的属性修订公开列表（仅 accepted 匿名可读）。",
+      "public": true,
+      "schema": "/api/schemas/v1/reviews.schema.json"
+    },
+    {
+      "method": "GET",
+      "path": "/api/topology?year=YYYY&level=L&province=P",
+      "summary": "叠加已采纳拓扑修订的要素集合（只读，GET）。",
+      "public": true,
+      "schema": "/api/schemas/v1/feature-collection.schema.json"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/contributions",
+      "summary": "提交贡献提案（无需登录；username/email 必填；只进 pending 队列，不会自动改正式数据）；支持 Idempotency-Key。",
+      "public": true,
+      "schema": "/api/schemas/v1/contribution-request.schema.json"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/contributions/{id}",
+      "summary": "读取公开兼容回执或编辑稿的最小状态回执。",
+      "public": true,
+      "schema": "/api/schemas/v1/contribution-response.schema.json"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/contributions?status=&limit=&cursor=",
+      "summary": "按状态列出贡献提案（status 取 pending/triaged/adopted/rejected，缺省 pending；limit 1–50 默认 20；cursor 分页，无 offset）。",
+      "public": true,
+      "schema": "/api/schemas/v1/contribution-response.schema.json"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/review-queue?status=&kind=&limit=&cursor=",
+      "summary": "受保护的审核 Agent 队列列表（需服务端专用 Bearer 授权；缺失/无效/角色不符凭据 403 review_auth_required；返回建议队列不含联系方式）。",
+      "public": false,
+      "protected": true,
+      "schema": "/api/schemas/v1/review-queue.schema.json"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/review-queue/{id}",
+      "summary": "受保护的审核 Agent 条目详情与已有建议（需专用 Bearer 授权）；缺失/无效/角色不符凭据 403 review_auth_required）",
+      "public": false,
+      "protected": true,
+      "schema": "/api/schemas/v1/review-queue.schema.json"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/review-queue/{id}/advice",
+      "summary": "追加机器建议。首次建议将 pending 标记为 advised，保留决策版本。（缺失/无效/角色不符凭据 403 review_auth_required）",
+      "public": false,
+      "protected": true,
+      "schema": "/api/schemas/v1/review-queue.schema.json"
+    },
+    {
+      "method": "GET",
+      "path": "/api",
+      "summary": "API 机器可读索引（与 /api/index.json 同一份；自动补全 openapi 与 schemaIndex）。",
+      "public": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/openapi.json",
+      "summary": "本 OpenAPI 3.1 文档。",
+      "public": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/schemas/v1/index.json",
+      "summary": "JSON Schema 清单。",
+      "public": true
+    },
+    {
+      "method": "GET",
+      "path": "/changes/index.json",
+      "summary": "区划变更总索引（静态路径，非 /api 路由）。",
+      "public": true
+    },
+    {
+      "method": "GET",
+      "path": "/changes/diffs/{year}.json",
+      "summary": "逐年邻年快照差异（静态，1950–2026）。",
+      "public": true
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/download",
+      "summary": "获取下载响应头，无响应体。",
+      "public": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/proposals?year=&featureId=",
+      "summary": "按年份或要素读取已采纳提案的公开投影。",
+      "public": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/proposals",
+      "summary": "免登录提交属性或几何编辑，进入待审队列。",
+      "public": true,
+      "schema": "/api/schemas/v1/proposal-editor.schema.json"
+    },
+    {
+      "method": "POST",
+      "path": "/api/topology",
+      "summary": "免登录提交拓扑编辑，服务端回放后进入待审队列。",
+      "public": true,
+      "schema": "/api/schemas/v1/topology-submission.schema.json"
+    }
+  ],
+  "schemas": [
+    "/api/schemas/v1/catalog.schema.json",
+    "/api/schemas/v1/feature-collection.schema.json",
+    "/api/schemas/v1/search.schema.json",
+    "/api/schemas/v1/years.schema.json",
+    "/api/schemas/v1/files.schema.json",
+    "/api/schemas/v1/map-catalog.schema.json",
+    "/api/schemas/v1/events.schema.json",
+    "/api/schemas/v1/regions.schema.json",
+    "/api/schemas/v1/clues-public.schema.json",
+    "/api/schemas/v1/clue-message-request.schema.json",
+    "/api/schemas/v1/clue-submission.schema.json",
+    "/api/schemas/v1/reviews.schema.json",
+    "/api/schemas/v1/contribution-request.schema.json",
+    "/api/schemas/v1/contribution-response.schema.json",
+    "/api/schemas/v1/review-queue.schema.json",
+    "/api/schemas/v1/error.schema.json",
+    "/api/schemas/v1/proposal-editor.schema.json",
+    "/api/schemas/v1/topology-submission.schema.json"
+  ],
+  "privateEndpoints": [
+    "/api/v1/review-queue*（仅限受保护的审核 Agent 授权）",
+    "/api/admin* /api/owner-admin*（受保护管理与复核面，不公开细节）",
+    "/api/reviews（非 accepted）",
+    "/api/clues/owner-notifications/*",
+    "/edit/ /review/ /admin/"
+  ],
+  "notes": [
+    "docs/llmsTxt/openapi/schemaIndex 为同源根相对路径，按当前部署 origin 解析；canonicalOrigin/testOrigin 仅作识别，不用于调用。示例用 ORIGIN 作答：先探测 {origin}/api 是否 JSON、{origin}/api/openapi.json 是否已发布，再照抄请求；规范域可能维护中、测试域可能仍为旧版。",
+    "接口存在不等于当前部署已绑定业务库：未配置 D1/R2/ASSETS 等依赖时，有效读取或访客写入可返回 503（如 intake_unavailable、review_unavailable、unavailable）；无效内容可在绑定检查前返回 400；审核 Agent 凭据缺失/无效/角色不符返回 403 review_auth_required。不得因错误响应自动携带身份或凭据重试其他主机，只对当前 origin 按契约处理。",
+    "公开留言 username 会作为 author 公开展示；email 始终私密，仅用于必要时回复联系，绝不进入公开响应/列表/URL/日志。",
+    "POST 的 receipt.id 只用于 GET /api/v1/contributions/{id}；审核 item.id 必须先从 GET /api/v1/review-queue 的 items[].id 取得，两个 ID 不可混用。",
+    "公开读端点无鉴权、无 UA/来源门槛；公开站点不提供账号登录 / OAuth / 注册引导。",
+    "匿名提交（留言、线索、贡献提案）均免登录，但 username 与 email 必填；email 仅用于必要时的回复联系，永不进入公开响应、列表、URL、草稿或日志；不承诺即时发信。",
+    "坐标系：WGS84 / EPSG:4326。",
+    "年份语义：图层 year=YYYY 表示 YYYY-01-01（即 YYYY−1 年末）；1949 为观察例外。",
+    "代码只在对应年份按字面值有效：不从现代码派生历史码，不由名称反推代码；同一年同一代码可能对应多条记录（duplicateCode），同码异地请同时用 year+level+province+featureId。",
+    "别名：/api/features 等价于 /api/native-features；地名检索在 /api/search 为 name 子串匹配，在 /api/v1/events 的 name 为精确匹配（含历史名/今名），无模糊或自动别名表。",
+    "事件：/api/v1/events 的 before 属于 year-1、after 属于 year；未绑定侧为 null（不做相似度推断）；空结果不等于无变更（absence.provenNoAdministrativeChange=false）；缺失年份见 coverage.eventYears.missingYears。",
+    "行政区划查询：/api/v1/regions 每次请求固定一个 (year, level, province) 范围；format=json（默认，无几何）/geojson（原始坐标）/csv；分页按 code,featureId 稳定排序，cursor 绑定查询与 rootVersion。 positioningStatus 为四态：source-geometry、catalogue-only、display-only、unavailable（positioning.states 同序）；判定优先级 catalogue-only > 缺图 unavailable > display-only > source-geometry。display-only 标记覆盖同版 1980–1989、1997 年已核实的 212 个地级辅助面；未标记的轮廓仍需结合当年来源核实；仅同年同级同 featureId 精确匹配时生效，几何可读但不得作真实区划定位或边界（positioningForbidden=true、positioningAuthorized=false）。positioning.counts 含 source-geometry、catalogue-only、display-only、unavailable 四键；positioning.displayOnlyCount 与 positioning.counts 同级（不在 counts 内，数值等于 positioning.counts['display-only']）；positioning.noGeometryCount 等于 positioning.counts['unavailable']，是 unavailable 状态计数而非原始 geometry:null 行数（1954 江苏县级 114 行：11 条 catalogue-only 含 2 条无几何，故 positioning.counts['unavailable']=0、positioning.noGeometryCount=0）。",
+    "下载可用性以 /api/files 实时返回为准；当前公开下载年份可能远少于地图年份，勿假设全量。format=gpkg 单文件，shp/kml/geojson 为 ZIP；layer=maritime|county|prefecture|province，显式 layer 缺失时不回退整年包；支持 Range/If-Range。",
+    "跨域：公开只读端点返回 Access-Control-Allow-Origin: *（含 /api/download 与 /api/topology，二者仍为 no-store）；带 Cookie/Authorization 的请求不返回 ACAO。公开只读 GET 端点均支持 HEAD（同状态/头部、无响应体）；留言/线索 POST 仅接受同源 Origin。",
+    "分页：/api/v1/events（limit 1–100 默认 20，cursor）；/api/v1/regions（limit 1–100 默认 20，cursor）；/api/v1/contributions（limit 1–50 默认 20，cursor 为上一页 nextCursor，无 offset）；/api/clues/public（limit 1–100 默认 20，offset，threads=1）。",
+    "贡献提案只进 pending 人工审阅队列，不会自动采纳或直接改正式数据；公开状态 pending/triaged/adopted/rejected，triaged 表示已审阅但未发布，adopted 仅在真实发布后出现。",
+    "受保护审核（/api/v1/review-queue）仅限服务端配置的专用授权；缺失、无效或角色不符的凭据返回 403 review_auth_required（先于 DB 绑定检查）；Agent 只能追加建议、不能决定；人工终审，approved 不等于已发布。公开文档不含任何密钥、管理员路径或发信接口。",
+    "检索建议显式传 year：省略 year 时若全历史索引暂不可用会返回 503。"
+  ],
+  "originGuidance": {
+    "default": "docs/llmsTxt/openapi/schemaIndex 为同源根相对路径（以 / 开头），按调用方当前部署 origin 解析。",
+    "probe": [
+      "GET {origin}/api 返回 JSON 才继续",
+      "GET {origin}/api/openapi.json 已发布"
+    ],
+    "canonical": "canonicalOrigin=https://www.shengshixian.com 仅用于识别；不可作为预览、镜像或自建部署的调用目标。",
+    "testNote": "testOrigin 仅用于识别；测试域可能仍为旧版，不要假定与本版同一套 API。",
+    "identifiersOnly": [
+      "canonicalOrigin",
+      "testOrigin"
+    ],
+    "bindings": "接口出现在本索引或 OpenAPI 中，不代表当前部署已绑定 D1(DB)、R2(DATA/ANNUAL_DOWNLOADS/CLUE_FILES) 或 ASSETS 等业务依赖。未配置依赖时：有效读取/访客写入可返回 503（如 intake_unavailable、review_unavailable、unavailable）；无效内容可在访问任何绑定前返回 400；审核 Agent 凭据缺失、无效或角色不符返回 403 review_auth_required。",
+    "crossHost": "不得因错误响应（含 400/403/404/503）自动携带 Cookie、Bearer 令牌、身份或凭据重试其他主机（包括规范域、测试域、镜像）；仅对当前 origin 按契约处理。"
+  },
+  "idContract": {
+    "publicReceiptId": "匿名贡献使用原样返回的 receipt.id 查询。列表分页使用 nextCursor。",
+    "reviewQueueItemId": "受保护审核 item.id，必须先从 GET /api/v1/review-queue 的 items[].id 取得",
+    "rule": "审核详情与建议使用授权队列返回的 items[].id。",
+    "editorReceiptId": "编辑投稿使用 POST /api/proposals 返回的 proposal.id 或 POST /api/topology 返回的 id 查询最小回执。"
+  }
+}

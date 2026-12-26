@@ -83,6 +83,8 @@ function makeDb(sql) {
 function freshDb() {
   const sql = new DatabaseSync(':memory:');
   sql.exec(accountsSql); sql.exec(schemaSql); sql.exec(migrationSql); sql.exec(migrationSql);
+  sql.exec(readSql('migrations/009_public_intake.sql'));
+  sql.exec(readSql('migrations/010_contribution_review.sql'));
   return { sql, db: makeDb(sql) };
 }
 
@@ -342,7 +344,7 @@ async function elevate(env) {
   return match[1];
 }
 
-test('worker owner/admin 401/403 gates, www login apex 302, and legacy notify retry route', async () => {
+test('worker owner/admin 401/403 gates, retired login 404, and legacy notify retry route', async () => {
   const { sql, db } = freshDb();
   seedAccounts(sql);
   const env = makeEnv(db, new FakeR2());
@@ -380,15 +382,17 @@ test('worker owner/admin 401/403 gates, www login apex 302, and legacy notify re
   assert.equal(r.status, 200);
   assert.ok(Object.hasOwn(r.data || {}, 'retry'));
 
-  // Current production www login bounce stays 302 to apex while existing public routes remain.
+  // Public account login is truly retired: /login never resolves or redirects to an SPA/auth flow.
   const apex = 'https://shengshixian.com';
   const www = 'https://www.shengshixian.com';
   const prodEnv = makeEnv(db, new FakeR2(), { AUTH_ORIGIN: apex, PUBLIC_ORIGIN: www });
   r = await call(prodEnv, '/login/?returnTo=%2Fclues%2F', { origin: www });
-  assert.equal(r.status, 302);
-  assert.equal(r.headers.get('Location'), `${apex}/login/?returnTo=%2Fclues%2F`);
+  assert.equal(r.status, 404);
+  assert.equal(r.headers.get('Location'), null);
   r = await call(prodEnv, '/login/?returnTo=%2Fclues%2F', { origin: apex });
-  assert.equal(r.status, 200);
+  assert.equal(r.status, 404);
+  r = await call(prodEnv, '/api/auth/email/start', { method: 'POST', body: { email: 'guest@example.com' } });
+  assert.equal(r.status, 404);
   sql.close();
 });
 
@@ -587,12 +591,6 @@ test('pure geometry publish verifies actual baseline search projection without f
   sql.close();
 });
 
-async function submitProposal(env, body) {
-  const r = await call(env, '/api/proposals', { method: 'POST', token: OTHER_TOKEN, body });
-  assert.equal(r.status, 201, r.text);
-  return r.data.proposal.id;
-}
-
 test('two consecutive real publish generations (name then geometry): canonical base, projected search, rollback/wrong-version replay guards', async () => {
   const { sql, db } = freshDb();
   seedAccounts(sql);
@@ -604,11 +602,8 @@ test('two consecutive real publish generations (name then geometry): canonical b
   const cookie = await elevate(env);
   const currentKey = 'native-features/updates/current.json';
 
-  // Generation 1: normal proposal submission captures canonical base root/active.
-  const p1 = await submitProposal(env, {
-    year: 1950, level: 'county', province: '110000', featureId: 'a1', field: 'name',
-    newValue: '一代新名', reason: '合成审核依据', source: '合成审核来源',
-  });
+  // Generation 1: legacy authorized proposal fixture captures canonical base root/active.
+  const p1 = insertWebProposal(sql, { newValue: '一代新名' }).id;
   let baseline = sql.prepare('SELECT base_root_version,base_active_version FROM web_proposal_baselines WHERE proposal_id=?').get(p1);
   assert.equal(baseline.base_root_version, base.versionId);
   assert.equal(baseline.base_active_version, base.versionId);
@@ -636,13 +631,13 @@ test('two consecutive real publish generations (name then geometry): canonical b
   assert.equal(r.status, 200, r.text);
   assert.deepEqual(r.data.results.map((x) => x.name), ['一代新名']);
 
-  // Generation 2: after active v1, normal submission/capture/export keep the
-  // canonical base root while binding the active parent v1.
+  // Generation 2: after active v1, the legacy fixture keeps the canonical base
+  // root while binding the active parent v1.
   const newGeom = feature('a1', '110101', '一代新名', [[0, 0], [1.2, 0], [1.2, 1], [0, 1], [0, 0]]).geometry;
-  const p2 = await submitProposal(env, {
-    year: 1950, level: 'county', province: '110000', featureId: 'a1', field: 'geometry',
-    newValue: JSON.stringify(newGeom), reason: '合成审核依据', source: '合成审核来源',
-  });
+  const p2 = insertWebProposal(sql, {
+    field: 'geometry', newValue: JSON.stringify(newGeom), base,
+    baseRootVersion: base.versionId, baseActiveVersion: upd1.versionSha,
+  }).id;
   baseline = sql.prepare('SELECT base_root_version,base_active_version FROM web_proposal_baselines WHERE proposal_id=?').get(p2);
   assert.equal(baseline.base_root_version, base.versionId);
   assert.equal(baseline.base_active_version, upd1.versionSha);
@@ -1001,6 +996,10 @@ test('admin error page title/status matches 503/401/403 and preserves owner shel
     assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(r.headers.get('x-robots-tag'), 'noindex, nofollow');
     assert.equal(r.headers.get('referrer-policy'), 'no-referrer');
+    assert.match(r.text, /<meta name="robots" content="noindex,nofollow">/);
+    assert.match(r.text, /<meta name="viewport"/);
+    assert.match(r.text, /<a href="\/">返回首页<\/a>/);
+    assert.match(r.text, /<p>访问受限<\/p>/);
   };
 
   // Isolated preview with owner protection config absent must fail closed 503,
@@ -1056,5 +1055,44 @@ test('admin error page title/status matches 503/401/403 and preserves owner shel
   r = await call(env, '/');
   assert.equal(r.status, 200);
   assert.ok(r.text.includes('id="app"'));
+  sql.close();
+});
+
+test('guest submission writes only the isolated queue and cannot be approved/published through owner admin', async () => {
+  const { sql, db } = freshDb();
+  seedAccounts(sql);
+  const data = new FakeR2();
+  const base = buildBaseRoot();
+  data.putAll(base.entries);
+  const env = makeEnv(db, data);
+  const cookie = await elevate(env);
+  const beforeProposals = sql.prepare('SELECT count(*) AS n FROM web_proposals').get().n;
+  const beforeBaselines = sql.prepare('SELECT count(*) AS n FROM web_proposal_baselines').get().n;
+  const guest = await call(env, '/api/proposals', {
+    method: 'POST',
+    body: {
+      year: 1950, level: 'county', province: '110000', featureId: 'a1', field: 'name',
+      newValue: '访客新名', reason: '公开资料', source: '民政部公告',
+      username: '普通访客', email: 'guest@example.com',
+    },
+  });
+  assert.equal(guest.status, 201, guest.text);
+  assert.equal(typeof guest.data.proposal.id, 'string');
+  assert.equal(guest.data.proposal.status, 'pending');
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM web_proposals').get().n, beforeProposals);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM web_proposal_baselines').get().n, beforeBaselines);
+  assert.equal(sql.prepare('SELECT status FROM contribution_items WHERE id=?').get(guest.data.proposal.id).status, 'pending');
+
+  // The old owner/admin publish decision path cannot approve or publish the
+  // isolated queue id, and leaves the formal publication tables untouched.
+  const decision = await call(env, '/api/admin/publish/decision', {
+    method: 'POST', token: OWNER_TOKEN, ownerCookie: cookie,
+    body: { id: guest.data.proposal.id, version: 0, decision: 'approve' },
+  });
+  assert.notEqual(decision.status, 200);
+  assert.equal(sql.prepare('SELECT status FROM contribution_items WHERE id=?').get(guest.data.proposal.id).status, 'pending');
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM admin_publish_jobs').get().n, 0);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM admin_publish_publications').get().n, 0);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM web_review_events').get().n, 0);
   sql.close();
 });

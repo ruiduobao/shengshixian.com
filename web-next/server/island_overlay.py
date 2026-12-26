@@ -6,6 +6,7 @@ or restart if any of the validated inputs change.
 """
 from __future__ import annotations
 
+import concurrent.futures
 import copy
 import hashlib
 import json
@@ -29,10 +30,17 @@ _SHA = re.compile(r"^[0-9a-f]{64}$")
 
 _DIGEST_LOCK = threading.Lock()
 _DIGEST_CACHE = {}
+_DIGEST_INFLIGHT = {}
 
 
 def _digest(path):
-    """SHA-256 with path+stat cache; unchanged large files are hashed once."""
+    """SHA-256 with path+stat cache; unchanged large files are hashed once.
+
+    Hashing runs outside the cache lock so independent files (for example one
+    overlay per year) can be verified concurrently. Concurrent requests for
+    the exact same path+stat share one in-flight digest instead of hashing
+    the same bytes again.
+    """
     resolved = Path(path).resolve()
     stat = resolved.stat()
     key = (str(resolved), stat.st_size, stat.st_mtime_ns)
@@ -40,16 +48,34 @@ def _digest(path):
         cached = _DIGEST_CACHE.get(key)
         if cached is not None:
             return cached
+        inflight = _DIGEST_INFLIGHT.get(key)
+        if inflight is None:
+            inflight = concurrent.futures.Future()
+            _DIGEST_INFLIGHT[key] = inflight
+            owner = True
+        else:
+            owner = False
+    if not owner:
+        return inflight.result()
+    try:
         h = hashlib.sha256()
         with resolved.open("rb") as f:
             for block in iter(lambda: f.read(1024 * 1024), b""):
                 h.update(block)
         value = h.hexdigest()
+    except BaseException as exc:
+        with _DIGEST_LOCK:
+            _DIGEST_INFLIGHT.pop(key, None)
+        inflight.set_exception(exc)
+        raise
+    with _DIGEST_LOCK:
         stale = [k for k in _DIGEST_CACHE if k[0] == key[0] and k != key]
-        for k in stale:
-            del _DIGEST_CACHE[k]
+        for stale_key in stale:
+            del _DIGEST_CACHE[stale_key]
         _DIGEST_CACHE[key] = value
-        return value
+        _DIGEST_INFLIGHT.pop(key, None)
+    inflight.set_result(value)
+    return value
 
 
 def geometry_hash(value):

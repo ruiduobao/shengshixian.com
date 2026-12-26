@@ -3,10 +3,10 @@ export async function loadLayer(year, level, province, signal) {
   const response = await fetch(`/api/topology?${params}`, {
     headers: { Accept: 'application/json' }, credentials: 'same-origin', signal
   })
-  if (!response.ok) throw new Error(`加载拓扑图层失败（HTTP ${response.status}）`)
+  if (!response.ok) throw new Error('地图数据暂时未能加载，请重试。')
   const data = await response.json()
   if (!data || data.type !== 'FeatureCollection' || !Array.isArray(data.features)) {
-    throw new Error('拓扑图层返回的 GeoJSON 格式不正确。')
+    throw new Error('地图数据格式不正确，请重试。')
   }
   return data.features
 }

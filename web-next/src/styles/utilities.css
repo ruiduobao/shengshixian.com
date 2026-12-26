@@ -1,0 +1,103 @@
+/* CTAmap · 工具类（utilities）
+   ----------------------------------------------------------------------------
+   最低优先级层（@layer utilities 在 base.css 中声明在最后）。
+   仅收录跨页面重复出现的“行为型”工具类，不收录任何品牌/页面视觉。
+   页面若已有同名规则（未分层），自动覆盖这里，无需删除旧代码即可渐进迁移。
+   ---------------------------------------------------------------------------- */
+
+@layer reset, base, layout, components, utilities;
+
+@layer utilities {
+  /* 仅供屏幕阅读器：与 QuickSearch 等组件内的局部定义等价，可替换为全局类。 */
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  /* 需要视觉隐藏但保留布局时（例如空占位）不要用这个类。 */
+  .u-sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* 长列表/长文档按需渲染。必须同时给 contain-intrinsic-size，否则滚动条跳动。
+     用法：<section class="u-content-auto" style="contain-intrinsic-size: auto 480px"> */
+  .u-content-auto {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 320px;
+  }
+
+  /* 文本断行：标题用 balance，长正文用 pretty（不支持时自动忽略）。 */
+  .u-balance {
+    text-wrap: balance;
+  }
+
+  .u-pretty {
+    text-wrap: pretty;
+  }
+
+  .u-tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* 裁切溢出但保留圆角滚动语义；优于 overflow:hidden（不创建滚动容器）。 */
+  .u-clip {
+    overflow: clip;
+  }
+
+  /* 单行省略（表格单元格/面包屑的通用写法） */
+  .u-truncate {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* 一行布局：元素自动换行、间距由 --space 决定 */
+  .u-cluster {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  /* 纵向堆叠，间距统一由 data-density 收紧 */
+  .u-stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+  }
+
+  /* 可点击目标保底（WCAG 2.2 AA 24px；触屏另有 44px 规则在组件内处理） */
+  .u-hit-target {
+    min-width: var(--target-min);
+    min-height: var(--target-min);
+  }
+
+  /* 数字/统计列对齐 */
+  .u-numeric {
+    font-variant-numeric: tabular-nums;
+    text-align: end;
+  }
+
+  /* 强制色下把仅靠颜色传达信息的工具类改成结构化提示。
+     （例如以后新增“红点表示异常”的写法，应同时提供文字） */
+  @media (forced-colors: active) {
+    .u-cluster,
+    .u-stack {
+      forced-color-adjust: none;
+    }
+  }
+}

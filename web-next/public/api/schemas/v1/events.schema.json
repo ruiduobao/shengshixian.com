@@ -1,0 +1,172 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.shengshixian.com/api/schemas/v1/events.schema.json",
+  "title": "CTAmap Region Events Response (v1)",
+  "description": "Response of GET /api/v1/events (and its error shape). Events are already-published unit changes only; before/after sides are bound only when the published row carries a complete public record, and an empty result is never proof that no administrative change happened. Event year is the first annual snapshot after the change (before belongs to year-1, after to year).",
+  "type": "object",
+  "required": ["ok"],
+  "properties": {
+    "ok": { "type": "boolean" },
+    "schema": { "const": "ctamap.region-events.response.v1" },
+    "route": { "const": "/api/v1/events" },
+    "error": { "type": "string" },
+    "code": {
+      "type": "string",
+      "description": "Stable error code, e.g. invalid_query, invalid_cursor, event_index_unavailable, event_index_corrupt, event_index_unreadable."
+    },
+    "query": {
+      "type": "object",
+      "description": "Effective query echoed back (filters + limit + opaque cursor marker).",
+      "additionalProperties": true
+    },
+    "events": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/event" }
+    },
+    "page": { "$ref": "#/$defs/page" },
+    "coverage": { "$ref": "#/$defs/coverage" },
+    "absence": {
+      "type": ["object", "null"],
+      "description": "Present when events is empty; explains that absence in the published index is not proof of no administrative change.",
+      "required": ["matchedInPublishedIndex", "provenNoAdministrativeChange"],
+      "properties": {
+        "matchedInPublishedIndex": { "const": 0 },
+        "provenNoAdministrativeChange": { "const": false },
+        "conclusion": { "type": "string" },
+        "candidateCount": { "type": ["integer", "null"] },
+        "scanComplete": { "type": "boolean" },
+        "indexScope": { "type": "object", "additionalProperties": true }
+      },
+      "additionalProperties": true
+    },
+    "resultNotice": { "type": "string" }
+  },
+  "$defs": {
+    "side": {
+      "type": ["object", "null"],
+      "description": "Bound snapshot identity (public search record) for the before (year-1) or after (year) side; null when the published row could not be uniquely bound. Never synthesized from name/code similarity.",
+      "required": ["featureId", "code", "name", "level", "provinceCode", "provinceName", "year", "kind"],
+      "properties": {
+        "featureId": { "type": "string" },
+        "code": { "type": ["string", "null"] },
+        "name": { "type": "string" },
+        "level": { "type": "string", "enum": ["province", "prefecture", "county"] },
+        "provinceCode": { "type": ["string", "null"] },
+        "provinceName": { "type": ["string", "null"] },
+        "year": { "type": "integer", "minimum": 1948, "maximum": 2026 },
+        "kind": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "match": {
+      "type": "object",
+      "description": "How the row matched the supplied filters, including which side/year a code or name matched.",
+      "properties": {
+        "fields": { "type": "array", "items": { "type": "string" } },
+        "sides": { "type": "array", "items": { "type": "string", "enum": ["before", "after"] } },
+        "codeSide": { "type": ["string", "null"] },
+        "codeSides": { "type": ["array", "null"], "items": { "type": "string" } },
+        "nameMatch": { "type": ["string", "null"] },
+        "nameMatches": { "type": ["array", "null"], "items": { "type": "string" } },
+        "provinceMatch": { "type": ["string", "null"] },
+        "sideYears": {
+          "type": "object",
+          "required": ["before", "after"],
+          "properties": {
+            "before": { "type": "integer" },
+            "after": { "type": "integer" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "event": {
+      "type": "object",
+      "required": ["id", "year", "level", "name", "when", "identityBinding"],
+      "properties": {
+        "id": { "type": "string" },
+        "year": { "type": "integer", "minimum": 1949, "maximum": 2026 },
+        "type": { "type": "string" },
+        "title": { "type": "string" },
+        "level": { "type": "string", "enum": ["province", "prefecture", "county"] },
+        "name": { "type": "string" },
+        "code": { "type": ["string", "null"] },
+        "province": { "type": ["string", "null"] },
+        "provinceCode": { "type": ["string", "null"] },
+        "provinceName": { "type": ["string", "null"] },
+        "provinceCodeSource": { "type": "string", "enum": ["event.province", "bound-side", "unstated"] },
+        "beforeName": { "type": ["string", "null"] },
+        "beforeCode": { "type": ["string", "null"] },
+        "afterName": { "type": ["string", "null"] },
+        "afterCode": { "type": ["string", "null"] },
+        "before": { "$ref": "#/$defs/side" },
+        "after": { "$ref": "#/$defs/side" },
+        "when": {
+          "type": "object",
+          "required": ["year", "basis", "calendarDate"],
+          "properties": {
+            "year": { "type": "integer" },
+            "basis": { "const": "first-annual-snapshot-after-change" },
+            "calendarDate": { "type": "null" },
+            "note": { "type": "string" }
+          },
+          "additionalProperties": true
+        },
+        "identityBinding": {
+          "type": "object",
+          "required": ["before", "after", "both", "neither"],
+          "properties": {
+            "before": { "type": "boolean" },
+            "after": { "type": "boolean" },
+            "both": { "type": "boolean" },
+            "neither": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        "source": { "type": ["string", "null"] },
+        "match": { "$ref": "#/$defs/match" }
+      },
+      "additionalProperties": false
+    },
+    "page": {
+      "type": "object",
+      "required": ["limit", "returned", "hasMore", "nextCursor", "complete"],
+      "properties": {
+        "limit": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "returned": { "type": "integer", "minimum": 0 },
+        "hasMore": { "type": "boolean" },
+        "nextCursor": { "type": ["string", "null"], "description": "Opaque cursor bound to the query and index version; pass it back unchanged as cursor." },
+        "candidateCount": { "type": ["integer", "null"] },
+        "scanned": { "type": "integer", "minimum": 0 },
+        "shardReads": { "type": "integer", "minimum": 0 },
+        "complete": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "coverage": {
+      "type": "object",
+      "required": ["mode", "degraded", "eventYears"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["indexed", "degraded"] },
+        "degraded": { "type": "boolean" },
+        "indexVersion": { "type": ["string", "null"] },
+        "sourceSha256": { "type": ["string", "null"] },
+        "eventYears": {
+          "type": "object",
+          "properties": {
+            "first": { "type": ["integer", "null"] },
+            "last": { "type": ["integer", "null"] },
+            "missingYears": { "type": "array", "items": { "type": "integer" } }
+          },
+          "additionalProperties": true
+        },
+        "requestedYears": { "type": ["array", "null"], "items": { "type": "integer" } },
+        "requestedYearsWithoutPublishedEvents": { "type": "array", "items": { "type": "integer" } },
+        "sideBinding": { "type": "object", "additionalProperties": true },
+        "notes": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": true
+    }
+  }
+}

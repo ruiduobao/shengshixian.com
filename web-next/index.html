@@ -4,15 +4,94 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#faf9f5" />
+    <meta name="color-scheme" content="light" />
     <meta
       name="description"
       content="CTAmap · 中国时序行政区划地图集。1949 年以来逐年县级行政区划数据、地图与文档。"
     />
+    <meta name="robots" content="index,follow" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="CTAmap · 中国时序行政区划地图集" />
+    <meta property="og:locale" content="zh_CN" />
+    <meta property="og:title" content="CTAmap · 中国时序行政区划地图集" />
+    <meta
+      property="og:description"
+      content="CTAmap · 中国时序行政区划地图集。1949 年以来逐年县级行政区划数据、地图与文档。"
+    />
+    <meta property="og:url" content="https://www.shengshixian.com/" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="CTAmap · 中国时序行政区划地图集" />
+    <meta
+      name="twitter:description"
+      content="CTAmap · 中国时序行政区划地图集。1949 年以来逐年县级行政区划数据、地图与文档。"
+    />
+    <link rel="canonical" href="https://www.shengshixian.com/" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <title>CTAmap · 中国时序行政区划地图集</title>
+    <!--
+      首屏兜底：脚本不可用（无 JS / 被拦截 / 加载失败）时，仍要给出站点说明与
+      可用的静态入口。样式内联在 head 中，保证无 CSS 构建产物时也可读。
+      注意：这段样式只作用于 <noscript> 内的元素，且不与其他选择器冲突。
+    -->
+    <noscript>
+      <style>
+        .noscript-notice {
+          max-width: 46rem;
+          margin: 3rem auto;
+          padding: 1.5rem 1.75rem;
+          border: 1px solid #cfc7b6;
+          border-radius: 12px;
+          background: #fff;
+          color: #142f40;
+          font-family: "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+          font-size: 15px;
+          line-height: 1.7;
+        }
+
+        .noscript-notice h1 {
+          margin: 0 0 0.75rem;
+          font-size: 1.35rem;
+          line-height: 1.35;
+        }
+
+        .noscript-notice p {
+          margin: 0 0 0.75rem;
+        }
+
+        .noscript-notice ul {
+          margin: 0;
+          padding-left: 1.25rem;
+        }
+
+        .noscript-notice a {
+          color: #05635e;
+          text-decoration: underline;
+          text-underline-offset: 0.18em;
+        }
+      </style>
+    </noscript>
   </head>
   <body>
     <div id="app"></div>
+    <noscript>
+      <div class="noscript-notice" role="note">
+        <h1>需要启用 JavaScript 才能浏览交互地图</h1>
+        <p>
+          CTAmap · 中国时序行政区划地图集依赖浏览器脚本渲染逐年地图、检索与下载入口。
+          当前浏览器未启用 JavaScript（或脚本被拦截），因此交互页面暂时无法展开；
+          数据本身与各年度说明仍可通过以下静态页面阅读。
+        </p>
+        <ul>
+          <li><a href="/years/">按年份浏览年度行政区划页面</a></li>
+          <li><a href="/guide/">数据目录与使用说明</a></li>
+          <li><a href="/download/">数据下载说明</a></li>
+          <li>
+            <a href="https://github.com/ruiduobao/shengshixian.com" rel="noopener noreferrer">项目代码与问题反馈（GitHub）</a>
+          </li>
+        </ul>
+        <p>启用 JavaScript 后刷新本页即可使用完整功能。</p>
+      </div>
+    </noscript>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { fetchCatalog } from '../atlas/api.js'
+import PublicPropertyList from '../components/PublicPropertyList.vue'
 import {
   FULL_YEAR_OPTIONS,
   getRememberedYear,
@@ -12,31 +13,34 @@ import {
   validYearValue,
   yearAvailabilityErrorText
 } from '../atlas/yearAvailability.js'
+import { pickPublicProperties } from '../atlas/publicProperties.js'
+import { isDisplayOnlyPrefecture } from '../atlas/displayCarriers.js'
 import { loadLayer } from './topologyApi.js'
 import { applyOperation } from './topology.js'
 import TopologyCanvas from './TopologyCanvas.vue'
+import TopologyAccessibilityPanel from './TopologyAccessibilityPanel.vue'
 import TopologySubmit from './TopologySubmit.vue'
 
 const query = new URLSearchParams(window.location.search)
 const yearMemoryKey = 'topology-editor'
-const initialExplicitYear = validYearValue(query.get('year'))
+let initialExplicitYear = validYearValue(query.get('year'))
 const year = ref(initialExplicitYear ?? getRememberedYear(yearMemoryKey))
 const availableYears = ref([])
 const yearLookup = ref('loading')
 const yearError = ref('')
 const years = computed(() => mergeYearOptions(availableYears.value, preservedYearOptions(year.value)))
 const yearAvailabilityNote = computed(() => {
-  if (yearLookup.value === 'error') return yearError.value || '年份列表暂不可用，请重试。'
+  if (yearLookup.value === 'error') return '年份列表暂不可用，请重试。'
   const available = availableYears.value
   if (!available.length) return '年份列表尚未确认，请等待加载或重试。'
   if (available.length >= FULL_YEAR_OPTIONS.length) return ''
   if (available.length === 1) {
     const only = available[0]
     return year.value === only
-      ? `当前仅提供 ${only} 年原始精度数据`
-      : `当前仅提供 ${only} 年原始精度数据；${year.value} 年不在可用列表`
+      ? `当前仅提供 ${only} 年数据`
+      : `当前仅提供 ${only} 年数据；${year.value} 年暂不可用`
   }
-  return `当前可用原始精度年份：${available.join('、')}`
+  return `当前可用年份：${available.join('、')}`
 })
 const level = ref(['province', 'prefecture', 'county'].includes(query.get('level')) ? query.get('level') : 'county')
 const province = ref(/^\d{6}$/.test(query.get('province') || '') ? query.get('province') : '')
@@ -48,6 +52,7 @@ const ops = ref([])
 const redoStack = ref([])
 const mode = ref('select')
 const line = ref([])
+const a11yModel = ref({ moveVertices: [], deleteVertices: [], insertEdges: [] })
 const splitName = ref('')
 const splitCode = ref('')
 const search = ref('')
@@ -69,6 +74,11 @@ const tools = [
 ]
 const activeTool = computed(() => tools.find(tool => tool.id === mode.value))
 async function showSubmit() {
+  // 共享边连带改动辅助展示面时必须提醒并阻止提交；保留整批范围（features/original）不动。
+  if (carrierIdsChanged(original.value, features.value).length) {
+    error.value = '当前修改会连带改变辅助展示面（非真实行政单元）的边界，已阻止提交；请先撤销相关改动。'
+    return
+  }
   submitForm.value?.open?.()
   await nextTick()
   submitArea.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -108,10 +118,34 @@ let yearsController = null
 let disposed = false
 let requestId = 0
 let currentUrl = window.location.href
+let currentHistoryState = window.history.state
+let notifyingUrl = false
 const clone = value => JSON.parse(JSON.stringify(value))
 const idOf = feature => String(feature?.properties?.featureId ?? feature?.id ?? '')
+// 212 个已核实的地级辅助展示面：按真实 featureId + level + year 精确匹配，
+// 只拒绝作为编辑目标；其原始几何保留在 features/original 中，供共享边邻接约束使用。
+const isDisplayOnlyCarrier = (featureOrProperties) => isDisplayOnlyPrefecture(featureOrProperties) === true
+
+// 直接比较辅助展示面在操作前后的几何/内容；任一条被连带改动即返回其 featureId。
+function carrierIdsChanged(beforeFeatures, afterFeatures) {
+  const before = new Map()
+  for (const feature of beforeFeatures || []) {
+    if (isDisplayOnlyCarrier(feature)) before.set(idOf(feature), JSON.stringify(feature))
+  }
+  const changedIds = []
+  const seen = new Set()
+  for (const feature of afterFeatures || []) {
+    if (!isDisplayOnlyCarrier(feature)) continue
+    const id = idOf(feature)
+    seen.add(id)
+    if (!before.has(id) || before.get(id) !== JSON.stringify(feature)) changedIds.push(id)
+  }
+  for (const id of before.keys()) if (!seen.has(id)) changedIds.push(id)
+  return changedIds
+}
 const options = computed(() => catalog.value?.levels?.[level.value] || [])
 const selected = computed(() => features.value.find(f => idOf(f) === selectedId.value))
+const selectedProperties = computed(() => pickPublicProperties(selected.value?.properties))
 const originalSelected = computed(() => original.value.find(f => idOf(f) === selectedId.value))
 function pointCount(value) {
   if (!Array.isArray(value)) return 0
@@ -121,7 +155,9 @@ function pointCount(value) {
 const results = computed(() => {
   const term = search.value.trim().toLowerCase()
   if (!term) return []
-  return features.value.filter(f => [f.properties?.name, f.properties?.code, idOf(f)].some(v => String(v ?? '').toLowerCase().includes(term))).slice(0, 30)
+  return features.value
+    .filter(f => !isDisplayOnlyCarrier(f) && [f.properties?.name, f.properties?.code, idOf(f)].some(v => String(v ?? '').toLowerCase().includes(term)))
+    .slice(0, 30)
 })
 const changed = computed(() => {
   const before = new Map(original.value.map(f => [idOf(f), JSON.stringify(f)]))
@@ -134,15 +170,27 @@ const neighbors = computed(() => changed.value.filter(id => id !== selectedId.va
 }))
 const dirty = computed(() => ops.value.length > 0 || line.value.length > 0 || Boolean(splitName.value || splitCode.value) || submitDraftDirty.value)
 function confirmDiscard() { return !submitting.value && (!dirty.value || window.confirm('存在未提交的修改或填写内容，切换将丢失这些内容。确定继续吗？')) }
-function syncUrl() {
-  const url = new URL(window.location.href)
+function buildDraftUrl(baseHref) {
+  const url = new URL(baseHref)
   url.searchParams.set('year', String(year.value))
   url.searchParams.set('level', level.value)
   if (province.value) url.searchParams.set('province', province.value); else url.searchParams.delete('province')
   if (selectedId.value) url.searchParams.set('featureId', selectedId.value); else url.searchParams.delete('featureId')
   url.searchParams.delete('mode')
+  return url
+}
+function notifyUrlChange() {
+  if (typeof window.dispatchEvent !== 'function' || typeof CustomEvent !== 'function') return
+  notifyingUrl = true
+  try { window.dispatchEvent(new CustomEvent('ctamap:url-change')) } finally { notifyingUrl = false }
+}
+function syncUrl() {
+  const url = buildDraftUrl(window.location.href)
+  const changedUrl = url.href !== window.location.href
   window.history.replaceState(window.history.state, '', url)
   currentUrl = url.href
+  currentHistoryState = window.history.state
+  if (changedUrl) notifyUrlChange()
 }
 function resetEdits(keepSuccess = false) { ops.value = []; redoStack.value = []; line.value = []; splitName.value = ''; splitCode.value = ''; submitForm.value?.resetDraft(keepSuccess) }
 async function load() {
@@ -159,28 +207,35 @@ async function load() {
   loading.value = true; error.value = ''; notice.value = ''
   try {
     const data = await fetchCatalog(year.value, signal)
-    if (id !== requestId) return
+    if (disposed || id !== requestId) return
     catalog.value = data
     const list = data.levels?.[level.value] || []
     if (level.value !== 'province' && !list.some(item => item.code === province.value)) province.value = list[0]?.code || ''
     if (level.value !== 'province' && !province.value) throw new Error('该年份和层级没有可用省份。')
     const result = await loadLayer(year.value, level.value, province.value || 'all', signal)
-    if (id !== requestId) return
+    if (disposed || id !== requestId) return
     if (!Array.isArray(result) || result.some(f => f?.type !== 'Feature')) throw new Error('地图数据格式不正确。')
     original.value = clone(result)
     features.value = clone(result)
     resetEdits()
-    if (selectedId.value && !features.value.some(f => idOf(f) === selectedId.value)) {
-      notice.value = `未找到要素 ${selectedId.value}，请重新选择。`
-      selectedId.value = ''
+    if (selectedId.value) {
+      const current = features.value.find(f => idOf(f) === selectedId.value)
+      if (!current) {
+        notice.value = `未找到要素 ${selectedId.value}，请重新选择。`
+        selectedId.value = ''
+      } else if (isDisplayOnlyCarrier(current)) {
+        // 深链指向辅助展示面：拒绝当作真实编辑目标；辅助面本身及其几何仍在 features 内。
+        selectedId.value = ''
+        notice.value = '该要素为辅助展示面（仅用于展示，非真实行政单元），不能作为真实编辑目标，请重新选择。'
+      }
     }
     syncUrl()
     await nextTick()
-    if (id === requestId) canvas.value?.fitAll?.()
+    if (!disposed && id === requestId) canvas.value?.fitAll?.()
   } catch (e) {
-    if (id !== requestId || e?.name === 'AbortError') return
+    if (disposed || id !== requestId || e?.name === 'AbortError') return
     features.value = []; original.value = []; error.value = e?.message || '加载地图失败，请重试。'
-  } finally { if (id === requestId) loading.value = false }
+  } finally { if (!disposed && id === requestId) loading.value = false }
 }
 function changeScope(key, value, event) {
   const target = { year, level, province }[key]
@@ -193,9 +248,16 @@ function selectFeature(id) {
   if (submitting.value || loading.value) return
   id = String(id ?? '')
   if (id === selectedId.value) return
+  const target = features.value.find(f => idOf(f) === id)
+  if (target && isDisplayOnlyCarrier(target)) {
+    error.value = '该要素为辅助展示面（仅用于展示，非真实行政单元），不能作为真实编辑目标。'
+    toolHint.value = ''
+    return
+  }
   if (!confirmDiscard()) return
   if (ops.value.length) features.value = clone(original.value)
   resetEdits(); selectedId.value = id; search.value = ''
+  error.value = ''
   if (level.value === 'province') {
     const properties = features.value.find(f => idOf(f) === id)?.properties
     const code = String(properties?.provinceCode || properties?.code || '')
@@ -207,11 +269,19 @@ function selectFeature(id) {
 }
 function operate(op) {
   if (!selectedId.value || loading.value || submitting.value) return
+  if (isDisplayOnlyCarrier(selected.value)) {
+    error.value = '该要素为辅助展示面（仅用于展示，非真实行政单元），不能作为真实编辑目标。'
+    return
+  }
   try {
     const before = clone(features.value)
     const next = applyOperation(clone(features.value), selectedId.value, clone(op))
     if (!Array.isArray(next) || next.some(f => f?.type !== 'Feature')) throw new Error('操作未返回有效的地图要素。')
     if (JSON.stringify(before) === JSON.stringify(next)) throw new Error('操作未改变边界，请检查所选位置。')
+    // 共享边连带变更：若同时改到辅助展示面，提醒并阻止该操作；不丢弃整批范围，不删邻接几何。
+    if (carrierIdsChanged(before, next).length) {
+      throw new Error('该修改会通过共享边连带改变辅助展示面（非真实行政单元）的边界，已阻止；请调整该共享边上的改动。')
+    }
     ops.value.push({ op: clone(op), before, after: clone(next) })
     features.value = next; redoStack.value = []; error.value = ''
     if (op.type === 'split') line.value = []
@@ -242,7 +312,7 @@ function split() {
   operate({ type: 'split', line: clone(line.value), name: splitName.value.trim(), code, newId: `new:${crypto.randomUUID()}` })
 }
 function submitted() {
-  features.value = clone(original.value); resetEdits(true); notice.value = '提案已提交，地图已恢复为原始数据，等待审核。'
+  features.value = clone(original.value); resetEdits(true); notice.value = '提案已提交，地图已恢复为原始数据，等待审核；回执见提交面板。'
 }
 function attributes() {
   if (!confirmDiscard()) return
@@ -251,7 +321,18 @@ function attributes() {
 }
 function beforeUnload(event) { if (dirty.value) { event.preventDefault(); event.returnValue = '' } }
 function popstate() {
-  if (!confirmDiscard()) { window.history.pushState(null, '', currentUrl); return }
+  // 先判定 URL 是否真的切换了作用域；同作用域的历史记录不提示、不清空当前草稿。
+  const next = parseUrlScope()
+  if (next === null) return
+  if (!urlScopeChanged(next)) { restoreDraftUrl(); return }
+  if (!confirmDiscard()) {
+    const url = buildDraftUrl(currentUrl || window.location.href)
+    window.history.pushState(currentHistoryState, '', url)
+    currentUrl = url.href
+    currentHistoryState = window.history.state
+    notifyUrlChange()
+    return
+  }
   resetEdits(); window.location.reload()
 }
 async function initialize() {
@@ -288,12 +369,89 @@ function retryYears() {
   year.value = initialExplicitYear ?? getRememberedYear(yearMemoryKey)
   initialize()
 }
+const URL_LEVELS = ['province', 'prefecture', 'county']
+function parseUrlScope() {
+  const params = new URLSearchParams(window.location.search)
+  const scope = {}
+  if (params.has('year')) {
+    const nextYear = validYearValue(params.get('year'))
+    if (nextYear === null) return null
+    scope.year = nextYear
+  }
+  if (params.has('level')) {
+    const nextLevel = params.get('level')
+    if (!URL_LEVELS.includes(nextLevel)) return null
+    scope.level = nextLevel
+  }
+  if (params.has('province')) {
+    const rawProvince = params.get('province')
+    if (rawProvince === '' || rawProvince === 'all') scope.province = ''
+    else if (/^\d{6}$/.test(rawProvince)) scope.province = rawProvince
+    else return null
+  } else if (params.has('year') || params.has('level')) {
+    // URL 明确给出年份/层级但未带省份时按默认范围处理，清掉旧层级/旧省码。
+    scope.province = ''
+  }
+  return scope
+}
+function urlScopeChanged(next) {
+  return (next.year !== undefined && next.year !== year.value) ||
+    (next.level !== undefined && next.level !== level.value) ||
+    (next.province !== undefined && next.province !== province.value)
+}
+function restoreDraftUrl() {
+  const url = buildDraftUrl(currentUrl || window.location.href)
+  if (window.location.href === url.href) {
+    currentUrl = url.href
+    currentHistoryState = window.history.state
+    return
+  }
+  // 当前历史条目可能来自 popstate/外部 pushState，保留该条目自己的 state；
+  // currentHistoryState 仅用于 popstate 取消时复制旧草稿条目的 state 到新条目。
+  window.history.replaceState(window.history.state, '', url)
+  currentUrl = url.href
+  currentHistoryState = window.history.state
+  notifyUrlChange()
+}
+function clearScopeState() {
+  controller?.abort()
+  requestId += 1
+  selectedId.value = ''
+  search.value = ''
+  mode.value = 'select'
+  toolHint.value = ''
+  error.value = ''
+  notice.value = ''
+  submitDraftDirty.value = false
+  catalog.value = null
+  features.value = []
+  original.value = []
+  resetEdits()
+}
 function onUrlChange() {
-  const next = validYearValue(new URLSearchParams(window.location.search).get('year'))
-  if (next === null || next === year.value) return
-  year.value = next
-  initialExplicitYear = next
-  if (yearLookup.value === 'ok') load()
+  if (notifyingUrl) return
+  const next = parseUrlScope()
+  if (next === null) return
+  if (!urlScopeChanged(next)) {
+    restoreDraftUrl()
+    return
+  }
+  // 作用域确实改变时也必须先确认；确认前不改作用域、不清空草稿、不中止/触发请求。
+  if (!confirmDiscard()) {
+    restoreDraftUrl()
+    return
+  }
+  if (next.year !== undefined) {
+    year.value = next.year
+    initialExplicitYear = next.year
+  }
+  if (next.level !== undefined) level.value = next.level
+  if (next.province !== undefined) province.value = next.province
+  currentUrl = window.location.href
+  currentHistoryState = window.history.state
+  clearScopeState()
+  if (yearLookup.value === 'ok' && year.value !== null) load()
+  else if (yearLookup.value === 'error') loading.value = false
 }
 onMounted(() => {
   window.addEventListener('beforeunload', beforeUnload)
@@ -317,6 +475,7 @@ onBeforeUnmount(() => {
   <main class="topology-editor">
     <header class="topbar" :inert="submitting ? '' : null" :aria-busy="submitting">
       <h1>修改边界</h1>
+      <span class="guest-badge" role="note">匿名协作 · 无需登录</span>
       <div class="scope-controls" :inert="submitting ? '' : null">
         <label>年份<select aria-label="年份" :value="year" :disabled="loading" @change="changeScope('year', $event.target.value, $event)"><option v-for="item in years" :key="item" :value="item">{{ item }}</option></select></label>
         <label>层级<select aria-label="层级" :value="level" :disabled="loading" @change="changeScope('level', $event.target.value, $event)"><option value="county">县级</option><option value="prefecture">地级</option><option value="province">省级</option></select></label>
@@ -332,7 +491,7 @@ onBeforeUnmount(() => {
     </header>
     <div class="workspace" :inert="submitting || loading ? '' : null" :aria-busy="submitting || loading">
       <section class="map-area" aria-label="边界地图">
-        <div class="map-frame"><TopologyCanvas ref="canvas" :features="features" :selected-id="selectedId" :mode="mode" :line="line" @select="selectFeature" @operation="operate" @line="!submitting && !loading && (line = $event)" />
+        <div class="map-frame"><TopologyCanvas ref="canvas" :features="features" :selected-id="selectedId" :mode="mode" :line="line" @select="selectFeature" @operation="operate" @line="!submitting && !loading && (line = $event)" @a11y-model="a11yModel = $event" />
           <div class="toolbar" role="group" aria-label="地图工具">
             <button v-for="tool in tools" :key="tool.id" type="button" :class="{active: mode === tool.id}" :aria-pressed="mode === tool.id" :aria-label="`${tool.label}（${tool.key}）`" :title="`${tool.label}（${tool.key}）`" @click="chooseMode(tool.id)"><span aria-hidden="true">{{ tool.icon }}</span><small>{{ tool.key }}</small></button>
             <span class="toolbar-divider" aria-hidden="true"></span>
@@ -349,8 +508,20 @@ onBeforeUnmount(() => {
       </section>
       <aside class="sidebar" aria-label="地区检查器">
         <div class="inspector-heading"><span>当前地区</span><span v-if="ops.length" class="edit-count">{{ ops.length }} 次修改</span></div>
-        <div class="selection"><span class="eyebrow">当前选择</span><h2>{{ selected?.properties?.name || selectedId || '尚未选择地区' }}</h2><p v-if="selected">代码：{{ selected.properties?.code || '未提供' }}</p><p v-else>点击地图上的地区，或在上方搜索。</p><details v-if="selectedId" class="selection__more"><summary>查看地区标识</summary><p>标识：{{ selectedId }}</p></details></div>
+        <div class="selection">
+          <span class="eyebrow">当前选择</span>
+          <h2>{{ selectedProperties.name || selectedId || '尚未选择地区' }}</h2>
+          <PublicPropertyList
+            v-if="selected"
+            class="selection__properties"
+            :properties="selectedProperties"
+            label="公开属性"
+          />
+          <details v-if="selectedId" class="selection__more"><summary>查看地区标识</summary><p>标识：{{ selectedId }}</p></details>
+          <p v-if="!selected">点击地图上的地区，或在上方搜索。</p>
+        </div>
         <div v-if="mode === 'split'" class="split-fields"><strong>分割地区</strong><p>在地图上画一条线，把地区分成两块（已选 {{ line.length }} 个点）。</p><label>新地区名称<input v-model="splitName" /></label><label>新地区代码（选填）<input v-model="splitCode" maxlength="64" placeholder="不知道可以留空" /></label><div class="split-actions"><button type="button" :disabled="!selectedId" @click="split">完成分割</button><button type="button" :disabled="!line.length" @click="line = []">重画</button></div></div>
+        <TopologyAccessibilityPanel :features="features" :selected-id="selectedId" :mode="mode" :line="line" :model="a11yModel" @select="selectFeature" @operation="operate" @line="!submitting && !loading && (line = $event)" />
         <details class="changes" :open="ops.length > 0"><summary>修改摘要<span v-if="ops.length" class="edit-count"> · {{ ops.length }} 次</span></summary><p>原有 {{ original.length }} 个地区 → 现在 {{ features.length }} 个地区；{{ ops.length }} 次操作，其中 {{ changed.length }} 个地区有变化。</p><p v-if="originalSelected && selected">所选地区边界点数：{{ pointCount(originalSelected.geometry?.coordinates) }} → {{ pointCount(selected.geometry?.coordinates) }}</p><p>相邻地区：{{ neighbors.length ? neighbors.join('、') : '无' }}</p></details>
         <div ref="submitArea" class="submit-area" tabindex="-1"><TopologySubmit ref="submitForm" :year="year" :level="level" :province="province" :selected-id="selectedId" :ops="ops.map(entry => entry.op)" :features="features" :original="original" @submitted="submitted" @draft-change="submitDraftDirty = $event" @busy-change="submitting = $event" /></div>
       </aside>
@@ -375,8 +546,9 @@ button { cursor:pointer; } button:disabled { opacity:.5; cursor:not-allowed; } b
 /* Map-first workspace */
 .topology-editor { width:100%; margin:0; color:#263d40; background:#f3f6f5; }
 .topology-editor * { box-sizing:border-box; }
-.topbar { align-items:center; gap:10px; margin:0; padding:10px 14px; background:#fff; border-bottom:1px solid #d9e3e0; }
+.topbar { align-items:center; gap:10px; margin:0; padding:10px 14px; background:#fffdf8; border-bottom:1px solid #d9e3e0; }
 .topbar h1 { margin:0 8px 0 0; font-size:20px; white-space:nowrap; }
+.guest-badge { display:inline-flex; align-items:center; padding:2px 9px; border:1px solid rgba(8, 127, 120, 0.26); border-radius:var(--radius-pill); background:rgba(8, 127, 120, 0.07); color:var(--teal-deep, #05635e); font-size:12px; font-weight:600; white-space:nowrap; }
 .scope-controls { display:flex; align-items:end; gap:6px; flex-wrap:wrap; }
 .year-scope-note { align-self:center; color:#8a4c08; font-size:12px; }
 .year-retry { border:0; background:none; color:inherit; text-decoration:underline; cursor:pointer; font:inherit; padding:0; }
@@ -401,6 +573,7 @@ button:focus-visible,select:focus-visible,input:focus-visible { outline:2px soli
 .sidebar p { margin:4px 0; line-height:1.5; overflow-wrap:anywhere; } .inspector-heading { display:flex; justify-content:space-between; gap:8px; font-weight:700; }
 .edit-count { color:#087f78; font-size:12px; } .selection { padding-bottom:12px; border-bottom:1px solid #e3ebe8; }
 .selection h2 { margin:4px 0; font-size:19px; overflow-wrap:anywhere; } .eyebrow { color:#68807b; font-size:12px; }
+.selection__properties { margin-top:10px; }
 .selection__more { margin-top:6px; font-size:12px; color:#68807b; } .selection__more summary, .changes summary { cursor:pointer; color:#087f78; font-weight:600; } .selection__more p { margin:2px 0 0; font-size:12px; color:#68807b; }
 .changes > p { margin:4px 0; }
 .split-fields input { width:100%; } .split-actions { display:flex; flex-wrap:wrap; gap:6px; }

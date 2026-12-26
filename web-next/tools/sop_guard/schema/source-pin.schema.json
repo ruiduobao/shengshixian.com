@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ctamap.sop-guard.source-pin.schema.v1",
+  "title": "SourcePinRegistry pin record (SOP 2.1 SourcePinRegistry / 2.2 source_registry / 3.1 step 3)",
+  "type": "object",
+  "required": [
+    "source_id",
+    "path_logical",
+    "sha256",
+    "bytes",
+    "version",
+    "layer",
+    "fields",
+    "crs",
+    "same_source_group",
+    "license",
+    "applicability",
+    "status",
+    "missing_fields",
+    "pin_record_sha256",
+    "registered_at"
+  ],
+  "properties": {
+    "type": {
+      "const": "pin"
+    },
+    "source_id": {
+      "type": "string",
+      "pattern": "^SRC-[A-Za-z0-9._-]{3,80}$"
+    },
+    "path_logical": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "version": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "layer": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "fields": {
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "crs": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "same_source_group": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "license": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "applicability": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "status": {
+      "enum": [
+        "usable",
+        "pending"
+      ],
+      "description": "pending (any required field missing) can never advance an issue past triage."
+    },
+    "missing_fields": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "SOP 2.1: 缺字段即待核，不得推进。"
+    },
+    "pin_record_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "canonical digest over the required source fields."
+    },
+    "registered_at": {
+      "type": "string"
+    },
+    "pin_file_under_root": {
+      "type": "string",
+      "description": "optional logical path of the bound local source file inside the evidence root"
+    },
+    "pin_file_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "sha256 of the bound local source file when pin_file_under_root is set"
+    }
+  },
+  "additionalProperties": true
+}

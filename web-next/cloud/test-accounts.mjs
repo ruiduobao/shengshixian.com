@@ -2,11 +2,22 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { handleAuth, authenticateAccount } from './accounts.mjs';
 import { handleSession } from './session.mjs';
 import { independentReviewer } from './review-identity.mjs';
 import worker from './worker.mjs';
+
+// These credentials exist only in this test process and are used by local mocks.
+function fixtureValue() {
+  return randomBytes(24).toString('hex');
+}
+
+const RESEND_API_KEY = fixtureValue();
+const UNCONFIGURED_RESEND_KEY = fixtureValue();
+const GITHUB_CLIENT_ID = fixtureValue();
+const GITHUB_CLIENT_SECRET = fixtureValue();
+const GITHUB_ACCESS_TOKEN = fixtureValue();
 
 const ORIGIN = 'https://example.test';
 const REAL_FETCH = globalThis.fetch;
@@ -14,12 +25,12 @@ const ACCOUNTS_SQL = readFileSync(new URL('./accounts.sql', import.meta.url), 'u
 const SCHEMA_SQL = readFileSync(new URL('./schema.sql', import.meta.url), 'utf8');
 const RESEND_URL = 'https://api.resend.com/emails';
 const CLOUDFLARE_ACCOUNT_ID = 'acct-test-123';
-const CLOUDFLARE_EMAIL_API_TOKEN = 'cf_test_token_secret';
+const CLOUDFLARE_EMAIL_API_TOKEN = fixtureValue();
 const CLOUDFLARE_SEND_URL = `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/email/sending/send`;
 const TENCENT_SES_URL = 'https://ses.tencentcloudapi.com/';
 const TENCENT_SES_FROM = 'CTAmap <noreply@example.test>';
-const TENCENT_SES_SECRET_ID = 'AKIDfixtureSecretId000001';
-const TENCENT_SES_SECRET_KEY = 'fixtureSecretKey0000000000000001';
+const TENCENT_SES_SECRET_ID = fixtureValue();
+const TENCENT_SES_SECRET_KEY = fixtureValue();
 const TENCENT_SES_REGION = 'ap-guangzhou';
 const TENCENT_SES_TEMPLATE_ID = '123456';
 const GITHUB_TOKEN_URL = 'https://github.com/login/oauth/access_token';
@@ -70,10 +81,10 @@ function envFor(sql, extra = {}) {
   return {
     DB: d1(sql),
     AUTH_ORIGIN: ORIGIN,
-    RESEND_API_KEY: 're_test_secret_key',
+    RESEND_API_KEY,
     AUTH_EMAIL_FROM: 'CTAmap <noreply@example.test>',
-    GITHUB_CLIENT_ID: 'github-client-id',
-    GITHUB_CLIENT_SECRET: 'github-client-secret',
+    GITHUB_CLIENT_ID,
+    GITHUB_CLIENT_SECRET,
     ...extra,
   };
 }
@@ -309,7 +320,7 @@ function cloudflareEnv(sql, extra = {}) {
     AUTH_EMAIL_FROM: 'CTAmap <noreply@example.test>',
     AUTH_EMAIL_PROVIDER: 'cloudflare',
     CLOUDFLARE_EMAIL_ACCOUNT_ID: CLOUDFLARE_ACCOUNT_ID,
-    CLOUDFLARE_EMAIL_API_TOKEN: CLOUDFLARE_EMAIL_API_TOKEN,
+    CLOUDFLARE_EMAIL_API_TOKEN,
     ...extra,
   };
 }
@@ -480,11 +491,11 @@ test('无配置准确禁用：provider 标志为 false，接口 503，不泄露�
   for (const env of [
     {},
     { DB: db },
-    { DB: db, RESEND_API_KEY: 're_super_secret_only' },
+    { DB: db, RESEND_API_KEY: UNCONFIGURED_RESEND_KEY },
     { DB: db, AUTH_EMAIL_FROM: 'a@example.test' },
-    { DB: db, RESEND_API_KEY: 're_super_secret_only', AUTH_EMAIL_FROM: 'a@example.test' },
+    { DB: db, RESEND_API_KEY: UNCONFIGURED_RESEND_KEY, AUTH_EMAIL_FROM: 'a@example.test' },
     { DB: db, GITHUB_CLIENT_ID: 'id-only' },
-    { DB: db, GITHUB_CLIENT_ID: 'id-only', GITHUB_CLIENT_SECRET: 'secret-only', PUBLIC_ORIGIN: 'http://not-https.example' },
+    { DB: db, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, PUBLIC_ORIGIN: 'http://not-https.example' },
   ]) {
     r = await auth(env, '/api/auth/session');
     assert.equal(r.status, 200);
@@ -494,7 +505,7 @@ test('无配置准确禁用：provider 标志为 false，接口 503，不泄露�
     const start = await auth(env, '/api/auth/email/start', { method: 'POST', body: { email: 'a@example.test' } });
     assert.equal(start.status, 503);
     assert.equal(typeof start.data.error, 'string');
-    assert.equal(start.text.includes('re_super_secret_only'), false);
+    assert.equal(start.text.includes(UNCONFIGURED_RESEND_KEY), false);
     assert.equal((await auth(env, '/api/auth/email/verify', { method: 'POST', body: { email: 'a@example.test', code: '123456' } })).status, 503);
     assert.equal((await auth(env, '/api/auth/github')).status, 503);
     assert.equal((await auth(env, '/api/auth/github/callback?code=x&state=' + 'a'.repeat(43))).status, 503);
@@ -502,11 +513,11 @@ test('无配置准确禁用：provider 标志为 false，接口 503，不泄露�
     assert.equal(logout.status, 503);
   }
   const onlyEmail = await auth({
-    DB: db, RESEND_API_KEY: 're_x', AUTH_EMAIL_FROM: 'noreply@example.test', PUBLIC_ORIGIN: ORIGIN,
+    DB: db, RESEND_API_KEY, AUTH_EMAIL_FROM: 'noreply@example.test', PUBLIC_ORIGIN: ORIGIN,
   }, '/api/auth/session');
   assert.deepEqual(onlyEmail.data.providers, { email: true, github: false });
   const onlyGithub = await auth({
-    DB: db, GITHUB_CLIENT_ID: 'cid', GITHUB_CLIENT_SECRET: 'csecret', PUBLIC_ORIGIN: ORIGIN,
+    DB: db, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, PUBLIC_ORIGIN: ORIGIN,
   }, '/api/auth/session');
   assert.deepEqual(onlyGithub.data.providers, { email: false, github: true });
   sql.close();
@@ -528,11 +539,11 @@ test('邮箱验证码登录：Resend 模拟、哈希存储、单次短效、稳�
   assert.equal(payload.from, 'CTAmap <noreply@example.test>');
   assert.deepEqual(payload.to, ['alice@example.com']);
   assert.equal(mock.calls[0].options.method, 'POST');
-  assert.equal(mock.calls[0].options.headers.Authorization, 'Bearer re_test_secret_key');
+  assert.ok(mock.calls[0].options.headers.Authorization === `Bearer ${RESEND_API_KEY}`, 'unexpected mock authorization value');
   const code = mock.code;
   assert.match(code, /^\d{6}$/);
   assert.equal(r.text.includes(code), false);
-  assert.equal(r.text.includes('re_test_secret_key'), false);
+  assert.equal(r.text.includes(RESEND_API_KEY), false);
   assert.equal(r.text.includes('email-test-1'), false);
 
   const codeRow = sql.prepare('SELECT * FROM account_email_codes').get();
@@ -696,7 +707,7 @@ test('验证码尝试上限、限流、发送失败回滚、过期状态', async
   r = await startEmail(env, 'fail@example.com');
   assert.equal(r.status, 502);
   assert.equal(typeof r.data.error, 'string');
-  assert.equal(r.text.includes('re_test_secret_key'), false);
+  assert.equal(r.text.includes(RESEND_API_KEY), false);
   assert.equal(sql.prepare('SELECT count(*) AS n FROM account_email_codes WHERE consumed_at IS NULL').get().n, 0);
   sql.close();
 });
@@ -761,7 +772,7 @@ test('来源、方法、请求体校验：拒绝缺失/错误 Origin 与畸形 J
   sql.close();
 });
 
-function mockGithub({ tokenStatus = 200, tokenBody = { access_token: 'gho_test_secret_token', token_type: 'bearer' }, profile = { id: 12345, login: 'octocat', name: 'The Octocat', email: 'octocat@example.com' }, profileStatus = 200, failToken = false, failUser = false, emails = [{ email: 'Octocat@Example.com', primary: true, verified: true, visibility: 'public' }, { email: 'unverified@example.com', primary: false, verified: false, visibility: 'private' }], emailsStatus = 200, emailsBody = undefined, failEmails = false } = {}) {
+function mockGithub({ tokenStatus = 200, tokenBody = { access_token: GITHUB_ACCESS_TOKEN, token_type: 'bearer' }, profile = { id: 12345, login: 'octocat', name: 'The Octocat', email: 'octocat@example.com' }, profileStatus = 200, failToken = false, failUser = false, emails = [{ email: 'Octocat@Example.com', primary: true, verified: true, visibility: 'public' }, { email: 'unverified@example.com', primary: false, verified: false, visibility: 'private' }], emailsStatus = 200, emailsBody = undefined, failEmails = false } = {}) {
   const calls = [];
   globalThis.fetch = async (url, options = {}) => {
     const key = String(url);
@@ -848,7 +859,7 @@ test('GitHub OAuth：PKCE/state 单次短效、回调换票、稳定 ID、不自
   // Start a fresh flow and complete it.
   calls.length = 0;
   const started = await githubStart(env, '/edit/?x=1');
-  assert.equal(started.params.get('client_id'), 'github-client-id');
+  assert.ok(started.params.get('client_id') === GITHUB_CLIENT_ID, 'unexpected mock authorization value');
   assert.equal(started.params.get('redirect_uri'), `${ORIGIN}/api/auth/callback/github`);
   assert.equal(started.params.get('scope'), 'user:email');
   assert.equal(started.params.get('code_challenge_method'), 'S256');
@@ -877,7 +888,7 @@ test('GitHub OAuth：PKCE/state 单次短效、回调换票、稳定 ID、不自
   assert.match(callbackCookies, /Secure/);
   assert.match(callbackCookies, /SameSite=Lax/);
   assert.match(callbackCookies, /ctamap_oauth_state=;.*Max-Age=0/);
-  assert.equal(r.text.includes('gho_test_secret_token'), false);
+  assert.equal(r.text.includes(GITHUB_ACCESS_TOKEN), false);
 
   assert.equal(calls.length, 3);
   const tokenCall = calls.find((c) => c.url === GITHUB_TOKEN_URL);
@@ -886,15 +897,15 @@ test('GitHub OAuth：PKCE/state 单次短效、回调换票、稳定 ID、不自
   assert.equal(tokenCall.options.method, 'POST');
   assert.equal(tokenCall.options.redirect, 'error');
   const form = new URLSearchParams(tokenCall.options.body);
-  assert.equal(form.get('client_id'), 'github-client-id');
-  assert.equal(form.get('client_secret'), 'github-client-secret');
+  assert.ok(form.get('client_id') === GITHUB_CLIENT_ID, 'unexpected mock authorization value');
+  assert.ok(form.get('client_secret') === GITHUB_CLIENT_SECRET, 'unexpected mock authorization value');
   assert.equal(form.get('code'), 'gh-code-1');
   assert.equal(form.get('redirect_uri'), `${ORIGIN}/api/auth/callback/github`);
   assert.equal(form.get('code_verifier'), stored.code_verifier);
   assert.equal(createHash('sha256').update(form.get('code_verifier')).digest('base64url'), started.params.get('code_challenge'));
-  assert.equal(userCall.options.headers.Authorization, 'Bearer gho_test_secret_token');
+  assert.ok(userCall.options.headers.Authorization === `Bearer ${GITHUB_ACCESS_TOKEN}`, 'unexpected mock authorization value');
   assert.equal(userCall.options.redirect, 'error');
-  assert.equal(emailsCall.options.headers.Authorization, 'Bearer gho_test_secret_token');
+  assert.ok(emailsCall.options.headers.Authorization === `Bearer ${GITHUB_ACCESS_TOKEN}`, 'unexpected mock authorization value');
   assert.equal(emailsCall.options.redirect, 'error');
 
   assert.notEqual(sql.prepare('SELECT used_at FROM account_oauth_states WHERE state_hash=?').get(sha256(state)).used_at, null);
@@ -959,7 +970,7 @@ function assertGithubFailureRedirect(r, reason, expectedReturnTo = '/', expected
   assert.equal(parsed.searchParams.get('authError'), reason);
   assert.equal(parsed.searchParams.get('returnTo'), expectedReturnTo);
   assert.equal(location.includes('secret'), false);
-  assert.equal(location.includes('gho_test_secret_token'), false);
+  assert.equal(location.includes(GITHUB_ACCESS_TOKEN), false);
   assert.equal(location.includes('github-client'), false);
   return parsed;
 }
@@ -971,7 +982,7 @@ function mockGithubStep(step, fn) {
     calls.push({ url: key, options });
     if (key === GITHUB_TOKEN_URL) {
       if (step === 'token') return await fn();
-      return Response.json({ access_token: 'gho_test_secret_token', token_type: 'bearer' });
+      return Response.json({ access_token: GITHUB_ACCESS_TOKEN, token_type: 'bearer' });
     }
     if (key === GITHUB_USER_URL) {
       if (step === 'user') return await fn();
@@ -1006,7 +1017,7 @@ test('GitHub 错误路径：授权取消/换票失败/网络失败转站内登�
   r = await auth(env, `/api/auth/github/callback?code=bad&state=${started.params.get('state')}`, { headers: started.oauthCookie });
   assertGithubFailureRedirect(r, 'github_unavailable', '/edit/?q=%E4%B8%AD%E6%96%87&next=%2Freview%2F');
   assert.equal(r.headers.get('Location').includes('secret-detail'), false);
-  assert.equal(r.headers.get('Location').includes('github-client-secret'), false);
+  assert.equal(r.headers.get('Location').includes(GITHUB_CLIENT_SECRET), false);
   assert.equal(r.headers.get('Set-Cookie'), null);
 
   // Network failure while fetching profile.
@@ -1015,7 +1026,7 @@ test('GitHub 错误路径：授权取消/换票失败/网络失败转站内登�
   r = await auth(env, `/api/auth/github/callback?code=abc&state=${started.params.get('state')}`, { headers: started.oauthCookie });
   assertGithubFailureRedirect(r, 'github_unavailable', '/');
   assert.equal(r.headers.get('Set-Cookie'), null);
-  assert.equal(r.headers.get('Location').includes('gho_test_secret_token'), false);
+  assert.equal(r.headers.get('Location').includes(GITHUB_ACCESS_TOKEN), false);
 
   // Malformed profile id fails closed in-site.
   calls = mockGithub({ profile: { login: 'noid' } });
@@ -1023,7 +1034,7 @@ test('GitHub 错误路径：授权取消/换票失败/网络失败转站内登�
   r = await auth(env, `/api/auth/github/callback?code=abc&state=${started.params.get('state')}`, { headers: started.oauthCookie });
   assertGithubFailureRedirect(r, 'github_unavailable', '/');
   assert.equal(r.headers.get('Set-Cookie'), null);
-  assert.equal(r.headers.get('Location').includes('github-client-secret'), false);
+  assert.equal(r.headers.get('Location').includes(GITHUB_CLIENT_SECRET), false);
 
   // Verified-email endpoint failure or malformed payload fails closed in-site.
   calls = mockGithub({ failEmails: true });
@@ -1031,7 +1042,7 @@ test('GitHub 错误路径：授权取消/换票失败/网络失败转站内登�
   r = await auth(env, `/api/auth/github/callback?code=abc&state=${started.params.get('state')}`, { headers: started.oauthCookie });
   assertGithubFailureRedirect(r, 'github_unavailable', '/');
   assert.equal(r.headers.get('Set-Cookie'), null);
-  assert.equal(r.headers.get('Location').includes('gho_test_secret_token'), false);
+  assert.equal(r.headers.get('Location').includes(GITHUB_ACCESS_TOKEN), false);
   assert.equal(sql.prepare('SELECT count(*) AS n FROM account_users').get().n, 0);
   calls = mockGithub({ emailsBody: { not: 'an-array' } });
   started = await githubStart(env, '/');
@@ -1126,7 +1137,7 @@ test('GitHub 回调可恢复错误仅对已验证消费的 state/binding 转站�
     ['token upstream 429', 'token', () => Response.json({ message: 'rate limited' }, { status: 429 })],
     ['token non-JSON', 'token', () => new Response('<html>not json</html>', { status: 200, headers: { 'Content-Type': 'text/html' } })],
     ['token error payload', 'token', () => Response.json({ error: 'invalid_grant', error_description: 'provider-detail' })],
-    ['token bad type', 'token', () => Response.json({ access_token: 'gho_test_secret_token', token_type: 'mac' })],
+    ['token bad type', 'token', () => Response.json({ access_token: GITHUB_ACCESS_TOKEN, token_type: 'mac' })],
     ['user timeout', 'user', () => { throw new DOMException('timeout', 'TimeoutError'); }],
     ['user upstream 502', 'user', () => new Response('bad gateway', { status: 502 })],
     ['user non-JSON', 'user', () => new Response('oops', { status: 200 })],
@@ -1144,8 +1155,8 @@ test('GitHub 回调可恢复错误仅对已验证消费的 state/binding 转站�
     r = await auth(env2, callbackPath, { headers: cbHeaders });
     assertGithubFailureRedirect(r, 'github_unavailable', '/edit/?q=%E4%B8%AD%E6%96%87');
     assert.equal(r.headers.get('Location').includes('provider-detail'), false, label);
-    assert.equal(r.headers.get('Location').includes('gho_test_secret_token'), false, label);
-    assert.equal(r.headers.get('Location').includes('github-client-secret'), false, label);
+    assert.equal(r.headers.get('Location').includes(GITHUB_ACCESS_TOKEN), false, label);
+    assert.equal(r.headers.get('Location').includes(GITHUB_CLIENT_SECRET), false, label);
     assert.notEqual(sql2.prepare('SELECT used_at FROM account_oauth_states WHERE state_hash=?').get(sha256(flow.params.get('state'))).used_at, null, label);
     assert.equal(sql2.prepare('SELECT count(*) AS n FROM account_users').get().n, 0, label);
     assert.equal(sql2.prepare('SELECT count(*) AS n FROM account_sessions').get().n, 0, label);
@@ -1161,7 +1172,7 @@ test('GitHub 回调可恢复错误仅对已验证消费的 state/binding 转站�
     'ctamap.auth.github_callback_fetch_failed stage=token error=TimeoutError',
     'ctamap.auth.github_callback_fetch_failed stage=user error=TimeoutError',
   ]);
-  assert.equal(capturedWarnings.join('\n').includes('gho_test_secret_token'), false);
+  assert.equal(capturedWarnings.join('\n').includes(GITHUB_ACCESS_TOKEN), false);
   sql2.close();
 
   // 3) A failed callback must not invalidate an existing valid session.
@@ -1185,61 +1196,26 @@ test('GitHub 回调可恢复错误仅对已验证消费的 state/binding 转站�
   assert.equal(sql3.prepare('SELECT count(*) AS n FROM account_sessions').get().n, 1);
   sql3.close();
 
-  // 4) Worker on the production canonical pair redirects in-site on failure,
-  //    while a www callback remains a JSON 403 without a Location.
+  // A previously issued, valid state must remain untouched at the retired boundary.
   const sql4 = freshDb();
-  const env4 = envFor(sql4, {
-    AUTH_ORIGIN: 'https://shengshixian.com',
-    PUBLIC_ORIGIN: 'https://shengshixian.com',
-  });
   const apex = 'https://shengshixian.com';
-  const www = 'https://www.shengshixian.com';
-  const workerCalls = mockGithubStep('token', () => { throw new DOMException('timeout', 'TimeoutError'); });
-  let res = await worker.fetch(new Request(`${apex}/api/auth/github?returnTo=%2Fedit%2F`), env4, {});
-  assert.equal(res.status, 302);
-  const authorize = new URL(res.headers.get('Location'));
-  const workerState = authorize.searchParams.get('state');
-  const workerBinding = /ctamap_oauth_state=([A-Za-z0-9_-]{43})/.exec(res.headers.get('Set-Cookie') || '')[1];
-  // Ambiguous error+code through the Worker stays JSON 400 without consuming
-  // state or touching the provider.
-  res = await worker.fetch(new Request(`${apex}/api/auth/callback/github?error=access_denied&code=gh-code-ambiguous&state=${workerState}`, {
-    headers: { Cookie: `ctamap_oauth_state=${workerBinding}` },
-  }), env4, {});
-  assert.equal(res.status, 400);
-  assert.equal(res.headers.get('Location'), null);
-  assert.equal((await res.json()).error, '授权参数无效');
+  const env4 = envFor(sql4, { AUTH_ORIGIN: apex, PUBLIC_ORIGIN: apex });
+  const pending = await auth(env4, '/api/auth/github?returnTo=%2Fedit%2F', { urlOrigin: apex });
+  assert.equal(pending.status, 302);
+  const workerState = new URL(pending.headers.get('Location')).searchParams.get('state');
+  const binding = /ctamap_oauth_state=([A-Za-z0-9_-]{43})/.exec(pending.headers.get('Set-Cookie'))[1];
+  const workerCalls = mockGithubStep('token', () => { throw new Error('unexpected exchange'); });
+  for (const host of [apex, 'https://www.shengshixian.com']) {
+    for (const query of ['error=access_denied', 'error=access_denied&code=ambiguous', 'code=gh-code-1']) {
+      await assertRetired(env4, new Request(`${host}/api/auth/callback/github?${query}&state=${workerState}`, {
+        headers: { Cookie: `ctamap_oauth_state=${binding}` },
+      }));
+    }
+  }
   assert.equal(workerCalls.length, 0);
   assert.equal(sql4.prepare('SELECT used_at FROM account_oauth_states').get().used_at, null);
-  res = await worker.fetch(new Request(`${apex}/api/auth/callback/github?code=gh-code-1&state=${workerState}`, {
-    headers: { Cookie: `ctamap_oauth_state=${workerBinding}` },
-  }), env4, {});
-  const failureBody = await res.text();
-  assert.equal(res.status, 302);
-  const failure = assertGithubFailureRedirect({
-    status: res.status,
-    text: failureBody,
-    data: null,
-    headers: res.headers,
-  }, 'github_unavailable', '/edit/', apex);
-  assert.equal(failure.origin, apex);
-  assert.match(res.headers.get('Cache-Control') || '', /no-store/i);
-  assert.equal(res.headers.get('Referrer-Policy'), 'no-referrer');
-
-  const secondWorker = await worker.fetch(new Request(`${apex}/api/auth/github?returnTo=%2F`), env4, {});
-  assert.equal(secondWorker.status, 302);
-  const secondState = new URL(secondWorker.headers.get('Location')).searchParams.get('state');
-  const secondBinding = /ctamap_oauth_state=([A-Za-z0-9_-]{43})/.exec(secondWorker.headers.get('Set-Cookie') || '')[1];
-  res = await worker.fetch(new Request(`${www}/api/auth/callback/github?code=gh-code-2&state=${secondState}`, {
-    headers: { Cookie: `ctamap_oauth_state=${secondBinding}` },
-  }), env4, {});
-  assert.equal(res.status, 403);
-  assert.equal(res.headers.get('Location'), null);
+  assert.equal(sql4.prepare('SELECT count(*) AS n FROM account_users').get().n, 0);
   sql4.close();
-
-  // 5) In-site login page owns the fixed error-code mapping (no provider text echoed).
-  const loginView = readFileSync(new URL('../src/accounts/LoginView.vue', import.meta.url), 'utf8');
-  assert.match(loginView, /github_cancelled:\s*'已取消 GitHub 授权/);
-  assert.match(loginView, /github_unavailable:\s*'GitHub 登录暂时未能完成，请重试/);
 });
 
 test('GitHub 可信邮箱键阻止同人跨登录自审，独立审核与失败拒绝', async () => {
@@ -1283,20 +1259,22 @@ test('GitHub 可信邮箱键阻止同人跨登录自审，独立审核与失败�
   sql.close();
 });
 
-function workerRequest(path, { method = 'GET', headers = {}, body, origin = ORIGIN } = {}) {
-  const h = new Headers(headers);
-  if (method === 'POST') {
-    if (!h.has('Origin')) h.set('Origin', origin);
-    if (body !== undefined && !h.has('Content-Type')) h.set('Content-Type', 'application/json');
+async function assertRetired(env, request) {
+  const res = await worker.fetch(request, env, {});
+  assert.equal(res.status, 404, `${request.method} ${new URL(request.url).pathname}`);
+  for (const name of ['Location', 'Set-Cookie', 'Access-Control-Allow-Origin', 'X-CTAmap-Site']) {
+    assert.equal(res.headers.get(name), null, name);
   }
-  return new Request(`${ORIGIN}${path}`, {
-    method,
-    headers: h,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  assert.match(res.headers.get('Cache-Control') || '', /no-store/i);
+  if (new URL(request.url).pathname.startsWith('/api/')) {
+    assert.ok(res.headers.get('Content-Type').startsWith('application/json'));
+    const body = await res.json();
+    assert.equal(typeof body.error, 'string');
+    for (const key of ['user', 'role', 'authenticated', 'providers']) assert.equal(key in body, false);
+  }
 }
 
-test('与 Worker/Access/提案集成：账号仅 user、跨方式独立审核、旧会话兼容', async () => {
+test('已退役的公开入口与独立审阅授权：保留历史身份隔离和自审保护', async () => {
   const sql = new DatabaseSync(':memory:');
   const issuer = 'https://team-accounts.cloudflareaccess.com';
   const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -1315,7 +1293,7 @@ test('与 Worker/Access/提案集成：账号仅 user、跨方式独立审核、
   sql.exec(`CREATE TABLE users(id TEXT PRIMARY KEY,role TEXT,disabled INTEGER);
     CREATE TABLE sessions(hash TEXT PRIMARY KEY,user_id TEXT,expires_at TEXT);`);
   sql.prepare('INSERT INTO users VALUES(?,?,0)').run('legacy-user', 'reviewer');
-  const legacyToken = 'l'.repeat(43);
+  const legacyToken = randomBytes(32).toString('base64url');
   sql.prepare('INSERT INTO sessions VALUES(?,?,?)').run(sha256(legacyToken), 'legacy-user', '2099-01-01T00:00:00.000Z');
 
   const feature = {
@@ -1330,20 +1308,6 @@ test('与 Worker/Access/提案集成：账号仅 user、跨方式独立审核、
     year: 1950, level: 'county', province: '110000', feature,
   });
   const nativeReads = [];
-  const resendCalls = [];
-  globalThis.fetch = async (url, options = {}) => {
-    const key = String(url);
-    if (key === `${issuer}/cdn-cgi/access/certs`) {
-      return Response.json({ keys: [jwk] });
-    }
-    if (key === RESEND_URL) {
-      const payload = JSON.parse(options.body);
-      resendCalls.push(payload);
-      return Response.json({ id: 'email-1' });
-    }
-    throw new Error(`unexpected fetch ${key}`);
-  };
-
   const env = {
     DB: d1(sql),
     DATA: { async get(key) {
@@ -1358,60 +1322,82 @@ test('与 Worker/Access/提案集成：账号仅 user、跨方式独立审核、
     } },
     PUBLIC_ORIGIN: ORIGIN,
     AUTH_ORIGIN: ORIGIN,
-    RESEND_API_KEY: 're_test_secret_key',
+    RESEND_API_KEY,
     AUTH_EMAIL_FROM: 'CTAmap <noreply@example.test>',
-    GITHUB_CLIENT_ID: 'github-client-id',
-    GITHUB_CLIENT_SECRET: 'github-client-secret',
+    GITHUB_CLIENT_ID,
+    GITHUB_CLIENT_SECRET,
     PROPOSALS_POSTING_MODE: 'authenticated',
     ACCESS_ISSUER: issuer,
     ACCESS_AUD: 'aud-main',
     ACCESS_REVIEWER_EMAILS: 'reviewer@example.com,reviewer2@example.com',
   };
 
-  async function call(path, { method = 'GET', headers = {}, body } = {}) {
-    const res = await worker.fetch(workerRequest(path, { method, headers, body }), env, {});
-    const text = await res.text();
-    let data = null;
-    try { data = JSON.parse(text); } catch { /* html */ }
-    return { status: res.status, data, text, headers: res.headers };
+  async function call(path, options) {
+    const res = await worker.fetch(makeRequest(path, options), env, {});
+    return { status: res.status, data: await res.json() };
   }
 
-  // Email login through the Worker; provider flags reflect real config.
-  let r = await call('/api/auth/session');
-  assert.equal(r.status, 200);
-  assert.deepEqual(r.data, { user: null, providers: { email: true, github: true } });
-  r = await call('/api/auth/email/start', { method: 'POST', body: { email: 'reviewer@example.com' } });
-  assert.equal(r.status, 200);
-  assert.deepEqual(r.data, { ok: true });
-  assert.equal(resendCalls.length, 1);
-  const code = /\b(\d{6})\b/.exec(resendCalls[0].text)[1];
-  r = await call('/api/auth/email/verify', { method: 'POST', body: { email: 'reviewer@example.com', code } });
-  assert.equal(r.status, 200);
-  assert.deepEqual(Object.keys(r.data), ['user']);
-  const reviewerEmail = r.data.user;
-  const accountToken = /ctamap_auth=([A-Za-z0-9_-]{43})/.exec(r.headers.get('Set-Cookie'))[1];
-  const accountCookie = { Cookie: `ctamap_auth=${accountToken}` };
+  // The existing account is an internal fixture, never created through the Worker.
+  const existing = await loginEmail(env, 'reviewer@example.com');
+  globalThis.fetch = async (url) => {
+    if (String(url) === `${issuer}/cdn-cgi/access/certs`) return Response.json({ keys: [jwk] });
+    throw new Error('unexpected provider request');
+  };
+  const reviewerEmail = existing.data.user;
+  const accountCookie = cookieHeader(existing.token);
+  const legacyCookie = { Cookie: `ctamap_session=${legacyToken}` };
+  const sameReviewerJwt = jwt('reviewer@example.com', 'sub-reviewer');
+  const reviewerHeaders = { 'Cf-Access-Jwt-Assertion': sameReviewerJwt };
+  const invalidHeaders = { 'Cf-Access-Jwt-Assertion': 'invalid.jwt.token', ...accountCookie };
+  const aliceHeaders = { 'Cf-Access-Jwt-Assertion': jwt('alice@example.com', 'sub-alice') };
+  for (const headers of [accountCookie, legacyCookie, reviewerHeaders, invalidHeaders, aliceHeaders]) {
+    for (const path of ['/api/session', '/api/auth/session']) {
+      await assertRetired(env, makeRequest(path, { headers }));
+    }
+  }
+  assert.equal((await sessionRoute(env, '/api/session', { headers: accountCookie })).data.role, 'user');
+  assert.equal((await sessionRoute(env, '/api/session', { headers: reviewerHeaders })).data.role, 'reviewer');
+  assert.equal((await sessionRoute(env, '/api/session', { headers: aliceHeaders })).data.role, 'user');
+  assert.deepEqual((await sessionRoute(env, '/api/session', { headers: invalidHeaders })).data,
+    { authenticated: false, role: null });
 
-  // Account gets role user even though the email is in ACCESS_REVIEWER_EMAILS.
-  r = await call('/api/session', { headers: accountCookie });
-  assert.deepEqual(r.data, { authenticated: true, role: 'user' });
-  r = await call('/api/auth/session', { headers: accountCookie });
-  assert.deepEqual(r.data.user, reviewerEmail);
-
-  // Account can submit a proposal owned by its stable ID.
   const proposal = {
     year: 1950, level: 'county', province: '110000', featureId: 'a1',
     field: 'name', newValue: '新名称', reason: '依据', source: '来源',
   };
-  r = await call('/api/proposals', { method: 'POST', headers: accountCookie, body: proposal });
+  let r = await call('/api/proposals', { method: 'POST', headers: accountCookie, body: proposal });
+  assert.equal(r.status, 400, '旧账号不能替代访客联系方式');
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM web_proposals').get().n, 0);
+  sql.exec(readFileSync(new URL('./migrations/010_contribution_review.sql', import.meta.url), 'utf8'));
+  env.DB.batch = async (statements) => {
+    sql.exec('BEGIN');
+    try {
+      const results = [];
+      for (const statement of statements) results.push(await statement.run());
+      sql.exec('COMMIT');
+      return results;
+    } catch (error) {
+      sql.exec('ROLLBACK');
+      throw error;
+    }
+  };
+  r = await call('/api/proposals', { method: 'POST', headers: accountCookie,
+    body: { ...proposal, username: '研究者', email: 'guest@example.test' } });
   assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.equal(r.data.proposal.status, 'pending');
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM web_proposals').get().n, 0);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM contribution_items').get().n, 1);
+  assert.equal(sql.prepare('SELECT email FROM contribution_contacts').get().email, 'guest@example.test');
   assert.ok(nativeReads.includes('native-features/index.json'));
   assert.ok(nativeReads.includes('.native-features-manifest.json'));
   assert.ok(nativeReads.includes('native-features/shards/1950/county/110000.json'));
   assert.equal(nativeReads.some((key) => key.startsWith('packages/')), false);
-  const id = r.data.proposal.id;
-  assert.equal(sql.prepare('SELECT owner FROM web_proposals WHERE id=?').get(id).owner, reviewerEmail.id);
 
+  // Historical reviews use a separate pre-existing row, never a guest queue item.
+  const { id } = sql.prepare(`INSERT INTO web_proposals(owner,year,level,province,feature_id,name,field,
+    old_value,new_value,reason,source,status,dedupe_key,created_at)
+    VALUES(?,1950,'county','110000','a1','原名称','note',NULL,'旧提案','依据','来源','pending','legacy-1','2020-01-01')
+    RETURNING id`).get(reviewerEmail.id);
   // Account role user cannot access review queue or decide reviews.
   assert.equal((await call('/api/reviews?status=pending', { headers: accountCookie })).status, 403);
   assert.equal((await call('/api/reviews', {
@@ -1420,7 +1406,6 @@ test('与 Worker/Access/提案集成：账号仅 user、跨方式独立审核、
 
   // Access reviewer with the same verified email shares the canonical ID, so
   // switching to Access cannot bypass independent review.
-  const sameReviewerJwt = jwt('reviewer@example.com', 'sub-reviewer');
   r = await call('/api/reviews', {
     method: 'POST',
     headers: { 'Cf-Access-Jwt-Assertion': sameReviewerJwt },
@@ -1428,7 +1413,6 @@ test('与 Worker/Access/提案集成：账号仅 user、跨方式独立审核、
   });
   assert.equal(r.status, 403);
   assert.equal(r.data.error, '不能审阅自己的提案');
-  assert.equal((await call('/api/session', { headers: { 'Cf-Access-Jwt-Assertion': sameReviewerJwt } })).data.role, 'reviewer');
 
   // A different Access reviewer still has independent review authority.
   const reviewer2Jwt = jwt('reviewer2@example.com', 'sub-reviewer-2');
@@ -1440,42 +1424,18 @@ test('与 Worker/Access/提案集成：账号仅 user、跨方式独立审核、
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal(r.data.proposal.status, 'accepted');
 
-  // Invalid Access JWT fails closed even when a valid account cookie is also sent.
-  r = await call('/api/session', {
-    headers: { 'Cf-Access-Jwt-Assertion': 'invalid.jwt.token', ...accountCookie },
-  });
-  assert.deepEqual(r.data, { authenticated: false, role: null });
-
-  // Legacy cookie keeps authenticating and is not cleared by account logout,
-  // but in public mode it must not carry reviewer/admin review authority.
-  r = await call('/api/session', { headers: { Cookie: `ctamap_session=${legacyToken}` } });
-  assert.deepEqual(r.data, { authenticated: true, role: 'user' });
-  assert.equal((await call('/api/reviews?status=pending', {
-    headers: { Cookie: `ctamap_session=${legacyToken}` },
-  })).status, 403);
-  r = await call('/api/auth/logout', { method: 'POST', headers: accountCookie });
-  assert.equal(r.status, 200);
-  assert.deepEqual(r.data, { ok: true });
-  assert.equal(r.headers.get('Set-Cookie').includes('ctamap_session'), false);
-  r = await call('/api/session', { headers: { Cookie: `ctamap_session=${legacyToken}` } });
-  assert.deepEqual(r.data, { authenticated: true, role: 'user' });
-  r = await call('/api/session', { headers: accountCookie });
-  assert.deepEqual(r.data, { authenticated: false, role: null });
-
-  // Access identity itself still authenticates users with an Access JWT.
-  const aliceJwt = jwt('alice@example.com', 'sub-alice');
-  r = await call('/api/session', { headers: { 'Cf-Access-Jwt-Assertion': aliceJwt } });
-  assert.deepEqual(r.data, { authenticated: true, role: 'user' });
-  r = await call('/api/auth/session', { headers: { 'Cf-Access-Jwt-Assertion': aliceJwt } });
-  assert.equal(r.data.user.id, `email:${sha256('email\x00alice@example.com')}`);
-  assert.equal(r.data.user.name, 'alice');
-  assert.equal(r.data.user.name.includes('@'), false);
-  // Direct handleAuth also resolves existing cloud identities.
-  const direct = await handleAuth(makeRequest('/api/auth/session', {
-    headers: { 'Cf-Access-Jwt-Assertion': aliceJwt },
-  }), env);
-  assert.equal((await direct.json()).user.id, `email:${sha256('email\x00alice@example.com')}`);
-
+  assert.equal((await call('/api/reviews?status=pending', { headers: invalidHeaders })).status, 403);
+  assert.equal((await sessionRoute(env, '/api/session', { headers: legacyCookie })).data.role, 'user');
+  assert.equal((await call('/api/reviews?status=pending', { headers: legacyCookie })).status, 403);
+  for (const headers of [accountCookie, legacyCookie]) {
+    for (const path of ['/api/admin/contributions', '/api/admin/messages', '/api/v1/review-queue', '/api/clues?review=1']) {
+      const denied = await call(path, { headers });
+      assert.ok([401, 403].includes(denied.status), `${path}: ${denied.status}`);
+    }
+  }
+  await assertRetired(env, makeRequest('/api/auth/logout', { method: 'POST', headers: accountCookie }));
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM sessions').get().n, 1);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM account_sessions').get().n, 1);
   sql.close();
 });
 
@@ -1642,43 +1602,21 @@ test('GitHub OAuth 正式双宿主：www 规范化至裸域、新回调合同、
   sql.close();
 });
 
-test('Worker 正常入口：www 登录规范到裸域、新回调路径完成换票', async () => {
+test('Worker 双宿主均拒绝 OAuth 入口与回调，不发出授权请求', async () => {
   const sql = freshDb();
-  const env = envFor(sql, {
-    AUTH_ORIGIN: 'https://www.shengshixian.com',
-    PUBLIC_ORIGIN: 'https://www.shengshixian.com',
-  });
-  const calls = mockGithub();
-  const apex = 'https://shengshixian.com';
   const www = 'https://www.shengshixian.com';
-
-  let res = await worker.fetch(new Request(`${www}/api/auth/github?returnTo=%2Fedit%2F%3Fq%3D%E4%B8%AD%E6%96%87`), env, {});
-  assert.equal(res.status, 302);
-  const bounce = new URL(res.headers.get('Location'));
-  assert.equal(bounce.origin, apex);
-  assert.equal(bounce.pathname, '/api/auth/github');
-  assert.equal(bounce.searchParams.get('returnTo'), '/edit/?q=%E4%B8%AD%E6%96%87');
-  assert.equal(res.headers.get('Set-Cookie'), null);
-  assert.equal(sql.prepare('SELECT count(*) AS n FROM account_oauth_states').get().n, 0);
-
-  res = await worker.fetch(new Request(`${bounce.origin}${bounce.pathname}${bounce.search}`), env, {});
-  assert.equal(res.status, 302);
-  const authorize = new URL(res.headers.get('Location'));
-  assert.equal(authorize.searchParams.get('redirect_uri'), `${apex}/api/auth/callback/github`);
-  const state = authorize.searchParams.get('state');
-  const binding = /ctamap_oauth_state=([A-Za-z0-9_-]{43})/.exec(res.headers.get('Set-Cookie') || '')[1];
-  const oauthCookie = { Cookie: `ctamap_oauth_state=${binding}` };
-
-  res = await worker.fetch(new Request(`${apex}/api/auth/callback/github?code=gh-code-1&state=${state}`, { headers: oauthCookie }), env, {});
-  assert.equal(res.status, 302, await res.clone().text());
-  assert.equal(res.headers.get('Location'), '/edit/?q=%E4%B8%AD%E6%96%87');
-  assert.equal(res.headers.get('Location').includes('%25'), false);
-  const setCookie = res.headers.get('Set-Cookie') || '';
-  assert.match(setCookie, /ctamap_auth=[A-Za-z0-9_-]{43};/);
-  assert.equal(/\bDomain=/i.test(setCookie), false);
-  const tokenCall = calls.find((c) => c.url === GITHUB_TOKEN_URL);
-  assert.equal(new URLSearchParams(tokenCall.options.body).get('redirect_uri'), `${apex}/api/auth/callback/github`);
-  assert.equal(new URLSearchParams(tokenCall.options.body).get('code_verifier'), sql.prepare('SELECT code_verifier FROM account_oauth_states').get().code_verifier);
+  const env = envFor(sql, { AUTH_ORIGIN: www, PUBLIC_ORIGIN: www });
+  const calls = mockGithub();
+  for (const host of [www, 'https://shengshixian.com']) {
+    for (const path of ['/api/auth/github?returnTo=%2Fedit%2F%3Fq%3D%E4%B8%AD%E6%96%87',
+      '/api/auth/callback/github?code=gh-code-1&state=old', '/api/auth/github/callback?code=gh-code-1&state=old']) {
+      await assertRetired(env, new Request(host + path));
+    }
+  }
+  assert.equal(calls.length, 0);
+  for (const table of ['account_oauth_states', 'account_sessions', 'account_users']) {
+    assert.equal(sql.prepare(`SELECT count(*) AS n FROM ${table}`).get().n, 0);
+  }
   sql.close();
 });
 
@@ -1743,222 +1681,48 @@ test('returnTo 边界：锚点原样保留、规范化 // 路径与不可信入�
   sql2.close();
 });
 
-test('邮箱登录双宿主：www /login/ 在生产 apex+www 组合下规范到裸域，裸域提供登录壳', async () => {
+test('双宿主及各来源配置均不提供登录页、回跳或静态壳', async () => {
   const sql = freshDb();
-  const html = '<!doctype html><html><head></head><body><div id="app"></div></body></html>';
-  const assets = {
-    async fetch(request) {
-      return new Response(request.method === 'HEAD' ? null : html, {
-        status: 200,
-        headers: { 'Content-Type': 'text/html; charset=utf-8' },
-      });
-    },
-  };
   const apex = 'https://shengshixian.com';
   const www = 'https://www.shengshixian.com';
-  const env = envFor(sql, { AUTH_ORIGIN: apex, PUBLIC_ORIGIN: www, ASSETS: assets });
-  for (const path of ['/login/?returnTo=%2Fclues%2F', '/login?returnTo=%2Fclues%2F', '/login/index.html?returnTo=%2Fclues%2F']) {
-    for (const method of ['GET', 'HEAD']) {
-      const res = await worker.fetch(new Request(`${www}${path}`, { method }), env, {});
-      assert.equal(res.status, 302, `${method} ${path}`);
-      assert.equal(res.headers.get('Location'), `${apex}/login/?returnTo=%2Fclues%2F`, `${method} ${path}`);
-      assert.equal(res.headers.get('Set-Cookie'), null, `${method} ${path}`);
+  let assetReads = 0;
+  const ASSETS = { async fetch() { assetReads++; return new Response('<div id="app"></div>'); } };
+  for (const [AUTH_ORIGIN, PUBLIC_ORIGIN] of [
+    [apex, www], [www, www], [undefined, www], [www, apex], [undefined, apex],
+    [`${apex}/`, www], ['not-a-valid-origin', www],
+  ]) {
+    const env = envFor(sql, { AUTH_ORIGIN, PUBLIC_ORIGIN, ASSETS });
+    for (const host of [www, apex]) {
+      for (const path of ['/login', '/login/', '/login/index.html', '/login/?returnTo=%2Fclues%2F',
+        '/login/?returnTo=https%3A%2F%2Fevil.example%2F', '/login/?returnTo=%2F%2Fevil.example%2Fx']) {
+        for (const method of ['GET', 'HEAD']) await assertRetired(env, new Request(host + path, { method }));
+      }
     }
   }
-  // External-looking returnTo values are preserved only as apex query data;
-  // the browser is never redirected off-site (the login page sanitizes it).
-  for (const value of ['https%3A%2F%2Fevil.example%2F', '%2F%2Fevil.example%2Fx', '%2Fclues%2F%3Fq%3D%E4%B8%AD%E6%96%87']) {
-    const res = await worker.fetch(new Request(`${www}/login/?returnTo=${value}`, { method: 'GET' }), env, {});
-    assert.equal(res.status, 302);
-    const location = new URL(res.headers.get('Location'));
-    assert.equal(location.origin, apex);
-    assert.equal(location.pathname, '/login/');
-    assert.equal(location.search, `?returnTo=${value}`);
-    assert.equal(res.headers.get('Set-Cookie'), null);
-  }
-  const apexRes = await worker.fetch(new Request(`${apex}/login/?returnTo=%2Fclues%2F`, { method: 'GET' }), env, {});
-  assert.equal(apexRes.status, 200);
-  assert.equal(apexRes.headers.get('Location'), null);
-  assert.equal(apexRes.headers.get('X-CTAmap-Site'), 'next');
-  assert.equal(apexRes.headers.get('X-Robots-Tag'), 'noindex, nofollow');
-  // Anonymous GET login shell is read-only: no cookies, accounts, or provider calls.
+  assert.equal(assetReads, 0);
   assert.equal(sql.prepare('SELECT count(*) AS n FROM account_users').get().n, 0);
   assert.equal(sql.prepare('SELECT count(*) AS n FROM account_sessions').get().n, 0);
   sql.close();
 });
 
-test('邮箱登录双宿主：混淆 PUBLIC_ORIGIN/AUTH_ORIGIN 时保持实际可信 origin 与安全边界', async () => {
+test('双宿主邮箱入口已退役，配置邮件服务也不会发码或注册', async () => {
   const sql = freshDb();
-  const html = '<!doctype html><html><head></head><body><div id="app"></div></body></html>';
-  const assets = {
-    async fetch(request) {
-      return new Response(request.method === 'HEAD' ? null : html, {
-        status: 200,
-        headers: { 'Content-Type': 'text/html; charset=utf-8' },
-      });
-    },
-  };
   const apex = 'https://shengshixian.com';
   const www = 'https://www.shengshixian.com';
-  const page = (env, origin) => worker.fetch(new Request(`${origin}/login/?returnTo=%2Fclues%2F`, { method: 'GET' }), env, {});
-
-  // Trusted auth origin is www (explicit AUTH_ORIGIN=www or fallback PUBLIC_ORIGIN=www):
-  // do not bounce www to apex, because apex is not the trusted email POST origin.
-  for (const env of [
-    envFor(sql, { AUTH_ORIGIN: www, PUBLIC_ORIGIN: www, ASSETS: assets }),
-    envFor(sql, { AUTH_ORIGIN: undefined, PUBLIC_ORIGIN: www, ASSETS: assets }),
-    envFor(sql, { AUTH_ORIGIN: www, PUBLIC_ORIGIN: apex, ASSETS: assets }),
-  ]) {
-    const wwwRes = await page(env, www);
-    assert.equal(wwwRes.status, 200);
-    assert.equal(wwwRes.headers.get('Location'), null);
-    assert.equal(wwwRes.headers.get('X-CTAmap-Site'), 'next');
-    const apexRes = await page(env, apex);
-    assert.equal(apexRes.status, 200);
-    assert.equal(apexRes.headers.get('Location'), null);
-  }
-
-  // Trusted auth origin is apex with PUBLIC_ORIGIN=apex (or trailing slash normalization):
-  // www login still moves to the trusted apex.
-  for (const env of [
-    envFor(sql, { AUTH_ORIGIN: undefined, PUBLIC_ORIGIN: apex, ASSETS: assets }),
-    envFor(sql, { AUTH_ORIGIN: `${apex}/`, PUBLIC_ORIGIN: www, ASSETS: assets }),
-  ]) {
-    const wwwRes = await page(env, www);
-    assert.equal(wwwRes.status, 302);
-    assert.equal(wwwRes.headers.get('Location'), `${apex}/login/?returnTo=%2Fclues%2F`);
-    assert.equal(wwwRes.headers.get('Set-Cookie'), null);
-  }
-
-  // Invalid auth origin never crashes or redirects off the requested host.
-  const invalid = envFor(sql, { AUTH_ORIGIN: 'not-a-valid-origin', PUBLIC_ORIGIN: www, ASSETS: assets });
-  const invalidRes = await page(invalid, www);
-  assert.equal(invalidRes.status, 200);
-  assert.equal(invalidRes.headers.get('Location'), null);
-  assert.equal(sql.prepare('SELECT count(*) AS n FROM account_users').get().n, 0);
-  sql.close();
-});
-
-test('邮箱登录完整正向：www按钮入口 -> 规范 apex 登录 -> 合成 OTP 首次/再次登录', async () => {
-  const sql = freshDb();
-  const html = '<!doctype html><html><head></head><body><div id="app"></div></body></html>';
-  const assets = {
-    async fetch(request) {
-      return new Response(request.method === 'HEAD' ? null : html, {
-        status: 200,
-        headers: { 'Content-Type': 'text/html; charset=utf-8' },
-      });
-    },
-  };
-  const apex = 'https://shengshixian.com';
-  const www = 'https://www.shengshixian.com';
-  const env = tencentSesEnv(sql, { AUTH_ORIGIN: apex, PUBLIC_ORIGIN: www, ASSETS: assets });
+  const env = tencentSesEnv(sql, { AUTH_ORIGIN: apex, PUBLIC_ORIGIN: www });
   const mock = mockTencentSes();
-  const counts = () => ({
-    users: sql.prepare('SELECT count(*) AS n FROM account_users').get().n,
-    identities: sql.prepare('SELECT count(*) AS n FROM account_identities').get().n,
-    sessions: sql.prepare('SELECT count(*) AS n FROM account_sessions').get().n,
-    codes: sql.prepare('SELECT count(*) AS n FROM account_email_codes').get().n,
-  });
   const email = 'normal-user@example.com';
-  const loginPath = '/login/?returnTo=%2Fclues%2F';
-
-  // 1. Normal user clicks the site login button on www (relative /login/?returnTo=...).
-  let res = await worker.fetch(new Request(`${www}${loginPath}`, { method: 'GET' }), env, {});
-  assert.equal(res.status, 302);
-  assert.equal(res.headers.get('Location'), `${apex}${loginPath}`);
-  assert.equal(res.headers.get('Set-Cookie'), null);
-  assert.deepEqual(counts(), { users: 0, identities: 0, sessions: 0, codes: 0 });
+  for (const host of [www, apex]) {
+    await assertRetired(env, new Request(`${host}/login/?returnTo=%2Fclues%2F`));
+    await assertRetired(env, new Request(`${host}/api/auth/session`));
+    for (const [path, body] of [['/api/auth/email/start', { email }], ['/api/auth/email/verify', { email, code: '123456' }]]) {
+      await assertRetired(env, makeRequest(path, { method: 'POST', body, origin: host, urlOrigin: host }));
+    }
+  }
   assert.equal(mock.calls.length, 0);
-
-  // 2. Browser follows to apex login shell; anonymous GET is read-only.
-  res = await worker.fetch(new Request(`${apex}${loginPath}`, { method: 'GET' }), env, {});
-  assert.equal(res.status, 200);
-  assert.equal(res.headers.get('Location'), null);
-  assert.equal(res.headers.get('X-CTAmap-Site'), 'next');
-  assert.equal(res.headers.get('Set-Cookie'), null);
-  assert.deepEqual(counts(), { users: 0, identities: 0, sessions: 0, codes: 0 });
-
-  // 3. Anonymous provider probe on apex.
-  res = await worker.fetch(new Request(`${apex}/api/auth/session`, { method: 'GET' }), env, {});
-  assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { user: null, providers: { email: true, github: false } });
-  assert.equal(res.headers.get('Set-Cookie'), null);
-  assert.deepEqual(counts(), { users: 0, identities: 0, sessions: 0, codes: 0 });
-  assert.equal(mock.calls.length, 0);
-
-  const post = (path, body) => worker.fetch(new Request(`${apex}${path}`, {
-    method: 'POST',
-    headers: {
-      Origin: apex,
-      Referer: `${apex}${loginPath}`,
-      'Sec-Fetch-Site': 'same-origin',
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(body),
-  }), env, {});
-
-  // 4. First login: workspace start -> mock Tencent SES OTP -> verify.
-  res = await post('/api/auth/email/start', { email });
-  assert.equal(res.status, 200, await res.clone().text());
-  assert.equal(mock.calls.length, 1);
-  const firstCode = mock.code;
-  assert.match(firstCode, /^\d{6}$/);
-  assert.equal(res.headers.get('Set-Cookie'), null);
-  assert.equal((await res.text()).includes(firstCode), false);
-  assert.deepEqual(counts(), { users: 0, identities: 0, sessions: 0, codes: 1 });
-
-  res = await post('/api/auth/email/verify', { email, code: firstCode });
-  assert.equal(res.status, 200, await res.clone().text());
-  const firstBody = await res.json();
-  assert.equal(firstBody.user.id, `email:${sha256(`email\x00${email}`)}`);
-  assert.equal(firstBody.user.name, 'normal-user');
-  const firstCookie = res.headers.get('Set-Cookie') || '';
-  assert.match(firstCookie, /^ctamap_auth=[A-Za-z0-9_-]{43};/);
-  assert.match(firstCookie, /HttpOnly/);
-  assert.match(firstCookie, /Secure/);
-  assert.match(firstCookie, /SameSite=Lax/);
-  assert.match(firstCookie, /Path=\//);
-  assert.equal(/\bDomain=/i.test(firstCookie), false);
-  const firstToken = tokenFromSetCookie({ headers: res.headers });
-  assert.match(firstToken, /^[A-Za-z0-9_-]{43}$/);
-  assert.deepEqual(counts(), { users: 1, identities: 1, sessions: 1, codes: 1 });
-
-  // 5. Session read on apex resolves the new account; no cookie is shared to www.
-  res = await worker.fetch(new Request(`${apex}/api/auth/session`, {
-    method: 'GET', headers: { Cookie: `ctamap_auth=${firstToken}` },
-  }), env, {});
-  assert.equal(res.status, 200);
-  assert.equal((await res.json()).user.id, firstBody.user.id);
-  assert.equal(/\bDomain=/i.test(firstCookie), false);
-
-  // 6. Second login (same normal user, next OTP) keeps canonical account and
-  // creates a second host-only session without creating another user/identity.
-  res = await post('/api/auth/email/start', { email });
-  assert.equal(res.status, 200, await res.clone().text());
-  assert.equal(mock.calls.length, 2);
-  const secondCode = mock.code;
-  assert.match(secondCode, /^\d{6}$/);
-  assert.notEqual(secondCode, firstCode);
-  res = await post('/api/auth/email/verify', { email, code: secondCode });
-  assert.equal(res.status, 200, await res.clone().text());
-  const secondBody = await res.json();
-  assert.equal(secondBody.user.id, firstBody.user.id);
-  assert.equal(secondBody.user.name, firstBody.user.name);
-  const secondCookie = res.headers.get('Set-Cookie') || '';
-  assert.match(secondCookie, /^ctamap_auth=[A-Za-z0-9_-]{43};/);
-  assert.match(secondCookie, /HttpOnly/);
-  assert.match(secondCookie, /Secure/);
-  assert.match(secondCookie, /SameSite=Lax/);
-  assert.match(secondCookie, /Path=\//);
-  assert.equal(/\bDomain=/i.test(secondCookie), false);
-  const secondToken = tokenFromSetCookie({ headers: res.headers });
-  assert.notEqual(secondToken, firstToken);
-  assert.deepEqual(counts(), { users: 1, identities: 1, sessions: 2, codes: 2 });
-  // Old code is single-use and cannot mint another cookie.
-  res = await post('/api/auth/email/verify', { email, code: firstCode });
-  assert.equal(res.status, 400);
-  assert.equal(res.headers.get('Set-Cookie'), null);
+  for (const table of ['account_email_codes', 'account_users', 'account_identities', 'account_sessions']) {
+    assert.equal(sql.prepare(`SELECT count(*) AS n FROM ${table}`).get().n, 0);
+  }
   sql.close();
 });
 
@@ -1979,7 +1743,7 @@ test('Cloudflare Email Sending REST 显式切换：假邮件收件箱验证登�
   const payload = call.payload;
   assert.equal(call.url, CLOUDFLARE_SEND_URL);
   assert.equal(call.options.method, 'POST');
-  assert.equal(call.options.headers.Authorization, `Bearer ${CLOUDFLARE_EMAIL_API_TOKEN}`);
+  assert.ok(call.options.headers.Authorization === `Bearer ${CLOUDFLARE_EMAIL_API_TOKEN}`, 'unexpected mock authorization value');
   assert.equal(call.options.headers['Content-Type'], 'application/json');
   assert.equal(call.options.redirect, 'error');
   assert.equal(payload.from, 'CTAmap <noreply@example.test>');
@@ -2053,7 +1817,7 @@ test('Cloudflare REST 配置门禁：未显式切换或未完整配置不标可�
     AUTH_ORIGIN: ORIGIN,
     AUTH_EMAIL_FROM: 'CTAmap <noreply@example.test>',
     CLOUDFLARE_EMAIL_ACCOUNT_ID: CLOUDFLARE_ACCOUNT_ID,
-    CLOUDFLARE_EMAIL_API_TOKEN: CLOUDFLARE_EMAIL_API_TOKEN,
+    CLOUDFLARE_EMAIL_API_TOKEN,
   };
   globalThis.fetch = failingFetch;
   let r = await auth(env, '/api/auth/session');
@@ -2196,7 +1960,7 @@ test('Resend 默认兼容：未设 AUTH_EMAIL_PROVIDER 走 Resend；显式 cloud
   const resend = mockResend();
   let env = envFor(sql, {
     CLOUDFLARE_EMAIL_ACCOUNT_ID: CLOUDFLARE_ACCOUNT_ID,
-    CLOUDFLARE_EMAIL_API_TOKEN: CLOUDFLARE_EMAIL_API_TOKEN,
+    CLOUDFLARE_EMAIL_API_TOKEN,
   });
   let r = await startEmail(env, 'compat@example.com');
   assert.equal(r.status, 200);
@@ -2204,7 +1968,7 @@ test('Resend 默认兼容：未设 AUTH_EMAIL_PROVIDER 走 Resend；显式 cloud
   assert.equal(resend.calls[0].url, RESEND_URL);
   assert.equal(resend.calls[0].payload.from, 'CTAmap <noreply@example.test>');
   assert.deepEqual(resend.calls[0].payload.to, ['compat@example.com']);
-  assert.equal(resend.calls[0].options.headers.Authorization, 'Bearer re_test_secret_key');
+  assert.ok(resend.calls[0].options.headers.Authorization === `Bearer ${RESEND_API_KEY}`, 'unexpected mock authorization value');
   const code = resend.code;
   assert.match(code, /^\d{6}$/);
   r = await auth(env, '/api/auth/email/verify', { method: 'POST', body: { email: 'compat@example.com', code } });
@@ -2217,21 +1981,21 @@ test('Resend 默认兼容：未设 AUTH_EMAIL_PROVIDER 走 Resend；显式 cloud
   env = envFor(sql, {
     AUTH_EMAIL_PROVIDER: 'cloudflare',
     CLOUDFLARE_EMAIL_ACCOUNT_ID: CLOUDFLARE_ACCOUNT_ID,
-    CLOUDFLARE_EMAIL_API_TOKEN: CLOUDFLARE_EMAIL_API_TOKEN,
+    CLOUDFLARE_EMAIL_API_TOKEN,
   });
   r = await startEmail(env, 'switch@example.com');
   assert.equal(r.status, 200);
   assert.equal(cf.calls.length, 1);
   assert.equal(cf.calls[0].url, CLOUDFLARE_SEND_URL);
-  assert.equal(cf.calls[0].options.headers.Authorization, `Bearer ${CLOUDFLARE_EMAIL_API_TOKEN}`);
+  assert.ok(cf.calls[0].options.headers.Authorization === `Bearer ${CLOUDFLARE_EMAIL_API_TOKEN}`, 'unexpected mock authorization value');
   sql.close();
 });
 
 test('Cloudflare email 配置下 GitHub 回归：回调合同、换票、独立身份与 provider flags 不变', async () => {
   const sql = freshDb();
   const env = cloudflareEnv(sql, {
-    GITHUB_CLIENT_ID: 'github-client-id',
-    GITHUB_CLIENT_SECRET: 'github-client-secret',
+    GITHUB_CLIENT_ID,
+    GITHUB_CLIENT_SECRET,
   });
   const ghCalls = mockGithub();
   const ghFetch = globalThis.fetch;
@@ -2300,8 +2064,8 @@ test('Tencent SES 配置门禁：缺 SecretKey/模板/区/发信人不标可用�
   let fetchCalls = 0;
   globalThis.fetch = async () => { fetchCalls += 1; throw new Error('unexpected fetch'); };
   const githubExtra = {
-    GITHUB_CLIENT_ID: 'github-client-id',
-    GITHUB_CLIENT_SECRET: 'github-client-secret',
+    GITHUB_CLIENT_ID,
+    GITHUB_CLIENT_SECRET,
   };
   const disabledCases = [
     { name: 'missing-secret-key', omit: 'TENCENT_SES_SECRET_KEY' },
@@ -2311,7 +2075,7 @@ test('Tencent SES 配置门禁：缺 SecretKey/模板/区/发信人不标可用�
     { name: 'missing-sender', omit: 'AUTH_EMAIL_FROM' },
     { name: 'selector-unset-no-auto-enable', omit: 'AUTH_EMAIL_PROVIDER' },
     { name: 'unknown-provider', extra: { AUTH_EMAIL_PROVIDER: 'unknown-provider' } },
-    { name: 'cloudflare-selector-no-fallback', extra: { AUTH_EMAIL_PROVIDER: 'cloudflare', RESEND_API_KEY: 're_test_secret_key' } },
+    { name: 'cloudflare-selector-no-fallback', extra: { AUTH_EMAIL_PROVIDER: 'cloudflare', RESEND_API_KEY: RESEND_API_KEY } },
     { name: 'region-not-allowed', extra: { TENCENT_SES_REGION: 'ap-shanghai' } },
     { name: 'template-not-positive-decimal', extra: { TENCENT_SES_OTP_TEMPLATE_ID: '0' } },
     { name: 'template-not-decimal', extra: { TENCENT_SES_OTP_TEMPLATE_ID: '12abc' } },
@@ -2351,18 +2115,12 @@ test('Tencent SES 配置门禁：缺 SecretKey/模板/区/发信人不标可用�
   assert.deepEqual(session.data, { user: null, providers: { email: true, github: true } });
   assert.equal(fetchCalls, 0);
 
-  // Form entry state: email form is rendered only when providers.email is true;
-  // the false branch shows the unavailable notice (no clickable send button).
-  const loginView = readFileSync(new URL('../src/accounts/LoginView.vue', import.meta.url), 'utf8');
-  assert.match(loginView, /const emailProvider = computed\(\(\) => ready\.value && authState\.providers\.email === true\)/);
-  assert.match(loginView, /<template v-if="emailProvider">/);
-  assert.match(loginView, /<p v-else class="login-unavailable">邮件登录尚未配置，暂不可用。<\/p>/);
-  const formStart = loginView.indexOf('<template v-if="emailProvider">');
-  const fallback = loginView.indexOf('<p v-else class="login-unavailable">邮件登录尚未配置，暂不可用。</p>');
-  assert.ok(formStart >= 0 && fallback > formStart);
-  const emailFormBlock = loginView.slice(formStart, fallback);
-  assert.match(emailFormBlock, /发送验证码/);
-  assert.match(emailFormBlock, /验证并登录/);
+  // Provider configuration must not restore public registration or discovery.
+  await assertRetired(env, makeRequest('/api/auth/session'));
+  await assertRetired(env, makeRequest('/api/auth/email/start', {
+    method: 'POST', body: { email: 'guest@example.test' },
+  }));
+  assert.equal(fetchCalls, 0);
   sql.close();
 });
 
@@ -2539,8 +2297,8 @@ test('Tencent SES 发送失败与收件人沙箱：明确拒绝清理验证码�
 test('Tencent SES 配置下 GitHub 回归：provider identity、owner 登录路径与跨 provider 不合并不变', async () => {
   const sql = freshDb();
   const env = tencentSesEnv(sql, {
-    GITHUB_CLIENT_ID: 'github-client-id',
-    GITHUB_CLIENT_SECRET: 'github-client-secret',
+    GITHUB_CLIENT_ID,
+    GITHUB_CLIENT_SECRET,
   });
   let r = await auth(env, '/api/auth/session');
   assert.deepEqual(r.data, { user: null, providers: { email: true, github: true } });
@@ -2574,131 +2332,30 @@ test('Tencent SES 配置下 GitHub 回归：provider identity、owner 登录路�
   assert.equal(sql.prepare("SELECT count(*) AS n FROM account_identities WHERE provider='email'").get().n, 1);
   sql.close();
 });
-test('Worker 正常入口合成邮箱：注册→登出撤销→新码复登', async () => {
+test('Worker 不通过旧邮箱接口注册、注销或重发验证码，历史会话与验证码不变', async () => {
   const sql = freshDb();
-  const html = '<!doctype html><html><head></head><body><div id="app"></div></body></html>';
-  const assets = {
-    async fetch(request) {
-      return new Response(request.method === 'HEAD' ? null : html, {
-        status: 200,
-        headers: { 'Content-Type': 'text/html; charset=utf-8' },
-      });
-    },
-  };
-  const apex = 'https://shengshixian.com';
-  const env = tencentSesEnv(sql, { AUTH_ORIGIN: apex, PUBLIC_ORIGIN: apex, ASSETS: assets });
-  const mock = mockTencentSes();
+  const env = tencentSesEnv(sql, { PUBLIC_ORIGIN: ORIGIN });
   const email = 'synthetic-relogin@example.test';
-  const authCookie = (token) => 'ctamap_auth=' + token;
-  const post = (path, body, cookie) => worker.fetch(new Request(`${apex}${path}`, {
-    method: 'POST',
-    headers: {
-      Origin: apex,
-      'Sec-Fetch-Site': 'same-origin',
-      'Content-Type': 'application/json',
-      ...(cookie ? { Cookie: cookie } : {}),
-    },
-    body: JSON.stringify(body),
-  }), env, {});
-  const session = (path, cookie) => worker.fetch(new Request(`${apex}${path}`, {
-    method: 'GET',
-    headers: cookie ? { Cookie: cookie } : {},
-  }), env, {});
-  const counts = () => ({
-    users: sql.prepare('SELECT count(*) AS n FROM account_users').get().n,
-    identities: sql.prepare('SELECT count(*) AS n FROM account_identities').get().n,
-    sessions: sql.prepare('SELECT count(*) AS n FROM account_sessions').get().n,
-    codes: sql.prepare('SELECT count(*) AS n FROM account_email_codes').get().n,
-  });
-
-  // 1. Registration through the normal Worker entry with a synthetic OTP email.
-  let res = await post('/api/auth/email/start', { email });
-  assert.equal(res.status, 200);
-  assert.equal(mock.calls.length, 1);
-  const firstCode = mock.code;
-  assert.match(firstCode, /^\d{6}$/);
-  assert.equal(res.headers.get('Set-Cookie'), null);
-  assert.equal((await res.text()).includes(firstCode), false);
-  const firstAccepted = sql.prepare('SELECT id,provider_message_id,sent_at FROM account_email_codes ORDER BY id DESC LIMIT 1').get();
-  assert.equal(firstAccepted.provider_message_id, 'fixture-ses-message-1');
-  assert.equal(Number.isNaN(Date.parse(firstAccepted.sent_at)), false);
-
-  res = await post('/api/auth/email/verify', { email, code: firstCode });
-  assert.equal(res.status, 200);
-  const firstUser = (await res.json()).user;
-  const firstToken = tokenFromSetCookie({ headers: res.headers });
-  assert.match(firstToken, /^[A-Za-z0-9_-]{43}$/);
-  const firstCookie = authCookie(firstToken);
-  assert.deepEqual(counts(), { users: 1, identities: 1, sessions: 1, codes: 1 });
-
-  res = await session('/api/auth/session', firstCookie);
-  assert.equal(res.status, 200);
-  assert.equal((await res.json()).user.id, firstUser.id);
-
-  // 2. Logout through the normal Worker entry: revoke presented session and clear only ctamap_auth.
-  res = await post('/api/auth/logout', {}, firstCookie);
-  assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { ok: true });
-  const clear = res.headers.get('Set-Cookie') || '';
-  assert.match(clear, /^ctamap_auth=;/);
-  assert.match(clear, /Max-Age=0/);
-  assert.equal(/\bDomain=/i.test(clear), false);
-  assert.notEqual(sql.prepare('SELECT revoked_at FROM account_sessions WHERE hash=?').get(sha256(firstToken)).revoked_at, null);
-  assert.deepEqual(counts(), { users: 1, identities: 1, sessions: 1, codes: 1 });
-
-  res = await session('/api/auth/session', firstCookie);
-  assert.equal(res.status, 200);
-  assert.equal((await res.json()).user, null);
-  res = await session('/api/session', firstCookie);
-  assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { authenticated: false, role: null });
-
-  // 3. Fresh-code re-login through the normal Worker entry; old code remains consumed.
-  res = await post('/api/auth/email/start', { email });
-  assert.equal(res.status, 200);
-  assert.equal(mock.calls.length, 2);
-  const secondCode = mock.code;
-  assert.match(secondCode, /^\d{6}$/);
-  assert.notEqual(secondCode, firstCode);
-  const secondAccepted = sql.prepare('SELECT id,provider_message_id,sent_at,consumed_at FROM account_email_codes ORDER BY id DESC LIMIT 1').get();
-  assert.ok(secondAccepted.id > firstAccepted.id);
-  assert.equal(secondAccepted.provider_message_id, 'fixture-ses-message-2');
-  assert.notEqual(secondAccepted.provider_message_id, firstAccepted.provider_message_id);
-  assert.equal(Number.isNaN(Date.parse(secondAccepted.sent_at)), false);
-  assert.equal(secondAccepted.consumed_at, null);
-
-  res = await post('/api/auth/email/verify', { email, code: firstCode });
-  assert.equal(res.status, 400);
-  assert.equal(res.headers.get('Set-Cookie'), null);
-
-  res = await post('/api/auth/email/verify', { email, code: secondCode });
-  assert.equal(res.status, 200);
-  const secondUser = (await res.json()).user;
-  assert.equal(secondUser.id, firstUser.id);
-  const secondToken = tokenFromSetCookie({ headers: res.headers });
-  assert.match(secondToken, /^[A-Za-z0-9_-]{43}$/);
-  assert.notEqual(secondToken, firstToken);
-  const secondCookie = authCookie(secondToken);
-  assert.deepEqual(counts(), { users: 1, identities: 1, sessions: 2, codes: 2 });
-
-  res = await session('/api/auth/session', secondCookie);
-  assert.equal(res.status, 200);
-  assert.equal((await res.json()).user.id, firstUser.id);
-  res = await session('/api/session', secondCookie);
-  assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { authenticated: true, role: 'user' });
-  res = await session('/api/session', firstCookie);
-  assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { authenticated: false, role: null });
-
-  // New code is single-use and cannot be replayed for another session.
-  res = await post('/api/auth/email/verify', { email, code: secondCode });
-  assert.equal(res.status, 400);
-  assert.equal(res.headers.get('Set-Cookie'), null);
-  assert.deepEqual(counts(), { users: 1, identities: 1, sessions: 2, codes: 2 });
+  const existing = await loginTencentEmail(env, email);
+  const headers = cookieHeader(existing.token);
+  const mock = mockTencentSes();
+  const snapshot = () => ['account_users', 'account_identities', 'account_sessions', 'account_email_codes']
+    .map(table => sql.prepare(`SELECT * FROM ${table}`).all());
+  const before = snapshot();
+  assert.equal(before[2].length, 1);
+  for (const path of ['/api/session', '/api/auth/session']) {
+    await assertRetired(env, makeRequest(path, { headers }));
+  }
+  for (const [path, body] of [
+    ['/api/auth/email/start', { email }], ['/api/auth/email/verify', { email, code: existing.code }],
+    ['/api/auth/logout', {}], ['/api/auth/email/start', { email }],
+  ]) {
+    await assertRetired(env, makeRequest(path, { method: 'POST', headers, body }));
+  }
+  assert.equal(mock.calls.length, 0);
+  assert.deepEqual(snapshot(), before);
   sql.close();
 });
-
 
 test('Cloudflare 合法 success:true 无/非法 message_id：200 成功、元数据可空、验证码可用', async () => {
   for (const item of [

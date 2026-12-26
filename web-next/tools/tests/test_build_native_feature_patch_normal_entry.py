@@ -46,6 +46,7 @@ PRODUCER_NF = TOOL
 BINDING_PY = REPO / "web-next" / "tools" / "native_publication_binding.py"
 JS = FIX / "stable_stringify_check.mjs"
 OUT = None
+_TEMP_ROOT = None
 BASE_VERSION = "a" * 64
 ROOT_SHA = "1" * 64
 MANIFEST_SHA = "2" * 64
@@ -422,7 +423,7 @@ def test_multibatch_cas_and_scope_reuse():
 
 def test_source_snapshot_lock():
     expected = {
-        SERVER_NF: "baedbccaccd256fd97d9cd350771054fe15bec9a986caf33e99aa82ca3a64b28",
+        SERVER_NF: "72e82550332bc94777f65d95f76ea084d17180b816fce400bdce93def32d7dd1",
         PRODUCER_NF: "f37468647bd5bbdc592dce9668b1cf2b15e38d95b84b6aabd401a80d7acbd005",
         BINDING_PY: "229794199058f03b2076a0b5fbf6e6cdf5d634b7c80235be27c3e157a1d42d95",
     }
@@ -430,6 +431,24 @@ def test_source_snapshot_lock():
         normalized = path.read_bytes().replace(b"\r\n", b"\n")
         assert sha256(normalized) == pin, (path, sha256(normalized), pin)
     print("PASS source-snapshot-lock current-F producer+loader pins")
+
+
+def setup_module(module=None):
+    """pytest entry: create the per-run OUT root normally created in main()."""
+    global OUT, _TEMP_ROOT
+    if OUT is None:
+        _TEMP_ROOT = tempfile.mkdtemp(prefix="ctamap-producer-normal-")
+        OUT = Path(_TEMP_ROOT).resolve() / "out"
+        OUT.mkdir(parents=True, exist_ok=True)
+    os.environ["CTAMAP_PATHS_FILE"] = str(runtime_paths_file())
+
+
+def teardown_module(module=None):
+    global OUT, _TEMP_ROOT
+    if _TEMP_ROOT is not None:
+        shutil.rmtree(_TEMP_ROOT, ignore_errors=True)
+        _TEMP_ROOT = None
+        OUT = None
 
 
 def main():

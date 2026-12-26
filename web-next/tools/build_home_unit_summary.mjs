@@ -1,0 +1,175 @@
+#!/usr/bin/env node
+/*
+ * Homepage unit-summary subset generator (statistics loading helper).
+ *
+ * Home.vue only ever asks the unit-summary resolver for {level:'all', scope:'all'}
+ * (three level totals + special counts). The full aggregate module
+ * (src/data/unit-category-summary.js) is ~790 KB raw / ~13.7 KB br because it also
+ * carries every province-code scope and every category bucket for 78 years, and it is
+ * required in full by Atlas/Downloads (scoped + categorical views).
+ *
+ * This generator derives two artifacts from the single trusted source, so the site
+ * keeps exactly one authored business logic and one authored data source:
+ *
+ *   1. src/data/unit-category-summary-home.js
+ *      Home subset: schema/levels/maritime/conventions + years[y][level].all
+ *      (categories retained so resolver output is byte-identical for Home's query).
+ *   2. src/atlas/unitCategorySummaryHome.js
+ *      The canonical resolver source body, copied verbatim from
+ *      src/atlas/unitCategorySummary.js, with the data default bound to the subset.
+ *
+ * Drift is impossible to ship silently: `--check` recomputes both artifacts and
+ * compares bytes; qa/test_v4_startup.mjs also asserts the copied logic block is
+ * byte-identical to the canonical block and that all 78 years resolve identically.
+ *
+ * Usage (from site root):
+ *   node tools/build_home_unit_summary.mjs            # write artifacts
+ *   node tools/build_home_unit_summary.mjs --check    # verify, non-zero on drift
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+import crypto from 'node:crypto'
+import { fileURLToPath } from 'node:url'
+
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+const ROOT = path.resolve(HERE, '..')
+
+export const FULL_DATA_REL = 'src/data/unit-category-summary.js'
+export const LITE_DATA_REL = 'src/data/unit-category-summary-home.js'
+export const CANONICAL_LOGIC_REL = 'src/atlas/unitCategorySummary.js'
+export const HOME_LOGIC_REL = 'src/atlas/unitCategorySummaryHome.js'
+const LEVELS = ['province', 'prefecture', 'county']
+
+function toPosix(value) {
+  return String(value).replace(/\\/g, '/')
+}
+
+// The canonical module's data coupling is this import plus the default parameter name
+// it binds (`defaultUnitCategorySummary`). Feature classification lives below a marker
+// and depends on displayCarriers; the homepage query path above the marker is copied
+// verbatim, so the home bundle never carries unused classification/display-only data.
+const DATA_IMPORT_RE = /^import\s+defaultUnitCategorySummary\s+from\s+'\.\.\/data\/unit-category-summary\.js'\s*$/m
+const DISPLAY_IMPORT_RE = /^import\s+\{\s*isDisplayOnlyPrefecture\s*\}\s+from\s+'\.\/displayCarriers\.js'\s*$/m
+const HOME_SUBSET_MARKER = '// <home-summary-split>'
+
+export function splitCanonicalLogic(source) {
+  if (!DATA_IMPORT_RE.test(source)) {
+    throw new Error('canonical resolver import shape changed; update splitCanonicalLogic')
+  }
+  if (!DISPLAY_IMPORT_RE.test(source)) {
+    throw new Error('canonical displayCarriers import shape changed; update splitCanonicalLogic')
+  }
+  const markerAt = source.indexOf(HOME_SUBSET_MARKER)
+  if (markerAt < 0) throw new Error('canonical home-summary-split marker missing')
+  const tail = source.slice(markerAt)
+  if (!/export function classifyUnitFeature/.test(tail) || !/export function summarizeUnitFeatures/.test(tail)) {
+    throw new Error('classification section must stay below the home-summary-split marker')
+  }
+  // Keep the query path only; drop both imports. `defaultUnitCategorySummary` is the
+  // identifier the pure logic defaults to, so the home module rebinds that same name.
+  const logic = source.slice(0, markerAt)
+    .replace(DATA_IMPORT_RE, '')
+    .replace(DISPLAY_IMPORT_RE, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+  if (/\b(classifyUnitFeature|summarizeUnitFeatures|isDisplayOnlyPrefecture|displayCarriers)\b/.test(logic)) {
+    throw new Error('home summary subset must not reference classification or displayCarriers')
+  }
+  return logic
+}
+
+export function buildLiteData(full) {
+  const years = Object.keys(full.years || {})
+  if (years.length !== 78) throw new Error(`expected 78 years, found ${years.length}`)
+  const lite = {
+    schema: full.schema,
+    generated: full.generated,
+    note: 'Home-only subset of unit-category-summary.v1: per-year per-level "all"-scope buckets only.',
+    levels: full.levels,
+    maritime: full.maritime,
+    conventions: full.conventions,
+    years: {}
+  }
+  for (const year of years) {
+    const row = {}
+    for (const level of LEVELS) {
+      const bucket = full.years[year]?.[level]?.all
+      if (!bucket) throw new Error(`missing ${year}/${level}/all`)
+      row[level] = { all: bucket }
+    }
+    lite.years[year] = row
+  }
+  return lite
+}
+
+export function renderLiteModule(full, lite) {
+  const sourceSha = crypto.createHash('sha256').update(JSON.stringify(full)).digest('hex')
+  return [
+    '// Generated by tools/build_home_unit_summary.mjs; do not edit by hand.',
+    '// Homepage subset of the unit-category summary aggregates (level totals + special',
+    '// counts per year). Full scoped/category data stays in unit-category-summary.js',
+    '// for Atlas/Downloads. Source sha256: ' + sourceSha,
+    'const unitCategorySummaryHome = ' + JSON.stringify(lite),
+    '',
+    'export default unitCategorySummaryHome'
+  ].join('\n') + '\n'
+}
+
+export function renderLogicModule(canonicalSource, lite) {
+  const logic = splitCanonicalLogic(canonicalSource)
+  const header = [
+    '// Generated by tools/build_home_unit_summary.mjs; do not edit by hand.',
+    '// Homepage query path copied verbatim from src/atlas/unitCategorySummary.js (single',
+    '// authored implementation); only the default data binding differs. Feature',
+    '// classification and display-carrier matching are intentionally omitted.',
+    "import homeUnitCategorySummary from '../data/unit-category-summary-home.js'",
+    '',
+    'const defaultUnitCategorySummary = homeUnitCategorySummary',
+    ''
+  ].join('\n')
+  void lite
+  return header + logic + '\n'
+}
+
+export function generate({ root = ROOT } = {}) {
+  const fullSource = fs.readFileSync(path.join(root, FULL_DATA_REL), 'utf8')
+  const canonicalSource = fs.readFileSync(path.join(root, CANONICAL_LOGIC_REL), 'utf8')
+  const full = JSON.parse(fullSource.slice(fullSource.indexOf('{'), fullSource.lastIndexOf('}') + 1))
+  const lite = buildLiteData(full)
+  return {
+    liteModule: renderLiteModule(full, lite),
+    logicModule: renderLogicModule(canonicalSource, lite),
+    lite
+  }
+}
+
+function main() {
+  const check = process.argv.includes('--check')
+  const { liteModule, logicModule, lite } = generate()
+  const litePath = path.join(ROOT, LITE_DATA_REL)
+  const logicPath = path.join(ROOT, HOME_LOGIC_REL)
+  if (check) {
+    const liteOk = fs.existsSync(litePath)
+      && fs.readFileSync(litePath, 'utf8') === liteModule
+    const logicOk = fs.existsSync(logicPath)
+      && fs.readFileSync(logicPath, 'utf8') === logicModule
+    if (!liteOk || !logicOk) {
+      console.error(JSON.stringify({ ok: false, liteOk, logicOk, litePath: toPosix(LITE_DATA_REL), logicPath: toPosix(HOME_LOGIC_REL) }))
+      process.exit(1)
+    }
+    console.log(JSON.stringify({ ok: true, years: Object.keys(lite.years).length, liteBytes: liteModule.length }))
+    return
+  }
+  fs.writeFileSync(litePath, liteModule, 'utf8')
+  fs.writeFileSync(logicPath, logicModule, 'utf8')
+  console.log(JSON.stringify({
+    ok: true,
+    years: Object.keys(lite.years).length,
+    liteBytes: liteModule.length,
+    logicBytes: logicModule.length,
+    litePath: toPosix(path.relative(ROOT, litePath)),
+    logicPath: toPosix(path.relative(ROOT, logicPath))
+  }))
+}
+
+if (path.resolve(process.argv[1] || '') === path.resolve(fileURLToPath(import.meta.url))) main()

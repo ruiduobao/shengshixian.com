@@ -19,6 +19,8 @@
  *     no /api/features fallback, no private/editor API, no business queue.
  */
 
+import { sanitizePublicMessage } from '../publicErrors.js'
+
 const SCHEMA = 'ctamap-native-immutable-fullscope-v2';
 const CACHE_NAME = `ctamap-native-immutable-fullscope:${SCHEMA}`;
 const URL_PREFIX = '/__ctamap_immutable_fullscope/';
@@ -116,37 +118,196 @@ function headerOf(headers, name) {
 function validRevision(value, rootVersion) {
   if (typeof value !== 'string' || value.length < 16 || value.length > 4096) return false;
   if (!value.startsWith(`${rootVersion}.`)) return false;
+  const rest = value.slice(rootVersion.length + 1);
+  // New opaque revision: "<rootVersion>.<64-hex digest>". The digest binds the
+  // internal root/year pins and the review watermark without exposing either.
+  if (/^[0-9a-f]{64}$/.test(rest)) return true;
+  // Legacy pinned revision accepted for already-cached entries and older
+  // servers: "<rootVersion>.<pins...>.rev:<digits>".
   return /\.rev:[0-9]+$/.test(value);
 }
 
-async function readCached(cache, keyUrl, rootVersion) {
-  let cached;
+// Header-only proof of a stored entry: no body decode is needed to decide
+// whether a conditional (If-None-Match) read may reuse this revision. The
+// stored body text is decoded lazily only after the server confirms 304.
+async function readCachedMeta(cache, keyUrl, rootVersion, maxBytes = MAX_STORED_BYTES) {
+  let entry;
   try {
-    cached = await cache.match(new Request(keyUrl, { method: 'GET' }));
+    entry = await cache.match(new Request(keyUrl, { method: 'GET' }));
   } catch {
     return null;
   }
-  if (!cached || cached.status !== 200) return null;
-  const length = contentLengthOf(cached.headers);
-  if (length !== null && length > MAX_STORED_BYTES) return null;
-  if (headerOf(cached.headers, 'X-CTAmap-Cached-Schema') !== SCHEMA) return null;
-  if (headerOf(cached.headers, 'X-CTAmap-Cached-Root-Version') !== rootVersion) return null;
-  const revision = headerOf(cached.headers, 'X-CTAmap-Cached-Revision');
+  if (!entry || entry.status !== 200) return null;
+  const length = contentLengthOf(entry.headers);
+  // A stored header above the budget already disqualifies the entry (cheap
+  // reject, no body read). A low or wrong header never widens the budget: the
+  // body itself is measured exactly in readCachedText.
+  if (length !== null && length > maxBytes) return null;
+  if (headerOf(entry.headers, 'X-CTAmap-Cached-Schema') !== SCHEMA) return null;
+  if (headerOf(entry.headers, 'X-CTAmap-Cached-Root-Version') !== rootVersion) return null;
+  const revision = headerOf(entry.headers, 'X-CTAmap-Cached-Revision');
   if (!validRevision(revision, rootVersion)) return null;
-  let text;
-  try { text = await cached.text(); } catch { return null; }
-  if (typeof text !== 'string' || byteLength(text) > MAX_STORED_BYTES) return null;
-  return { text, revision };
+  return { entry, revision, length, maxBytes };
 }
 
-async function writeCached(cache, keyUrl, body, rootVersion, revision, extraHeaders, cachedAt = Date.now()) {
+// Segment-exact UTF-8 byte count without a giant allocation: encode slices that
+// never split a surrogate pair and stop counting once the budget is exceeded.
+function countUtf8BytesSegmented(text, limit) {
+  const chunkChars = 8192;
+  let total = 0;
+  let start = 0;
+  while (start < text.length) {
+    let end = Math.min(start + chunkChars, text.length);
+    if (end < text.length) {
+      const last = text.charCodeAt(end - 1);
+      // Keep a high surrogate with its low surrogate in the same slice, so no
+      // lone surrogate is ever encoded (which would inflate the byte count).
+      if (last >= 0xd800 && last <= 0xdbff) end += 1;
+    }
+    total += encoder.encode(text.slice(start, end)).byteLength;
+    if (total > limit) return total;
+    start = end;
+  }
+  return total;
+}
+
+// Normalise a streamed body chunk to bytes; DataView/typed-array chunks count
+// their real byteLength instead of silently yielding an empty view.
+function chunkBytes(value) {
+  if (value instanceof Uint8Array) return value;
+  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  if (ArrayBuffer.isView(value)) {
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  }
+  return null;
+}
+
+// Decode the stored body exactly once, under the exact UTF-8 byte budget.
+// The stored Content-Length is NOT trusted as a size proof (a plausible but
+// low value must not let an oversized multibyte body through), so the bytes
+// are counted from the body itself:
+//   - streamed counting + incremental decode: no giant byte copy, and an
+//     oversized body is rejected as soon as the running count exceeds the
+//     budget (the remaining body is cancelled);
+//   - arrayBuffer fallback: exact buffer.byteLength before decoding;
+//   - text fallback (stubs that expose only text()): skip counting only when
+//     `text.length * 3` provably fits the budget; larger text gets a
+//     segment-exact count with no giant allocation.
+// `isAborted` lets a cancelled caller stop a large local read early; the abort
+// propagates as an error so the stored entry is never deleted.
+async function readCachedText(meta, isAborted = null) {
+  if (!meta || !meta.entry) return null;
+  const maxBytes = Number.isFinite(meta.maxBytes) && meta.maxBytes > 0
+    ? Math.min(meta.maxBytes, MAX_STORED_BYTES) : MAX_STORED_BYTES;
+  const entry = meta.entry;
+  const abortReason = () => {
+    if (typeof isAborted !== 'function') return null;
+    const reason = isAborted();
+    if (!reason) return null;
+    if (reason instanceof Error) {
+      reason.localAbort = true;
+      return reason;
+    }
+    const error = makeError('请求已取消', 0);
+    error.name = 'AbortError';
+    error.aborted = true;
+    error.localAbort = true;
+    return error;
+  };
+  const stopIfAborted = () => {
+    const reason = abortReason();
+    if (reason) throw reason;
+  };
+
+  const body = entry.body;
+  const getReader = body && typeof body.getReader === 'function' ? body.getReader.bind(body) : null;
+  if (getReader) {
+    const reader = getReader();
+    const decoder = new TextDecoder('utf-8');
+    const parts = [];
+    let bytes = 0;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      try { reader.releaseLock?.(); } catch { /* ignore */ }
+    };
+    const throwAbort = async (reason) => {
+      try { await reader.cancel(); } catch { /* ignore */ }
+      release();
+      throw reason;
+    };
+    try {
+      while (true) {
+        const reason = abortReason();
+        if (reason) await throwAbort(reason);
+        const { value, done } = await reader.read();
+        if (done) break;
+        let chunk = null;
+        if (typeof value === 'string') chunk = encoder.encode(value);
+        else chunk = chunkBytes(value);
+        if (!chunk) continue;
+        bytes += chunk.byteLength;
+        if (bytes > maxBytes) {
+          try { await reader.cancel(); } catch { /* ignore */ }
+          release();
+          return null;
+        }
+        parts.push(decoder.decode(chunk, { stream: true }));
+      }
+      const reason = abortReason();
+      if (reason) await throwAbort(reason);
+      parts.push(decoder.decode());
+      release();
+      return parts.join('');
+    } catch (error) {
+      if (error && (error.localAbort || error.aborted || error.name === 'AbortError')) throw error;
+      try { await reader.cancel(); } catch { /* ignore */ }
+      release();
+      return null;
+    }
+  }
+
+  stopIfAborted();
+  if (typeof entry.arrayBuffer === 'function') {
+    let buffer;
+    try { buffer = await entry.arrayBuffer(); } catch { return null; }
+    stopIfAborted();
+    const bytes = buffer && typeof buffer.byteLength === 'number' ? buffer.byteLength : -1;
+    if (bytes < 0 || bytes > maxBytes) return null;
+    try { return new TextDecoder('utf-8').decode(buffer); } catch { return null; }
+  }
+
+  let text;
+  try { text = await entry.text(); } catch { return null; }
+  stopIfAborted();
+  if (typeof text !== 'string') return null;
+  // Guaranteed safe skip only when even the worst-case UTF-8 size fits.
+  if (text.length <= Math.floor(maxBytes / 3)) return text;
+  if (countUtf8BytesSegmented(text, maxBytes) > maxBytes) return null;
+  return text;
+}
+
+async function readCached(cache, keyUrl, rootVersion, maxBytes = MAX_STORED_BYTES) {
+  const meta = await readCachedMeta(cache, keyUrl, rootVersion, maxBytes);
+  if (!meta) return null;
+  const text = await readCachedText(meta);
+  if (text === null) return null;
+  return { text, revision: meta.revision };
+}
+
+async function writeCached(cache, keyUrl, body, rootVersion, revision, extraHeaders, cachedAt = Date.now(), bodyBytes = null) {
+  // Callers that already counted the received stream bytes (streamed path) or
+  // encoded the text for the decode budget (buffered path) pass bodyBytes so
+  // the full body is not UTF-8 encoded a second time just for Content-Length.
+  const knownBytes = Number.isFinite(bodyBytes) && bodyBytes >= 0 ? bodyBytes : byteLength(body);
   const headers = new Headers({
     'Content-Type': 'application/json; charset=utf-8',
     'X-CTAmap-Cached-Schema': SCHEMA,
     'X-CTAmap-Cached-Root-Version': rootVersion,
     'X-CTAmap-Cached-Revision': revision,
     'X-CTAmap-Cached-At': String(Number.isFinite(cachedAt) ? cachedAt : Date.now()),
-    'Content-Length': String(byteLength(body)),
+    'Content-Length': String(knownBytes),
   });
   for (const [name, value] of Object.entries(extraHeaders || {})) {
     if (/^[A-Za-z0-9-]+$/.test(name) && value != null) {
@@ -415,8 +576,20 @@ export async function requestNativeImmutable(opts, signal) {
     if (signal && signal.aborted) throw makeAbortError();
     if (timedOut) throw makeError('请求超时，请稍后重试');
   };
+  // Local cached-body reads can be long; let them stop when the caller aborted
+  // or the request timed out, without touching the stored entry.
+  const localAborted = () => {
+    if (signal && signal.aborted) {
+      const error = new Error('请求已取消');
+      error.name = 'AbortError';
+      error.aborted = true;
+      return error;
+    }
+    if (timedOut) return makeError('请求超时，请稍后重试');
+    return null;
+  };
 
-  let cached = null;
+  let cachedMeta = null;
   let response = null;
   let bodyText = '';
   let parseError = false;
@@ -424,11 +597,11 @@ export async function requestNativeImmutable(opts, signal) {
   let data;
 
   try {
-    if (cache) cached = await readCached(cache, keyUrl, rootVersion);
+    if (cache) cachedMeta = await readCachedMeta(cache, keyUrl, rootVersion, maxStoredBytes);
     abortIfNeeded();
 
     const headers = { Accept: 'application/json' };
-    if (cached) headers['If-None-Match'] = `"${cached.revision}"`;
+    if (cachedMeta) headers['If-None-Match'] = `"${cachedMeta.revision}"`;
 
     try {
       response = await doFetch(o.url, {
@@ -447,10 +620,19 @@ export async function requestNativeImmutable(opts, signal) {
     }
     abortIfNeeded();
 
-    // 304: server confirmed the stored revision is still authoritative.
+    // 304: server confirmed the stored revision is still authoritative. Only
+    // now is the stored body decoded (a 200 response never decodes the old body).
     if (response.status === 304) {
-      if (!cached) throw makeError('数据请求失败（HTTP 304）', 304);
-      try { data = JSON.parse(cached.text); } catch {
+      if (!cachedMeta) throw makeError('数据请求失败（HTTP 304）', 304);
+      // An abort/timeout during this local read throws out (entry preserved);
+      // only a genuinely unreadable or oversized entry is deleted here.
+      const cachedText = await readCachedText(cachedMeta, localAborted);
+      abortIfNeeded();
+      if (cachedText === null) {
+        if (cache) await deleteCached(cache, keyUrl);
+        throw makeError('数据服务返回了无法解析的内容');
+      }
+      try { data = JSON.parse(cachedText); } catch {
         if (cache) await deleteCached(cache, keyUrl);
         throw makeError('数据服务返回了无法解析的内容');
       }
@@ -494,8 +676,8 @@ export async function requestNativeImmutable(opts, signal) {
       let errBody = null;
       try { errBody = JSON.parse(bodyText); } catch { errBody = null; }
       if (cache) await deleteCached(cache, keyUrl);
-      const message = errBody && typeof errBody.error === 'string' && errBody.error
-        ? errBody.error : `数据请求失败（HTTP ${response.status}）`;
+      const rawError = errBody && typeof errBody.error === 'string' ? errBody.error : '';
+      const message = sanitizePublicMessage(rawError, `数据请求失败（HTTP ${response.status}）`);
       throw makeError(message, response.status,
         errBody && typeof errBody.code === 'string' ? errBody.code : undefined);
     }
@@ -535,7 +717,7 @@ export async function requestNativeImmutable(opts, signal) {
         && data.precision === 'native'
         && !overlayFlag
         && payloadBytes <= maxStoredBytes) {
-        await writeCached(cache, keyUrl, bodyText, rootVersion, revision, o.contractHeaders, cachedAt);
+        await writeCached(cache, keyUrl, bodyText, rootVersion, revision, o.contractHeaders, cachedAt, payloadBytes);
         await pruneCache(cache, keyUrl, maxCacheEntries, maxTotalBytes);
         // If abort/timeout raced the local cache write, leave zero cache.
         if ((signal && signal.aborted) || timedOut) {
@@ -569,6 +751,9 @@ export const IMMUTABLE_FULLSCOPE_INTERNALS = Object.freeze({
   validRevision,
   buildKeyUrl,
   readCached,
+  readCachedMeta,
+  readCachedText,
+  countUtf8BytesSegmented,
 });
 
 export default requestNativeImmutable;

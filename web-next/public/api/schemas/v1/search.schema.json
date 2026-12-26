@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.shengshixian.com/api/schemas/v1/search.schema.json",
+  "title": "CTAmap Search Results",
+  "description": "Response of GET /api/search?q=&year=. Each result is a projected record with exactly the eight public fields. Matching is exact code OR name-substring; results are ranked exact-code first then name.",
+  "type": "object",
+  "required": ["results"],
+  "properties": {
+    "results": {
+      "type": "array",
+      "maxItems": 50,
+      "items": { "$ref": "#/$defs/record" }
+    }
+  },
+  "$defs": {
+    "record": {
+      "type": "object",
+      "required": ["featureId", "name", "level", "provinceCode", "provinceName", "year"],
+      "properties": {
+        "featureId": { "type": ["string", "null"] },
+        "code": { "type": ["string", "null"] },
+        "name": { "type": ["string", "null"] },
+        "level": { "type": ["string", "null"], "enum": ["province", "prefecture", "county", null] },
+        "provinceCode": { "type": ["string", "null"] },
+        "provinceName": { "type": ["string", "null"] },
+        "year": { "type": ["integer", "null"] },
+        "kind": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

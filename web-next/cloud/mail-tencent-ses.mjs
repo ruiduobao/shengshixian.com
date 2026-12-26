@@ -287,7 +287,13 @@ function utcDateFromTimestamp(timestamp) {
   return date.toISOString().slice(0, 10);
 }
 
-async function signTencentSesRequest({ secretId, secretKey, region, payload, timestamp }) {
+// Low-level TC3 request signing. Exported so other Worker-only mail flows
+// (guest reply notices in ./reply-mail.mjs) reuse exactly one implementation.
+// Callers must pass validated config (secretId, secretKey, region) and a
+// positive integer timestamp in Unix seconds; the returned request is fixed to
+// the SES SendEmail endpoint and signed headers above. This function performs
+// no network access and never logs or returns the secret material.
+export async function signTencentSesRequest({ secretId, secretKey, region, payload, timestamp }) {
   const body = typeof payload === 'string' ? payload : JSON.stringify(payload);
   if (typeof body !== 'string' || !body) throw new Error('invalid payload');
   const date = utcDateFromTimestamp(timestamp);

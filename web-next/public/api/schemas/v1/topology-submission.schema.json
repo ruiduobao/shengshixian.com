@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.shengshixian.com/api/schemas/v1/topology-submission.schema.json",
+  "title": "CTAmap Topology Submission (v1)",
+  "description": "Request/response for POST /api/topology (login-free topology proposal). Requires top-level username (1–60) and email (≤254) alongside year/level/province, selectedId, ops array, versions object, reason (≤1000) and source (≤200). The server loads the verified native base for that scope, replays the ops against it and rejects any mismatch: invalid operations, incorrect IDs or invalid geometry are 400; missing or stale versions and mismatches with the loaded base are 409. ops must be non-empty; a serialized proposal over 1,900,000 bytes is 413. Nothing is written to published data: a 201 only means {id, status:'pending'} in the isolated review queue, and it is not applied until a protected human decision + real publish. Same-origin: Origin/Referer when present must match the deployment origin; cross-site Sec-Fetch-Site is rejected; env PUBLIC_ORIGIN must be configured. GET /api/topology is a public read of published features with accepted topology overlays; /api/topology/reviews is protected.",
+  "type": "object",
+  "required": [
+    "username",
+    "email",
+    "year",
+    "level",
+    "province",
+    "selectedId",
+    "ops",
+    "versions",
+    "reason",
+    "source"
+  ],
+  "properties": {
+    "username": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60
+    },
+    "email": {
+      "type": "string",
+      "maxLength": 254
+    },
+    "year": {
+      "type": "integer",
+      "minimum": 1949,
+      "maximum": 2026
+    },
+    "level": {
+      "type": "string",
+      "enum": [
+        "prefecture",
+        "county"
+      ]
+    },
+    "province": {
+      "type": "string",
+      "pattern": "^[0-9]{6}$"
+    },
+    "selectedId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "description": "Feature id of the selected unit; must exist in the loaded base scope."
+    },
+    "ops": {
+      "type": "array",
+      "minItems": 1,
+      "description": "move uses from/to, insert uses edge/point, delete uses from, split uses line/name/code/newId.",
+      "items": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "maxItems": 100
+    },
+    "versions": {
+      "type": "object",
+      "description": "Map of featureId → expected element version (non-negative safe integer). A stale or missing version is 409.",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000
+    },
+    "source": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "response": {
+      "type": "object",
+      "required": [
+        "id",
+        "status"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Queued submission id (q-<uuid>); distinct from the anonymous v1 receipt id."
+        },
+        "status": {
+          "const": "pending"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

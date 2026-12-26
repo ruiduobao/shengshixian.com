@@ -93,3 +93,16 @@ export function buildPublicThreadForest(items) {
   }
   return forest
 }
+
+/** 公开留言时间：保留原始 ISO 作为 <time datetime>，展示为本地化中文年月日时分。 */
+export function publicTimeDisplay(node) {
+  const raw = typeof node?.time === 'string' ? node.time.trim() : ''
+  if (!raw) return { datetime: '', text: '' }
+  const parsed = new Date(raw)
+  const valid = !Number.isNaN(parsed.getTime())
+  const pad = value => String(value).padStart(2, '0')
+  const text = valid
+    ? `${parsed.getFullYear()}年${parsed.getMonth() + 1}月${parsed.getDate()}日 ${pad(parsed.getHours())}:${pad(parsed.getMinutes())}`
+    : raw
+  return { datetime: valid ? raw : '', text }
+}

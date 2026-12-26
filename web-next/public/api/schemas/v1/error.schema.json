@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.shengshixian.com/api/schemas/v1/error.schema.json",
+  "title": "CTAmap Public Error",
+  "description": "Stable public error envelope. Public endpoints return a small set of fixed error codes with one fixed Chinese message each. Read endpoints (e.g. /api/years) may return only {\"error\"}; native/contributions/map-catalog endpoints add `code` and `retryable`. Clients should branch on HTTP status and `code`, never on the exact message text.",
+  "type": "object",
+  "required": ["error"],
+  "properties": {
+    "error": {
+      "type": "string",
+      "description": "Fixed, localized, user-safe message. Do not parse programmatically."
+    },
+    "code": {
+      "type": "string",
+      "description": "Stable machine-readable error code.",
+      "enum": [
+        "invalid_request",
+        "unauthenticated",
+        "forbidden",
+        "not_found",
+        "not_built",
+        "method_not_allowed",
+        "conflict",
+        "partial_coverage_nationwide_unavailable",
+        "too_large",
+        "uri_too_long",
+        "unsupported_media_type",
+        "range_not_satisfiable",
+        "rate_limited",
+        "unavailable",
+        "corrupt",
+        "history_index_unavailable",
+        "duplicate",
+        "invalid_schema",
+        "invalid_target",
+        "invalid_field",
+        "invalid_value",
+        "invalid_evidence",
+        "invalid_agent",
+        "invalid_contact",
+        "invalid_status",
+        "invalid_limit",
+        "invalid_query",
+        "invalid_idempotency_key",
+        "payload_too_large",
+        "review_conflict"
+      ]
+    },
+    "retryable": {
+      "type": "boolean",
+      "description": "True when retrying later (with backoff) is likely to succeed."
+    },
+    "precision": {
+      "type": "string",
+      "description": "Present on native endpoints; always native."
+    },
+    "rootVersion": {
+      "type": ["string", "null"],
+      "description": "Present on native endpoint errors; may be null."
+    }
+  },
+  "additionalProperties": true
+}

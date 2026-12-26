@@ -6,6 +6,7 @@
 // Account/session and proposal handlers are loaded dynamically so the worker
 // can be bundled by esbuild while keeping those modules independently owned.
 import legacyRouteMap from '../compat/legacy-route-map.json' with { type: 'json' };
+import { sanitizePublicMessage } from './public-errors.mjs';
 
 const FIRST_YEAR = 1949;
 const LAST_YEAR = 2026;
@@ -16,29 +17,430 @@ const SAFE_NAME_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const MAX_SEARCH_TERM = 64;
 const MAX_SEARCH_RESULTS = 50;
 
-const NEW_PAGES = new Set(['atlas', 'download', 'edit', 'guide', 'review', 'admin', 'compare', 'changes', 'login', 'clues']);
+const NEW_PAGES = new Set(['atlas', 'download', 'edit', 'guide', 'review', 'admin', 'compare', 'changes', 'clues', 'ai']);
 const PRODUCTION_CANONICAL_ORIGIN = 'https://shengshixian.com';
 const PRODUCTION_WWW_ORIGIN = 'https://www.shengshixian.com';
-const PRIVATE_NEW_PAGES = new Set(['review', 'admin', 'login', 'clues']);
+const PRIVATE_NEW_PAGES = new Set(['edit', 'review', 'admin', 'clues']);
 const ROOT_FILES = new Set([
   '/favicon.svg', '/favicon.ico', '/favicon.png', '/apple-touch-icon.png',
   '/robots.txt', '/sitemap.xml', '/manifest.webmanifest', '/site.webmanifest',
-  '/sitemap-years.xml',
+  '/sitemap-years.xml', '/sitemap-pages.xml', '/sitemap-data.xml', '/llms.txt',
 ]);
 const DENIED_FIRST_SEGMENTS = new Set([
   'server', 'dist', 'legacy', 'node_modules', 'src', 'tools',
   'runtime', 'cloud', 'compat', 'logs', 'qa',
 ]);
-const STATIC_PREFIXES = ['/assets/', '/home/', '/years/', '/img/', '/crowd/', '/markmap/', '/pages/', '/en/', '/blog/'];
+const STATIC_PREFIXES = [
+  '/assets/', '/home/', '/years/', '/img/', '/crowd/', '/markmap/', '/pages/', '/en/',
+  '/blog/', '/relations/', '/overview/', '/home/map/',
+];
+// Discovery documents served from env.ASSETS with a short public cache. Exact
+// matches only where noted; schema documents are pattern-validated.
+const API_DOC_PATHS = new Set([
+  '/api', '/api/index.json', '/api/openapi.json', '/api/schemas/v1/index.json',
+]);
+const API_SCHEMA_RE = /^\/api\/schemas\/v1\/[A-Za-z0-9._-]{1,80}\.schema\.json$/;
+// Machine-discovery links always advertised by GET /api, so a hand-authored
+// index that omits them is still self-describing. The authored production
+// document already carries these fields, making this a no-op there.
+const API_DISCOVERY_LINKS = Object.freeze({
+  openapi: '/api/openapi.json',
+  schemaIndex: '/api/schemas/v1/index.json',
+});
+const STATIC_IMMUTABLE_PREFIXES = ['/assets/', '/img/years/'];
+// Generated public data trees: per-year files are regenerated in place, so they
+// get a long (not immutable) life with stale-while-revalidate rather than a
+// year-long immutable promise that a data refresh would violate.
+const STATIC_GENERATED_PREFIXES = ['/overview/', '/home/map/'];
+const STATIC_GENERATED_CACHE = 'public, max-age=86400, stale-while-revalidate=604800';
 const CHANGES_DIFF_RE = /^\/changes\/diffs\/(\d{4})\.json$/;
 const CHANGES_DIFF_FIRST_YEAR = 1950;
 const CHANGES_DIFF_LAST_YEAR = 2026;
+const RELATIONS_SHARD_RE = /^\/relations\/by-year\/(\d{4})\/(\d{6})\.json$/;
 
 const JSON_HEADERS = {
   'Content-Type': 'application/json; charset=utf-8',
   'Cache-Control': 'no-store',
   'X-Content-Type-Options': 'nosniff',
 };
+
+// ---- Anonymous public-read policy (CORS + shared caching) ------------------
+// Only the explicit anonymous, read-only routes below ever receive a wildcard
+// CORS header or a shared cache lifetime. Every private/authenticated route
+// keeps JSON_HEADERS (no-store) and goes through hardenPrivateResponse, which
+// strips ACAO. Credentialed requests to a public route keep the no-store
+// private treatment: a response that depends on an identity is never written
+// into a shared cache and never claims a wildcard origin.
+const NO_STORE_HEADERS = Object.freeze({
+  'Cache-Control': 'no-store',
+  'CDN-Cache-Control': 'no-store',
+  'Cloudflare-CDN-Cache-Control': 'no-store',
+});
+
+// Public JSON routes that may be shared-cached. `ttl` is the browser/shared
+// lifetime; revisions accepted through D1 review overlays therefore surface
+// within one minute, while stale-while-revalidate keeps bots fast.
+const PUBLIC_READ_SHORT_TTL = 'public, max-age=60, stale-while-revalidate=300';
+// Feature collections stay shorter (single-province reads only when buffered
+// and small); large/streamed bodies keep no-store.
+const PUBLIC_READ_FEATURE_TTL = 'public, max-age=30, stale-while-revalidate=120';
+const PUBLIC_READ_DOCS_TTL = 'public, max-age=300';
+const PUBLIC_INTAKE_TTL = 'public, max-age=15, stale-while-revalidate=45';
+// Buffered ETag ceiling. Bodies larger than this are never read into memory
+// just to hash them (that would burn the Workers CPU budget).
+const PUBLIC_ETAG_MAX_BYTES = 512 * 1024;
+// Feature collections may be shared-cached only when buffered under this cap;
+// large/streamed nationwide reads stay no-store (see applyPublicReadPolicy).
+const PUBLIC_FEATURE_ETAG_MAX_BYTES = 2 * 1024 * 1024;
+const PUBLIC_CORS_EXPOSE = [
+  'ETag', 'X-CTAmap-Root-Version', 'X-CTAmap-Data-Scope', 'X-CTAmap-Full-Coverage',
+  'X-CTAmap-Partial-Coverage', 'X-CTAmap-Nationwide-For-Year', 'X-CTAmap-Precision',
+  'X-CTAmap-Version', 'X-CTAmap-Year', 'X-CTAmap-Available-Years', 'X-CTAmap-Release-Scope',
+  'X-CTAmap-Immutable-Revision', 'Content-Length', 'Content-Range', 'Content-Disposition',
+  // /api/v1/regions paging: cross-origin CSV/agent readers must see the page
+  // window and next-page cursor, otherwise they cannot follow pagination.
+  'X-CTAmap-Page-Complete', 'X-CTAmap-Page-Limit', 'X-CTAmap-Page-Matched',
+  'X-CTAmap-Page-Returned', 'X-CTAmap-Next-Cursor', 'X-CTAmap-Regions-Schema', 'Link',
+  // /api/v1/events version markers.
+  'X-CTAmap-Event-Mode', 'X-CTAmap-Event-Index-Version',
+].join(', ');
+
+const PUBLIC_CORS_HEADERS = Object.freeze({
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Expose-Headers': PUBLIC_CORS_EXPOSE,
+  Vary: 'Origin',
+});
+
+function publicCorsHeaders(methods = 'GET, HEAD, OPTIONS', headers = 'If-None-Match, If-Modified-Since, Range, If-Range, Content-Type, Idempotency-Key') {
+  return {
+    ...PUBLIC_CORS_HEADERS,
+    'Access-Control-Allow-Methods': methods,
+    'Access-Control-Allow-Headers': headers,
+    'Access-Control-Max-Age': '86400',
+  };
+}
+
+// Path-only CORS predicate used for preflight, matching every documented
+// anonymous public route. Contributions writes are also preflightable because
+// agents submit JSON cross-origin; that path is still pending-only and
+// unauthenticated, so a preflight leaks nothing.
+function isPublicCorsPath(path) {
+  if (!path || !path.startsWith('/api')) return false;
+  if (path === '/api' || path === '/api/index.json' || path === '/api/openapi.json'
+    || path === '/api/schemas/v1/index.json') return true;
+  if (API_SCHEMA_RE.test(path)) return true;
+  if (path === '/api/years' || path === '/api/catalog' || path === '/api/files'
+    || path === '/api/download' || path === '/api/topology'
+    || path === '/api/native-features-meta' || path === '/api/native-features'
+    || path === '/api/features' || path === '/api/search' || path === '/api/map-catalog'
+    || path === '/api/clues/public') return true;
+  if (path === '/api/reviews') return true;
+  if (path === '/api/v1/regions' || path === '/api/v1/events') return true;
+  if (path === '/api/v1/contributions') return true;
+  if (/^\/api\/v1\/contributions\/[A-Za-z0-9_-]{1,64}$/.test(path)) return true;
+  return false;
+}
+
+// Anonymous public reads whose handler only accepts GET. HEAD is answered as
+// GET with the body dropped (same status/ETag/Cache-Control/CORS), so HEAD-only
+// link checkers do not read a healthy public endpoint as 405. Routes that
+// already implement HEAD (/api/files, /api/download, /api/map-catalog, the
+// discovery docs) are intentionally absent: they stay on their native path and
+// never stream a body for HEAD.
+const PUBLIC_HEAD_AS_GET_PATHS = Object.freeze(new Set([
+  '/api/years', '/api/catalog', '/api/search', '/api/native-features',
+  '/api/native-features-meta', '/api/features', '/api/clues/public',
+  '/api/reviews', '/api/topology', '/api/v1/regions', '/api/v1/events',
+]));
+
+function isPublicHeadAsGetPath(path) {
+  if (!path || !path.startsWith('/api')) return false;
+  const route = normalizeRoutePath(path);
+  if (PUBLIC_HEAD_AS_GET_PATHS.has(route)) return true;
+  return route === '/api/v1/contributions'
+    || /^\/api\/v1\/contributions\/[A-Za-z0-9_-]{1,64}$/.test(route);
+}
+
+// Anonymous cross-origin write/read routes need a preflight method set that
+// matches their actual handler semantics; all other public paths are read-only.
+function publicCorsMethods(path) {
+  if (path === '/api/v1/contributions') return 'GET, HEAD, POST, OPTIONS';
+  return 'GET, HEAD, OPTIONS';
+}
+
+function publicCorsAllowHeaders(path) {
+  if (path === '/api/v1/contributions') return 'Content-Type, Idempotency-Key';
+  return 'If-None-Match, If-Modified-Since, Range, If-Range, Content-Type, Idempotency-Key';
+}
+
+// Which paths are anonymous public reads. Only these get CORS/caching.
+function publicReadPolicy(path, params, method) {
+  switch (path) {
+    case '/api':
+    case '/api/index.json':
+    case '/api/openapi.json':
+    case '/api/schemas/v1/index.json':
+      return { ttl: PUBLIC_READ_DOCS_TTL, etag: true };
+    case '/api/years':
+    case '/api/catalog':
+    case '/api/files':
+    case '/api/native-features-meta':
+    case '/api/clues/public':
+    case '/api/map-catalog':
+    case '/api/search':
+    case '/api/v1/regions':
+    case '/api/v1/events':
+      return { ttl: PUBLIC_READ_SHORT_TTL, etag: true };
+    case '/api/native-features':
+    case '/api/features':
+      // Only a buffered, small (Content-Length known) body may be shared;
+      // streamed/big collections keep no-store (see below).
+      return { ttl: PUBLIC_READ_FEATURE_TTL, etag: true, features: true };
+    case '/api/reviews': {
+      // The accepted list is the only anonymous reviews shape.
+      let accepted = false;
+      try {
+        const values = params ? params.getAll('status') : [];
+        accepted = values.length === 1 && values[0] === 'accepted';
+        if (params) {
+          for (const key of params.keys()) {
+            if (key !== 'status' && key !== 'year' && key !== 'featureId' && key !== 'history' && key !== 'cursor') {
+              accepted = false;
+            }
+          }
+        }
+      } catch { accepted = false; }
+      return accepted && method === 'GET' ? { ttl: PUBLIC_READ_SHORT_TTL, etag: true } : null;
+    }
+    case '/api/v1/contributions':
+      return method === 'GET'
+        ? { ttl: PUBLIC_INTAKE_TTL, etag: true }
+        : { ttl: null, etag: false, mutating: true, cors: method === 'POST' };
+    case '/api/download':
+    case '/api/topology':
+      // Streamed/opaque public reads: bodies are large or binary, so they stay
+      // no-store, but anonymous callers may still read them cross-origin.
+      // A credentialed request keeps the private no-store/no-CORS treatment.
+      return method === 'GET' || method === 'HEAD'
+        ? { ttl: null, etag: false, cors: true }
+        : null;
+    default:
+      if (path.startsWith('/api/schemas/v1/')) {
+        return /^\/api\/schemas\/v1\/[A-Za-z0-9._-]{1,80}\.schema\.json$/.test(path)
+          ? { ttl: PUBLIC_READ_DOCS_TTL, etag: true }
+          : null;
+      }
+      if (/^\/api\/v1\/contributions\/[A-Za-z0-9_-]{1,64}$/.test(path)) {
+        return method === 'GET' ? { ttl: PUBLIC_INTAKE_TTL, etag: true } : null;
+      }
+      return null;
+  }
+}
+
+function requestIsAnonymous(request) {
+  const headers = request && request.headers;
+  if (!headers || typeof headers.get !== 'function') return true;
+  for (const name of ['authorization', 'cookie', 'cf-access-jwt-assertion', 'proxy-authorization']) {
+    const value = headers.get(name);
+    if (typeof value === 'string' && value.trim() !== '') return false;
+  }
+  return true;
+}
+
+// Cheap GET/HEAD public responses may carry a strong ETag derived from the
+// body digest. Bodies are only buffered when their Content-Length is known and
+// below the ceiling, or when the route is one of the always-small ones.
+function alwaysSmallPublicRoute(path) {
+  return path === '/api/years' || path === '/api/search' || path === '/api/clues/public'
+    || path === '/api/native-features-meta' || path === '/api/map-catalog'
+    || path === '/api/v1/regions' || path === '/api/v1/events'
+    || path === '/api' || path === '/api/openapi.json'
+    || path === '/api/schemas/v1/index.json' || path.startsWith('/api/schemas/v1/')
+    || path.startsWith('/api/v1/contributions');
+}
+
+async function bufferCappedText(response, maxBytes) {
+  const clone = response.clone();
+  const body = clone.body;
+  if (!body || typeof body.getReader !== 'function') {
+    // Fall back to text() only for tiny already-buffered bodies.
+    if (typeof clone.text !== 'function') return null;
+    try {
+      const text = await clone.text();
+      return new TextEncoder().encode(text).byteLength <= maxBytes ? text : null;
+    } catch { return null; }
+  }
+  const reader = body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (!(value instanceof Uint8Array)) { await reader.cancel().catch(() => {}); return null; }
+      total += value.byteLength;
+      if (total > maxBytes) { await reader.cancel().catch(() => {}); return null; }
+      chunks.push(value);
+    }
+  } catch {
+    await reader.cancel().catch(() => {});
+    return null;
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch { return null; }
+}
+
+function ifNoneMatchMatches(request, etag) {
+  const raw = request.headers.get('if-none-match');
+  if (typeof raw !== 'string' || raw.trim() === '') return false;
+  const weak = `W/${etag}`;
+  return raw.split(',').map((part) => part.trim())
+    .some((part) => part === '*' || part === etag || part === weak);
+}
+
+async function bodySha256Hex(text) {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle || typeof subtle.digest !== 'function') return null;
+  try {
+    const digest = await subtle.digest('SHA-256', new TextEncoder().encode(text));
+    const view = new Uint8Array(digest);
+    let out = '';
+    for (let i = 0; i < view.length; i += 1) out += view[i].toString(16).padStart(2, '0');
+    return out;
+  } catch { return null; }
+}
+
+// Applies the anonymous public-read policy to a finished response. Non-public
+// paths and credentialed requests are returned untouched (no CORS, no shared
+// caching), which preserves the existing private no-store contract exactly.
+async function applyPublicReadPolicy(request, path, params, method, response) {
+  const policy = publicReadPolicy(path, params, method);
+  if (!policy) return response;
+  if (!(response instanceof Response)) return response;
+  const anonymous = requestIsAnonymous(request);
+  const headers = new Headers(response.headers);
+  headers.set('Vary', 'Origin');
+  if (!anonymous) {
+    // Credentialed: keep it private. Strip any wildcard CORS the handler may
+    // have set and force no-store so identities never enter a shared cache.
+    headers.delete('Access-Control-Allow-Origin');
+    headers.delete('Access-Control-Allow-Credentials');
+    if (!/\bno-store\b/i.test(headers.get('Cache-Control') || '')) {
+      for (const [name, value] of Object.entries(NO_STORE_HEADERS)) headers.set(name, value);
+    }
+    return new Response(response.status === 304 ? null : response.body, {
+      status: response.status, statusText: response.statusText, headers,
+    });
+  }
+  if (response.status === 304) {
+    return new Response(null, { status: 304, statusText: response.statusText, headers });
+  }
+  if (response.status !== 200 || policy.ttl === null) {
+    // Errors and unsupported methods stay uncacheable and expose no CORS
+    // surface, except the anonymous POST write itself which needs ACAO so
+    // cross-origin agents can read the created/replay response.
+    if (policy.cors && response.status >= 200 && response.status < 300) {
+      for (const [name, value] of Object.entries(PUBLIC_CORS_HEADERS)) headers.set(name, value);
+    }
+    for (const [name, value] of Object.entries(NO_STORE_HEADERS)) headers.set(name, value);
+    return new Response(method === 'HEAD' ? null : response.body, {
+      status: response.status, statusText: response.statusText, headers,
+    });
+  }
+  for (const [name, value] of Object.entries(PUBLIC_CORS_HEADERS)) headers.set(name, value);
+  // A handler-supplied strong ETag marks an immutable native revision or a
+  // streamed body that must not be buffered (e.g. nationwide chunked reads).
+  // It wins, and bodies without a declared Content-Length stay no-store.
+  const existing = headers.get('ETag');
+  if (existing && /^"[^"]+"$/.test(existing.trim())) {
+    const strong = existing.trim();
+    if (ifNoneMatchMatches(request, strong)) {
+      return new Response(null, { status: 304, statusText: 'Not Modified', headers });
+    }
+    const declaredLengthForEtag = headers.get('Content-Length');
+    if (declaredLengthForEtag === null && policy.features) {
+      for (const [name, value] of Object.entries(NO_STORE_HEADERS)) headers.set(name, value);
+    }
+    return new Response(response.body, { status: 200, statusText: response.statusText, headers });
+  }
+  if (method === 'HEAD') {
+    if (policy.ttl) headers.set('Cache-Control', policy.ttl);
+    if (policy.ttl) headers.set('CDN-Cache-Control', policy.ttl);
+    return new Response(null, { status: 200, statusText: response.statusText, headers });
+  }
+  // Feature collections are cached when their declared length is small; when
+  // a handler omits Content-Length we buffer up to the cap (never a streamed
+  // nationwide read, which is always declared or tagged with an ETag).
+  let cacheable = policy.ttl !== null;
+  const featureCap = PUBLIC_FEATURE_ETAG_MAX_BYTES;
+  if (policy.features) {
+    const cl = headers.get('Content-Length');
+    const declared = typeof cl === 'string' && /^[0-9]+$/.test(cl.trim()) ? Number(cl.trim()) : null;
+    cacheable = declared === null || declared <= featureCap;
+  }
+  if (!cacheable) {
+    for (const [name, value] of Object.entries(NO_STORE_HEADERS)) headers.set(name, value);
+    return new Response(response.body, { status: 200, statusText: response.statusText, headers });
+  }
+  headers.set('Cache-Control', policy.ttl);
+  headers.set('CDN-Cache-Control', policy.ttl);
+  headers.set('Cloudflare-CDN-Cache-Control', policy.ttl);
+  if (!policy.etag) {
+    return new Response(response.body, { status: 200, statusText: response.statusText, headers });
+  }
+  const declared = headers.get('Content-Length');
+  const declaredLength = typeof declared === 'string' && /^[0-9]+$/.test(declared.trim())
+    ? Number(declared.trim()) : null;
+  const cap = policy.features ? featureCap : PUBLIC_ETAG_MAX_BYTES;
+  if (declaredLength !== null && declaredLength > cap) {
+    for (const [name, value] of Object.entries(NO_STORE_HEADERS)) headers.set(name, value);
+    return new Response(response.body, { status: 200, statusText: response.statusText, headers });
+  }
+  if (declaredLength === null && !alwaysSmallPublicRoute(path)) {
+    // Buffer only up to the strict ETag ceiling; larger bodies stay no-store
+    // and are never advertised as shared-cacheable.
+    const strictCap = Math.min(cap, PUBLIC_ETAG_MAX_BYTES);
+    const text = await bufferCappedText(response, strictCap);
+    if (text === null) {
+      for (const [name, value] of Object.entries(NO_STORE_HEADERS)) headers.set(name, value);
+      return new Response(response.body, { status: 200, statusText: response.statusText, headers });
+    }
+    const digest = await bodySha256Hex(text);
+    if (!digest) {
+      for (const [name, value] of Object.entries(NO_STORE_HEADERS)) headers.set(name, value);
+      return new Response(text, { status: 200, statusText: response.statusText, headers });
+    }
+    const etag = `"${digest}"`;
+    headers.set('ETag', etag);
+    headers.set('Content-Length', String(new TextEncoder().encode(text).byteLength));
+    if (ifNoneMatchMatches(request, etag)) {
+      return new Response(null, { status: 304, statusText: 'Not Modified', headers });
+    }
+    return new Response(text, { status: 200, statusText: response.statusText, headers });
+  }
+  const text = await bufferCappedText(response, cap);
+  if (text === null) {
+    // Larger than the buffering ceiling: never advertise a shared cache.
+    for (const [name, value] of Object.entries(NO_STORE_HEADERS)) headers.set(name, value);
+    return new Response(response.body, { status: 200, statusText: response.statusText, headers });
+  }
+  const digest = await bodySha256Hex(text);
+  if (!digest) {
+    for (const [name, value] of Object.entries(NO_STORE_HEADERS)) headers.set(name, value);
+    return new Response(text, { status: 200, statusText: response.statusText, headers });
+  }
+  const etag = `"${digest}"`;
+  headers.set('ETag', etag);
+  headers.set('Content-Length', String(new TextEncoder().encode(text).byteLength));
+  if (ifNoneMatchMatches(request, etag)) {
+    return new Response(null, { status: 304, statusText: 'Not Modified', headers });
+  }
+  return new Response(text, { status: 200, statusText: response.statusText, headers });
+}
 
 class DataError extends Error {
   constructor(status, message) {
@@ -56,15 +458,21 @@ function jsonTextResponse(text, status = 200, extra = {}) {
 }
 
 function errorJson(status, message, extra = {}) {
-  return jsonResponse({ error: message }, status, extra);
+  return jsonResponse({ error: sanitizePublicMessage(message, '服务暂不可用') }, status, extra);
 }
 
 function notFound(path) {
   if (path === '/api' || path.startsWith('/api/')) return errorJson(404, '接口不存在');
-  return new Response(
-    '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>404 · CTAmap</title></head><body><h1>页面不存在</h1></body></html>',
-    { status: 404, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } },
-  );
+  const html = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>404 · CTAmap</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#faf9f5;color:#142f40;font:16px/1.7 "Noto Sans SC","Microsoft YaHei",sans-serif}main{width:min(560px,100%);padding:32px;border:1px solid #e3ded2;border-radius:12px;background:#fff}h1{margin:0 0 8px;font-size:1.6rem}p{margin:0 0 14px;color:#3c5766}a{color:#05635e}</style></head><body><main><p>页面不存在</p><h1>404 · 未找到该页面</h1><p>该地址可能已变更或输入有误。</p><p><a href="/">返回首页</a></p></main></body></html>';
+  return new Response(html, {
+    status: 404,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Robots-Tag': 'noindex, nofollow',
+    },
+  });
 }
 
 function redirectResponse(status, target, search = '') {
@@ -380,32 +788,10 @@ async function handleSearch(env, params, requestUrl = null) {
 
 // ---- Account / proposals integration --------------------------------------
 
-let sessionModulePromise = null;
 let proposalsModulePromise = null;
-let accountsModulePromise = null;
 let cluesModulePromise = null;
 let adminPublishModulePromise = null;
 let ownerAdminModulePromise = null;
-
-function loadSessionModule() {
-  if (!sessionModulePromise) {
-    sessionModulePromise = import('./session.mjs').catch((error) => {
-      sessionModulePromise = null;
-      throw error;
-    });
-  }
-  return sessionModulePromise;
-}
-
-function loadAccountsModule() {
-  if (!accountsModulePromise) {
-    accountsModulePromise = import('./accounts.mjs').catch((error) => {
-      accountsModulePromise = null;
-      throw error;
-    });
-  }
-  return accountsModulePromise;
-}
 
 function loadProposalsModule() {
   if (!proposalsModulePromise) {
@@ -532,20 +918,6 @@ async function callAdminPublish(request, env, path) {
   }
 }
 
-async function callSession(request, env, path) {
-  const route = normalizeRoutePath(path);
-  try {
-    const mod = await loadSessionModule();
-    if (!mod || typeof mod.handleSession !== 'function') {
-      return route === '/api/session' ? errorJson(503, '会话服务暂不可用') : null;
-    }
-    const response = await mod.handleSession(request, env);
-    return response instanceof Response ? response : null;
-  } catch {
-    return route === '/api/session' ? errorJson(503, '会话服务暂不可用') : null;
-  }
-}
-
 function hardenPrivateResponse(response) {
   const headers = new Headers(response.headers);
   if (!/\bno-store\b/i.test(headers.get('Cache-Control') || '')) {
@@ -567,19 +939,87 @@ function hardenPrivateResponse(response) {
   });
 }
 
-async function callAuth(request, env, path) {
+// ---- Exclusive public API wiring ------------------------------------------
+// Protected review/admin mounts. Each module authenticates its own dedicated
+// token via guest-access.mjs hasReviewAccess; the worker only guarantees
+// no-store + no-CORS hardening on every response. Mounted before the legacy
+// owner guard so their dedicated tokens are authoritative for these prefixes.
+let contributionReviewModulePromise = null;
+let guestMessagesModulePromise = null;
+
+async function callContributionReview(request, env, path) {
   const route = normalizeRoutePath(path);
-  if (route !== '/api/auth' && !route.startsWith('/api/auth/')) return null;
+  const admin = route === '/api/admin/contributions' || route.startsWith('/api/admin/contributions/');
+  const queue = route === '/api/v1/review-queue' || route.startsWith('/api/v1/review-queue/');
+  if (!admin && !queue) return null;
+  if (!contributionReviewModulePromise) {
+    contributionReviewModulePromise = import('./contribution-review.mjs').catch((error) => {
+      contributionReviewModulePromise = null;
+      throw error;
+    });
+  }
   try {
-    const mod = await loadAccountsModule();
-    if (!mod || typeof mod.handleAuth !== 'function') {
-      return hardenPrivateResponse(errorJson(503, '登录服务暂不可用'));
+    const mod = await contributionReviewModulePromise;
+    if (!mod || typeof mod.handleContributionReview !== 'function') {
+      return hardenPrivateResponse(errorJson(503, '审阅队列暂不可用'));
     }
-    const response = await mod.handleAuth(request, env);
-    if (!(response instanceof Response)) return hardenPrivateResponse(errorJson(503, '登录服务暂不可用'));
+    const response = await mod.handleContributionReview(request, env);
+    if (!(response instanceof Response)) {
+      return hardenPrivateResponse(errorJson(503, '审阅队列暂不可用'));
+    }
     return hardenPrivateResponse(response);
   } catch {
-    return hardenPrivateResponse(errorJson(503, '登录服务暂不可用'));
+    return hardenPrivateResponse(errorJson(503, '审阅队列暂不可用'));
+  }
+}
+
+async function callGuestMessages(request, env, path, ctx) {
+  const route = normalizeRoutePath(path);
+  if (route !== '/api/admin/messages' && !route.startsWith('/api/admin/messages/')) return null;
+  if (!guestMessagesModulePromise) {
+    guestMessagesModulePromise = import('./guest-messages.mjs').catch((error) => {
+      guestMessagesModulePromise = null;
+      throw error;
+    });
+  }
+  try {
+    const mod = await guestMessagesModulePromise;
+    if (!mod || typeof mod.handleGuestMessages !== 'function') {
+      return hardenPrivateResponse(errorJson(503, '留言管理暂不可用'));
+    }
+    const response = await mod.handleGuestMessages(request, env, ctx);
+    if (!(response instanceof Response)) {
+      return hardenPrivateResponse(errorJson(503, '留言管理暂不可用'));
+    }
+    return hardenPrivateResponse(response);
+  } catch {
+    return hardenPrivateResponse(errorJson(503, '留言管理暂不可用'));
+  }
+}
+
+async function callRegions(request, env, path) {
+  if (normalizeRoutePath(path) !== '/api/v1/regions') return null;
+  try {
+    const mod = await import('./regions.mjs');
+    if (!mod || typeof mod.handleRegions !== 'function') return errorJson(503, '区划查询服务暂不可用');
+    const response = await mod.handleRegions(request, env);
+    if (!(response instanceof Response)) return errorJson(503, '区划查询服务暂不可用');
+    return response;
+  } catch {
+    return errorJson(503, '区划查询服务暂不可用');
+  }
+}
+
+async function callRegionEvents(request, env, path) {
+  if (normalizeRoutePath(path) !== '/api/v1/events') return null;
+  try {
+    const mod = await import('./region-events.mjs');
+    if (!mod || typeof mod.handleRegionEvents !== 'function') return errorJson(503, '事件查询服务暂不可用');
+    const response = await mod.handleRegionEvents(request, env);
+    if (!(response instanceof Response)) return errorJson(503, '事件查询服务暂不可用');
+    return response;
+  } catch {
+    return errorJson(503, '事件查询服务暂不可用');
   }
 }
 
@@ -742,6 +1182,36 @@ function loadNativeAnnualModule() {
   return nativeAnnualModulePromise;
 }
 
+// Anonymous public-intake contributions (POST/GET /api/v1/contributions...).
+// Pending-only and unauthenticated; isolated from every private/proposal path.
+let publicIntakeModulePromise = null;
+function loadPublicIntakeModule() {
+  if (!publicIntakeModulePromise) {
+    publicIntakeModulePromise = import('./public-intake.mjs').catch((error) => {
+      publicIntakeModulePromise = null;
+      throw error;
+    });
+  }
+  return publicIntakeModulePromise;
+}
+
+async function callPublicIntake(request, env, path) {
+  const route = normalizeRoutePath(path);
+  if (route !== '/api/v1/contributions' && !route.startsWith('/api/v1/contributions/')) return null;
+  let mod;
+  try {
+    mod = await loadPublicIntakeModule();
+  } catch {
+    return errorJson(503, '贡献提交服务暂不可用');
+  }
+  if (!mod || typeof mod.handlePublicIntake !== 'function') {
+    return errorJson(503, '贡献提交服务暂不可用');
+  }
+  const response = await mod.handlePublicIntake(request, env);
+  if (!(response instanceof Response)) return errorJson(404, '接口不存在');
+  return response;
+}
+
 async function callNativeAnnual(request, env, route, method) {
   if (route !== '/api/files' && route !== '/api/download') return null;
   if (env?.NATIVE_ANNUAL_ENABLED !== 'true') {
@@ -770,8 +1240,67 @@ async function callNativeAnnual(request, env, route, method) {
   return new Response(response.body, init);
 }
 
+// ---- Discovery documents (served from env.ASSETS) -------------------------
+// GET /api, /api/index.json, /api/openapi.json and /api/schemas/v1/*.schema.json are static
+// machine docs authored under public/api/ and shipped with the site. They are
+// fetched from ASSETS with an explicit short public cache; a missing file is a
+// JSON 404 (never a 500, never the HTML 404 page).
+async function handleApiDocs(request, env, url, path, method) {
+  const docPath = path === '/api' ? '/api/index.json' : path;
+  if (!(API_DOC_PATHS.has(path) || API_SCHEMA_RE.test(path))) return null;
+  if (method !== 'GET' && method !== 'HEAD') {
+    return errorJson(405, '仅支持 GET、HEAD 请求', { Allow: 'GET, HEAD, OPTIONS' });
+  }
+  let response;
+  try {
+    response = await fetchAsset(request, env, url, docPath, method);
+  } catch {
+    return errorJson(404, '接口文档暂不可用');
+  }
+  if (!staticAssetOk(response)) return errorJson(404, '接口文档不存在');
+  const headers = new Headers(response.headers);
+  headers.set('Cache-Control', 'public, max-age=300');
+  headers.set('X-Content-Type-Options', 'nosniff');
+  if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json; charset=utf-8');
+  // GET /api self-describes: guarantee the openapi + schema-index entry points
+  // are advertised even if the authored index predates them.
+  if (path === '/api' && method === 'GET' && response.status === 200) {
+    let body;
+    try {
+      body = await response.clone().text();
+    } catch { body = null; }
+    if (body !== null) {
+      try {
+        const doc = JSON.parse(body);
+        if (doc && typeof doc === 'object' && !Array.isArray(doc)) {
+          const merged = { ...doc };
+          if (!merged.openapi) merged.openapi = API_DISCOVERY_LINKS.openapi;
+          if (!merged.schemaIndex) merged.schemaIndex = API_DISCOVERY_LINKS.schemaIndex;
+          const text = JSON.stringify(merged);
+          headers.set('Content-Length', String(new TextEncoder().encode(text).byteLength));
+          return new Response(text, { status: 200, statusText: response.statusText, headers });
+        }
+      } catch { /* non-object index: serve it verbatim below */ }
+      headers.set('Content-Length', String(new TextEncoder().encode(body).byteLength));
+      return new Response(body, { status: 200, statusText: response.statusText, headers });
+    }
+  }
+  return new Response(method === 'HEAD' ? null : response.body, {
+    status: 200,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 async function handleApi(request, env, url, path, method) {
   const route = normalizeRoutePath(path);
+  const docsResponse = await handleApiDocs(request, env, url, route, method);
+  if (docsResponse) return docsResponse;
+  // Anonymous public intake is routed before any authenticated path.
+      const intakeResponse = await callPublicIntake(request, env, route);
+      if (intakeResponse) {
+        return await applyPublicReadPolicy(request, route, url.searchParams, method, intakeResponse);
+      }
   const nativeAnnualResponse = await callNativeAnnual(request, env, route, method);
   if (nativeAnnualResponse) return nativeAnnualResponse;
   if (route === '/api/topology' || route === '/api/topology/reviews') {
@@ -814,9 +1343,21 @@ function newPageInfo(path) {
   return null;
 }
 
+// Resolve the Pages static-asset binding. Production is always env.ASSETS; a
+// bare binding object (an object exposing only fetch(), as some unit fixtures
+// and the local ASSETS adapter pass) is also accepted so discovery docs can be
+// served without a full env wrapper.
+function assetsBinding(env) {
+  const bound = env?.ASSETS;
+  if (bound && typeof bound.fetch === 'function') return bound;
+  if (env && typeof env.fetch === 'function'
+    && env.DATA === undefined && env.DB === undefined) return env;
+  return null;
+}
+
 async function fetchAsset(request, env, url, assetPath, method) {
-  const assets = env?.ASSETS;
-  if (!assets || typeof assets.fetch !== 'function') throw new DataError(503, '静态资源暂不可用');
+  const assets = assetsBinding(env);
+  if (!assets) throw new DataError(503, '静态资源暂不可用');
   const target = new URL(url.toString());
   target.pathname = assetPath;
   const init = { method: method === 'HEAD' ? 'HEAD' : 'GET', headers: request.headers };
@@ -841,35 +1382,11 @@ function withHeaders(response, extra) {
   });
 }
 
-function configuredAuthOrigin(env) {
-  if (!env || typeof env !== 'object') return null;
-  const useAuth = env.AUTH_ORIGIN !== undefined && env.AUTH_ORIGIN !== null
-    && String(env.AUTH_ORIGIN).trim() !== '';
-  const raw = useAuth ? env.AUTH_ORIGIN : env.PUBLIC_ORIGIN;
-  if (typeof raw !== 'string') return null;
-  const value = raw.trim();
-  if (!value || value.length > 256) return null;
-  let parsed;
-  try { parsed = new URL(value); } catch { return null; }
-  if (parsed.username || parsed.password || parsed.search || parsed.hash) return null;
-  if (parsed.pathname !== '/' && parsed.pathname !== '') return null;
-  const host = parsed.hostname.toLowerCase();
-  const local = host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
-  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && local)) return null;
-  return parsed.origin;
-}
-
 async function handleNewPage(request, env, url, path, method) {
   const info = newPageInfo(path);
   if (!info) return null;
-  // Production uses AUTH_ORIGIN=apex with PUBLIC_ORIGIN=www. A www login page
-  // must move to the trusted apex before the SPA submits its relative
-  // same-origin email request. Only redirect when the configured trusted auth
-  // origin actually is apex; single-origin www deployments stay on www.
-  if (info.page === 'login' && url.origin === PRODUCTION_WWW_ORIGIN
-    && configuredAuthOrigin(env) === PRODUCTION_CANONICAL_ORIGIN) {
-    return redirectResponse(302, `${PRODUCTION_CANONICAL_ORIGIN}/login/`, url.search);
-  }
+  // Public account login is retired: /login/ no longer resolves to an SPA
+  // page at all, so it falls through to the normal 404 path below.
   if (path === '/index.html') return redirectResponse(308, '/', url.search);
   if (info.page && path.endsWith('/index.html')) {
     return redirectResponse(308, path.slice(0, -'index.html'.length), url.search);
@@ -884,6 +1401,22 @@ async function handleNewPage(request, env, url, path, method) {
     'Cache-Control': privatePage ? 'no-store' : 'no-cache',
     ...(privatePage ? { 'X-Robots-Tag': 'noindex, nofollow' } : {}),
   });
+}
+
+async function handleRelationsAsset(request, env, url, path, method) {
+  if (path !== '/relations' && !path.startsWith('/relations/')) return null;
+  let allowed = path === '/relations/index.json';
+  if (!allowed) {
+    const match = RELATIONS_SHARD_RE.exec(path);
+    if (match) {
+      const year = Number(match[1]);
+      allowed = year >= FIRST_YEAR && year <= LAST_YEAR;
+    }
+  }
+  if (!allowed) return notFound(path);
+  const response = await fetchAsset(request, env, url, path, method);
+  if (!staticAssetOk(response)) return notFound(path);
+  return withHeaders(response, { 'X-CTAmap-Site': 'next' });
 }
 
 async function handleChangesAsset(request, env, url, path, method) {
@@ -908,6 +1441,8 @@ async function handleChangesAsset(request, env, url, path, method) {
 }
 
 async function handleSpecial(request, env, url, path, method) {
+  const relationsResponse = await handleRelationsAsset(request, env, url, path, method);
+  if (relationsResponse) return relationsResponse;
   const changesResponse = await handleChangesAsset(request, env, url, path, method);
   if (changesResponse) return changesResponse;
   if (ROOT_FILES.has(path)) {
@@ -959,7 +1494,59 @@ async function handleStatic(request, env, url, path, method) {
   if (!STATIC_PREFIXES.some((prefix) => path.startsWith(prefix))) return notFound(path);
   const response = await fetchAsset(request, env, url, path, method);
   if (!staticAssetOk(response)) return notFound(path);
+  // Content-hashed build assets and versioned annual figures never change for
+  // a given URL, so let browsers and the edge keep them for a year. Pages
+  // otherwise serves /assets/* with max-age=14400 + must-revalidate
+  // (revalidated on every visit); an immutable lifetime removes that round trip.
+  const immutable = STATIC_IMMUTABLE_PREFIXES.some((prefix) => path.startsWith(prefix));
+  if (immutable && response.status === 200) {
+    return withHeaders(response, {
+      'Cache-Control': 'public, max-age=31536000, immutable',
+      'CDN-Cache-Control': 'public, max-age=31536000, immutable',
+    });
+  }
+  const generated = STATIC_GENERATED_PREFIXES.some((prefix) => path.startsWith(prefix));
+  if (generated && response.status === 200) {
+    return withHeaders(response, {
+      'Cache-Control': STATIC_GENERATED_CACHE,
+      'CDN-Cache-Control': STATIC_GENERATED_CACHE,
+    });
+  }
   return response;
+}
+
+// Site-wide response-hardening headers. These mirror cloud/package_site.py
+// SECURITY_HEADERS so worker-served and Pages-served responses agree. Existing
+// values are never overwritten: private responses keep Referrer-Policy:
+// no-referrer (set by hardenPrivateResponse) and JSON keeps its own nosniff.
+const SITE_SECURITY_HEADERS = Object.freeze({
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'X-Frame-Options': 'SAMEORIGIN',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+});
+// HSTS is only safe on a production HTTPS custom domain. *.pages.dev previews and
+// the maintenance origin are excluded, so a wrong host cannot pin a scheme.
+const HSTS_ORIGINS = Object.freeze(new Set([PRODUCTION_CANONICAL_ORIGIN, PRODUCTION_WWW_ORIGIN]));
+// No includeSubDomains: a future HTTP-only subdomain must not be pinned by an
+// apex-only policy. Production is HTTPS-only, so a one-year max-age is enough.
+const HSTS_VALUE = 'max-age=31536000';
+
+function applySiteSecurityHeaders(url, response) {
+  if (!(response instanceof Response)) return response;
+  const headers = new Headers(response.headers);
+  for (const [name, value] of Object.entries(SITE_SECURITY_HEADERS)) {
+    if (!headers.has(name)) headers.set(name, value);
+  }
+  if (url && url.protocol === 'https:' && HSTS_ORIGINS.has(url.origin) && !headers.has('Strict-Transport-Security')) {
+    headers.set('Strict-Transport-Security', HSTS_VALUE);
+  }
+  const bodyless = response.status === 204 || response.status === 304;
+  return new Response(bodyless ? null : response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 
 export default {
@@ -973,38 +1560,93 @@ export default {
       if (error instanceof DataError) return errorJson(error.status, error.message);
       return errorJson(400, '请求无效');
     }
-    const method = (request.method || 'GET').toUpperCase();
+    const requestedMethod = (request.method || 'GET').toUpperCase();
     if (path === '/search-history' || path.startsWith('/search-history/')) return notFound(path);
+    // CORS preflight for anonymous public read routes. Answered before any
+    // authentication so a browser/agent preflight never touches private
+    // session/proposal auth. Private paths fall through and keep no CORS.
+    if (requestedMethod === 'OPTIONS' && isPublicCorsPath(path)) {
+      return new Response(null, {
+        status: 204,
+        headers: publicCorsHeaders(publicCorsMethods(path), publicCorsAllowHeaders(path)),
+      });
+    }
+    // Public read handlers that only accept GET answer HEAD by running the
+    // identical GET path (same status/headers/ETag/CORS/cache) and dropping the
+    // body. Private routes and handlers with a native HEAD (files/download,
+    // map-catalog, discovery docs) are never rewritten.
+    const headAsGet = requestedMethod === 'HEAD' && isPublicHeadAsGetPath(path);
+    const method = headAsGet ? 'GET' : requestedMethod;
+    // Handlers also read request.method directly, so a HEAD-as-GET rewrite
+    // forwards a GET request with the same URL/headers (no body) instead of
+    // letting an inner `method !== 'GET'` guard answer 405.
+    const effectiveRequest = headAsGet ? new Request(request, { method: 'GET' }) : request;
+    const response = await dispatchRequest(effectiveRequest, env, ctx, url, path, method);
+    const hardened = applySiteSecurityHeaders(url, response);
+    if (!headAsGet || !(hardened instanceof Response)) return hardened;
+    return new Response(null, {
+      status: hardened.status,
+      statusText: hardened.statusText,
+      headers: hardened.headers,
+    });
+  },
+};
+
+async function dispatchRequest(request, env, ctx, url, path, method) {
     try {
-      const sessionResponse = await callSession(request, env, path);
-      if (sessionResponse) {
-        const sessionRoute = normalizeRoutePath(path);
-        if (sessionRoute === '/api/auth' || sessionRoute.startsWith('/api/auth/')) {
-          return hardenPrivateResponse(sessionResponse);
-        }
-        return sessionResponse;
-      }
-      const authResponse = await callAuth(request, env, path);
-      if (authResponse) return authResponse;
+      // Public account login and the public session probe are both retired:
+      // /api/auth/* and /api/session have no worker handler and fall through to
+      // the generic JSON 404 (never a login page, never a client identity).
+      // Historical protected modules authenticate independently on the server.
+      // Anonymous public read routes (clues public list, reviews accepted, ...)
+      // finish here; apply the shared-cache/CORS policy only to those.
       const cluesResponse = await callClues(request, env, path, ctx);
-      if (cluesResponse) return cluesResponse;
+      if (cluesResponse) {
+        const cluesRoute = normalizeRoutePath(path);
+        if (cluesRoute === '/api/clues/public') {
+          return await applyPublicReadPolicy(request, cluesRoute, url.searchParams, method, cluesResponse);
+        }
+        return cluesResponse;
+      }
+      const regionsResponse = await callRegions(request, env, path);
+      if (regionsResponse) {
+        return await applyPublicReadPolicy(request, '/api/v1/regions', url.searchParams, method, regionsResponse);
+      }
+      const eventsResponse = await callRegionEvents(request, env, path);
+      if (eventsResponse) {
+        return await applyPublicReadPolicy(request, '/api/v1/events', url.searchParams, method, eventsResponse);
+      }
+      const contributionReviewResponse = await callContributionReview(request, env, path);
+      if (contributionReviewResponse) return contributionReviewResponse;
+      const guestMessagesResponse = await callGuestMessages(request, env, path, ctx);
+      if (guestMessagesResponse) return guestMessagesResponse;
       const ownerAdminAuthResponse = await callOwnerAdminAuth(request, env, path);
       if (ownerAdminAuthResponse) return ownerAdminAuthResponse;
       const ownerAdminGuardResponse = await guardOwnerAdminRequest(request, env, path);
       if (ownerAdminGuardResponse) return ownerAdminGuardResponse;
       const adminPublishResponse = await callAdminPublish(request, env, path);
       if (adminPublishResponse) return adminPublishResponse;
+      const intakeDispatchResponse = await callPublicIntake(request, env, path);
+      if (intakeDispatchResponse) {
+        return await applyPublicReadPolicy(request, normalizeRoutePath(path), url.searchParams, method, intakeDispatchResponse);
+      }
       const nativeResponse = await callNativeFeatures(request, env, path, method, ctx);
-      if (nativeResponse) return nativeResponse;
+      if (nativeResponse) {
+        return await applyPublicReadPolicy(request, normalizeRoutePath(path), url.searchParams, method, nativeResponse);
+      }
       const mapCatalogResponse = await callMapCatalog(request, env, path, method);
-      if (mapCatalogResponse) return mapCatalogResponse;
+      if (mapCatalogResponse) {
+        return await applyPublicReadPolicy(request, '/api/map-catalog', url.searchParams, method, mapCatalogResponse);
+      }
       if (path === '/api/basemap' || path.startsWith('/api/basemap/')) {
         const { handleBasemap } = await import('./basemap-tiles.mjs');
         return await handleBasemap(request, env);
       }
 
       if (path === '/api' || path.startsWith('/api/')) {
-        return await handleApi(request, env, url, path, method);
+        const apiRoute = normalizeRoutePath(path);
+        const apiResponse = await handleApi(request, env, url, path, method);
+        return await applyPublicReadPolicy(request, apiRoute, url.searchParams, method, apiResponse);
       }
       if (method !== 'GET' && method !== 'HEAD') return notFound(path);
 
@@ -1022,5 +1664,4 @@ export default {
       if (error instanceof DataError) return errorJson(error.status, error.message);
       return errorJson(500, '服务暂不可用');
     }
-  },
-};
+}

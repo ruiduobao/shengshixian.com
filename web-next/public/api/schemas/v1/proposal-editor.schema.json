@@ -1,0 +1,171 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.shengshixian.com/api/schemas/v1/proposal-editor.schema.json",
+  "title": "CTAmap Editor Proposal (v1)",
+  "description": "Request/response for POST /api/proposals (editor attribute or geometry proposal). Login-free: top-level username (1–60) and email (≤254) are REQUIRED and stored only privately; email is never returned. Keys are a closed set — any other key returns 400. The proposal only enters the pending 010 review queue; nothing here writes published data. Same-origin: when Origin or Referer is present it must equal the deployment origin, and cross-site Sec-Fetch-Site is rejected; non-browser clients may omit Origin but must still target the deployment's own origin (env PUBLIC_ORIGIN required). The returned id is the queued editor submission id (q-<uuid>) and differs from the anonymous v1 receipt id; GET /api/v1/contributions/{q-<uuid>} returns a minimal {id,status,kind,version,createdAt,updatedAt} status receipt without body or contact.",
+  "type": "object",
+  "required": [
+    "username",
+    "email",
+    "year",
+    "level",
+    "province",
+    "featureId",
+    "field",
+    "newValue",
+    "reason",
+    "source"
+  ],
+  "properties": {
+    "username": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "Required guest contact display name; validated like other guest submissions."
+    },
+    "email": {
+      "type": "string",
+      "maxLength": 254,
+      "description": "Required guest contact email; private only, never echoed publicly."
+    },
+    "year": {
+      "type": "integer",
+      "minimum": 1949,
+      "maximum": 2026
+    },
+    "level": {
+      "type": "string",
+      "enum": [
+        "province",
+        "prefecture",
+        "county"
+      ]
+    },
+    "province": {
+      "type": "string",
+      "pattern": "^[0-9]{6}$"
+    },
+    "featureId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Target feature that must exist in that year/level/province scope (404 otherwise).",
+      "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+    },
+    "field": {
+      "type": "string",
+      "enum": [
+        "name",
+        "code",
+        "note",
+        "geometry"
+      ],
+      "description": "note = free comment; geometry = newValue is a JSON string of Polygon/MultiPolygon."
+    },
+    "newValue": {
+      "type": "string",
+      "description": "name ≤120 characters; code ≤64 and limited to A-Za-z0-9_- ; note ≤2000 multiline; geometry must be a JSON string of a Polygon/MultiPolygon with closed rings (≤100000 points) and only type/coordinates keys."
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000
+    },
+    "source": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Human-readable source note (≤200). Used as a single evidence title."
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "response": {
+      "type": "object",
+      "required": [
+        "proposal"
+      ],
+      "properties": {
+        "proposal": {
+          "type": "object",
+          "required": [
+            "id",
+            "year",
+            "level",
+            "province",
+            "featureId",
+            "name",
+            "field",
+            "newValue",
+            "status"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Queued editor submission id (q-<uuid>); NOT the anonymous v1 receipt id."
+            },
+            "year": {
+              "type": "integer"
+            },
+            "level": {
+              "type": "string"
+            },
+            "province": {
+              "type": "string"
+            },
+            "featureId": {
+              "type": "string"
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "field": {
+              "type": "string",
+              "enum": [
+                "name",
+                "code",
+                "note",
+                "geometry"
+              ]
+            },
+            "oldValue": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "newValue": {
+              "type": "string"
+            },
+            "status": {
+              "const": "pending",
+              "description": "Always pending; approval/publication is out of band."
+            },
+            "reason": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "geometryVerified": {
+              "type": "boolean",
+              "description": "false for field=geometry: geometry is NOT topology-verified and is not merged into the research baseline."
+            },
+            "geometryWarning": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

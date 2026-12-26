@@ -5,6 +5,8 @@
  * 所有请求支持外部 AbortSignal；小型 LRU 缓存降低重复年份切换的开销。
  */
 
+import { sanitizePublicMessage } from '../publicErrors.js'
+
 const API_BASE = '/api'
 const CATALOG_CACHE_MAX = 8
 const FEATURE_CACHE_MAX = 2
@@ -56,7 +58,7 @@ function lruSet(cache, key, value, max) {
 
 // result 体积按节点粗估（避免对数十 MB 原图做 JSON.stringify）；节点过多直接视为不可缓存。
 const SIZE_ESTIMATE_NODE_LIMIT = 2_000_000
-function sizeOfResult(value) {
+function sizeOfResult(value, budgetBytes = Number.POSITIVE_INFINITY) {
   let bytes = 0
   let nodes = 0
   const stack = [value]
@@ -66,25 +68,28 @@ function sizeOfResult(value) {
     if (nodes > SIZE_ESTIMATE_NODE_LIMIT) return Number.POSITIVE_INFINITY
     if (item == null) {
       bytes += 4
-      continue
-    }
-    const type = typeof item
-    if (type === 'number') {
-      bytes += 8
-    } else if (type === 'string') {
-      bytes += item.length * 2 + 4
-    } else if (type === 'boolean') {
-      bytes += 4
-    } else if (Array.isArray(item)) {
-      bytes += 16
-      for (let i = 0; i < item.length; i++) stack.push(item[i])
-    } else if (type === 'object') {
-      bytes += 16
-      for (const key of Object.keys(item)) {
-        bytes += key.length * 2 + 4
-        stack.push(item[key])
+    } else {
+      const type = typeof item
+      if (type === 'number') {
+        bytes += 8
+      } else if (type === 'string') {
+        bytes += item.length * 2 + 4
+      } else if (type === 'boolean') {
+        bytes += 4
+      } else if (Array.isArray(item)) {
+        bytes += 16
+        for (let i = 0; i < item.length; i++) stack.push(item[i])
+      } else if (type === 'object') {
+        bytes += 16
+        for (const key of Object.keys(item)) {
+          bytes += key.length * 2 + 4
+          stack.push(item[key])
+        }
       }
     }
+    // Oversized results are refused anyway; stop walking as soon as the
+    // estimate exceeds the cache budget instead of visiting up to the node cap.
+    if (bytes > budgetBytes) return Number.POSITIVE_INFINITY
   }
   return bytes
 }
@@ -96,16 +101,22 @@ function cacheTotalBytes(cache) {
 }
 
 function cacheSet(cache, key, result, { max, maxBytes, ttl = 0 } = {}) {
-  const size = sizeOfResult(result)
+  const size = sizeOfResult(result, maxBytes)
   if (!Number.isFinite(size) || size > maxBytes) return false
   if (cache.has(key)) cache.delete(key)
   cache.set(key, { result, expiresAt: ttl ? Date.now() + ttl : 0, size })
-  while (
-    cache.size > max ||
-    (cache.size > 1 && cacheTotalBytes(cache) > maxBytes)
-  ) {
+  while (cache.size > max) {
     const oldestKey = cache.keys().next().value
     cache.delete(oldestKey)
+  }
+  if (cache.size > 1) {
+    let total = cacheTotalBytes(cache)
+    while (cache.size > 1 && total > maxBytes) {
+      const oldestKey = cache.keys().next().value
+      const evicted = cache.get(oldestKey)
+      cache.delete(oldestKey)
+      total -= evicted?.size || 0
+    }
   }
   return true
 }
@@ -122,7 +133,7 @@ function cacheGet(cache, key) {
   return entry.result
 }
 
-async function requestJson(url, { signal, timeout = 20000 } = {}) {
+async function requestJson(url, { signal, timeout = 20000, cacheMode = 'no-store' } = {}) {
   if (signal && signal.aborted) throw abortError()
 
   const controller = new AbortController()
@@ -142,7 +153,7 @@ async function requestJson(url, { signal, timeout = 20000 } = {}) {
         method: 'GET',
         headers: { Accept: 'application/json' },
         credentials: 'same-origin',
-        cache: 'no-store'
+        cache: cacheMode
       })
     } catch (error) {
       if (signal && signal.aborted) throw abortError()
@@ -163,9 +174,8 @@ async function requestJson(url, { signal, timeout = 20000 } = {}) {
     if (signal && signal.aborted) throw abortError()
 
     if (!response.ok) {
-      const message = body && typeof body.error === 'string' && body.error
-        ? body.error
-        : `数据请求失败（HTTP ${response.status}）`
+      const rawMessage = body && typeof body.error === 'string' ? body.error : ''
+      const message = sanitizePublicMessage(rawMessage, `数据请求失败（HTTP ${response.status}）`)
       const error = new ApiError(message, response.status)
       if (body && typeof body.code === 'string' && body.code) error.code = body.code
       throw error
@@ -213,6 +223,8 @@ function normalizeFeature(raw, fallback) {
  * - featureId、year、level 为必须成员，缺失或与请求不一致即拒绝；
  * - 地级/县级具体省码必须与请求一致；省级要素省码/代码须为有效六位；
  * - 重复 featureId 视为冲突，整体拒绝；
+ * - 范围请求（无 featureId）且 native FeatureCollection 合法但 features=[] 是
+ *   成功的空范围结果，不视为网络/合同校验失败；单要素查询无命中仍按未找到错误拒绝；
  * - 显式 null 的合法成员（如原始 GPKG 空几何、空属性）按原样保留并给出提示，
  *   但绝不伪造几何或把缺失成员补成“原图”。
  */
@@ -356,8 +368,10 @@ function validateNativeCollection(data, params) {
   }
 
   if (featureId && features.length > 1) push('单要素请求返回了多个要素')
-  if (!features.length && !issues.length) {
-    push(featureId ? `未找到请求的原始精度要素 ${featureId}` : '原始精度数据为空')
+  // 无 featureId 的合法空范围属于成功结果（features=[]），不能伪装成校验失败；
+  // 单要素查询无命中仍保持未找到错误语义。
+  if (!features.length && !issues.length && featureId) {
+    push(`未找到请求的原始精度要素 ${featureId}`)
   }
   if (nullGeometry) {
     notices.push(`${nullGeometry} 个要素无几何（原始 GPKG 空几何，按原样保留为 null，未补面）`)
@@ -428,6 +442,11 @@ const NATIVE_META_URL = `${API_BASE}/native-features-meta`
 // (Atlas/Compare); expiry forces a fresh root-version check.
 const NATIVE_META_CACHE_TTL = 2000
 let nativeMetaCache = null
+// Track whether the 2s meta TTL has actually expired after a real prepare, so
+// explicit-root callers that never used meta keep their legacy behavior while
+// stale second-level feature cache entries cannot bypass a post-TTL meta check.
+let nativeMetaEverPrepared = false
+let nativeMetaExpired = false
 // Monotonic epoch for root binding + meta cache state. External setNativeRootVersion,
 // drift invalidation, and meta commits advance it, so a late meta response from an
 // older epoch can never rebind the current root or overwrite the valid cache.
@@ -436,15 +455,25 @@ let nativeMetaEpoch = 0
 // moved to another root. The next normal counts read re-prepares through the
 // shared meta cache/epoch and adopts the server's validated root.
 let nativeLevelCountsNeedsRootRefresh = false
+function pruneNativeFeatureCacheForRoot(rootVersion = '') {
+  const prefix = rootVersion ? `${rootVersion}|` : ''
+  for (const key of [...nativeFeatureCache.keys()]) {
+    if (!prefix || !key.startsWith(prefix)) nativeFeatureCache.delete(key)
+  }
+}
+
 export function setNativeRootVersion(versionId) {
   const next = versionId == null ? '' : String(versionId).trim()
   if (next !== nativeRootVersion) {
     nativeRootVersion = next
     // An external binding change makes any short-lived meta snapshot suspect.
     nativeMetaCache = null
+    nativeMetaExpired = nativeMetaEverPrepared
     nativeLevelCountsCache.clear()
     nativeLevelCountsNeedsRootRefresh = false
     nativeMetaEpoch += 1
+    // Never retain feature-cache residue for a root that is no longer bound.
+    pruneNativeFeatureCacheForRoot(next)
   }
 }
 
@@ -628,6 +657,7 @@ function nativeMetaCacheGet() {
   if (!nativeMetaCache) return null
   if (Date.now() >= nativeMetaCache.expiresAt) {
     nativeMetaCache = null
+    nativeMetaExpired = true
     return null
   }
   return nativeMetaCache.meta
@@ -637,10 +667,14 @@ function invalidateStaleNativeMeta(observedRootVersion = '') {
   // A stale response proves the bound epoch may no longer describe the server.
   // Mark counts for one controlled meta refresh on the next normal read.
   nativeLevelCountsNeedsRootRefresh = true
+  // The observed root (or an unverifiable root) invalidates old-root feature
+  // cache residue; root-key filtering also keeps a newer verified root intact.
+  pruneNativeFeatureCacheForRoot(observedRootVersion)
   if (nativeMetaCache && observedRootVersion && nativeMetaCache.meta.rootVersion === observedRootVersion) {
     return
   }
   nativeMetaCache = null
+  nativeMetaExpired = nativeMetaEverPrepared
   nativeLevelCountsCache.clear()
   nativeMetaEpoch += 1
 }
@@ -653,6 +687,19 @@ function apiErrorWithCode(message, code) {
 
 function staleNativeMetaError() {
   return apiErrorWithCode('原精度要素根版本在准备期间已变化，请重新获取根元数据', 'stale_root_version')
+}
+
+// An explicit rootVersion that disagrees with the short-lived meta snapshot
+// could be a newer override (cached meta was stale) or a stale caller (the
+// explicit root is old). Drop the snapshot and revalidate against the server
+// before using either the old-root cache or the network response.
+async function refreshNativeMetaForExplicitRoot(signal) {
+  if (signal && signal.aborted) throw abortError()
+  if (nativeMetaCache) {
+    nativeMetaCache = null
+    nativeMetaExpired = nativeMetaEverPrepared
+  }
+  return prepareNativeFeatures(signal)
 }
 
 /**
@@ -693,12 +740,83 @@ export async function prepareNativeFeatures(signal) {
       setNativeRootVersion(validated.rootVersion)
     }
     nativeMetaCache = { meta: validated, expiresAt: Date.now() + NATIVE_META_CACHE_TTL }
+    nativeMetaEverPrepared = true
+    nativeMetaExpired = false
     // Advance epoch on commit so any older same-epoch task (e.g. one detached by
     // a last-subscriber abort) cannot write afterwards.
     nativeMetaEpoch += 1
     return validated
   }, signal)
   return cloneNativeMeta(meta)
+}
+
+/**
+ * Combined optimistic root preparation for discovery-heavy first screens:
+ * GET /api/native-features-meta?year=YYYY&level=province returns the same root
+ * contract as the unscoped endpoint plus additive level counts. Validating and
+ * binding through the exact same root pin/contract rules lets Atlas/Home avoid
+ * an unscoped meta request followed by a scoped counts request; counts are
+ * best-effort and never weaken or block the validated root contract.
+ */
+export async function prepareNativeMetaAndCounts(year, signal) {
+  const requestedYear = Number(year)
+  if (!Number.isInteger(requestedYear) || requestedYear < YEAR_MIN || requestedYear > YEAR_MAX) {
+    throw new ApiError('年份参数无效：必须是 1949–2026 的四位年份')
+  }
+  if (signal && signal.aborted) throw abortError()
+  const cachedMeta = nativeMetaCacheGet()
+  if (cachedMeta) {
+    const cachedCounts = nativeLevelCountsCacheGet(`${cachedMeta.rootVersion}|${requestedYear}`)
+    if (cachedCounts) {
+      return { meta: cloneNativeMeta(cachedMeta), counts: cloneNativeLevelCounts(cachedCounts) }
+    }
+  }
+  // Snapshot epoch + bound version synchronously at call time. Keying the shared
+  // task by epoch+year prevents a call issued after a root change from joining
+  // an obsolete in-flight scoped read.
+  const observedEpoch = nativeMetaEpoch
+  const observedBinding = nativeRootVersion
+  const assertCurrent = (sharedSignal) => {
+    if (sharedSignal && sharedSignal.aborted) throw abortError()
+    if (nativeMetaEpoch !== observedEpoch || nativeRootVersion !== observedBinding) {
+      throw staleNativeMetaError()
+    }
+  }
+  const loaded = await sharedRequest(`native-features-meta|${observedEpoch}|${requestedYear}`, async (sharedSignal) => {
+    assertCurrent(sharedSignal)
+    const again = nativeMetaCacheGet()
+    if (again) {
+      const againCounts = nativeLevelCountsCacheGet(`${again.rootVersion}|${requestedYear}`)
+      if (againCounts) return { meta: again, counts: againCounts }
+    }
+    const query = new URLSearchParams({ year: String(requestedYear), level: 'province' })
+    const data = await requestJson(`${NATIVE_META_URL}?${query}`, { signal: sharedSignal, timeout: 15000 })
+    assertCurrent(sharedSignal)
+    const validated = validateNativeMeta(data)
+    assertCurrent(sharedSignal)
+    // Additive counts are best-effort: an invalid count block never weakens or
+    // blocks the validated root contract; callers may retry counts alone.
+    let counts = null
+    try {
+      counts = validateNativeLevelCounts(data, requestedYear, validated.rootVersion)
+    } catch {
+      counts = null
+    }
+    if (validated.rootVersion !== nativeRootVersion) {
+      setNativeRootVersion(validated.rootVersion)
+    }
+    nativeMetaCache = { meta: validated, expiresAt: Date.now() + NATIVE_META_CACHE_TTL }
+    nativeMetaEverPrepared = true
+    nativeMetaExpired = false
+    if (counts) nativeLevelCountsCacheSet(`${validated.rootVersion}|${requestedYear}`, counts)
+    // Advance epoch on commit so any older same-epoch task cannot write afterwards.
+    nativeMetaEpoch += 1
+    return { meta: validated, counts }
+  }, signal)
+  return {
+    meta: cloneNativeMeta(loaded.meta),
+    counts: loaded.counts ? cloneNativeLevelCounts(loaded.counts) : null
+  }
 }
 
 /** GET /api/years -> 排序后的年份数组 */
@@ -849,6 +967,30 @@ export async function fetchNativeLevelCounts(year, signal) {
   }
   if (signal && signal.aborted) throw abortError()
   let rootVersion = String(nativeRootVersion || '').trim()
+  if (!rootVersion) {
+    if (signal && signal.aborted) throw abortError()
+    // No root is bound yet: request the scoped meta+counter payload once so the
+    // same root pin/contract validation also supplies the counts (Home/Atlas).
+    // If that optimistic request fails, fall back to the original unscoped
+    // prepare path so root binding and error semantics stay unchanged.
+    try {
+      const combined = await prepareNativeMetaAndCounts(requestedYear, signal)
+      const combinedRoot = String(combined?.meta?.rootVersion || '').trim()
+      if (!combinedRoot) throw new ApiError('原精度要素根元数据无效：缺少 rootVersion')
+      rootVersion = combinedRoot
+      nativeLevelCountsNeedsRootRefresh = false
+      if (combined.counts) return cloneNativeLevelCounts(combined.counts)
+    } catch (error) {
+      if (isAbortError(error) || error?.code === 'stale_root_version') throw error
+      const meta = await prepareNativeFeatures(signal)
+      const metaRoot = String(meta?.rootVersion || '').trim()
+      if (!metaRoot) throw new ApiError('原精度要素根元数据无效：缺少 rootVersion')
+      if (String(nativeRootVersion || '').trim() !== metaRoot) setNativeRootVersion(metaRoot)
+      rootVersion = metaRoot
+      nativeLevelCountsNeedsRootRefresh = false
+      if (Number(error?.status) === 404 || error?.code === 'not_found') throw error
+    }
+  }
   if (!rootVersion || nativeLevelCountsNeedsRootRefresh) {
     if (signal && signal.aborted) throw abortError()
     const meta = await prepareNativeFeatures(signal)
@@ -927,9 +1069,172 @@ export async function fetchFeatures({ year, level, province }, signal) {
   }, signal)
 }
 
+/*
+ * 静态概览（/overview/{year}/{level}.json，ctamap.overview.v1）：
+ * - 由 tools/overview/build_overview.py 预生成，Pages 静态直出，不经 worker；
+ * - precision 恒为 'overview'，绝不冒充 native；不用于导出/下载/审查提交；
+ * - 供首页与 Atlas 全国/低缩放先出图，放大或选省后由 fetchNativeFeatures 替换；
+ * - 存在性以 /overview/index.json 的 files（键 "<year>/<level>"）判断，
+ *   缺失即返回 null，调用方回退 native/提示，绝不把 404 当空数据。
+ */
+const OVERVIEW_BASE = '/overview'
+const OVERVIEW_INDEX_URL = `${OVERVIEW_BASE}/index.json`
+const OVERVIEW_INDEX_TTL = 10 * 60 * 1000
+const OVERVIEW_CACHE_MAX = 4
+const OVERVIEW_CACHE_BYTES = 12 * 1024 * 1024
+const OVERVIEW_TTL = 30 * 60 * 1000
+const overviewFileCache = new Map()
+let overviewIndexCache = null
+
+export function isOverviewLevel(level) {
+  return LEVELS.includes(String(level || ''))
+}
+
+/**
+ * GET /overview/index.json -> { years, levels, coverage, files }
+ * 供调用方判断某年某层是否存在，避免 404。返回 null 表示索引不可用。
+ */
+export async function fetchOverviewIndex(signal) {
+  if (signal && signal.aborted) throw abortError()
+  if (overviewIndexCache && Date.now() < overviewIndexCache.expiresAt) {
+    return overviewIndexCache.value
+  }
+  let data
+  try {
+    data = await requestJson(OVERVIEW_INDEX_URL, {
+      signal,
+      timeout: 10000,
+      cacheMode: 'default'
+    })
+  } catch (error) {
+    if (isAbortError(error)) throw error
+    return null
+  }
+  if (!data || typeof data !== 'object' || String(data.schema || '') !== 'ctamap.overview-index.v1') {
+    return null
+  }
+  const files = data.files && typeof data.files === 'object' && !Array.isArray(data.files) ? data.files : {}
+  const coverage = data.coverage && typeof data.coverage === 'object' && !Array.isArray(data.coverage)
+    ? data.coverage : {}
+  const value = {
+    years: Array.isArray(data.years) ? data.years.map(Number).filter(Number.isInteger) : [],
+    coverage,
+    files,
+    has(year, level) {
+      return Object.prototype.hasOwnProperty.call(files, `${Number(year)}/${String(level)}`)
+    }
+  }
+  overviewIndexCache = { value, expiresAt: Date.now() + OVERVIEW_INDEX_TTL }
+  return value
+}
+
+function overviewKey(year, level) {
+  return `${Number(year)}|${String(level)}`
+}
+
+function normalizeOverviewFeature(raw, fallback) {
+  if (!raw || raw.type !== 'Feature' || !raw.properties || typeof raw.properties !== 'object') return null
+  const p = raw.properties
+  const featureId = p.featureId ?? p.feature_id ?? p.code
+  if (featureId == null || String(featureId) === '') return null
+  const yearValue = Number(p.year)
+  const geometry = raw.geometry && typeof raw.geometry === 'object'
+    && (raw.geometry.type === 'Polygon' || raw.geometry.type === 'MultiPolygon')
+    && Array.isArray(raw.geometry.coordinates)
+    ? raw.geometry
+    : null
+  // 概览几何不可用不算原图；保留 null 让调用方按“无几何”处理，绝不补面。
+  return {
+    featureId: String(featureId),
+    code: p.code == null ? '' : String(p.code),
+    name: p.name == null ? '' : String(p.name),
+    level: p.level == null ? fallback.level : String(p.level),
+    provinceCode: p.provinceCode == null ? '' : String(p.provinceCode),
+    provinceName: p.provinceName == null ? '' : String(p.provinceName),
+    year: Number.isFinite(yearValue) ? yearValue : fallback.year,
+    kind: p.kind == null ? '' : String(p.kind),
+    properties: p,
+    geometry
+  }
+}
+
+/**
+ * GET /overview/{year}/{level}.json -> 概览 FeatureCollection（precision: 'overview'）。
+ * - 校验 schema/precision/year/level；不合规则抛 ApiError（不降级成 native）；
+ * - 文件不存在（索引无该键或 404）返回 null，调用方据此回退 native 或提示；
+ * - 内存 LRU + 协作请求合并，避免跨层/重复解析。
+ * 返回 { year, level, features, precision: 'overview', featureCount }。
+ */
+export async function fetchOverview(year, level, signal, options = {}) {
+  const requestedYear = Number(year)
+  const safeLevel = String(level || '')
+  if (!Number.isInteger(requestedYear) || requestedYear < YEAR_MIN || requestedYear > YEAR_MAX) {
+    throw new ApiError('年份参数无效：必须是 1949–2026 的四位年份')
+  }
+  if (!isOverviewLevel(safeLevel)) throw new ApiError('概览层级参数无效')
+  if (signal && signal.aborted) throw abortError()
+  const key = overviewKey(requestedYear, safeLevel)
+  const cached = cacheGet(overviewFileCache, key)
+  if (cached) return cached
+  const skipIndexCheck = options.skipIndexCheck === true
+  const encodedPath = `${OVERVIEW_BASE}/${requestedYear}/${safeLevel}.json`
+  return sharedRequest(`overview|${key}`, async (sharedSignal) => {
+    const again = cacheGet(overviewFileCache, key)
+    if (again) return again
+    let data
+    try {
+      data = await requestJson(encodedPath, { signal: sharedSignal, timeout: 20000, cacheMode: 'default' })
+    } catch (error) {
+      if (isAbortError(error)) throw error
+      const status = Number(error?.status)
+      // 404 = 该年该层没有静态概览：返回 null 让调用方回退，不当失败。
+      if (status === 404 && !skipIndexCheck) {
+        const index = await fetchOverviewIndex(sharedSignal)
+        if (!index || !index.has(requestedYear, safeLevel)) return null
+      }
+      throw error
+    }
+    if (!data || typeof data !== 'object' || String(data.schema || '') !== 'ctamap.overview.v1') {
+      throw new ApiError('概览数据格式不正确')
+    }
+    if (String(data.precision || '').trim().toLowerCase() !== 'overview') {
+      throw new ApiError('概览数据精度标记不正确')
+    }
+    if (Number(data.year) !== requestedYear || String(data.level) !== safeLevel) {
+      throw new ApiError('概览数据年份或层级与请求不一致')
+    }
+    if (!Array.isArray(data.features)) throw new ApiError('概览数据格式不正确')
+    const features = []
+    for (const raw of data.features) {
+      const feature = normalizeOverviewFeature(raw, { level: safeLevel, year: requestedYear })
+      if (feature) features.push(feature)
+    }
+    const result = {
+      year: requestedYear,
+      level: safeLevel,
+      features,
+      precision: 'overview',
+      featureCount: features.length
+    }
+    cacheSet(overviewFileCache, key, result, {
+      max: OVERVIEW_CACHE_MAX,
+      maxBytes: OVERVIEW_CACHE_BYTES,
+      ttl: OVERVIEW_TTL
+    })
+    return result
+  }, signal)
+}
+
+/** 仅供测试/诊断：清空概览内存缓存。 */
+export function clearOverviewCache() {
+  overviewFileCache.clear()
+  overviewIndexCache = null
+}
+
 /**
  * GET /api/native-features?year=&level=&province=&featureId=（可选）
  * 返回原始精度 FeatureCollection；返回结构与 fetchFeatures 一致并保留顶层 precision。
+
  * precision 必须是明确的 'native'；否则不冒充原图（保留服务端原值/空串）。
  *
  * 版本锁：第一个参数对象可传明确 rootVersion（Atlas/Compare 应传 prepareNativeFeatures()
@@ -984,6 +1289,34 @@ export async function fetchNativeFeatures({ year, level, province, featureId, ro
   const rootKey = pinnedRootVersion || 'unset-root-version'
   const key = `${rootKey}|${safeYear}|${safeLevel}|${safeProvince}|${safeFeatureId}`
   if (signal && signal.aborted) throw abortError()
+  // Validate the pinned root against the root meta snapshot before trusting
+  // either cache layer or network:
+  // - matching cached meta within TTL keeps the normal no-extra-meta path;
+  // - a cached-meta mismatch (e.g. meta B cached while old root A is requested)
+  //   is revalidated against the server and a still-mismatching root is rejected
+  //   here, so stale old-root data can never be accepted or backfilled;
+  // - after TTL expiry, refresh/validate meta the same fail-closed way.
+  if (pinnedRootVersion && nativeMetaEverPrepared) {
+    const cachedMeta = nativeMetaCacheGet()
+    let metaForCheck = cachedMeta
+    if (cachedMeta) {
+      const cachedRoot = typeof cachedMeta.rootVersion === 'string' ? cachedMeta.rootVersion.trim() : ''
+      if (cachedRoot !== pinnedRootVersion) {
+        metaForCheck = await refreshNativeMetaForExplicitRoot(signal)
+      }
+    } else if (nativeMetaExpired) {
+      metaForCheck = await prepareNativeFeatures(signal)
+    }
+    if (metaForCheck) {
+      const metaRoot = typeof metaForCheck?.rootVersion === 'string' ? metaForCheck.rootVersion.trim() : ''
+      if (!metaRoot) throw new ApiError('原精度要素根元数据无效：缺少 rootVersion')
+      if (metaRoot !== pinnedRootVersion) {
+        throw apiErrorWithCode('原始精度要素数据版本与当前根不一致', 'stale_root_version')
+      }
+      if (signal && signal.aborted) throw abortError()
+    }
+  }
+  const requestStartMetaEpoch = nativeMetaEpoch
   const cached = cacheGet(nativeFeatureCache, key)
   if (cached) return cached
 
@@ -1073,6 +1406,16 @@ export async function fetchNativeFeatures({ year, level, province, featureId, ro
         invalidateStaleNativeMeta(responseRootVersion)
         throw apiErrorWithCode('原始精度数据版本与当前根不一致', 'stale_root_version')
       }
+      if (nativeMetaEverPrepared && nativeMetaEpoch !== requestStartMetaEpoch) {
+        const currentMeta = nativeMetaCacheGet()
+        const currentRoot = currentMeta && typeof currentMeta.rootVersion === 'string'
+          ? currentMeta.rootVersion.trim() : ''
+        if (currentRoot !== pinnedRootVersion) {
+          // A concurrent meta/root change happened while this old-root response
+          // was in flight: never backfill the old-root second-level cache.
+          throw apiErrorWithCode('原始精度数据版本与当前根不一致', 'stale_root_version')
+        }
+      }
     }
     const rawPrecision = typeof data.precision === 'string' ? data.precision.trim().toLowerCase() : ''
     const params = {
@@ -1124,6 +1467,7 @@ export async function fetchNativeFeatures({ year, level, province, featureId, ro
       province: safeProvince,
       features,
       precision: rawPrecision,
+      empty: rawPrecision === 'native' && features.length === 0 && !safeFeatureId,
       reviewedOverlay,
       catalogueOnlyIds,
       warnings,

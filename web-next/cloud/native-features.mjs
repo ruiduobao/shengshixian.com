@@ -2,6 +2,7 @@
 // explicit native-features/ whitelist tree produced by tools/build_native_features.py.
 // This module never falls back to packages/ (which may contain simplified
 // geometry) and has no static dependency on topology/collaboration modules.
+import { sanitizePublicMessage } from './public-errors.mjs';
 import {
   loadActivation as loadNativeUpdateActivation,
   loadScopeUpdates as loadNativeScopeUpdates,
@@ -213,17 +214,31 @@ function budgetedEnv(env, limit) {
     return env;
   }
   let reads = 0;
+  const spend = () => {
+    reads += 1;
+    if (reads > limit) {
+      fail(413, 'too_large', '原生要素 R2 子请求超出预算');
+    }
+  };
   const wrapped = {
     async get(key) {
-      reads += 1;
-      if (reads > limit) {
-        fail(413, 'too_large', '原生要素 R2 子请求超出预算');
-      }
+      spend();
       return bucket.get(key);
     },
   };
+  // Metadata probes used by the isolate-level root-contract memo count against
+  // the same subrequest budget as body reads.
+  if (typeof bucket.head === 'function') {
+    wrapped.head = async (key) => {
+      spend();
+      return bucket.head(key);
+    };
+  }
   const scoped = Object.create(env);
   scoped.DATA = wrapped;
+  // Unwrap target for the isolate-level root-contract memo (see
+  // memoBucketOf): the wrapper is per-request, the binding is stable.
+  wrapped.__ctamapRootBucket = bucket;
   return scoped;
 }
 
@@ -526,8 +541,8 @@ function publicOverlay(overlay) {
   return out;
 }
 
-// Public API exposes only the two baseline SHA pins; the internal contract may
-// keep baselineDependency.root for pinning, but local paths never cross the API.
+// Internal baseline digest scrubber (admin publish baseline normalization);
+// public responses never include these digests.
 function publicBaselineDependency(dep) {
   if (!isObject(dep)) return null;
   const out = {};
@@ -542,6 +557,9 @@ function publicBaselineDependency(dep) {
 
 function contractPayload(contract) {
   if (!contract) return {};
+  // Only the opaque public version and coverage contract cross the public API.
+  // Internal root pins, baseline dependency digests and review watermarks stay
+  // server-side; internal callers use loadNativeRootContract(env, { includePins: true }).
   return {
     rootVersion: contract.versionId,
     scope: publicScope(contract.scope),
@@ -551,10 +569,6 @@ function contractPayload(contract) {
     nationwideForYear: contract.fullCoverage === true && contract.nationwideForYear === true,
     coverage: publicCoverage(contract.coverage),
     overlay: publicOverlay(contract.overlay),
-    baselineDependency: publicBaselineDependency(contract.baselineDependency),
-    rootIndexSha256: contract.rootIndexSha256,
-    manifestSha256: contract.manifestSha256,
-    fullScopeRegistrySha256: contract.fullScopeRegistrySha256 || null,
   };
 }
 
@@ -1073,9 +1087,103 @@ async function loadPhaseRootContract(env, config) {
   return { contract: context, root: info.root };
 }
 
+// ---- Isolate-level root-contract memo --------------------------------------
+// Reading, parsing and SHA-verifying the root index + manifest + full-scope
+// registry is a fixed per-request cost (the manifest alone is ~1.75 MB) that
+// repeatedly exceeded the free Workers CPU budget. The memo below is guarded by
+// R2 object *metadata* (etag/size/version/uploaded) pinned per bucket, so a
+// republished root/manifest/registry always misses and is re-verified from
+// bytes; a short TTL additionally bounds any metadata staleness.
+//
+// Fail-closed rules: entries are only written after the uncached loader fully
+// validated the root (header, double lock, coverage, scope registry). Any thrown
+// validation error leaves no entry. When the bucket has no head() (for example
+// the local test fakes) metadata cannot be compared and the memo is bypassed
+// entirely, so behaviour and R2 read counts are unchanged there.
+//
+// The cached value holds only the immutable base contract; each request receives
+// a shallow copy so per-request fields (updateState/versionId/nationwideForYear)
+// never leak between concurrent requests. Nested objects (root, coverage,
+// overlay, scope registry, registered files) are treated as read-only.
+const ROOT_CONTRACT_MEMO = new WeakMap();
+const ROOT_CONTRACT_MEMO_TTL_MS = 60 * 1000;
+
+// budgetedEnv wraps env.DATA in a fresh object per request; unwrap to the
+// underlying binding so identical storage always maps to the same memo entry.
+function memoBucketOf(bucket) {
+  if (!bucket || typeof bucket !== 'object') return null;
+  return bucket.__ctamapRootBucket || bucket;
+}
+
+async function rootMetadataSignature(bucket, phaseConfig, approvals) {
+  if (!bucket || typeof bucket !== 'object' || typeof bucket.head !== 'function') return null;
+  const parts = [];
+  if (phaseConfig !== null) {
+    parts.push(`phase:${phaseConfig.key}:${phaseConfig.sha256}`);
+  } else {
+    parts.push(`full:approvals:${[...approvals].sort().join(',')}`);
+  }
+  const keys = phaseConfig !== null
+    ? [phaseConfig.key]
+    : [`${PREFIX}index.json`, MANIFEST_KEY, FULL_SCOPE_REGISTRY_KEY];
+  try {
+    // Probe every object concurrently so the memo check costs one round trip.
+    const heads = await Promise.all(keys.map(async (key) => {
+      const object = await bucket.head(key);
+      if (object === null || object === undefined) return `${key}=null`;
+      const etag = typeof object.etag === 'string' ? object.etag : '';
+      const version = typeof object.version === 'string' ? object.version : '';
+      const size = Number.isSafeInteger(object.size) ? object.size : '';
+      let uploaded = '';
+      if (object.uploaded instanceof Date) uploaded = object.uploaded.getTime();
+      else if (typeof object.uploaded === 'string') uploaded = object.uploaded;
+      return `${key}=${etag}/${version}/${size}/${uploaded}`;
+    }));
+    for (const part of heads) parts.push(part);
+  } catch {
+    // Metadata probes are best-effort: an error simply disables the memo for
+    // this request and the normal (fully verified) load path runs instead.
+    return null;
+  }
+  return parts.join('|');
+}
+
 async function loadBaseRootContract(env) {
   const phaseConfig = phaseRootConfig(env);
-  if (phaseConfig !== null) return loadPhaseRootContract(env, phaseConfig);
+  const bucket = bucketOf(env);
+  const approvals = phaseConfig === null ? approvedFullScopeRegistryShas(env) : new Set();
+  const signature = await rootMetadataSignature(bucket, phaseConfig, approvals);
+  const memoKey = signature === null ? null : memoBucketOf(bucket);
+  const now = Date.now();
+  if (memoKey) {
+    const entry = ROOT_CONTRACT_MEMO.get(memoKey);
+    if (entry && entry.signature === signature && now - entry.at < ROOT_CONTRACT_MEMO_TTL_MS) {
+      return { contract: { ...entry.contract }, root: entry.root };
+    }
+  }
+  let loaded;
+  try {
+    loaded = phaseConfig !== null
+      ? await loadPhaseRootContract(env, phaseConfig)
+      : await loadBaseRootContractUncached(env);
+  } catch (error) {
+    // Any verification failure drops the cached entry so a subsequent request
+    // can never fall back to a previously validated snapshot.
+    if (memoKey) ROOT_CONTRACT_MEMO.delete(memoKey);
+    throw error;
+  }
+  if (memoKey) {
+    ROOT_CONTRACT_MEMO.set(memoKey, {
+      signature,
+      at: now,
+      contract: { ...loaded.contract },
+      root: loaded.root,
+    });
+  }
+  return loaded;
+}
+
+async function loadBaseRootContractUncached(env) {
   const bucket = bucketOf(env);
   const rootBytes = await readBytes(bucket, `${PREFIX}index.json`,
     NATIVE_FEATURE_LIMITS.maxIndexBytes, '原生要素索引');
@@ -1265,10 +1373,19 @@ async function loadRootContract(env, options = {}) {
   return loaded;
 }
 
-export async function loadNativeRootContract(env) {
+export async function loadNativeRootContract(env, options = {}) {
   const scopedEnv = budgetedEnv(env, NATIVE_FEATURE_LIMITS.maxR2Subrequests);
   const { contract } = await loadRootContract(scopedEnv);
-  return contractPayload(contract);
+  const payload = contractPayload(contract);
+  // Internal callers (admin publish baseline normalization) may explicitly
+  // request raw pins; public responses never use this option.
+  if (options && options.includePins === true) {
+    payload.rootIndexSha256 = contract.rootIndexSha256;
+    payload.manifestSha256 = contract.manifestSha256 ?? null;
+    payload.fullScopeRegistrySha256 = contract.fullScopeRegistrySha256 || null;
+    payload.baselineDependency = publicBaselineDependency(contract.baselineDependency);
+  }
+  return payload;
 }
 
 async function loadYearIndex(env, year, contract = null) {
@@ -1784,6 +1901,7 @@ async function loadResolvedCore(bucket, year, level, scope, featureId, updateCon
         entry,
         year,
         level,
+        baseVersion: scopeUpdates.base && scopeUpdates.base.baseVersion,
         fail,
       });
       const selected = updateSelectPatchFeatureForProvince(patch, queryProvince);
@@ -2529,12 +2647,14 @@ async function readEdgeCacheHit(cache, keyUrl, contract) {
     || !Array.isArray(data.catalogueOnlyIds)) {
     return null;
   }
-  if (data.rootVersion !== contract.versionId
-    || data.rootIndexSha256 !== contract.rootIndexSha256
-    || (data.manifestSha256 ?? null) !== (contract.manifestSha256 ?? null)
-    || (data.fullScopeRegistrySha256 ?? null) !== (contract.fullScopeRegistrySha256 ?? null)) {
-    return null;
-  }
+  if (data.rootVersion !== contract.versionId) return null;
+  // The cache key already binds the internal root/year pins. Public bodies no
+  // longer expose those pins, so only validate optional legacy fields when a
+  // pre-upgrade entry happens to contain them.
+  if (hasOwn(data, 'rootIndexSha256') && data.rootIndexSha256 !== contract.rootIndexSha256) return null;
+  if (hasOwn(data, 'manifestSha256') && (data.manifestSha256 ?? null) !== (contract.manifestSha256 ?? null)) return null;
+  if (hasOwn(data, 'fullScopeRegistrySha256')
+    && (data.fullScopeRegistrySha256 ?? null) !== (contract.fullScopeRegistrySha256 ?? null)) return null;
   if (data.reviewedOverlay === true || data.private === true || data.draft === true) return null;
   return text;
 }
@@ -2579,7 +2699,7 @@ function immutableRequestAnonymous(request) {
   return true;
 }
 
-function immutablePhaseRevision(contract, yearPin, year, level, province) {
+function immutablePhaseRevisionMaterial(contract, yearPin, year, level, province) {
   if (!contract || contract.mode !== 'phase') return null;
   if (contract.fullCoverage === true || contract.previewOnly === true) return null;
   if (province !== 'all' || level !== 'province') return null;
@@ -2590,16 +2710,39 @@ function immutablePhaseRevision(contract, yearPin, year, level, province) {
   const manifestPin = contract.manifestSha256 ? String(contract.manifestSha256) : 'no-manifest';
   if (manifestPin !== 'no-manifest' && !SHA_RE.test(manifestPin)) return null;
   if (!yearPin || !SHA_RE.test(yearPin.sha256)) return null;
-  return `${contract.versionId}.${contract.rootIndexSha256}.${manifestPin}.${yearPin.sha256}.${year}.${level}.${province}`;
+  return `${contract.versionId}|${contract.rootIndexSha256}|${manifestPin}|${yearPin.sha256}|${year}|${level}|${province}`;
+}
+
+async function immutablePhaseRevision(contract, yearPin, year, level, province, watermark) {
+  const material = immutablePhaseRevisionMaterial(contract, yearPin, year, level, province);
+  if (!material) return null;
+  // Opaque revision: digest root/year pins and the review watermark so any
+  // change invalidates 304/cache entries without exposing raw pins or clocks.
+  // The client validRevision keeps accepting the legacy pinned `.rev:<n>` form.
+  const digest = await sha256Hex(new TextEncoder().encode(`${material}|watermark:${watermark}`));
+  return `${contract.versionId}.${digest}`;
 }
 
 async function topologyReviewWatermark(env) {
   const db = env && env.DB;
   if (!db || typeof db.prepare !== 'function') return 'no-db';
-  try {
-    const row = await db.prepare('SELECT MAX(id) AS watermark FROM topology_review_events').first();
+  const readMaxId = async (table) => {
+    const row = await db.prepare(`SELECT MAX(id) AS watermark FROM ${table}`).first();
     const value = row && row.watermark;
-    return Number.isSafeInteger(Number(value)) && Number(value) > 0 ? String(Number(value)) : '0';
+    return Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 0;
+  };
+  try {
+    const topology = await readMaxId('topology_review_events');
+    let attribute = 0;
+    try {
+      attribute = await readMaxId('web_review_events');
+    } catch (error) {
+      // Older deployments may not have the attribute review table yet.
+      if (!/no such table/i.test(String(error))) throw error;
+    }
+    // Both maxima are monotonic, so their sum changes on any topology or
+    // attribute review event and stays a single numeric watermark token.
+    return String(BigInt(topology) + BigInt(attribute));
   } catch {
     return 'db-unavailable';
   }
@@ -2677,7 +2820,6 @@ export async function handleNativeFeatures(request, env, ctx) {
     let features;
     let reviewed = false;
     let reviewedCount = 0;
-    let overlayRevision = null;
     let catalogueOnlyIds = [];
     let edgeCacheStore = null;
     if (applicable) {
@@ -2792,9 +2934,6 @@ export async function handleNativeFeatures(request, env, ctx) {
           reviewedCount += attributeApplied.count;
         }
         if (attributeOverlayPresent) reviewed = true;
-        if (snapshot?.clock && typeof topology.overlayRevisionString === 'function') {
-          overlayRevision = topology.overlayRevisionString(snapshot.clock);
-        }
       }
       if (level === 'province' && province !== 'all') {
         features = features.filter(
@@ -2815,12 +2954,12 @@ export async function handleNativeFeatures(request, env, ctx) {
       const scopeUpdates = await getScopeUpdates(updateContext, year, level);
       if (!applicable && featureId === null && province === 'all' && level === 'province'
         && immutableRequestAnonymous(request)) {
-        const baseRevision = immutablePhaseRevision(activeContract, yearIndexPin, year, level, province);
-        if (baseRevision) {
+        if (immutablePhaseRevisionMaterial(activeContract, yearIndexPin, year, level, province)) {
           const watermark = await topologyReviewWatermark(env);
           if (watermark !== 'db-unavailable' && watermark !== 'no-db') {
-            immutableRevision = `${baseRevision}.rev:${watermark}`;
-            if (immutableIfNoneMatch(request, immutableRevision)) {
+            immutableRevision = await immutablePhaseRevision(
+              activeContract, yearIndexPin, year, level, province, watermark);
+            if (immutableRevision && immutableIfNoneMatch(request, immutableRevision)) {
               return immutableNotModifiedResponse(activeContract, immutableRevision);
             }
           }
@@ -2871,7 +3010,6 @@ export async function handleNativeFeatures(request, env, ctx) {
     if (reviewed) {
       payload.reviewedOverlay = true;
       payload.reviewedOverlayFeatures = reviewedCount;
-      if (overlayRevision) payload.overlayRevision = overlayRevision;
     }
     const body = JSON.stringify(payload);
     const bodyBytes = new TextEncoder().encode(body).byteLength;
@@ -2897,7 +3035,7 @@ export async function handleNativeFeatures(request, env, ctx) {
         ...contractHeaders(errorContract),
       };
       return jsonResponse({
-        error: error.message, code: error.code, precision: 'native',
+        error: sanitizePublicMessage(error.message, '原生要素服务暂不可用'), code: error.code, precision: 'native',
         ...contractPayload(errorContract),
       }, error.status, extra);
     }
@@ -3147,7 +3285,7 @@ export async function handleNativeFeaturesMeta(request, env) {
         ...contractHeaders(errorContract),
       };
       return jsonResponse({
-        ok: false, error: error.message, code: error.code, precision: 'native',
+        ok: false, error: sanitizePublicMessage(error.message, '原生要素服务暂不可用'), code: error.code, precision: 'native',
         ...contractPayload(errorContract),
       }, error.status, extra);
     }

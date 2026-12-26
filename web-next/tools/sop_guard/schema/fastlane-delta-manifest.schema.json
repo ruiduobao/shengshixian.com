@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ctamap.sop-v5-fastlane.delta-manifest.v1",
+  "title": "SOP v5 fast-lane delta manifest (base pins, delta/reused objects, unchanged scopes, delta+chain verification)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "batch_id",
+    "batch_seq",
+    "created_at",
+    "prev_chain_head",
+    "base_pins",
+    "delta_objects",
+    "reused_objects",
+    "unchanged_scopes",
+    "result_root",
+    "verification_scope"
+  ],
+  "properties": {
+    "schema": {"const": "ctamap.sop-v5-fastlane.delta-manifest.v1"},
+    "batch_id": {"type": "string", "pattern": "^batch-[0-9]{8}-[0-9]{3,}$"},
+    "batch_seq": {"type": "integer", "minimum": 1},
+    "created_at": {"type": "string", "minLength": 1},
+    "prev_chain_head": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "base_pins": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["pin_id", "path", "sha256"],
+        "properties": {
+          "pin_id": {"type": "string", "minLength": 1},
+          "path": {"type": "string", "minLength": 1},
+          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "bytes": {"type": ["integer", "null"], "minimum": 0},
+          "kind": {"type": "string"}
+        }
+      }
+    },
+    "delta_objects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["object_id", "path", "sha256", "change"],
+        "properties": {
+          "object_id": {"type": "string", "minLength": 1},
+          "path": {"type": "string", "minLength": 1},
+          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "bytes": {"type": ["integer", "null"], "minimum": 0},
+          "change": {"enum": ["add", "replace"]},
+          "base_pin_id": {"type": ["string", "null"]},
+          "kind": {"type": "string"}
+        }
+      }
+    },
+    "reused_objects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["object_id", "path", "sha256"],
+        "properties": {
+          "object_id": {"type": "string", "minLength": 1},
+          "path": {"type": "string", "minLength": 1},
+          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "reused_from": {"type": ["string", "null"]},
+          "base_pin_id": {"type": ["string", "null"]}
+        }
+      }
+    },
+    "unchanged_scopes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["scope"],
+        "properties": {
+          "scope": {"type": "string", "minLength": 1},
+          "base_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+          "base_pin_id": {"type": ["string", "null"]}
+        }
+      }
+    },
+    "result_root": {"type": "string", "minLength": 1},
+    "verification_scope": {"const": "delta+chain"}
+  }
+}

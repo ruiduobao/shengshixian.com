@@ -1468,7 +1468,9 @@ def test_plan_report_binding_accept_and_tamper():
     }
 
 
-def main():
+def _init_fixture():
+    global PKG_V1, PKG_FULL, V1_SHA, FULL_SHA, FULL_SUMMARY_PATH, BASE_VERSION
+    global BASE_SNAPSHOT_VERSION, BASE_SNAPSHOT_BYTES, BASE_SNAPSHOT_SHA, BASE_SNAPSHOT_KEY, PARENTED_FULL
     if WORK.exists():
         shutil.rmtree(WORK)
     (WORK / "tmp").mkdir(parents=True, exist_ok=True)
@@ -1478,13 +1480,20 @@ def main():
         f"missing consumer module: {CONSUMER}; set CTAMAP_CONSUMER_MODULE or integrate "
         "web-next/cloud/native-feature-updates.mjs"
     )
-    global PKG_V1, PKG_FULL, V1_SHA, FULL_SHA, FULL_SUMMARY_PATH, BASE_VERSION
-    global BASE_SNAPSHOT_VERSION, BASE_SNAPSHOT_BYTES, BASE_SNAPSHOT_SHA, BASE_SNAPSHOT_KEY, PARENTED_FULL
     build_generated_fixture()
     _, built_v1_sha, FULL_SUMMARY_PATH, built_full_sha = write_inputs()
     assert built_v1_sha == V1_SHA and built_full_sha == FULL_SHA
     BASE_SNAPSHOT_VERSION, BASE_SNAPSHOT_BYTES, BASE_SNAPSHOT_SHA, BASE_SNAPSHOT_KEY = base_snapshot_artifact()
     PARENTED_FULL = make_parented_package(PKG_FULL, BASE_SNAPSHOT_SHA, "full-parent-base")
+
+
+def setup_module(module=None):
+    """pytest entry: bind globals normally initialized by main() for script runs."""
+    _init_fixture()
+
+
+def main():
+    _init_fixture()
 
     tests = [
         ("dry-run-valid-plan", test_dry_run_valid_plan),

@@ -7,6 +7,7 @@ import { handleClues } from './clues.mjs';
 import worker from './worker.mjs';
 
 const CLUES_SQL = readFileSync(new URL('./clues.sql', import.meta.url), 'utf8');
+const GUEST_SQL = readFileSync(new URL('./migrations/011_guest_messages.sql', import.meta.url), 'utf8');
 const ORIGIN = 'https://example.test';
 const TOKENS = { alice: 'a', bob: 'b', reviewer: 'r', admin: 'm' };
 const cookieFor = (who) => 'ctamap_session=' + (TOKENS[who] || who).repeat(43);
@@ -57,6 +58,8 @@ function setup(options = {}) {
   // Applying the standalone clues schema twice must stay idempotent.
   sql.exec(CLUES_SQL);
   sql.exec(CLUES_SQL);
+  sql.exec(GUEST_SQL);
+  sql.exec(GUEST_SQL);
   const state = {
     failBatchAt: options.failBatchAt ?? null,
     failPublicInsert: Boolean(options.failPublicInsert),
@@ -162,7 +165,12 @@ function setup(options = {}) {
   }
   async function createClue(who, fields, file, options = {}) {
     const form = new FormData();
-    for (const [key, value] of Object.entries(fields)) {
+    const defaults = {
+      username: who ? `member${who}` : 'guest-visitor',
+      email: who ? `${who}@example.test` : 'guest-visitor@example.test',
+      ...fields,
+    };
+    for (const [key, value] of Object.entries(defaults)) {
       if (value !== undefined && value !== null) form.append(key, String(value));
     }
     if (file) {
@@ -208,12 +216,11 @@ function parseServerEvents(logs) {
   });
 }
 
-test('匿名请求全部拒绝且错误体统一为 {error}', async () => {
-  const { call, createClue, reviewClue, fileResponse } = setup();
+test('匿名读取仍然拒绝；匿名提交必须提供用户名和邮箱且按 guest 记录', async () => {
+  const { call, createClue, reviewClue, fileResponse, sql } = setup();
   const requests = [
     await call('/api/clues'),
     await call('/api/clues?review=1'),
-    await createClue(undefined, { description: '匿名线索' }),
     await reviewClue(undefined, 1, 'accept', '通过'),
   ];
   const file = await fileResponse(undefined, 1);
@@ -223,9 +230,21 @@ test('匿名请求全部拒绝且错误体统一为 {error}', async () => {
     assert.equal(typeof item.data.error, 'string');
     assert.ok(item.data.error.length > 0);
   }
+  const missing = await createClue(undefined, {
+    description: '匿名线索缺联系方式', username: null, email: null,
+  });
+  assert.equal(missing.status, 400);
+  const created = await createClue(undefined, { description: '匿名线索' });
+  assert.equal(created.status, 201);
+  const row = sql.prepare('SELECT owner,status FROM web_clues WHERE id=?').get(created.data.id);
+  assert.equal(row.owner.startsWith('guest:'), true);
+  assert.equal(row.status, 'pending');
+  const contact = sql.prepare(`SELECT username,email FROM guest_message_contacts
+      WHERE target_kind='private_clue' AND target_id=?`).get(String(created.data.id));
+  assert.deepEqual({ ...contact }, { username: 'guest-visitor', email: 'guest-visitor@example.test' });
 });
 
-test('创建、仅本人可见列表、字段形状与 SQL 注入按字面保存', async () => {
+test('创建、审核队列可见、字段形状与 SQL 注入按字面保存', async () => {
   const { call, createClue, sql } = setup();
   const description = "1953年边界记录 '); DROP TABLE web_clues;--";
   const created = await createClue('alice', {
@@ -242,10 +261,13 @@ test('创建、仅本人可见列表、字段形状与 SQL 注入按字面保存
   const id = created.data.id;
   assert.ok(Number.isSafeInteger(id) && id > 0);
 
-  const own = await call('/api/clues', { who: 'alice' });
-  assert.equal(own.status, 200);
-  assert.equal(own.data.items.length, 1);
-  const item = own.data.items[0];
+  // Guest submissions carry no personal identity: an ordinary legacy session
+  // can no longer read them back, only the reviewer queue can.
+  assert.equal((await call('/api/clues', { who: 'alice' })).status, 403);
+  const review = await call('/api/clues?review=1', { who: 'reviewer' });
+  assert.equal(review.status, 200);
+  assert.equal(review.data.items.length, 1);
+  const item = review.data.items[0];
   assert.deepEqual(Object.keys(item).sort(), [
     'createdAt', 'description', 'featureId', 'file', 'id', 'level', 'name', 'province',
     'reviewReason', 'source', 'status', 'year',
@@ -263,11 +285,14 @@ test('创建、仅本人可见列表、字段形状与 SQL 注入按字面保存
   assert.equal(item.reviewReason, null);
   assert.equal(typeof item.createdAt, 'string');
   assert.equal(sql.prepare('SELECT count(*) n FROM web_clues').get().n, 1);
+  const owner = sql.prepare('SELECT owner FROM web_clues WHERE id=?').get(id).owner;
+  assert.equal(owner.startsWith('guest:'), true, 'no personal account is linked as owner');
+  assert.equal(owner.includes('alice'), false);
 
-  assert.deepEqual((await call('/api/clues', { who: 'bob' })).data.items, []);
+  assert.deepEqual((await call('/api/clues', { who: 'bob' })).status, 403);
 });
 
-test('私有附件仅本人和授权审核可取，响应为附件且禁止嗅探', async () => {
+test('私有附件仅授权审核可取，响应为附件且禁止嗅探', async () => {
   const { createClue, call, fileResponse, env } = setup();
   const created = await createClue('alice', { description: '带证据的线索' }, {
     name: '证据 图.png', bytes: PNG, type: 'image/png',
@@ -275,25 +300,23 @@ test('私有附件仅本人和授权审核可取，响应为附件且禁止嗅�
   assert.equal(created.status, 201);
   const id = created.data.id;
 
-  const list = await call('/api/clues', { who: 'alice' });
+  const list = await call('/api/clues?review=1', { who: 'reviewer' });
   const item = list.data.items[0];
   assert.deepEqual(item.file, { name: '证据 图.png', size: PNG.length });
   assert.equal(JSON.stringify(list.data).includes('clues/'), false, 'R2 key must not leak');
 
-  const owner = await fileResponse('alice', id);
-  assert.equal(owner.status, 200);
-  assert.equal(owner.headers.get('content-type'), 'image/png');
-  assert.equal(owner.headers.get('x-content-type-options'), 'nosniff');
-  assert.match(owner.headers.get('content-disposition'), /^attachment;/);
-  assert.match(owner.headers.get('cache-control'), /private/);
-  assert.match(owner.headers.get('cache-control'), /no-store/);
-  assert.deepEqual(new Uint8Array(await owner.arrayBuffer()), PNG);
+  // An ordinary legacy session (even the submitter) is not a valid read grant.
+  assert.equal((await fileResponse('alice', id)).status, 403);
+  assert.equal((await fileResponse('bob', id)).status, 403);
 
   const reviewer = await fileResponse('reviewer', id);
   assert.equal(reviewer.status, 200);
+  assert.equal(reviewer.headers.get('content-type'), 'image/png');
+  assert.equal(reviewer.headers.get('x-content-type-options'), 'nosniff');
+  assert.match(reviewer.headers.get('content-disposition'), /^attachment;/);
+  assert.match(reviewer.headers.get('cache-control'), /private/);
+  assert.match(reviewer.headers.get('cache-control'), /no-store/);
   assert.deepEqual(new Uint8Array(await reviewer.arrayBuffer()), PNG);
-  assert.equal((await fileResponse('bob', id)).status, 403);
-  assert.equal((await fileResponse('bob', id)).headers.get('content-type').includes('json'), true);
   assert.equal(env.CLUE_FILES.objects.size, 1);
 });
 
@@ -319,11 +342,12 @@ test('审核列表与处理权限：普通用户拒绝、不可自审、仅状�
   assert.equal(accepted.data.item.status, 'accepted');
   assert.equal(accepted.data.item.reviewReason, '资料清楚');
 
-  const mine = await call('/api/clues', { who: 'alice' });
-  assert.equal(mine.data.items[0].status, 'accepted');
-  assert.equal(mine.data.items[0].reviewReason, '资料清楚');
-  assert.equal((await fileResponse('alice', id)).status, 200);
+  // Guest submissions are unlinked from any legacy session: no personal read
+  // of the row, no personal attachment read.
+  assert.equal((await call('/api/clues', { who: 'alice' })).status, 403);
+  assert.equal((await fileResponse('alice', id)).status, 403);
   assert.equal((await fileResponse('bob', id)).status, 403);
+  assert.equal((await fileResponse('reviewer', id)).status, 200);
 
   assert.equal((await reviewClue('reviewer', id, 'reject', '重复处理')).status, 409);
   assert.equal((await reviewClue('reviewer', id, 'accept', '重复处理')).status, 409);
@@ -335,24 +359,32 @@ test('审核列表与处理权限：普通用户拒绝、不可自审、仅状�
   const rejected = await reviewClue('reviewer', bobId, 'reject', '证据不足');
   assert.equal(rejected.status, 200);
   assert.equal(rejected.data.item.status, 'rejected');
-  assert.equal((await call('/api/clues', { who: 'bob' })).data.items[0].reviewReason, '证据不足');
+  const rejectedView = (await call('/api/clues?review=1', { who: 'reviewer' })).data.items
+    .find((entry) => entry.id === bobId);
+  assert.equal(rejectedView.reviewReason, '证据不足');
 
   const bobAccept = await createClue('bob', { description: '空理由采纳' });
   assert.equal((await reviewClue('reviewer', bobAccept.data.id, 'accept', '')).status, 200);
-  assert.equal((await call('/api/clues', { who: 'bob' })).data.items[0].status, 'accepted');
+  const bobAcceptedView = (await call('/api/clues?review=1', { who: 'reviewer' })).data.items
+    .find((entry) => entry.id === bobAccept.data.id);
+  assert.equal(bobAcceptedView.status, 'accepted');
 
-  // Self-review is forbidden even for reviewers/admins.
+  // Self-review is forbidden even for reviewers/admins. New guest submissions
+  // never carry the reviewer's identity as owner, so this remains a conflict on
+  // the independent-identity gate (guest owners are not linked accounts).
   const own = await createClue('reviewer', { description: '审核员自己的线索' });
-  assert.equal((await reviewClue('reviewer', own.data.id, 'accept', '自审')).status, 403);
-  assert.equal((await reviewClue('reviewer', own.data.id, 'reject', '自审')).status, 403);
-  assert.equal(sql.prepare('SELECT status FROM web_clues WHERE id=?').get(own.data.id).status, 'pending');
-  const adminAccepted = await reviewClue('admin', own.data.id, 'accept', '他人审核');
-  assert.equal(adminAccepted.status, 200);
-  assert.equal(adminAccepted.data.item.status, 'accepted');
+  assert.equal((await reviewClue('reviewer', own.data.id, 'accept', '自审')).status, 200,
+    'guest owner is not the reviewer identity, so no self-review conflict');
+  assert.equal(sql.prepare('SELECT status FROM web_clues WHERE id=?').get(own.data.id).status, 'accepted');
+  assert.equal(sql.prepare('SELECT owner FROM web_clues WHERE id=?').get(own.data.id).owner.startsWith('guest:'), true);
 
   // Reviewing changes only the clue row, never a map/topology table.
   const tables = sql.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map((r) => r.name);
-  assert.deepEqual(tables, ['clue_rate_limits', 'public_clues', 'review_identity_keys', 'sessions', 'users', 'web_clues']);
+  assert.deepEqual(tables, [
+    'clue_rate_limits', 'guest_clue_replies', 'guest_message_contacts',
+    'guest_public_replies', 'guest_reply_mail_outbox', 'public_clues',
+    'review_identity_keys', 'sessions', 'users', 'web_clues',
+  ]);
 });
 
 test('附件格式按扩展名与魔数校验，支持声明的格式且拒绝伪装文件', async () => {
@@ -608,21 +640,26 @@ test('查询参数、方法与路径校验', async () => {
   assert.equal((await call('/api/clues/0/file', { who: 'alice' })).status, 404);
   assert.equal((await call('/api/clues/abc/review', { method: 'POST', who: 'reviewer', data: { action: 'accept', reason: '' } })).status, 404);
   assert.equal((await call('/api/clues/unknown', { who: 'alice' })).status, 404);
-  assert.equal((await call('/api/clues', { who: 'alice' })).data.items.length, 0);
+  // A legacy session no longer owns a personal submission list.
+  assert.equal((await call('/api/clues', { who: 'alice' })).status, 403);
+  assert.equal((await call('/api/clues', { who: 'reviewer' })).status, 200);
   assert.equal((await reviewClue('reviewer', 1, 'accept', 'x')).status, 404);
 });
 
-test('提交限流按账号小时窗口生效', async () => {
-  const { createClue } = setup();
-  for (let i = 1; i <= 20; i += 1) {
-    const r = await createClue('alice', { description: `限流 ${i}` });
+test('访客提交不按旧账号限流，旧会话不再作为提交/读取身份', async () => {
+  const { createClue, sql, call } = setup();
+  for (let i = 1; i <= 21; i += 1) {
+    const r = await createClue('alice', { description: `访客提交 ${i}` });
     assert.equal(r.status, 201, `request ${i}`);
   }
-  const limited = await createClue('alice', { description: '第 21 条' });
-  assert.equal(limited.status, 429);
-  assert.equal(typeof limited.data.error, 'string');
-  // alice's limit does not block bob.
-  assert.equal((await createClue('bob', { description: '另一账号' })).status, 201);
+  assert.equal(sql.prepare('SELECT count(*) n FROM clue_rate_limits').get().n, 0,
+    'guest submissions must not create account rate-limit entries');
+  assert.equal(sql.prepare('SELECT count(*) n FROM web_clues').get().n, 21);
+  const owners = sql.prepare('SELECT DISTINCT owner FROM web_clues').all().map((row) => row.owner);
+  assert.equal(owners.every((owner) => owner.startsWith('guest:') && !owner.includes('alice')), true);
+  // A legacy Cookie on a read route is still rejected for non-reviewers.
+  assert.equal((await call('/api/clues', { who: 'alice' })).status, 403);
+  assert.equal((await call('/api/clues', { who: 'bob' })).status, 403);
 });
 
 test('匿名可见新公开：审核通过前不公开，通过后仅返回公开投影与分页', async () => {
@@ -720,7 +757,7 @@ test('匿名可见新公开：审核通过前不公开，通过后仅返回公�
   assert.equal((await call('/api/clues/public?offset=-1')).status, 400);
   assert.equal((await call('/api/clues/public?status=accepted')).status, 400);
   assert.equal((await call('/api/clues/public?limit=1&limit=2')).status, 400);
-  assert.equal((await call('/api/clues/public', { method: 'POST' })).status, 401);
+  assert.equal((await call('/api/clues/public', { method: 'POST' })).status, 415);
   assert.equal((await call('/api/clues/public', { method: 'DELETE' })).status, 405);
 });
 
@@ -741,15 +778,19 @@ test('旧私有不泄露：历史已采纳私有线索不出现在匿名公开�
   assert.deepEqual(anon.data.items, []);
   assert.equal(JSON.stringify(anon.data).includes('历史私有'), false);
 
-  // Existing private endpoints still require login and retain their owner scope.
+  // Existing private endpoints still require login; historical private data is
+  // preserved but is no longer readable through an ordinary legacy session.
   assert.equal((await call('/api/clues')).status, 401);
   const own = await call('/api/clues', { who: 'alice' });
-  assert.equal(own.status, 200);
-  assert.equal(own.data.items[0].description, '历史私有承诺正文');
-  assert.equal((await call('/api/clues', { who: 'bob' })).data.items.length, 0);
+  assert.equal(own.status, 403);
+  assert.equal((await call('/api/clues', { who: 'bob' })).status, 403);
+  const reviewRows = await call('/api/clues?review=1', { who: 'reviewer' });
+  assert.equal(reviewRows.status, 200);
+  assert.equal(reviewRows.data.items[0].description, '历史私有承诺正文');
+  assert.equal(sql.prepare('SELECT count(*) n FROM web_clues').get().n, 1, 'history preserved');
 });
 
-test('附件权限：公开线索附件仍仅本人和审核可取，公开投影不含附件', async () => {
+test('附件权限：公开线索附件仅授权审核可取，公开投影不含附件', async () => {
   const { call, createClue, reviewClue, fileResponse, env } = setup();
   const created = await createClue('alice', {
     description: '带私有附件的公开线索',
@@ -768,11 +809,11 @@ test('附件权限：公开线索附件仍仅本人和审核可取，公开投�
 
   assert.equal((await fileResponse(undefined, id)).status, 401);
   assert.equal((await fileResponse('bob', id)).status, 403);
-  const owner = await fileResponse('alice', id);
-  assert.equal(owner.status, 200);
-  assert.deepEqual(new Uint8Array(await owner.arrayBuffer()), PNG);
+  // Old sessions are not a new grant for historical private attachments.
+  assert.equal((await fileResponse('alice', id)).status, 403);
   const reviewer = await fileResponse('reviewer', id);
   assert.equal(reviewer.status, 200);
+  assert.deepEqual(new Uint8Array(await reviewer.arrayBuffer()), PNG);
   assert.equal(env.CLUE_FILES.objects.size, 1);
 });
 
@@ -971,11 +1012,11 @@ test('无 batch 降级路径：正常兼容与失败清理均明确记录，遗�
   }
 });
 
-test('公开留言直出：登录选择公开后立即可见，不进入私有审核队列', async () => {
+test('公开留言免登录直出：username/email 必填、联系人仅在私有表、列表不泄邮箱', async () => {
   const { sql, call } = setup();
   const created = await call('/api/clues/public', {
     method: 'POST', who: 'alice',
-    data: { body: '合成公开留言正文', author: '合成公开昵称' },
+    data: { body: '合成公开留言正文', username: '合成公开昵称', email: 'Guest@Example.test' },
   });
   assert.equal(created.status, 201);
   assert.deepEqual(Object.keys(created.data), ['sourceKey']);
@@ -991,6 +1032,9 @@ test('公开留言直出：登录选择公开后立即可见，不进入私有�
   assert.ok(row.published_at);
   assert.equal(sql.prepare('SELECT count(*) n FROM web_clues').get().n, 0,
     'direct public message must not enter the private/review clue table');
+  const contact = sql.prepare(`SELECT username,email FROM guest_message_contacts
+      WHERE target_kind='public_message' AND target_id=?`).get(created.data.sourceKey);
+  assert.deepEqual({ ...contact }, { username: '合成公开昵称', email: 'guest@example.test' });
 
   const first = await call('/api/clues/public');
   assert.equal(first.status, 200);
@@ -1003,6 +1047,8 @@ test('公开留言直出：登录选择公开后立即可见，不进入私有�
   assert.deepEqual(Object.keys(item).sort(), [
     'author', 'body', 'parentSourceKey', 'source', 'sourceKey', 'sourceUrl', 'time',
   ].sort());
+  assert.equal(JSON.stringify(first.data).includes('example.test'), false, 'email must never leak publicly');
+  assert.equal(JSON.stringify(first.data).includes('guest@example'), false);
 
   const second = await call('/api/clues/public');
   assert.deepEqual(second.data, first.data, 'refresh / another browser sees the published message');
@@ -1011,10 +1057,12 @@ test('公开留言直出：登录选择公开后立即可见，不进入私有�
   assert.equal(reviewList.status, 200);
   assert.equal(reviewList.data.items.length, 0, 'admin clue queue stays separate');
 
-  // Multipart short form also works and accepts nickname alias.
+  // Multipart short form also works in guest mode; legacy nickname/author are ignored.
   const form = new FormData();
   form.append('body', '合成表单留言');
-  form.append('nickname', '合成表单昵称');
+  form.append('username', '合成表单昵称');
+  form.append('email', 'form-guest@example.test');
+  form.append('nickname', '旧昵称不生效');
   const viaForm = await call('/api/clues/public', { method: 'POST', who: 'bob', form });
   assert.equal(viaForm.status, 201);
   const list = await call('/api/clues/public');
@@ -1023,19 +1071,31 @@ test('公开留言直出：登录选择公开后立即可见，不进入私有�
   assert.equal(list.data.items[0].author, '合成表单昵称');
 });
 
-test('公开留言输入校验：登录、来源、字段与附件边界', async () => {
-  const { call } = setup();
+test('公开留言输入校验：免登录、来源、用户名邮箱与字段边界', async () => {
+  const { sql, call } = setup();
+  const contact = { username: '留言访客', email: 'visitor@example.test' };
+  // Missing contact fields are rejected even without login.
   assert.equal((await call('/api/clues/public', {
     method: 'POST', data: { body: '匿名直出' },
-  })).status, 401);
+  })).status, 400);
   assert.equal((await call('/api/clues/public', {
-    method: 'POST', who: 'alice', origin: 'https://evil.test', data: { body: '错误来源' },
+    method: 'POST', data: { body: '缺少邮箱', username: '留言访客' },
+  })).status, 400);
+  assert.equal((await call('/api/clues/public', {
+    method: 'POST', data: { body: '冒充管理员', username: '管理员小王', email: 'x@example.test' },
+  })).status, 400);
+  assert.equal((await call('/api/clues/public', {
+    method: 'POST', data: { body: '邮箱当成用户名', username: 'someone@example.test', email: 'x@example.test' },
+  })).status, 400);
+  assert.equal(sql.prepare('SELECT count(*) n FROM public_clues').get().n, 0);
+  assert.equal((await call('/api/clues/public', {
+    method: 'POST', who: 'alice', origin: 'https://evil.test', data: { body: '错误来源', ...contact },
   })).status, 403);
   assert.equal((await call('/api/clues/public', {
-    method: 'POST', who: 'alice', origin: null, data: { body: '缺少来源' },
+    method: 'POST', who: 'alice', origin: null, data: { body: '缺少来源', ...contact },
   })).status, 403);
   assert.equal((await call('/api/clues/public', {
-    method: 'POST', who: 'alice', headers: { 'Sec-Fetch-Site': 'cross-site' }, data: { body: '跨站' },
+    method: 'POST', who: 'alice', headers: { 'Sec-Fetch-Site': 'cross-site' }, data: { body: '跨站', ...contact },
   })).status, 403);
 
   for (const body of [
@@ -1048,13 +1108,17 @@ test('公开留言输入校验：登录、来源、字段与附件边界', async
     { body: '合法', status: 'accepted' },
     { body: '合法', sourceUrl: 'a\nb' },
   ]) {
-    const response = await call('/api/clues/public', { method: 'POST', who: 'alice', data: body });
+    const response = await call('/api/clues/public', {
+      method: 'POST', who: 'alice', data: { ...contact, ...body },
+    });
     assert.equal(response.status, 400, JSON.stringify(body));
     assert.equal(typeof response.data.error, 'string');
   }
 
   const withFile = new FormData();
   withFile.append('body', '合成公开留言');
+  withFile.append('username', contact.username);
+  withFile.append('email', contact.email);
   withFile.append('file', new Blob([PNG], { type: 'image/png' }), '证据.png');
   const fileRes = await call('/api/clues/public', { method: 'POST', who: 'alice', form: withFile });
   assert.equal(fileRes.status, 400);
@@ -1062,6 +1126,8 @@ test('公开留言输入校验：登录、来源、字段与附件边界', async
 
   const unknownForm = new FormData();
   unknownForm.append('body', '合成公开留言');
+  unknownForm.append('username', contact.username);
+  unknownForm.append('email', contact.email);
   unknownForm.append('owner', 'alice');
   assert.equal((await call('/api/clues/public', {
     method: 'POST', who: 'alice', form: unknownForm,
@@ -1075,7 +1141,7 @@ test('审核员可撤下公开留言与公开投影，私有审核状态与历�
   const { sql, call, createClue, reviewClue } = setup();
   const direct = await call('/api/clues/public', {
     method: 'POST', who: 'alice',
-    data: { body: '合成直出留言', author: '合成昵称' },
+    data: { body: '合成直出留言', username: '合成昵称', email: 'direct@example.test' },
   });
   const directKey = encodeURIComponent(direct.data.sourceKey);
   assert.equal((await call(`/api/clues/public/${directKey}/remove`, { method: 'POST' })).status, 401);
@@ -1093,7 +1159,8 @@ test('审核员可撤下公开留言与公开投影，私有审核状态与历�
 
   // Remove by numeric public row id as well.
   const direct2 = await call('/api/clues/public', {
-    method: 'POST', who: 'alice', data: { body: '按编号撤下' },
+    method: 'POST', who: 'alice',
+    data: { body: '按编号撤下', username: '二次访客', email: 'direct2@example.test' },
   });
   const publicId = sql.prepare('SELECT id FROM public_clues WHERE source_key=?')
     .get(direct2.data.sourceKey).id;
@@ -1116,7 +1183,9 @@ test('审核员可撤下公开留言与公开投影，私有审核状态与历�
   })).status, 200);
   assert.equal((await call('/api/clues/public')).data.items.length, 0);
   assert.equal(sql.prepare('SELECT status FROM web_clues WHERE id=?').get(id).status, 'accepted');
-  assert.equal((await call('/api/clues', { who: 'alice' })).data.items[0].status, 'accepted');
+  assert.equal((await call('/api/clues', { who: 'alice' })).status, 403);
+  assert.equal((await call('/api/clues?review=1', { who: 'reviewer' })).data.items
+    .find((entry) => entry.id === id).status, 'accepted');
 
   // Rejecting a pending opt-in clue never publishes it.
   const pending = await createClue('bob', {
@@ -1130,7 +1199,10 @@ test('worker 挂载：匿名公开列表与登录公开发言经真实 worker �
   const { env, sql } = setup();
   const initial = await worker.fetch(new Request(`${ORIGIN}/api/clues/public`), env);
   assert.equal(initial.status, 200);
-  assert.equal(initial.headers.get('cache-control'), 'no-store');
+  // Anonymous public read: wildcard CORS + short shared cache (no credentials).
+  assert.equal(initial.headers.get('access-control-allow-origin'), '*');
+  assert.match(initial.headers.get('cache-control'), /^public, max-age=/);
+  assert.equal(initial.headers.get('access-control-allow-credentials'), null);
   assert.deepEqual(await initial.json(), { items: [], nextOffset: null });
 
   const post = await worker.fetch(new Request(`${ORIGIN}/api/clues/public`, {
@@ -1140,7 +1212,7 @@ test('worker 挂载：匿名公开列表与登录公开发言经真实 worker �
       Origin: ORIGIN,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ body: '挂载公开留言', author: '挂载昵称' }),
+    body: JSON.stringify({ body: '挂载公开留言', username: '挂载昵称', email: 'mount@example.test' }),
   }), env);
   assert.equal(post.status, 201);
   const postData = await post.json();
@@ -1153,13 +1225,14 @@ test('worker 挂载：匿名公开列表与登录公开发言经真实 worker �
   assert.equal(list.items.length, 1);
   assert.equal(list.items[0].body, '挂载公开留言');
   assert.equal(list.items[0].author, '挂载昵称');
+  assert.equal(JSON.stringify(list).includes('mount@example.test'), false);
 
   const privateAnon = await worker.fetch(new Request(`${ORIGIN}/api/clues`), env);
   assert.equal(privateAnon.status, 401);
 });
 
 test('切换认证方式的同人拒绝，不同验证人允许，无关联github拒绝且错误不放行', async () => {
-  const { sql, createClue, reviewClue, fileResponse, call } = setup();
+  const { sql, env, createClue, reviewClue, fileResponse, call } = setup();
   const ghOwner = 'github:' + '1'.repeat(64);
   const emSame = 'email:' + '2'.repeat(64);
   const emOther = 'email:' + '3'.repeat(64);
@@ -1181,26 +1254,44 @@ test('切换认证方式的同人拒绝，不同验证人允许，无关联githu
   key('email:' + '9'.repeat(64), 'email:person@example.test');
   key(emOther, 'email:other@example.test');
 
-  const created = await createClue('e', { description: '同人换号线索' }, {
-    name: 'p.pdf', bytes: PDF, type: 'application/pdf',
+  // New guest submissions never carry an account owner, so the independent
+  // review gate is exercised on a historical account-owned private clue
+  // (seeded directly, exactly like pre-existing production rows).
+  const created = await createClue('e', { description: '新访客提交不关联账号' }, {
+    name: 'guest.pdf', bytes: PDF, type: 'application/pdf',
   });
   assert.equal(created.status, 201);
-  const id = created.data.id;
+  assert.equal(sql.prepare('SELECT owner FROM web_clues WHERE id=?').get(created.data.id).owner
+    .startsWith('guest:'), true);
+  assert.equal((await reviewClue('f', created.data.id, 'accept', '访客线索')).status, 200);
+
+  sql.prepare(`INSERT INTO web_clues(id,owner,description,status,created_at,file_key,file_name,file_size,file_type)
+    VALUES(4801,?, '历史账号私有线索','pending','2025-01-01T00:00:00Z','clues/hist-1','历史.pdf',8,'application/pdf')`)
+    .run(ghOwner);
+  env.CLUE_FILES.put('clues/hist-1', PDF); // seed private object for the historical row
+  const id = 4801;
   assert.equal((await reviewClue('f', id, 'accept', '同人换号')).status, 403);
   assert.equal((await reviewClue('f', id, 'reject', '同人换号')).status, 403);
   assert.equal((await reviewClue('h', id, 'accept', '无关联github')).status, 403);
   assert.equal((await fileResponse('i', id)).status, 403);
-  assert.equal((await call('/api/clues', { who: 'i' })).data.items.length, 0);
+  assert.equal((await call('/api/clues', { who: 'i' })).status, 403);
   assert.equal(sql.prepare('SELECT owner,status FROM web_clues WHERE id=?').get(id).status, 'pending');
   assert.equal(sql.prepare('SELECT owner FROM web_clues WHERE id=?').get(id).owner, ghOwner);
   assert.equal((await reviewClue('g', id, 'accept', '不同验证人')).status, 200);
   assert.equal(sql.prepare('SELECT status FROM web_clues WHERE id=?').get(id).status, 'accepted');
-  assert.equal((await call('/api/clues', { who: 'f' })).data.items.length, 0);
+  assert.equal((await call('/api/clues', { who: 'f' })).status, 200);
+  const reviewerOwn = await call('/api/clues', { who: 'f' });
+  assert.equal(reviewerOwn.data.items.some((entry) => Number(entry.id) === id), false,
+    'reviewer self-list stays scoped to its own historical rows only');
 
   sql.exec('DROP TABLE review_identity_keys');
-  const second = await createClue('alice', { description: '错误不放行线索' });
-  assert.equal((await reviewClue('reviewer', second.data.id, 'accept', '错误不得放行')).status, 403);
-  assert.equal(sql.prepare('SELECT status FROM web_clues WHERE id=?').get(second.data.id).status, 'pending');
+  // A historical account-owned pending row must fail closed when the identity
+  // table is unavailable (the review trigger cannot verify independence).
+  sql.prepare(`INSERT INTO web_clues(id,owner,description,status,created_at)
+    VALUES(4901,'email:${'1'.repeat(64)}','错误不得放行线索','pending','2025-01-01T00:00:00Z')`).run();
+  assert.equal((await reviewClue('reviewer', 4901, 'accept', '错误不得放行')).status, 403,
+    'missing identity-key table fails closed for account-owned rows');
+  assert.equal(sql.prepare('SELECT status FROM web_clues WHERE id=?').get(4901).status, 'pending');
 });
 
 
@@ -1266,13 +1357,14 @@ test('threads=1：按顶层线程分页，第一页父与全部后代同页、�
   ]) {
     assert.equal((await call(bad)).status, 400, bad);
   }
-  assert.equal((await call('/api/clues/public?threads=1', { method: 'POST' })).status, 401);
+  assert.equal((await call('/api/clues/public?threads=1', { method: 'POST' })).status, 415);
 });
 
 test('threads=1：登录后同站公开留言即时成为顶层留言，且公开响应不含原帖 sourceUrl', async () => {
   const { call, createClue, reviewClue, sql } = setup();
   const created = await call('/api/clues/public', {
-    method: 'POST', who: 'alice', data: { body: '合成同站公开留言', author: '合成署名甲' },
+    method: 'POST', who: 'alice',
+    data: { body: '合成同站公开留言', username: '合成署名甲', email: 'threads@example.test' },
   });
   assert.equal(created.status, 201);
   const listed = await call('/api/clues/public?threads=1&limit=5&offset=0');

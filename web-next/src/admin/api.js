@@ -104,7 +104,7 @@ function sanitizeMessage(text) {
 
 function fallbackForStatus(status) {
   if (status === 400 || status === 422) return '请求内容有误，请核对后重试。'
-  if (status === 401) return '请先登录管理员账号。'
+  if (status === 401) return '管理员权限不足：请使用已授权的管理员凭据。'
   if (status === 403) return '当前账号无权使用管理后台。'
   if (status === 404) return '未找到管理后台接口。'
   if (status === 409) return '提案状态或版本已发生变化，请刷新最新状态后再试。'
@@ -132,11 +132,9 @@ function errorFromPayload(status, data, rawText) {
   }
   if (!message) message = sanitizeMessage(rawText)
   if (!message) message = fallbackForStatus(status)
-  return new AdminApiError(message, {
-    status,
-    code,
-    kind: kindForResponse(status, code, message)
-  })
+  const kind = kindForResponse(status, code, message)
+  if (kind === 'login') message = fallbackForStatus(401)
+  return new AdminApiError(message, { status, code, kind })
 }
 
 async function requestJson(url, options = {}, fetchImpl) {

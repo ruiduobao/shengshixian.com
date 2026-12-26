@@ -7,6 +7,8 @@
  * 只读公开接口；不携带审阅口令；不对返回内容执行任何代码。
  */
 
+import { sanitizePublicMessage } from '../publicErrors.js'
+
 const YEAR_MIN = 1949
 const YEAR_MAX = 2026
 const LEVELS = new Set(['province', 'prefecture', 'county'])
@@ -67,7 +69,7 @@ async function readFeatureError(response) {
       try {
         const data = JSON.parse(text)
         if (data && typeof data === 'object' && typeof data.error === 'string') {
-          message = data.error.replace(/\s+/g, ' ').trim().slice(0, 200)
+          message = sanitizePublicMessage(data.error, '').slice(0, 200)
         }
       } catch {
         /* ignore */

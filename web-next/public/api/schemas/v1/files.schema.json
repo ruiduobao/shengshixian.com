@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.shengshixian.com/api/schemas/v1/files.schema.json",
+  "title": "CTAmap Download Files",
+  "description": "Response of GET /api/files: the download year list and per-year formats. IMPORTANT: this list reflects only years that have actually been released for download, which may be fewer than the map years. Do not assume full 78-year download availability.",
+  "type": "object",
+  "required": ["files", "precision"],
+  "properties": {
+    "files": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/fileEntry" }
+    },
+    "precision": { "type": "string", "enum": ["native"] },
+    "scope": {
+      "type": "object",
+      "description": "Present only when the release is a verified partial scope.",
+      "properties": {
+        "kind": { "type": "string" },
+        "complete": { "type": "boolean" },
+        "availableYears": { "type": "array", "items": { "type": "integer" } },
+        "yearCount": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    }
+  },
+  "$defs": {
+    "sizeInfo": {
+      "type": "object",
+      "properties": { "size": { "type": "integer", "minimum": 0 } },
+      "additionalProperties": true
+    },
+    "fileEntry": {
+      "type": "object",
+      "required": ["year", "bytes", "version", "url", "formats"],
+      "properties": {
+        "year": { "type": "integer", "minimum": 1949, "maximum": 2026 },
+        "bytes": { "type": "integer", "minimum": 0 },
+        "version": { "type": "string" },
+        "url": { "type": "string", "description": "Relative API link that streams the whole-year package." },
+        "formats": {
+          "type": "object",
+          "description": "Per-format metadata keyed by shp | kml | geojson (gpkg is the top-level package).",
+          "additionalProperties": { "$ref": "#/$defs/sizeInfo" }
+        },
+        "layers": {
+          "type": "object",
+          "description": "Optional per-layer breakdown keyed by maritime | county | prefecture | province.",
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}

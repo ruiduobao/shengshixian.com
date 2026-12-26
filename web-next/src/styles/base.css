@@ -1,0 +1,207 @@
+/* CTAmap · 基础层（base）
+   ----------------------------------------------------------------------------
+   只放“全站都该有一份”的重置与元素默认值，以及为无障碍硬性兜底的全局规则。
+   全部规则包在 @layer 内，因此天然低于任何未分层（unlayered）样式：
+   - 各页面 .vue 的 <style> / <style scoped> 是未分层规则，永远覆盖本文件；
+   - 因此把既有元素默认值搬到这里不会反过来压住页面自己的设计。
+   若某条规则需要“压住一切”（例如 reduced-motion 的兜底），才使用 !important。
+   分层顺序在文件开头一次性声明，与 utilities.css 共用同一顺序。
+   ---------------------------------------------------------------------------- */
+
+@layer reset, base, layout, components, utilities;
+
+@layer reset {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    scroll-padding-top: calc(var(--header-h) + 16px);
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    min-height: 100dvh;
+    background-color: var(--color-surface);
+    /* 暖纸底纹：右上极淡青绿、左上极淡墨蓝，保持纸面质感而不抢内容 */
+    background-image:
+      radial-gradient(1200px 520px at 84% -12%, rgba(8, 127, 120, 0.045), transparent 62%),
+      radial-gradient(900px 420px at 2% -4%, rgba(20, 47, 64, 0.03), transparent 58%);
+    background-repeat: no-repeat;
+    color: var(--color-text);
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: var(--leading-normal);
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    margin: 0;
+    font-family: var(--font-serif);
+    font-weight: var(--font-weight-semibold);
+    line-height: var(--leading-tight);
+    letter-spacing: var(--tracking-normal);
+    color: var(--color-text);
+    /* 标题断行更均衡；不支持时浏览器忽略，不影响布局。 */
+    text-wrap: balance;
+  }
+
+  p {
+    margin: 0;
+  }
+
+  a {
+    color: var(--color-accent-strong);
+    text-decoration: none;
+    text-underline-offset: 0.18em;
+    transition: color var(--duration-base) var(--ease-standard);
+  }
+
+  a:hover {
+    color: var(--color-accent);
+  }
+
+  ::placeholder {
+    /* 占位符同样受 4.5:1 约束：--color-text-placeholder 纸面 4.97:1 */
+    color: var(--color-text-placeholder);
+    opacity: 1;
+  }
+
+  ::selection {
+    background: var(--color-selection);
+    color: var(--color-text);
+  }
+
+  /* 触屏控件只去掉双击缩放等待，不改变可见尺寸与布局 */
+  a,
+  button,
+  [role="button"],
+  summary {
+    touch-action: manipulation;
+  }
+
+  /* 基础控件：统一继承字体与数字等宽；组件 scoped 规则可覆盖此处默认值 */
+  button,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+    font-variant-numeric: tabular-nums;
+  }
+
+  code,
+  kbd,
+  pre,
+  samp {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* 无 scoped 规则时的基础圆角（:where 保持 0 优先级，不覆盖组件既有圆角） */
+  :where(
+    button,
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]):not([type="hidden"]),
+    select,
+    textarea
+  ) {
+    border-radius: var(--radius-control);
+  }
+
+  /* 统一键盘焦点：2px 青绿描边 + 2px 偏移，不再改变控件自身圆角。
+     与 style.css 中同一规则等价，保留在 base 后仍会作用于全站（页面未另行覆盖）。 */
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  summary:focus-visible,
+  [role="button"]:focus-visible,
+  [tabindex]:focus-visible {
+    outline: var(--focus-ring-width) solid var(--color-focus-ring);
+    outline-offset: var(--focus-ring-offset);
+  }
+
+  img,
+  svg {
+    display: block;
+    max-width: 100%;
+  }
+
+  /* 长文正文采用更均衡的断行（中文场景收益有限，但仍可避免末行孤字）。
+     注意：这里只写元素级选择器；针对具体外壳类的调整放在 style.css。 */
+  @supports (text-wrap: pretty) {
+    p {
+      text-wrap: pretty;
+    }
+  }
+
+  /* ---------- 全局无障碍兜底（置于 @layer base 内，优先级仍低于页面样式） ---------- */
+
+  /* 减少动态：一次性关掉所有过渡与动画，而不是逐页面重复声明。
+     !important 让它连未分层的页面过渡也一并覆盖——这正是此处唯一的意图；
+     页面已有的 prefers-reduced-motion 块仍然有效（效果等价或更强）。 */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+
+  /* 强制色（Windows 高对比度）：颜色由系统接管，这里补齐少数
+     依赖自绘颜色的语义，避免“看不出选中/高亮”。 */
+  @media (forced-colors: active) {
+    /* 焦点环用系统 Highlight 色，保证在任意强制配色下可见 */
+    a:focus-visible,
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible,
+    textarea:focus-visible,
+    summary:focus-visible,
+    [role="button"]:focus-visible,
+    [tabindex]:focus-visible {
+      outline-color: Highlight;
+    }
+
+    /* 实心底的按钮/标签在强制色下需要保留边框，否则边界消失 */
+    button,
+    [role="button"] {
+      border-color: ButtonText;
+    }
+
+    /* 用文字标记状态，不只依赖颜色区分（选择/当前项） */
+    [aria-current="page"],
+    [aria-selected="true"],
+    [aria-pressed="true"] {
+      outline: 1px solid Highlight;
+      outline-offset: 1px;
+    }
+
+    mark {
+      background: Highlight;
+      color: HighlightText;
+    }
+
+    ::selection {
+      background: Highlight;
+      color: HighlightText;
+    }
+  }
+}

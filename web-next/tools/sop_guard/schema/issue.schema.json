@@ -1,0 +1,150 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ctamap.sop-guard.issue.schema.v1",
+  "title": "IssueBoard issue record (SOP 2.6 / 3.1 / 3.2)",
+  "type": "object",
+  "required": [
+    "issue_id",
+    "reported_at",
+    "reporter_role",
+    "round",
+    "page_route",
+    "viewport",
+    "locale",
+    "timezone",
+    "locator",
+    "expected_match",
+    "actual_observed",
+    "symptom",
+    "dom_text_diff",
+    "console_errors",
+    "network_errors",
+    "severity_initial",
+    "severity_after_triage",
+    "evidence_class",
+    "evidence_strength",
+    "target",
+    "modification_class",
+    "source_pin_ids",
+    "dedupe_key",
+    "duplicate_of",
+    "manual_gate",
+    "before_sha",
+    "after_sha",
+    "nontarget_sha",
+    "independent_review_id",
+    "merge_commit",
+    "rollback_ref",
+    "status",
+    "screenshot_sha256",
+    "screenshot_bytes",
+    "screenshot_path_logical"
+  ],
+  "properties": {
+    "issue_id": {"type": "string", "pattern": "^ISS-\\d{8}-\\d{3,}$"},
+    "reported_at": {"type": "string"},
+    "reporter_role": {"type": "string"},
+    "round": {"type": "integer", "minimum": 1},
+    "rounds": {
+      "type": "array",
+      "description": "Derived on read: registered rounds, contiguous from 1, never reset.",
+      "items": {"type": "integer", "minimum": 1}
+    },
+    "page_route": {"type": "string"},
+    "viewport": {"type": "string", "examples": ["desktop", "mobile", "narrow"]},
+    "locale": {"type": "string"},
+    "timezone": {"type": "string"},
+    "locator": {"type": "string"},
+    "expected_match": {"type": "string"},
+    "actual_observed": {"type": "string"},
+    "symptom": {"type": "string"},
+    "dom_text_diff": {},
+    "console_errors": {},
+    "network_errors": {},
+    "severity_initial": {"enum": ["SEV-1", "SEV-2", "SEV-3", "INFO", "HOLD"]},
+    "severity_after_triage": {"enum": ["SEV-1", "SEV-2", "SEV-3", "INFO", "HOLD", null]},
+    "evidence_class": {
+      "enum": [
+        "display_only",
+        "cache/propagation",
+        "public_field_mismatch",
+        "source_geometry_error",
+        "source_attribute_error",
+        "parent_relation_error",
+        "unknown"
+      ]
+    },
+    "evidence_strength": {
+      "enum": [
+        "E0_none",
+        "E1_self_observation",
+        "E2_single_authoritative_source",
+        "E3_cross_source_or_official_chain",
+        "E4_independent_reverification"
+      ]
+    },
+    "target": {
+      "type": "object",
+      "required": ["year", "level", "feature_id", "entity_id"],
+      "properties": {
+        "year": {"type": "integer"},
+        "level": {"type": "string"},
+        "feature_id": {"type": "string"},
+        "entity_id": {
+          "type": ["string", "null"],
+          "description": "null means unresolved identity; issue stays triaged until resolve_target."
+        }
+      }
+    },
+    "modification_class": {
+      "enum": [
+        "geometry",
+        "public_attribute",
+        "internal_attribute",
+        "parent",
+        "parent_code",
+        "parent_link",
+        "source",
+        "none",
+        "unknown"
+      ],
+      "description": "'mixed' is rejected and must be split."
+    },
+    "source_pin_ids": {"type": "array", "items": {"type": "string", "pattern": "^SRC-[A-Za-z0-9._-]{3,80}$"}},
+    "dedupe_key": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "sha256(canonical_json({route, viewport, normalized_locator, target_identity, symptom, severity}))"
+    },
+    "duplicate_of": {"type": ["string", "null"], "pattern": "^ISS-\\d{8}-\\d{3,}$"},
+    "is_duplicate": {"type": "boolean"},
+    "data_task": {"type": "boolean"},
+    "manual_gate": {"type": ["object", "null"]},
+    "before_sha": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+    "after_sha": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+    "nontarget_sha": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+    "independent_review_id": {"type": ["string", "null"]},
+    "merge_commit": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40}$"},
+    "rollback_ref": {"type": ["string", "null"]},
+    "status": {
+      "enum": [
+        "open",
+        "triaged",
+        "candidate",
+        "local_verified",
+        "independent_pass",
+        "merged",
+        "published",
+        "rejected",
+        "blocked",
+        "deferred",
+        "rolled_back",
+        "closed"
+      ]
+    },
+    "screenshot_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+    "screenshot_bytes": {"type": ["integer", "null"], "minimum": 1},
+    "screenshot_path_logical": {"type": ["string", "null"]}
+  },
+  "additionalProperties": true
+}

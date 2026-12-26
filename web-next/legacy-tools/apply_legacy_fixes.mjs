@@ -5,6 +5,10 @@
 //      (e.g. src="assets/image-xxx.png" under a page directory).
 //      Real source files only; refuses to fabricate images. If an image is not found,
 //      it is left untouched and reported as a missing-image placeholder need.
+//   3) Upgrade plaintext-HTTP references to HTTPS-capable external hosts (mixed-content fix).
+//      The page itself is served over HTTPS, so an http:// image or link is blocked or
+//      downgraded; hosts verified to answer on https are rewritten in place. Hosts without a
+//      confirmed HTTPS endpoint are left untouched and reported instead of guessed.
 // Does NOT change page paths, permalinks, or comment keys (twikoo anchors/ids).
 // Portable: no drive letters or absolute paths are hardcoded.
 // Usage:
@@ -23,6 +27,19 @@ const BAD_HREF_RE = /href=(["'])www\.shengshixian\.com\1/g;
 const GOOD_HREF = 'https://www.shengshixian.com/';
 const REL_IMG_SRC_RE = /(?:src|data-src)=(["'])(assets\/[^"']+\.(?:png|jpe?g|gif|webp|svg))\1/gi;
 const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+// External hosts confirmed to serve the same resource over HTTPS. Only these are
+// upgraded; anything else stays http and is reported for manual review.
+const HTTPS_CAPABLE_HOSTS = ['pics.landcover100.com'];
+const HTTP_URL_RE = /http:\/\/([^\s"'<>()\\]+)/gi;
+const SKIP_SCHEME_SUFFIX_RE = /(?:[?#]|$)/;
+const LOCALHOST_RE = /^(?:localhost|127\.0\.0\.1|\[[0-9a-f:]*\]|10\.[0-9.]+|192\.168\.[0-9.]+)/i;
+
+function httpsCapableHost(hostname) {
+  const host = String(hostname || '').toLowerCase();
+  if (!host) return false;
+  if (LOCALHOST_RE.test(host)) return false;
+  return HTTPS_CAPABLE_HOSTS.some((capable) => host === capable || host.endsWith(`.${capable}`));
+}
 
 function walk(dir, rel = '') {
   const out = [];
@@ -71,6 +88,37 @@ export function applyLegacyFixes({ dir, imagesDirs = [], manifestPath = null, lo
       hrefFixed.push({ file: f, occurrences: hits });
     }
     if (/href=(["'])www\.shengshixian\.com\1/.test(after)) remainingBadHrefs.push(f);
+  }
+
+  // 1b) Mixed-content repair: upgrade plaintext HTTP references to hosts that
+  // answer on HTTPS. Hosts without a confirmed HTTPS endpoint are left as-is
+  // and reported (never guessed), so an unreachable host is not silently linked.
+  const httpsFixed = [];
+  const remainingHttp = []; // { file, host, url }
+  for (const f of htmlFiles) {
+    const abs = path.join(root, ...f.split('/'));
+    const before = fs.readFileSync(abs, 'utf8');
+    let upgraded = 0;
+    const after = before.replace(HTTP_URL_RE, (match, rest) => {
+      const host = rest.split(SKIP_SCHEME_SUFFIX_RE)[0].split('/')[0].split(':')[0];
+      if (!httpsCapableHost(host)) return match;
+      upgraded += 1;
+      return `https://${rest}`;
+    });
+    if (upgraded > 0) {
+      fs.writeFileSync(abs, after, 'utf8');
+      httpsFixed.push({ file: f, occurrences: upgraded });
+    }
+    HTTP_URL_RE.lastIndex = 0;
+    const text = upgraded > 0 ? after : before;
+    let m;
+    while ((m = HTTP_URL_RE.exec(text))) {
+      const rest = m[1];
+      const host = rest.split(SKIP_SCHEME_SUFFIX_RE)[0].split('/')[0].split(':')[0];
+      // Namespace/xmlns declarations and scanner-suffix paths are not resources.
+      if (host === 'www.w3.org' || host === 'www.sitemaps.org') continue;
+      remainingHttp.push({ file: f, host, url: `http://${rest}` });
+    }
   }
 
   // 2) Missing images referenced by original relative URLs
@@ -167,6 +215,10 @@ export function applyLegacyFixes({ dir, imagesDirs = [], manifestPath = null, lo
   }
 
   // 3) Remaining unresolved local refs report (for quick sanity check)
+  const remainingHttpHosts = {};
+  for (const item of remainingHttp) {
+    remainingHttpHosts[item.host] = (remainingHttpHosts[item.host] || 0) + 1;
+  }
   const manifest = {
     generatedAt: new Date().toISOString(),
     mirrorDir: root,
@@ -176,6 +228,16 @@ export function applyLegacyFixes({ dir, imagesDirs = [], manifestPath = null, lo
       occurrences: hrefFixed.reduce((n, x) => n + x.occurrences, 0),
       files: hrefFixed,
       remainingBadHrefs,
+    },
+    mixedContent: {
+      rule: 'plaintext http:// -> https:// for confirmed HTTPS-capable hosts only',
+      httpsCapableHosts: [...HTTPS_CAPABLE_HOSTS],
+      filesChanged: httpsFixed.length,
+      occurrences: httpsFixed.reduce((n, x) => n + x.occurrences, 0),
+      files: httpsFixed,
+      remainingHttpCount: remainingHttp.length,
+      remainingHttpHosts,
+      policy: 'upgrade only hosts verified on HTTPS; leave unverified http references untouched and report them',
     },
     images: {
       restored: imagesRestored,
@@ -191,6 +253,7 @@ export function applyLegacyFixes({ dir, imagesDirs = [], manifestPath = null, lo
     log(`fix manifest written: ${mp}`);
   }
   log(`href fixes: ${manifest.hrefFixes.filesChanged} files / ${manifest.hrefFixes.occurrences} occurrences`);
+  log(`mixed-content upgrades: ${manifest.mixedContent.filesChanged} files / ${manifest.mixedContent.occurrences} occurrences; ${manifest.mixedContent.remainingHttpCount} unverified http refs remain`);
   log(`images restored: ${imagesRestored.length}; missing originals: ${imagesMissing.length}`);
   for (const im of imagesRestored) log(`  restored ${im.name} <- ${im.source}`);
   for (const im of imagesMissing) log(`  MISSING ORIGINAL ${im.name} (referenced by ${im.referencedBy.join(', ')})`);

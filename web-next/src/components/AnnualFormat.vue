@@ -1,12 +1,38 @@
 <script setup>
-defineProps({ modelValue: { type: String, default: 'gpkg' } })
+import { computed } from 'vue'
+
+const props = defineProps({
+  modelValue: { type: String, default: 'gpkg' },
+  available: { type: Array, default: null },
+  layer: { type: String, default: null },
+  layers: { type: Array, default: null }
+})
 const emit = defineEmits(['update:modelValue'])
-const formats = [
+const allFormats = [
   { value: 'gpkg', label: 'GeoPackage' },
   { value: 'shp', label: 'Shapefile' },
   { value: 'kml', label: 'KML' },
   { value: 'geojson', label: 'GeoJSON' }
 ]
+const formats = computed(() => {
+  if (!Array.isArray(props.available)) return allFormats
+  const allowed = new Set(props.available)
+  return allFormats.filter((item) => allowed.has(item.value))
+})
+const LAYER_SCOPE_LABELS = { province: '省级', prefecture: '地级', county: '县级', maritime: '十段线' }
+const scopeText = computed(() => {
+  const layer = typeof props.layer === 'string' ? props.layer : ''
+  if (Object.prototype.hasOwnProperty.call(LAYER_SCOPE_LABELS, layer)) {
+    return `${LAYER_SCOPE_LABELS[layer]}数据`
+  }
+  const layers = Array.isArray(props.layers) ? props.layers : []
+  const hasAdmin = ['province', 'prefecture', 'county'].every((code) => layers.includes(code))
+  const hasMaritime = layers.includes('maritime')
+  if (hasAdmin && hasMaritime) return '省、市、县、十段线四层数据'
+  if (hasAdmin) return '省、市、县三级数据'
+  if (hasMaritime) return '十段线数据'
+  return '省、市、县三级数据'
+})
 </script>
 
 <template>
@@ -18,7 +44,7 @@ const formats = [
         <span>{{ format.label }}</span>
       </label>
     </div>
-    <p>省、市、县三级数据<span v-if="modelValue !== 'gpkg'"> · ZIP 压缩包</span></p>
+    <p>{{ scopeText }}<span v-if="modelValue !== 'gpkg'"> · ZIP 压缩包</span></p>
   </fieldset>
 </template>
 

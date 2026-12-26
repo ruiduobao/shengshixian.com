@@ -1,7 +1,9 @@
-// CTAmap auth-only Cloudflare Pages Advanced Mode overlay worker.
+// CTAmap legacy static-site overlay worker (behind-the-scenes hardening only).
 //
 // Scope:
-//   * /api/auth/* delegates only to the real cloud/accounts.mjs handleAuth.
+//   * Public account login / registration / OAuth is retired: /api/auth/* is
+//     NOT handled and never loads the legacy account handler; it answers a
+//     hardened JSON 404 with no-store / no-cache / no-referrer headers.
 //   * Old URL alias paths from compat/legacy-route-map.json keep redirecting.
 //   * Every other request is returned verbatim by env.ASSETS.fetch(request);
 //     this worker never rewrites old static pages/assets or adds headers to
@@ -9,11 +11,10 @@
 // No proposals, clues, notifications, topology, native-features, files or
 // research APIs are handled or bundled here.
 //
-// Dynamic auth responses always get no-store / no-cache / no-referrer headers
-// here; this does not depend on Cloudflare applying _headers to worker output.
-// Old static assets never receive the auth-only Referrer-Policy header.
+// Dynamic /api/auth/* responses always get no-store / no-cache / no-referrer
+// headers here; this does not depend on Cloudflare applying _headers to worker
+// output. Old static assets never receive the auth-only Referrer-Policy header.
 import legacyRouteMap from '../compat/legacy-route-map.json' with { type: 'json' };
-import { handleAuth } from './accounts.mjs';
 
 // Alias status contract shared with package_auth_overlay.py:
 // allowed 301/302/307/308 only; a missing status field defaults to 308.
@@ -86,15 +87,8 @@ export default {
     if (path.length > 4096) return jsonError(414, '路径过长');
     const route = path.replace(/\/+$/, '') || '/';
     if (route === '/api/auth' || route.startsWith('/api/auth/')) {
-      try {
-        const response = await handleAuth(request, env);
-        if (!(response instanceof Response)) {
-          return hardenAuthResponse(jsonError(503, '登录服务暂不可用'));
-        }
-        return hardenAuthResponse(response);
-      } catch {
-        return hardenAuthResponse(jsonError(503, '登录服务暂不可用'));
-      }
+      // Accounts/OAuth were retired; never delegate to the legacy handler.
+      return hardenAuthResponse(jsonError(404, '接口不存在'));
     }
     const alias = ALIASES.get(path);
     if (alias) return redirectResponse(alias.status, alias.to, url.search);

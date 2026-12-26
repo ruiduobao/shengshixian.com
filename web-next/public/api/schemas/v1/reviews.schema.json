@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.shengshixian.com/api/schemas/v1/reviews.schema.json",
+  "title": "CTAmap Public Accepted Reviews",
+  "description": "Response of GET /api/reviews?status=accepted: the public accepted-attribute list. Only status=accepted is anonymous; other statuses require a reviewer login.",
+  "type": "object",
+  "required": ["proposals"],
+  "properties": {
+    "proposals": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/proposal" }
+    }
+  },
+  "$defs": {
+    "proposal": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "year": { "type": ["integer", "null"] },
+        "level": { "type": ["string", "null"] },
+        "province": { "type": ["string", "null"] },
+        "featureId": { "type": ["string", "null"] },
+        "name": { "type": ["string", "null"] },
+        "field": { "type": ["string", "null"] },
+        "oldValue": { "type": ["string", "null"] },
+        "newValue": { "type": ["string", "null"] },
+        "status": { "type": "string" },
+        "reviewedAt": { "type": ["string", "null"] }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}

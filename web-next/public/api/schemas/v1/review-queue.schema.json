@@ -1,0 +1,300 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.shengshixian.com/api/schemas/v1/review-queue.schema.json",
+  "title": "CTAmap Protected Review Queue (v1)",
+  "description": "Payloads for the protected machine-review endpoints under /api/v1/review-queue. Access requires a dedicated reviewer credential configured server-side (Authorization: Bearer); no credential is issued through the public API; a missing, invalid or role-mismatched credential receives 403 review_auth_required (checked before any DB binding), and a valid credential with an unbound review DB returns 503 review_unavailable. Authorized reviewers may list items, read details, and append advice only. First advice changes pending to advised without bumping the decision version; final approve/reject/revert decisions are made by a human through a separate protected admin surface. approved != published: no decision here mutates published data. Contacts (username/email) are never present in these payloads.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/listResponse"
+    },
+    {
+      "$ref": "#/$defs/detailResponse"
+    },
+    {
+      "$ref": "#/$defs/adviceResponse"
+    },
+    {
+      "$ref": "#/$defs/adviceRequest"
+    },
+    {
+      "$ref": "#/$defs/errorResponse"
+    }
+  ],
+  "$defs": {
+    "item": {
+      "type": "object",
+      "required": [
+        "id",
+        "kind",
+        "origin",
+        "status",
+        "version",
+        "target",
+        "newValue",
+        "reason",
+        "evidence",
+        "createdAt",
+        "updatedAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "attribute",
+            "geometry",
+            "topology",
+            "message"
+          ]
+        },
+        "origin": {
+          "type": "string",
+          "enum": [
+            "public-intake",
+            "editor",
+            "api"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "advised",
+            "approved",
+            "rejected"
+          ]
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "target": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "field": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "newValue": {},
+        "baseline": {},
+        "reason": {
+          "type": "string"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "adviceCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "decisionCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "legacy": {
+          "type": "boolean"
+        },
+        "legacyIntakeId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "advice": {
+      "type": "object",
+      "required": [
+        "id",
+        "advice",
+        "confidence",
+        "rationale"
+      ],
+      "properties": {
+        "id": {
+          "type": "integer"
+        },
+        "advice": {
+          "type": "string",
+          "enum": [
+            "support",
+            "oppose",
+            "insufficient"
+          ]
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "rationale": {
+          "type": "string"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "agentLabel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "listResponse": {
+      "type": "object",
+      "required": [
+        "items",
+        "nextCursor"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/item"
+          }
+        },
+        "nextCursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "detailResponse": {
+      "type": "object",
+      "required": [
+        "item",
+        "advices"
+      ],
+      "properties": {
+        "item": {
+          "$ref": "#/$defs/item"
+        },
+        "advices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/advice"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "adviceRequest": {
+      "type": "object",
+      "required": [
+        "advice",
+        "confidence",
+        "rationale"
+      ],
+      "properties": {
+        "advice": {
+          "type": "string",
+          "enum": [
+            "support",
+            "oppose",
+            "insufficient"
+          ]
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "rationale": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "evidence": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "required": [
+              "title"
+            ],
+            "properties": {
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 400
+              },
+              "url": {
+                "type": "string",
+                "format": "uri"
+              },
+              "locator": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 200
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "adviceResponse": {
+      "type": "object",
+      "required": [
+        "advice",
+        "item"
+      ],
+      "properties": {
+        "advice": {
+          "$ref": "#/$defs/advice"
+        },
+        "item": {
+          "$ref": "#/$defs/item"
+        }
+      },
+      "additionalProperties": false
+    },
+    "errorResponse": {
+      "type": "object",
+      "required": [
+        "error",
+        "code"
+      ],
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    }
+  }
+}

@@ -1,0 +1,284 @@
+/* CTAmap · 设计令牌（tokens）
+   ----------------------------------------------------------------------------
+   单一事实来源：颜色、字号阶梯、间距、圆角、阴影、层级、动效、焦点、控件尺寸。
+   约定：
+   1) 本文件只声明自定义属性（custom properties），不设置任何选择器的外观，
+      因此不参与普通规则优先级竞争；页面/组件样式一律 `var()` 取用。
+   2) 语义命名（surface / ink / line / accent / state）优先于色相命名，
+      页面迁移时用语义令牌替换硬编码色值，而不是再复制十六进制。
+   3) 对比度基线（实测于 WCAG 2.x 相对亮度公式，纸面 #faf9f5 / 白底 #ffffff）：
+        --ink         13.20 / 13.90   AAA
+        --ink-soft     7.26 /  7.64   AAA
+        --ink-muted    5.31 /  5.60   AA（浅灰正文字号下限 12px 仍达标）
+        --ink-placeholder 4.97 / 5.24 AA（占位符也必须 ≥ 4.5:1）
+        --teal         4.62 /  4.86   AA（仅用于 ≥ 14px 或加粗文本/图标）
+        --teal-deep    6.75 /  7.11   AA（小字号链接与正文强调一律用这个）
+        --seal         6.13 /  6.46   AA（朱红印泥色，仅作极少量品牌点缀）
+        --line-control 3.38 /  3.56   满足 3:1 非文本对比（控件边界）
+        --hairline     1.21 /  1.28   纯装饰性细分界线，不承载文本或控件边界
+      任何新增颜色都必须给出纸面与白底两套对比度，低于 4.5 的只能用于
+      装饰/边线/图标（≥ 3:1），不得用于正文。
+   4) 暗色主题尚未启用（站点视觉为暖白纸面）。全部取值经语义别名间接引用，
+      后续只需覆盖本文件的语义层即可切换，无需改动页面代码。
+   ---------------------------------------------------------------------------- */
+
+:root {
+  color-scheme: light;
+
+  /* ---------- 品牌与语义色（原始色相，供语义层引用） ---------- */
+  --ink-900: #142f40;
+  --ink-700: #3c5766;
+  --ink-500: #566b74;
+  --ink-450: #5e6f76;
+  --teal-600: #087f78;
+  --teal-700: #05635e;
+  /* 朱红（印泥）：仅用于品牌标点等极少量点缀，不参与大面积界面着色 */
+  --seal-600: #a63a24;
+  --seal-700: #8f3524;
+  --paper-50: #faf9f5;
+  --paper-0: #ffffff;
+  --paper-100: #f2f0e9;
+  --line-200: #e3ded2;
+  --line-300: #cfc7b6;
+  --line-400: #8f8776;
+  --hairline-100: #e8e3d8;
+
+  /* 状态色：正文级（≥ 4.5:1）；warning/danger 使用深一档的红/琥珀 */
+  --state-danger-text: #9b3b2e;   /* 6.52 / 6.87 */
+  --state-warning-text: #8a5a12;  /* 5.61 / 5.91 */
+  --state-success-text: #1f6b4f;  /* 6.09 / 6.41 */
+  --state-info-text: #2f5d8a;     /* 6.53 / 6.88 */
+  --state-danger-line: #b4544b;   /* 4.62，仅用于边线/图标 */
+  --state-warning-line: #b58a3c;
+  --state-success-line: #2f7b5d;
+  --state-info-line: #5b7fa6;
+
+  /* ---------- 语义层（页面请只用这一层） ---------- */
+  --color-surface: var(--paper-50);         /* 页面底色（纸面） */
+  --color-surface-raised: var(--paper-0);   /* 卡片/表单容器 */
+  --color-surface-sunken: var(--paper-100); /* 内嵌/预览区 */
+  /* 页头保持实色暖纸底：不做半透明毛玻璃，滚动时文字不会透出，也省掉高价模糊 */
+  --color-surface-header: var(--paper-50);
+  --color-surface-overlay: rgba(10, 29, 40, 0.58);
+
+  --color-text: var(--ink-900);
+  --color-text-secondary: var(--ink-700);
+  --color-text-muted: var(--ink-500);
+  --color-text-placeholder: var(--ink-450);
+  --color-text-inverse: #ffffff;
+
+  --color-border: var(--line-200);
+  --color-border-strong: var(--line-300);
+  --color-border-control: var(--line-400); /* 控件边界，3:1 */
+  --color-hairline: var(--hairline-100);   /* 纯装饰细分界线（非控件边界） */
+
+  --color-accent: var(--teal-600);
+  --color-accent-strong: var(--teal-700);
+  --color-accent-contrast: #ffffff;        /* 青绿实底上的文字 */
+  --color-seal: var(--seal-600);           /* 朱红点缀（品牌标点等） */
+  --color-seal-strong: var(--seal-700);
+
+  --color-danger-text: var(--state-danger-text);
+  --color-danger-line: var(--state-danger-line);
+  --color-warning-text: var(--state-warning-text);
+  --color-success-text: var(--state-success-text);
+  --color-info-text: var(--state-info-text);
+
+  /* 交互态底色：一次性 rgba，供 hover/选中/强调区使用 */
+  --color-accent-wash: rgba(8, 127, 120, 0.07);
+  --color-accent-wash-strong: rgba(8, 127, 120, 0.12);
+  --color-ink-wash: rgba(20, 47, 64, 0.055);
+  --color-selection: rgba(8, 127, 120, 0.16);
+  --color-focus-ring: var(--teal-600);
+  --color-danger-wash: rgba(155, 59, 46, 0.045);
+
+  /* ---------- 兼容别名（沿用旧变量名，避免页面失效；值统一指向语义层） ---------- */
+  --ink: var(--color-text);
+  --ink-soft: var(--color-text-secondary);
+  --ink-muted: var(--color-text-muted);
+  --teal: var(--color-accent);
+  --teal-deep: var(--color-accent-strong);
+  --paper: var(--color-surface);
+  --paper-raised: var(--color-surface-raised);
+  --line: var(--color-border);
+  --line-strong: var(--color-border-strong);
+  --line-control: var(--color-border-control);
+
+  /* ---------- 布局尺寸 ---------- */
+  --layout-max: 1200px;
+  --layout-gutter: 32px;
+  --layout-gutter-compact: 16px;
+  --header-h: 72px;
+  --footer-clearance: 96px;
+
+  /* 断点（@media 不能使用 var，此处仅供文档与容器查询对照）：
+     sm 480 / md 720 / lg 860 / xl 1040·1050 / xxl 1200
+     组件内部响应式请优先 @container，页面级才用 @media。 */
+  --bp-sm: 480px;
+  --bp-md: 720px;
+  --bp-lg: 860px;
+  --bp-xl: 1040px;
+
+  /* ---------- 间距阶梯（4px 基数） ---------- */
+  --space-0: 0;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --space-24: 96px;
+
+  /* ---------- 字号阶梯 / 行高 / 字距 ---------- */
+  --text-2xs: 0.6875rem;  /* 11px 辅助标注（仅非关键信息） */
+  --text-xs: 0.75rem;     /* 12px */
+  --text-sm: 0.8125rem;   /* 13px */
+  --text-base: 0.9375rem; /* 15px */
+  --text-md: 1rem;        /* 16px 正文 */
+  --text-lg: 1.125rem;    /* 18px */
+  --text-xl: 1.375rem;    /* 22px */
+  --text-2xl: clamp(1.5rem, 3vw, 2rem);
+  --text-3xl: clamp(2rem, 4vw, 2.875rem);
+
+  --leading-tight: 1.28;
+  --leading-snug: 1.45;
+  --leading-normal: 1.7;
+  --leading-loose: 1.75;
+
+  --tracking-tight: -0.015em;
+  --tracking-normal: 0.01em;
+  --tracking-wide: 0.04em;
+  --tracking-caps: 0.18em;
+
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+
+  /* ---------- 字体栈 ---------- */
+  --font-sans: "Noto Sans SC", "Source Han Sans SC", "Noto Sans CJK SC", "HarmonyOS Sans SC",
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI",
+    system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-serif: "Noto Serif SC", "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC",
+    "STSong", "SimSun", Georgia, serif;
+  --font-mono: "JetBrains Mono", "SFMono-Regular", "Cascadia Mono", Consolas, "Liberation Mono",
+    Menlo, monospace;
+
+  /* ---------- 圆角 ---------- */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-pill: 999px;
+  --radius: var(--radius-sm);          /* 兼容旧名 */
+  --radius-control: var(--radius-sm);
+  --radius-card: var(--radius-lg);
+  --radius-dialog: var(--radius-xl);
+
+  /* ---------- 阴影 ---------- */
+  --shadow-soft: 0 1px 2px rgba(20, 47, 64, 0.035), 0 10px 28px rgba(20, 47, 64, 0.05);
+  --shadow-raised: 0 1px 2px rgba(20, 47, 64, 0.04), 0 18px 42px rgba(20, 47, 64, 0.055);
+  --shadow-overlay: 0 24px 80px rgba(6, 26, 35, 0.28);
+  --shadow-focus: 0 0 0 3px rgba(8, 127, 120, 0.12);
+
+  /* ---------- 层级（与现有取值保持一致，避免遮挡顺序变化） ---------- */
+  --z-base: 0;
+  --z-raised: 10;
+  --z-drawer: 40;
+  --z-header: 50;
+  --z-skip-link: 1000;
+  --z-overlay: 1000;
+  --z-popover: 600;
+  --z-modal: 10000;
+  --z-toast: 11000;
+
+  /* ---------- 动效 ---------- */
+  --duration-instant: 90ms;
+  --duration-fast: 150ms;   /* 等价旧值 0.15s */
+  --duration-base: 180ms;   /* 等价旧值 0.18s */
+  --duration-slow: 280ms;
+  --ease-standard: ease;
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* ---------- 焦点 / 可点击目标 ---------- */
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+  --target-min: 24px;    /* WCAG 2.2 AA 最小点击目标 */
+  --target-touch: 44px;  /* 触屏/移动端最小可点区域 */
+  --control-height-sm: 32px;
+  --control-height: 36px;
+  --control-height-lg: 44px;
+
+  /* ---------- 内容排版 ---------- */
+  --measure: 68ch;         /* 正文最佳行长 */
+  --measure-narrow: 46ch;
+  --border-width: 1px;
+  --border-width-strong: 2px;
+}
+
+/* 高对比度偏好：加深次要文本与边线，保证 AA 之上仍拉开层次。
+   数值在未开启该偏好时不参与，因此不影响现有视觉。 */
+@media (prefers-contrast: more) {
+  :root {
+    --color-text-secondary: var(--ink-900);
+    --color-text-muted: var(--ink-700);
+    --color-border: var(--line-300);
+    --color-border-strong: var(--line-400);
+    --color-border-control: var(--ink-700);
+    --color-hairline: var(--line-300);
+    --color-accent: var(--teal-700);
+    --color-accent-wash: rgba(8, 127, 120, 0.12);
+    --color-ink-wash: rgba(20, 47, 64, 0.09);
+    --color-seal: var(--seal-700);
+  }
+}
+
+/* Windows 高对比度（强制色）下，透明底色与彩色实底会被系统替换。
+   把依赖颜色的语义降到系统色，避免“白字白底”之类的不可读组合。 */
+@media (forced-colors: active) {
+  :root {
+    --color-surface: Canvas;
+    --color-surface-raised: Canvas;
+    --color-surface-sunken: Canvas;
+    --color-surface-header: Canvas;
+    --color-text: CanvasText;
+    --color-text-secondary: CanvasText;
+    --color-text-muted: CanvasText;
+    --color-text-inverse: Canvas;
+    --color-border: GrayText;
+    --color-border-strong: CanvasText;
+    --color-border-control: ButtonText;
+    --color-hairline: GrayText;
+    --color-accent: LinkText;
+    --color-accent-strong: LinkText;
+    --color-accent-contrast: Canvas;
+    --color-seal: CanvasText;
+    --color-seal-strong: CanvasText;
+    --color-accent-wash: transparent;
+    --color-ink-wash: transparent;
+    --color-danger-text: CanvasText;
+    --color-danger-line: CanvasText;
+    --color-focus-ring: Highlight;
+    --shadow-soft: none;
+    --shadow-raised: none;
+    --shadow-overlay: none;
+    --shadow-focus: none;
+  }
+}
+
+/* 暗色预留（未启用）。启用方式：页面根节点加 data-theme="dark"，
+   随后只需在此覆盖语义层；保持注释状态，直至全站视觉评审通过。 */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  /* 占位，未启用：请勿直接引用，见 src/styles/README.md「暗色预留」一节。
+     --color-surface: #101a20;
+     --color-text: #eef2f1;
+     以此类推覆盖语义层。 */
+}

@@ -1,0 +1,158 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.shengshixian.com/api/schemas/v1/contribution-request.schema.json",
+  "title": "CTAmap Contribution Request (v1)",
+  "description": "Body for POST /api/v1/contributions: an edit proposal that only enters the pending review queue and never mutates published data automatically. No login is required, but top-level username and email are REQUIRED for every submission (username 1–60 characters, email ≤254 characters, no impersonation or email-shaped username). Contact is stored privately, never echoed by any public endpoint, and must not be embedded in reason/evidence. The legacy free-text contact field is retired and rejected with 400. The server performs final strict validation and returns 400 on violation.",
+  "type": "object",
+  "required": [
+    "username",
+    "email",
+    "target",
+    "field",
+    "newValue",
+    "reason",
+    "evidence"
+  ],
+  "properties": {
+    "schema": {
+      "const": "ctamap.contribution.v1"
+    },
+    "username": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "Required. Submitter display name (1–60 characters); must not contain control characters, be email-shaped, or impersonate the project/staff."
+    },
+    "email": {
+      "type": "string",
+      "maxLength": 254,
+      "description": "Required. Private contact email (≤254 characters, valid address shape). Never returned by public routes."
+    },
+    "target": {
+      "$ref": "#/$defs/target"
+    },
+    "field": {
+      "type": "string",
+      "enum": [
+        "name",
+        "code",
+        "note"
+      ],
+      "description": "Which attribute is being proposed. Geometry changes are out of scope for this endpoint."
+    },
+    "newValue": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "description": "Proposed new value for the target field. For field=code it must be a 1–6 digit numeric code (public-intake); names/notes reject control characters."
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000,
+      "description": "Why the change is proposed; human reviewers read this first. Must not contain the submitter's email."
+    },
+    "evidence": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10,
+      "description": "Required. Provide 1–10 entries, each with a title and an http(s) url (no credentials, fragments or token/signature query parameters). Prefer official government or archival sources.",
+      "items": {
+        "$ref": "#/$defs/evidence"
+      }
+    },
+    "agent": {
+      "$ref": "#/$defs/agent"
+    },
+    "license": {
+      "type": "string",
+      "maxLength": 200,
+      "description": "Optional acknowledgement/attribution note supplied by the submitter."
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "target": {
+      "type": "object",
+      "required": [
+        "year",
+        "level",
+        "province",
+        "featureId"
+      ],
+      "properties": {
+        "year": {
+          "type": "integer",
+          "minimum": 1949,
+          "maximum": 2026
+        },
+        "level": {
+          "type": "string",
+          "enum": [
+            "province",
+            "prefecture",
+            "county"
+          ]
+        },
+        "province": {
+          "type": "string",
+          "pattern": "^[0-9]{6}$"
+        },
+        "featureId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "additionalProperties": false
+    },
+    "evidence": {
+      "type": "object",
+      "required": [
+        "title",
+        "url"
+      ],
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400,
+          "description": "Human-readable title of the source."
+        },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "description": "http(s) reference; no credentials, fragments or signed query params. Required for public-intake."
+        },
+        "locator": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Page/section/line locator within the source."
+        }
+      },
+      "additionalProperties": false
+    },
+    "agent": {
+      "type": "object",
+      "description": "Identify the submitting AI agent, crawler or tool. Optional.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Agent/tool name."
+        },
+        "model": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Model identifier."
+        },
+        "version": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Agent version."
+        }
+      },
+      "additionalProperties": true
+    }
+  }
+}

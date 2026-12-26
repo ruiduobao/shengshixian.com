@@ -76,11 +76,18 @@ export const FIELD_MAX = Object.freeze({
   name: 200
 })
 
+/** 访客联系方式上限：用户名为公开显示名，邮箱仅用于回复联系且永不在页面公开。 */
+export const GUEST_FIELD_MAX = Object.freeze({
+  username: 60,
+  email: 254
+})
+
 export const PUBLIC_FIELD_MAX = Object.freeze({
   publicBody: 5000,
   publicAuthor: 120,
   publicTime: 120,
   publicSource: 1000,
+  publicSourceUrl: 2000,
   sourceKey: 200,
   parentSourceKey: 200
 })
@@ -205,18 +212,6 @@ export function parseMapContext(search) {
   return { ...result, hasContext }
 }
 
-/** 登录页地址：仅接受站内路径，returnTo 带回当前路径与查询参数。 */
-export function buildLoginHref(location) {
-  const info = location && typeof location === 'object' ? location : {}
-  let pathname = typeof info.pathname === 'string' ? info.pathname.trim() : ''
-  if (!pathname || !pathname.startsWith('/')) pathname = '/clues/'
-  if (pathname.startsWith('//')) pathname = `/${pathname.replace(/^\/+/, '')}`
-  let search = typeof info.search === 'string' ? info.search : ''
-  if (search && !search.startsWith('?')) search = `?${search}`
-  const returnTo = `${pathname}${search}`.replace(/[\u0000-\u001F\u007F]/g, '')
-  return `/login/?returnTo=${encodeURIComponent(returnTo)}`
-}
-
 export function fileExtension(name) {
   const base = cleanFileName(name, 255)
   if (!base) return ''
@@ -325,23 +320,96 @@ export function validateClueForm(raw) {
   return { ok, errors, data, message: firstKey ? errors[firstKey] : '' }
 }
 
-export function validatePublicMessage(raw) {
+const EMAIL_SHAPE = /^[^\s@<>()[\],;:\\"]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/
+const EMAIL_LOCAL_MAX = 64
+const CONTACT_CONTROL = /[\u0000-\u001F\u007F-\u009F]/
+const CONTACT_INVISIBLE = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/
+// 与 cloud/guest-access.mjs 和 components/GuestContact.vue 一致的保留名：只挡冒充站点/管理员的用法。
+const RESERVED_USERNAME_PREFIXES = ['ctamap', '官方', '管理员', '站长', '审核员']
+const RESERVED_USERNAME_EXACT = new Set(['系统', '版主', '客服', 'root', 'sysop'])
+const RESERVED_USERNAME_PARTS = ['ctamap', 'moderator', 'webmaster']
+const RESERVED_USERNAME_WORDS = new Set([
+  'root', 'system', 'sysop', 'support', 'staff', 'owner', 'reviewer',
+  'administrator', 'admin', 'servicedesk', 'helpdesk', 'operator', 'manager', 'official'
+])
+
+function reservedUsername(value) {
+  const folded = value.toLowerCase()
+  if (RESERVED_USERNAME_EXACT.has(folded)) return true
+  if (RESERVED_USERNAME_PREFIXES.some(prefix => folded.startsWith(prefix))) return true
+  const bare = folded.replace(/[_\-.·•・~～]+/g, '').replace(/[\s\-_]+(team|group|account)$/i, '')
+  if (RESERVED_USERNAME_WORDS.has(bare)) return true
+  return RESERVED_USERNAME_PARTS.some(part => bare.includes(part))
+}
+
+/**
+ * 所有访客只需留下用户名与邮箱，不要求登录或任何账号身份。
+ * 用户名会公开显示（1–60 字，不含空白与控制字符、不得冒充官方）；
+ * 邮箱仅用于回复联系，≤254 字符、单个 @ 且点分域名，不进入公开模型。
+ * 口径与 components/GuestContact.vue、cloud/guest-access.mjs 的 readContact 一致。
+ */
+export function validateGuestContact(raw) {
   const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
   const errors = {}
+  const usernameRaw = typeof source.username === 'string' ? source.username.trim() : ''
+  const username = cleanText(usernameRaw, GUEST_FIELD_MAX.username)
+  if (!usernameRaw) errors.username = '请填写用户名。'
+  else if (usernameRaw.length > GUEST_FIELD_MAX.username) {
+    errors.username = `用户名请控制在 ${GUEST_FIELD_MAX.username} 字以内。`
+  } else if (!username || /\s/.test(usernameRaw) || CONTACT_CONTROL.test(usernameRaw) || CONTACT_INVISIBLE.test(usernameRaw)) {
+    errors.username = '用户名含不支持的字符。'
+  } else if (reservedUsername(username)) {
+    errors.username = '该用户名不可使用。'
+  }
+  const emailRaw = typeof source.email === 'string' ? source.email.trim() : ''
+  const email = cleanText(emailRaw, GUEST_FIELD_MAX.email)
+  if (!emailRaw) errors.email = '请填写邮箱。'
+  else if (emailRaw.length > GUEST_FIELD_MAX.email) {
+    errors.email = `邮箱请控制在 ${GUEST_FIELD_MAX.email} 个字符以内。`
+  } else if (
+    !email ||
+    CONTACT_CONTROL.test(emailRaw) ||
+    CONTACT_INVISIBLE.test(emailRaw) ||
+    /\s/.test(emailRaw) ||
+    !EMAIL_SHAPE.test(emailRaw)
+  ) {
+    errors.email = '请填写有效的邮箱地址。'
+  } else if (emailRaw.slice(0, emailRaw.lastIndexOf('@')).length > EMAIL_LOCAL_MAX) {
+    errors.email = '邮箱账号部分过长。'
+  }
+  const ok = Object.keys(errors).length === 0
+  const data = { username, email }
+  const firstKey = Object.keys(errors)[0] || ''
+  return { ok, errors, data, message: firstKey ? errors[firstKey] : '' }
+}
+
+export function validatePublicMessage(raw) {
+  const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+  const contact = validateGuestContact(source)
+  const errors = {}
+  if (contact.errors.username) errors.username = contact.errors.username
+  if (contact.errors.email) errors.email = contact.errors.email
   const bodyRaw = typeof source.body === 'string' ? source.body.replace(/\r\n?/g, '\n').trim() : ''
   if (!bodyRaw) errors.body = '请填写留言内容。'
   else if (bodyRaw.length > PUBLIC_FIELD_MAX.publicBody) {
     errors.body = `留言内容请控制在 ${PUBLIC_FIELD_MAX.publicBody} 字以内。`
   }
-  const authorRaw = typeof source.author === 'string' ? source.author.trim() : ''
-  if (authorRaw.length > PUBLIC_FIELD_MAX.publicAuthor) {
-    errors.author = `昵称请控制在 ${PUBLIC_FIELD_MAX.publicAuthor} 字以内。`
+  const sourceRaw = typeof source.source === 'string' ? source.source.trim() : ''
+  if (sourceRaw.length > PUBLIC_FIELD_MAX.publicSource) {
+    errors.source = `来源信息请控制在 ${PUBLIC_FIELD_MAX.publicSource} 字以内。`
+  }
+  const sourceUrlRaw = typeof source.sourceUrl === 'string' ? source.sourceUrl.trim() : ''
+  if (sourceUrlRaw.length > PUBLIC_FIELD_MAX.publicSourceUrl) {
+    errors.sourceUrl = `来源链接请控制在 ${PUBLIC_FIELD_MAX.publicSourceUrl} 个字符以内。`
   }
   const ok = Object.keys(errors).length === 0
   const data = {
+    username: contact.data.username,
+    email: contact.data.email,
     body: cleanText(bodyRaw, PUBLIC_FIELD_MAX.publicBody, { multiline: true }),
-    author: cleanText(authorRaw, PUBLIC_FIELD_MAX.publicAuthor)
+    source: cleanText(sourceRaw, PUBLIC_FIELD_MAX.publicSource)
   }
+  if (sourceUrlRaw) data.sourceUrl = cleanText(sourceUrlRaw, PUBLIC_FIELD_MAX.publicSourceUrl)
   const firstKey = Object.keys(errors)[0] || ''
   return { ok, errors, data, message: firstKey ? errors[firstKey] : '' }
 }
@@ -397,11 +465,19 @@ export function validatePublicFields(raw, release = false) {
   return { ok, errors, data, release: enabled, message: firstKey ? errors[firstKey] : '' }
 }
 
-/** 构造 multipart 请求体；空的选填字段不发送。 */
-export function buildFormData(data, file, publicFields = null) {
+/**
+ * 构造 multipart 请求体；空的选填字段不发送。
+ * 联系方式作为顶层 username / email 字段随私密线索提交，绝不写入草稿或公开字段。
+ */
+export function buildFormData(data, file, publicFields = null, contact = null) {
   const source = data && typeof data === 'object' && !Array.isArray(data) ? data : {}
   const form = new FormData()
   form.append('description', cleanText(source.description, FIELD_MAX.description, { multiline: true }))
+  const contactData = contact && typeof contact === 'object' && !Array.isArray(contact) ? contact : {}
+  const username = cleanText(contactData.username, GUEST_FIELD_MAX.username)
+  const email = cleanText(contactData.email, GUEST_FIELD_MAX.email)
+  if (username) form.append('username', username)
+  if (email) form.append('email', email)
   const values = {
     source: cleanText(source.source, FIELD_MAX.source),
     year: cleanText(source.year, FIELD_MAX.year),

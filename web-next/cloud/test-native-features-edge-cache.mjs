@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { handleNativeFeatures, handleNativeFeaturesMeta } from './native-features.mjs';
+import { handleNativeFeatures, handleNativeFeaturesMeta, loadNativeRootContract } from './native-features.mjs';
 import { featureSha256 } from './native-feature-updates.mjs';
 
 const BASE = 'https://example.test';
@@ -1411,16 +1411,91 @@ test('edge cache: filtered fallback omits untrusted prefix catalogue and keeps e
   assert.deepEqual(data.catalogueOnlyIds, ['p-110000']);
 });
 
+function progressiveWatermarkDb({ topology = 0, attribute = 0, missingAttributeTable = false } = {}) {
+  const queries = [];
+  return {
+    queries,
+    prepare(sql) {
+      return {
+        bind() { return this; },
+        async first() {
+          queries.push(sql);
+          if (/topology_review_events/i.test(sql)) return { watermark: topology };
+          if (/web_review_events/i.test(sql)) {
+            if (missingAttributeTable) throw new Error('no such table: web_review_events');
+            return { watermark: attribute };
+          }
+          return null;
+        },
+        async all() { return { results: [] }; },
+        async run() { return {}; },
+      };
+    },
+  };
+}
+
+test('immutable revision: opaque digest binds topology and attribute review watermarks with legacy DB tolerance', async () => {
+  const fx = buildProgressivePhaseFixture();
+  const query = 'year=2020&level=province&province=all';
+  const request = async (db, ifNoneMatch) => {
+    const headers = ifNoneMatch ? { 'If-None-Match': `"${ifNoneMatch}"` } : {};
+    const response = await handleNativeFeatures(
+      new Request(`${BASE}/api/native-features?${query}`, { headers }), { ...fx.env, DB: db }, makeCtx());
+    if (response.status === 200) await response.text();
+    return response;
+  };
+
+  const baseDb = progressiveWatermarkDb({ topology: 5, attribute: 7 });
+  const first = await request(baseDb);
+  assert.equal(first.status, 200);
+  const revision = first.headers.get('x-ctamap-immutable-revision');
+  const rootVersion = first.headers.get('x-ctamap-root-version');
+  assert.match(revision || '', new RegExp(`^${rootVersion}\\.[0-9a-f]{64}$`));
+  assert.equal(baseDb.queries.filter((sql) => /web_review_events/i.test(sql)).length, 1);
+
+  // Attribute table absent behaves like watermark 0: 5 + 7 == 12 + 0.
+  const legacyDb = progressiveWatermarkDb({ topology: 12, missingAttributeTable: true });
+  const legacyRevision = (await request(legacyDb)).headers.get('x-ctamap-immutable-revision');
+  assert.equal(legacyRevision, revision);
+  assert.equal((await request(legacyDb, revision)).status, 304);
+
+  // New attribute review event advances watermark and invalidates prior 304.
+  const reviewedDb = progressiveWatermarkDb({ topology: 5, attribute: 8 });
+  const nextRevision = (await request(reviewedDb)).headers.get('x-ctamap-immutable-revision');
+  assert.notEqual(nextRevision, revision);
+  assert.equal((await request(reviewedDb, revision)).status, 200);
+});
+
+test('root contract: public payload omits internal pins while includePins restores server-only fields', async () => {
+  const fx = buildProgressivePhaseFixture();
+  const publicContract = await loadNativeRootContract(fx.env);
+  for (const key of ['rootIndexSha256', 'manifestSha256', 'fullScopeRegistrySha256', 'baselineDependency']) {
+    assert.equal(Object.prototype.hasOwnProperty.call(publicContract, key), false, `public contract leaked ${key}`);
+  }
+  const internal = await loadNativeRootContract(fx.env, { includePins: true });
+  assert.match(internal.rootIndexSha256, /^[0-9a-f]{64}$/);
+  assert.equal(internal.manifestSha256, null);
+  assert.equal(internal.fullScopeRegistrySha256, null);
+  assert.equal(internal.baselineDependency, null);
+});
+
 test('edge cache: progressive stream immutable 304 skips chunks and reader cancel stops later chunks', async () => {
   const fx = buildProgressivePhaseFixture();
   const query = 'year=2020&level=province&province=all';
   const cold = await callHandler(fx.env, makeCtx(), query);
   assert.equal(cold.status, 200);
   const revision = cold.headers.get('x-ctamap-immutable-revision');
-  assert.ok(revision && revision.endsWith('.rev:0'));
+  const rootVersion = cold.headers.get('x-ctamap-root-version');
+  assert.ok(revision && new RegExp(`^${rootVersion}\\.[0-9a-f]{64}$`).test(revision));
+  assert.equal(revision.includes('2020'), false, 'opaque revision must not expose scope/pins');
   assert.equal(cold.headers.get('etag'), `"${revision}"`);
   const emptyTail = await cold.text();
-  assert.equal(JSON.parse(emptyTail).features.length, 2);
+  const coldData = JSON.parse(emptyTail);
+  assert.equal(coldData.features.length, 2);
+  for (const key of ['rootIndexSha256', 'manifestSha256', 'fullScopeRegistrySha256', 'baselineDependency']) {
+    assert.equal(Object.prototype.hasOwnProperty.call(coldData, key), false, `public body leaked ${key}`);
+    assert.equal(emptyTail.includes(`"${key}"`), false, `public body leaked ${key}`);
+  }
 
   fx.r2.reset();
   const warm = await callHandler(fx.env, makeCtx(), query, { 'If-None-Match': `"${revision}"` });
