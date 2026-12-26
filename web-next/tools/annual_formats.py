@@ -559,8 +559,66 @@ def _zip_entries(year, fmt, layers, staging):
     return entries
 
 
+def _zip_info(name):
+    info = zipfile.ZipInfo(name, date_time=_ZIP_EPOCH)
+    info.compress_type = zipfile.ZIP_DEFLATED
+    info.external_attr = 0o644 << 16
+    return info
+
+
+def _kml_chunks(year, level, records, geometries):
+    """Yield the exact KML bytes one placemark at a time."""
+    yield ('<?xml version="1.0" encoding="UTF-8"?>\n'
+           '<kml xmlns="http://www.opengis.net/kml/2.2"><Document>'
+           f'<name>CTAmap {year} {level}</name>').encode('utf-8')
+    for record, geometry in zip(records, geometries):
+        yield _kml_placemark(
+            record, _geometry_object(geometry, f'{level}/{record["featureId"]}')
+        ).encode('utf-8')
+    yield b'</Document></kml>'
+
+
+def _geojson_chunks(records, geometries):
+    """Yield the exact GeoJSON bytes one feature at a time.
+
+    Byte-identical to json.dumps(collection, ensure_ascii=False,
+    allow_nan=False, separators=(',', ':')) without holding the whole
+    FeatureCollection or a single large Unicode string.
+    """
+    yield b'{"type":"FeatureCollection","features":['
+    first = True
+    for record, geometry in zip(records, geometries):
+        feature = {
+            'type': 'Feature',
+            'properties': {field: record[field] for field in FIELDS},
+            'geometry': _geojson_geometry(geometry),
+        }
+        payload = json.dumps(feature, ensure_ascii=False, allow_nan=False,
+                             separators=(',', ':')).encode('utf-8')
+        if not first:
+            yield b','
+        first = False
+        yield payload
+    yield b']}'
+
+
+def _missing_list_chunks(year, level, records, geometries):
+    missing_count = sum(1 for geometry in geometries if geometry is None)
+    yield (f'CTAmap {year} {level}: 以下要素在源数据中缺少几何，仅保留属性，'
+           f'共 {missing_count} 条。\n').encode('utf-8')
+    for record, geometry in zip(records, geometries):
+        if geometry is None:
+            yield (f'{_field_text(record["code"])}\t'
+                   f'{_field_text(record["name"])}\n').encode('utf-8')
+
+
 def build_archive(source, year, fmt, target):
-    """Convert one annual GPKG into a SHP/KML/GeoJSON ZIP (see module docstring)."""
+    """Convert one annual GPKG into a SHP/KML/GeoJSON ZIP (see module docstring).
+
+    One layer is read at a time and KML/GeoJSON members are streamed feature
+    by feature into the ZIP writer. Byte output (ZIP and every member) matches
+    the previous in-memory writer; failure leaves source and old target intact.
+    """
     source = Path(source)
     target = Path(target)
     if fmt not in FORMATS:
@@ -573,21 +631,43 @@ def build_archive(source, year, fmt, target):
         raise ValueError('输出与源文件不能相同')
 
     target.parent.mkdir(parents=True, exist_ok=True)
-    layers = {level: _read_layer(source, year, level) for level in LEVELS}
-    with tempfile.TemporaryDirectory(prefix=f'ctamap-{year}-{fmt}-', dir=target.parent) as staging:
-        entries = _zip_entries(year, fmt, layers, Path(staging))
-    names = [name for name, _ in entries]
-    if len(names) != len(set(names)):
-        raise ValueError('ZIP 条目名重复')
-
     part = target.with_name(target.name + '.part')
     try:
-        with zipfile.ZipFile(part, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
-            for name, payload in entries:
-                info = zipfile.ZipInfo(name, date_time=_ZIP_EPOCH)
-                info.compress_type = zipfile.ZIP_DEFLATED
-                info.external_attr = 0o644 << 16
-                archive.writestr(info, payload)
+        with tempfile.TemporaryDirectory(prefix=f'ctamap-{year}-{fmt}-', dir=target.parent) as staging:
+            with zipfile.ZipFile(part, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+                names = set()
+
+                def add_stream(name, chunks):
+                    if name in names:
+                        raise ValueError('ZIP 条目名重复')
+                    names.add(name)
+                    info = _zip_info(name)
+                    with archive.open(info, 'w') as stream:
+                        for chunk in chunks:
+                            if chunk:
+                                stream.write(chunk)
+
+                add_stream('README.txt', (_readme_bytes(year, fmt),))
+                for level in LEVELS:
+                    records, geometries = _read_layer(source, year, level)
+                    try:
+                        missing_count = sum(1 for geometry in geometries if geometry is None)
+                        if missing_count:
+                            print(f'CTAmap {year} {level}: {missing_count} 条要素缺少几何，已保留属性并列入缺失清单',
+                                  file=sys.stderr, flush=True)
+                            add_stream(f'CTAmap_{year}_{level}_缺失几何清单.txt',
+                                       _missing_list_chunks(year, level, records, geometries))
+                        base = f'CTAmap_{year}_{level}'
+                        if fmt == 'shp':
+                            for name, payload in _shapefile_paths(
+                                    Path(staging), year, level, records, geometries):
+                                add_stream(name, (payload,))
+                        elif fmt == 'kml':
+                            add_stream(base + '.kml', _kml_chunks(year, level, records, geometries))
+                        else:
+                            add_stream(base + '.geojson', _geojson_chunks(records, geometries))
+                    finally:
+                        del records, geometries
         with zipfile.ZipFile(part) as archive:
             if archive.testzip() is not None:
                 raise ValueError(f'输出 ZIP 校验失败: {target.name}')
