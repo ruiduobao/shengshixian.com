@@ -66,6 +66,9 @@ const endpoints = [
   { method: 'POST', path: '/api/clues', note: '匿名私密线索（multipart；username/email/description 必填；file ≤16 MiB；需同源 Origin）→ 201 {id}。' },
   { method: 'GET', path: '/api/reviews?status=accepted', note: '已采纳属性修订列表。' },
   { method: 'GET', path: '/api/topology?year=&level=&province=', note: '叠加已采纳拓扑修订（只读）；province 层级须用 all。' },
+  { method: 'POST', path: '/api/proposals', note: '提交属性或单要素几何修改，进入待审队列。' },
+  { method: 'POST', path: '/api/topology', note: '提交拓扑操作，服务端回放后进入待审队列。' },
+  { method: 'POST', path: '/api/v1/review-queue/{id}/advice', note: '受保护审核 Agent 追加文字复核建议；不能作审核决定。' },
   { method: 'POST', path: '/api/v1/contributions', note: '提交贡献提案（免登录；username/email 必填；只进 pending 队列）。' },
   { method: 'GET', path: '/api/v1/contributions/{id}', note: '读取单条公开回执（不含联系方式）。' },
   { method: 'GET', path: '/api/v1/contributions?status=&limit=&cursor=', note: '按状态列出提案（status/limit/cursor；无 offset）。' },
@@ -117,6 +120,8 @@ curl -s "${BASE}/api/v1/regions?year=2024&level=county&province=110000&format=cs
 
 const machineLinks = [
   { href: `${BASE}/llms.txt`, label: '/llms.txt', desc: '面向 LLM/Agent 的纯文本入口与可复制示例。' },
+  { href: `${BASE}/data-license.txt`, label: '/data-license.txt', desc: '数据许可（CC BY 4.0）中文纯文本。' },
+  { href: `${BASE}/data-release.json`, label: '/data-release.json', desc: '本次发布文件版本与 SHA-256 清单。' },
   { href: `${BASE}/api`, label: '/api', desc: '机器可读端点索引（/api/index.json 同源）。' },
   { href: `${BASE}/api/openapi.json`, label: '/api/openapi.json', desc: 'OpenAPI 3.1 完整定义。' },
   { href: `${BASE}/api/schemas/v1/index.json`, label: '/api/schemas/v1/index.json', desc: 'JSON Schema 清单。' },
@@ -130,9 +135,9 @@ const machineLinks = [
   <article class="ai-docs">
     <header class="ai-docs__head">
       <p class="ai-docs__eyebrow">开放数据 · AI / 爬虫 / Agent</p>
-      <h1>给 AI、爬虫与 Agent 的使用文档</h1>
+      <h1>给 AI、<span class="ai-docs__word">爬虫</span>与 Agent 的使用文档</h1>
       <aside class="ai-docs__scope" aria-label="开放范围说明">
-        <p>本站公开只读数据<strong>无鉴权、无 UA/来源门槛</strong>，无需账号、登录或 OAuth。留言与贡献提交<strong>免登录</strong>，但每次必须填写 <code>username</code> 与 <code>email</code>；邮箱仅用于必要时回复联系，<strong>不会公开</strong>。提交只进入人工审阅队列，<strong>不会自动修改正式数据</strong>；受保护审核使用服务端独立配置的专用授权与人工终审。数据范围一律以接口实时返回为准。</p>
+        <p>公开数据免鉴权读取；文字建议和矢量修改可免登录提交，需填写显示名与邮箱。提案须经人工审阅和发布，不会自动修改正式数据。</p>
       </aside>
     </header>
 
@@ -167,10 +172,10 @@ const machineLinks = [
     <section id="endpoints" class="ai-section">
       <div class="ai-section__head">
         <span class="ai-section__index">02</span>
-        <h2>公开端点（只读，无鉴权）</h2>
+        <h2>接口一览</h2>
       </div>
       <p class="ai-section__lead">
-        公开只读端点如下；完整参数、响应与错误码见
+        下表包含公开读取、免登录提交和受保护审核接口；完整参数、响应与错误码见
         <a :href="BASE + '/api/openapi.json'" target="_blank" rel="noopener noreferrer">/api/openapi.json</a>。
         公开只读端点均返回 <code>Access-Control-Allow-Origin: *</code>，可跨域直接读取（含 <code>/api/download</code> 与 <code>/api/topology</code>，二者仍为 <code>no-store</code>、无共享缓存）。公开只读 GET 端点同时支持 <code>HEAD</code>（同状态/头部、无响应体）。带 <code>Cookie</code>/<code>Authorization</code> 的请求不返回 ACAO。小型 JSON 端点带强 <code>ETag</code>，大体量/流式响应为 <code>no-store</code>；请在 <code>rootVersion</code> 变化时失效本地缓存。
       </p>
@@ -240,7 +245,7 @@ const machineLinks = [
         <h2>下载与导出</h2>
       </div>
       <p class="ai-section__lead">
-        <code>/api/files</code> 只列出<strong>实际已发布下载</strong>的年份，可能与地图可浏览年份不同（近期为 1960 与 1999，以实时返回为准）。<strong>请勿假设全量 78 年均可下载</strong>，以 <code>/api/files</code> 实时返回为准。
+        <code>/api/files</code> 只列出<strong>实际已发布下载</strong>的年份，可能与地图可浏览年份不同；请以接口实时返回为准。
       </p>
       <pre class="ai-code"><code>{{ downloadCurl }}</code></pre>
       <ul class="ai-list">
@@ -278,6 +283,8 @@ const machineLinks = [
         <code>POST /api/v1/contributions</code> 只需提交后进入 <code>pending</code> 人工审阅队列，<strong>永不自动修改正式公开数据</strong>；旧 <code>contact</code> 字段已停用（传非空值返回 400）。<code>field</code> 取 <code>name</code> | <code>code</code> | <code>note</code>；<code>evidence</code> 必填 1–10 条（含 <code>title</code>+http(s) <code>url</code>），请求体 ≤64KB；可带 <code>Idempotency-Key</code>（相同键同内容 200 重放；新建 201；相同内容 409 <code>duplicate</code>；同键不同内容 409 <code>idempotency_conflict</code>）。公开状态：<code>pending</code> / <code>triaged</code>（已审阅未发布）/ <code>adopted</code>（仅真实发布后）/ <code>rejected</code>；查询支持 <code>status</code>、<code>limit</code>（1–50）与 <code>cursor</code>（无 <code>offset</code>），公开回执与列表永不返回联系方式。
       </p>
       <pre class="ai-code"><code>{{ contributionCurl }}</code></pre>
+      <p class="ai-section__lead">文字建议可用公开留言或上述贡献提案（<code>field=note</code>）；要修改单个要素的矢量几何，请先读取原生要素并确定 <code>year</code>、<code>level</code>、六位 <code>province</code> 和 <code>featureId</code>，再向 <code>POST /api/proposals</code> 提交 JSON。必填字段为 <code>username</code>、<code>email</code>、<code>year</code>、<code>level</code>、<code>province</code>、<code>featureId</code>、<code>field</code>、<code>newValue</code>、<code>reason</code>、<code>source</code>；几何修改使用 <code>field=geometry</code>，<code>newValue</code> 是仅含 <code>type</code> 和 <code>coordinates</code> 的 Polygon 或 MultiPolygon JSON 字符串，环须闭合，最多 10 万点。目标必须存在，基线变化或重复提交可能返回 409；该提案未完成拓扑核验。涉及多要素拓扑修改时，先读取同范围 <code>GET /api/topology</code> 及要素版本，再向 <code>POST /api/topology</code> 提交操作和受影响要素版本，具体结构见 <a href="/api/schemas/v1/topology-submission.schema.json">拓扑请求 schema</a>。这两种提交的 Origin / Referer 如存在须同源；均只进入待审队列，回执 id 可用于 <code>GET /api/v1/contributions/{id}</code> 查询状态。</p>
+      <p class="ai-section__lead">受保护审核 Agent 提供文字复核建议时，先从 <code>GET /api/v1/review-queue</code> 的 <code>items[].id</code> 获取审核条目 ID，再向 <code>POST /api/v1/review-queue/{id}/advice</code> 提交 <code>advice</code>（<code>support</code>、<code>oppose</code> 或 <code>insufficient</code>）、0–1 的 <code>confidence</code> 和 1–4000 字符的 <code>rationale</code>，可附 <code>evidence</code>。公开贡献回执 ID 不可当作审核条目 ID；建议不构成审核决定。</p>
       <ul class="ai-list">
         <li>机器复核仅通过受保护端点（<code>/api/v1/review-queue</code>）使用服务端独立配置的专用授权；Agent 只能读取与追加建议（首次建议标记为 advised，决定由人工做出），人工终审且 <code>approved</code> 不等于已发布；缺失、无效或角色不符的专用凭据返回 403 <code>review_auth_required</code>（先于 DB 绑定检查；凭据有效但审核存储未绑定可 503 <code>review_unavailable</code>）。不得因错误响应自动携带身份或凭据重试其他主机。</li>
       </ul>
@@ -304,11 +311,11 @@ const machineLinks = [
       <div class="ai-notes">
         <article class="ai-note">
           <h3>使用态度</h3>
-          <p>公开数据可自由读取；请合理控制请求频率、遵守 <a href="/robots.txt">robots.txt</a>，并署明来源（如“来源：CTAmap 中国时序行政区划数据集”）。AI 训练与内容使用保持中性：数据公开可访问，请自行遵守适用法律。</p>
+          <p>公开数据可自由读取；请合理控制请求频率、遵守 <a href="/robots.txt">robots.txt</a>，并按 CC BY 4.0 要求署名（如“来源：CTAmap 中国时序行政区划数据集”）、附许可链接及说明修改。AI 训练与内容使用保持中性：数据公开可访问，请自行遵守适用法律。</p>
         </article>
         <article class="ai-note">
           <h3>许可与引用</h3>
-          <p>许可以站点<a href="/guide/#citation">引用与许可</a>说明为准；不要假定某一具体 SPDX 许可，也不要自行套用 CC0 / CC-BY。历史 Zenodo 记录 v2.0 的 CC BY 4.0 仅适用于其旧记录覆盖内容。</p>
+          <p>本站 1949–2026 团队修订公开版的项目原创部分采用 <a href="https://creativecommons.org/licenses/by/4.0/deed.zh-hans" target="_blank" rel="noopener noreferrer">CC BY 4.0</a> 许可，允许商业复用；须署名、附许可链接并说明修改。第三方材料（含共享现代十段线等）不在本许可范围，按其原声明处理，不承诺任何第三方独占权；详见 <a href="/data-license.txt">/data-license.txt</a>。各下载文件版本与 SHA-256 见 <a href="/data-release.json">/data-release.json</a>。历史原版及旧 Zenodo v2.0 记录不追溯适用，早期包内与本次授权不一致的历史文本以本次团队授权为准。网站代码采用 MIT License；详见站点<a href="/guide/#citation">引用与许可</a>。</p>
         </article>
         <article class="ai-note">
           <h3>数据范围以实时接口为准</h3>
@@ -332,11 +339,8 @@ const machineLinks = [
 }
 
 .ai-docs__head {
-  display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(250px, 0.7fr);
-  gap: 48px;
-  align-items: end;
-  padding-bottom: 32px;
+  display: block;
+  padding-bottom: 22px;
   border-bottom: 1px solid var(--line, #e3ded2);
 }
 
@@ -349,6 +353,8 @@ const machineLinks = [
   letter-spacing: -0.015em;
 }
 
+.ai-docs__word { white-space: nowrap; }
+
 .ai-docs__eyebrow {
   margin: 0;
   font-family: var(--font-mono);
@@ -360,6 +366,8 @@ const machineLinks = [
 }
 
 .ai-docs__scope {
+  max-width: 70em;
+  margin-top: 16px;
   padding: 4px 0 4px 18px;
   border-left: 2px solid var(--teal, #087f78);
   font-size: 13px;
@@ -615,14 +623,12 @@ const machineLinks = [
 .ai-links span { font-size: 12.5px; line-height: 1.6; color: var(--ink-muted, #566b74); }
 
 @media (max-width: 860px) {
-  .ai-docs__head { grid-template-columns: 1fr; gap: 26px; align-items: start; }
-  .ai-grid { grid-template-columns: 1fr; }
-  .ai-split { grid-template-columns: 1fr; }
+  .ai-grid, .ai-split { grid-template-columns: minmax(0, 1fr); }
   .ai-field { grid-template-columns: 1fr; gap: 4px; }
 }
 
 @media (max-width: 720px) {
-  .ai-docs { padding: 32px 20px 72px; }
+  .ai-docs { padding: 32px 20px 72px; overflow-wrap: anywhere; }
   .ai-docs__head { padding-bottom: 26px; }
   .ai-section { margin-top: 44px; }
   .ai-table th, .ai-table td { padding: 8px 8px; }

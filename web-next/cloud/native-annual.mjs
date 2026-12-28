@@ -562,6 +562,28 @@ function validateIndex(data) {
   };
 }
 
+// Verified-index memo. A pinned index is content-addressed by its raw-byte
+// SHA-256: once the R2 bytes have been read and re-verified against the exact
+// configured pin, the parsed/validated structure for that (pin, indexKey) is
+// immutable and can be reused without repeating JSON.parse/validateIndex.
+// Every request still reads the index object from R2 and re-verifies the pin
+// first; no-pin legacy reads stay uncached because no pin binds the parsed
+// document to the object bytes. Keeping one entry keeps memory bounded and
+// means switching pin or key can never serve a stale generation.
+let lastVerifiedIndex = null;
+
+function freezeVerifiedIndex(value) {
+  if (value instanceof Map) {
+    for (const entry of value.values()) freezeVerifiedIndex(entry);
+    return value;
+  }
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    for (const child of Object.values(value)) freezeVerifiedIndex(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+
 // The index is the only small JSON document; reading it with arrayBuffer() is
 // bounded by maxIndexBytes and checked against the R2 object size first.
 async function loadIndex(env) {
@@ -597,8 +619,16 @@ async function loadIndex(env) {
   if (pin !== null) {
     const actualPin = await sha256Hex(bytes);
     if (actualPin !== pin) fail(503, 'index_pin_mismatch', '原生年度索引校验不匹配');
+    if (lastVerifiedIndex !== null
+      && lastVerifiedIndex.pin === pin
+      && lastVerifiedIndex.indexKey === indexKey) {
+      return lastVerifiedIndex.index;
+    }
   }
-  return validateIndex(decodeJson(bytes, '原生年度索引'));
+  const index = validateIndex(decodeJson(bytes, '原生年度索引'));
+  if (pin === null) return index;
+  lastVerifiedIndex = { pin, indexKey, index: freezeVerifiedIndex(index) };
+  return lastVerifiedIndex.index;
 }
 
 // Re-check the whitelist immediately before any object read. Index keys are

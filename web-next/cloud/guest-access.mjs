@@ -252,3 +252,16 @@ export async function hasReviewAccess(request, env, role) {
     return false;
   }
 }
+
+// 与留言的规范站点一致。AUTH_ORIGIN 一旦配置就不能同时接受别名域。
+export function guestSourceOrigin(env, fail) {
+  function configured(value, error) {
+    let url;
+    try { url = new URL(value); } catch { fail(503, error); }
+    if (url.protocol !== 'https:' || url.origin !== value || url.username || url.password) fail(503, error);
+    return url.origin;
+  }
+  const site = configured(env.PUBLIC_ORIGIN, '服务来源配置无效');
+  const canonical = String(env.AUTH_ORIGIN ?? '').trim();
+  return canonical ? configured(canonical, '登录来源配置无效') : site;
+}

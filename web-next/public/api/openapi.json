@@ -879,7 +879,7 @@
           "features"
         ],
         "summary": "含已采纳拓扑修订的要素集合（只读）",
-        "description": "返回某范围的要素集合，并叠加已采纳的拓扑修订（响应含 reviewedOverlay 报告）。year、level、province 必填且唯一；province 在 province 层级必须为 all，其余层级为六位代码。写入/审阅类 POST 属于受保护面，不在此公开文档中。",
+        "description": "返回某范围的要素集合，并叠加已采纳的拓扑修订（响应含 reviewedOverlay 报告）。year、level、province 必填且唯一；province 在 province 层级必须为 all，其余层级为六位代码。POST /api/topology 为公开免登录拓扑提案（只进 pending 队列）；/api/topology/reviews 属受保护审阅面，不在本公开文档中。",
         "operationId": "getTopologyCollection",
         "parameters": [
           {
@@ -919,7 +919,7 @@
           "features"
         ],
         "summary": "拓扑提案（免登录；ops+versions；只进 pending 队列，不直接生效）",
-        "description": "免登录拓扑提案。顶层必填 username（1–60）与 email（≤254）；另需 year/level/province、selectedId、非空 ops 数组、versions 对象（featureId→非负安全整数）、reason（≤1000）、source（≤200）。服务端载入该 scope 的已验证原生基线并回放 ops：未知或非法 id、版本非安全整数或已过期、before 快照与基线不一致、几何未闭合都会返回 409；序列化后超过 1,900,000 字节返回 413；空 ops/非对象 versions 等返回 400。成功仅 201 {id,status:\"pending\"}，进入隔离审阅队列；绝不写 published 数据，需受保护人工终审 + 真实发布后才可能生效。同源：Origin/Referer 若存在必须等于部署 origin，跨站 Sec-Fetch-Site 拒绝；env PUBLIC_ORIGIN 未配置时 503。返回 id 为编辑投稿 id（q-<uuid>），可用 GET /api/v1/contributions/{q-<uuid>} 取最小状态回执。 投稿使用地级或县级六位省级范围。先从同范围 GET /api/topology 读取 properties.version。",
+        "description": "免登录拓扑提案。顶层必填 username（1–60）与 email（≤254）；另需 year/level/province、selectedId、非空 ops 数组、versions 对象（featureId→非负安全整数）、reason（≤1000）、source（≤200）。服务端载入该 scope 的已验证原生基线并回放 ops：非法操作、未知或非法 id、版本非安全整数或无效几何返回 400；缺失或过期的受影响要素版本、回放后要素与基线不一致返回 409；序列化后超过 1,900,000 字节返回 413；空 ops/非对象 versions 等返回 400。成功仅 201 {id,status:\"pending\"}，进入隔离审阅队列；绝不写 published 数据，需受保护人工终审 + 真实发布后才可能生效。同源：Origin/Referer 若存在必须等于部署 origin，跨站 Sec-Fetch-Site 拒绝；env PUBLIC_ORIGIN 未配置时 503。返回 id 为编辑投稿 id（q-<uuid>），可用 GET /api/v1/contributions/{q-<uuid>} 取最小状态回执。 投稿使用地级或县级六位省级范围。先从同范围 GET /api/topology 读取 properties.version。",
         "operationId": "createTopologyProposal",
         "requestBody": {
           "required": true,

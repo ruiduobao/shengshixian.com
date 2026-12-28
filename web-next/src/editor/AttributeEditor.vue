@@ -152,9 +152,11 @@ const receiptError = ref('')
 let catalogReq = 0
 let featuresReq = 0
 let historyReq = 0
+let receiptReq = 0
 let catalogController = null
 let featuresController = null
 let historyController = null
+let receiptController = null
 let yearsController = null
 let initialFeatureId = ''
 let editorInitialized = false
@@ -185,6 +187,7 @@ onBeforeUnmount(() => {
   yearsController?.abort()
   cancelScopeRequests()
   historyController?.abort()
+  receiptController?.abort()
 })
 
 const selectedId = computed(() => (selectedFeature.value ? featureIdOf(selectedFeature.value) : ''))
@@ -1529,8 +1532,7 @@ async function submitProposal() {
   if (submitting.value) return
   formError.value = ''
   successProposal.value = null
-  receipt.value = null
-  receiptError.value = ''
+  resetReceipt()
   if (!selectedFeature.value) {
     formError.value = '请先选择要修订的要素'
     return

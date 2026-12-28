@@ -4,7 +4,7 @@
 import { authenticate } from './session.mjs';
 import { independentReviewer } from './review-identity.mjs';
 import { featureBaselineHash, featureIdentityHash } from './topology-core.mjs';
-import { readContact } from './guest-access.mjs';
+import { readContact, guestSourceOrigin } from './guest-access.mjs';
 import { enqueueContribution } from './contribution-review.mjs';
 import { isDisplayOnlyPrefecture } from '../src/atlas/displayCarriers.js';
 
@@ -105,12 +105,12 @@ function sourceCheck(request, env) {
 // Origin header. The configured site origin, optional Origin/Referer and
 // browser cross-site metadata are still enforced.
 function guestSourceCheck(request, env) {
-  const configured = sourceConfig(env);
-  if (new URL(request.url).origin !== configured.origin) fail(403, '请求来源无效');
+  const configuredOrigin = guestSourceOrigin(env, fail);
+  if (new URL(request.url).origin !== configuredOrigin) fail(403, '请求来源无效');
   const origin = request.headers.get('Origin');
   const referer = request.headers.get('Referer');
-  if (origin !== null && origin !== configured.origin) fail(403, '请求来源无效');
-  if (referer) { try { if (new URL(referer).origin !== configured.origin) fail(403, '请求来源无效'); } catch { fail(403, '请求来源无效'); } }
+  if (origin !== null && origin !== configuredOrigin) fail(403, '请求来源无效');
+  if (referer) { try { if (new URL(referer).origin !== configuredOrigin) fail(403, '请求来源无效'); } catch { fail(403, '请求来源无效'); } }
   if (['cross-site', 'same-site'].includes((request.headers.get('Sec-Fetch-Site') || '').toLowerCase())) fail(403, '请求来源无效');
 }
 async function body(request, max) {

@@ -448,7 +448,8 @@ test('Clues.vue：清晰表单、地图关联、附件、编号回执与真实�
   assert.match(source, /validateAttachment/)
   assert.match(source, /publicRelease/)
   // 私密提交只显示编号回执，不展示列表或附件 URL
-  assert.match(source, /<details class="private-mode">/)
+  assert.ok(source.includes('<details class="private-mode" :open="urlContext.hasContext || undefined">'))
+  assert.ok(source.indexOf('<details class="private-mode"') < source.indexOf('<section class="panel guestbook"'))
   assert.match(source, /提交编号/)
   assert.match(source, /receipt\.value = \{ id, publicRequested \}/)
   assert.match(source, /不提供私密记录列表或附件下载链接/)

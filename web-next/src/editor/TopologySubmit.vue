@@ -42,9 +42,12 @@ function resetDraft(keepSuccess = false) {
   source.value = ''; reason.value = ''; error.value = ''
   // 联系方式不随切换清空：避免用户在同一个会话里反复重填；仍只驻留内存。
   if (!keepSuccess) {
+    receiptLoading.value = false
     success.value = ''; succeededId.value = ''; receipt.value = null; receiptError.value = ''
   }
   conflict.value = false; conflictDetail.value = ''; formOpen.value = false
+  // 重置后仅保留内存中的联系方式，不能把它们当作未提交的修改。
+  emit('draft-change', false)
 }
 function open() {
   if (props.ops.length) formOpen.value = true
@@ -162,17 +165,20 @@ async function loadReceipt(id) {
     let data = null
     try { data = await response.json() } catch { data = null }
     if (!response.ok) throw new Error(sanitizePublicMessage(data?.error, '回执暂不可用，可稍后重查。'))
-    receipt.value = normalizeReceipt(data)
+    if (succeededId.value !== key) return
+    const next = normalizeReceipt(data)
+    receipt.value = next?.id === key ? next : null
     if (!receipt.value) receiptError.value = '回执内容无法确认，可稍后按提案编号重查。'
   } catch (err) {
+    if (succeededId.value !== key) return
     receipt.value = null
     receiptError.value = err?.message || '回执暂不可用，可稍后按提案编号重查。'
   } finally {
-    receiptLoading.value = false
+    if (succeededId.value === key) receiptLoading.value = false
   }
 }
 async function retryReceipt() {
-  if (!succeededId.value) return
+  if (!succeededId.value || receiptLoading.value) return
   await loadReceipt(succeededId.value)
 }
 
@@ -181,6 +187,7 @@ async function submit() {
   error.value = ''
   success.value = ''
   succeededId.value = ''
+  receiptLoading.value = false
   receipt.value = null
   receiptError.value = ''
   conflict.value = false
@@ -242,9 +249,9 @@ async function submit() {
 
 <template>
   <section ref="root" class="topology-submit" tabindex="-1" aria-labelledby="topology-submit-title">
-    <p class="submit-kicker">第 1 步 · 核对改动</p>
+    <p v-if="ops.length || !success" class="submit-kicker">第 1 步 · 核对改动</p>
     <h2 id="topology-submit-title">提交修改</h2>
-    <p class="save-count">
+    <p v-if="ops.length || !success" class="save-count">
       <template v-if="ops.length">已做 <strong>{{ ops.length }}</strong> 处改动 · 涉及 <strong>{{ affected.length }}</strong> 个地区</template>
       <template v-else>还没有修改，先在地图上调整边界</template>
     </p>
@@ -262,12 +269,13 @@ async function submit() {
         </li>
       </ul>
     </details>
-    <p v-else class="hint">当前没有地区发生变化。</p>
+    <p v-else-if="!success" class="hint">当前没有地区发生变化。</p>
 
-    <button v-if="!formOpen" type="button" class="open-submit" :disabled="!ops.length" @click="open">
+    <p v-if="level === 'province'" class="hint">省级边界调整请<a href="/clues/">提交线索</a>。地级、县级可提交共享边界修改。</p>
+    <button v-else-if="!formOpen && (ops.length || !success)" type="button" class="open-submit" :disabled="!ops.length" @click="open">
       {{ ops.length ? '下一步：填写依据并提交' : '先完成地图修改' }}
     </button>
-    <form v-else @submit.prevent="submit">
+    <form v-else-if="formOpen" @submit.prevent="submit">
       <div class="step-head">
         <p class="submit-kicker">第 2 步 · 填写依据、原因与联系方式</p>
         <button type="button" class="collapse-submit" @click="formOpen = false">收起</button>
@@ -293,29 +301,31 @@ async function submit() {
         <span>你的改动与填写内容仍完整保留在地图和本表单中。请核对后再次提交；刷新页面或切换年份/省份会清除草稿。</span>
       </div>
       <p v-else-if="error" class="error" role="alert">{{ error }}</p>
-      <div v-if="success" class="success-block" role="status">
-        <p class="success">{{ success }}</p>
-        <div class="receipt">
-          <p class="receipt__title">提交回执</p>
-          <p v-if="receiptLoading" class="receipt__state">正在读取提案状态…</p>
-          <p v-else-if="receiptError" class="receipt__state receipt__state--error">
-            {{ receiptError }}
-            <button type="button" class="link-btn" @click="retryReceipt">重查</button>
-          </p>
-          <dl v-else-if="receipt" class="receipt__fields">
-            <div><dt>提案编号</dt><dd class="mono">{{ receipt.id }}</dd></div>
-            <div><dt>状态</dt><dd>{{ statusLabel(receipt.status) }}</dd></div>
-            <div v-if="receipt.kind"><dt>类型</dt><dd>{{ kindLabel(receipt.kind) }}</dd></div>
-            <div><dt>版本</dt><dd>{{ versionText(receipt.version) }}</dd></div>
-            <div><dt>提交时间</dt><dd>{{ formatLocalTime(receipt.createdAt) }}</dd></div>
-            <div v-if="receipt.updatedAt && receipt.updatedAt !== receipt.createdAt"><dt>更新时间</dt><dd>{{ formatLocalTime(receipt.updatedAt) }}</dd></div>
-          </dl>
-          <p v-if="receipt" class="receipt__note">“已批准”仅表示人工通过审核，发布仍由后台单独执行，届时才会修改正式数据。</p>
-          <p v-else class="receipt__state">提交已受理，可按提案编号稍后重查状态。</p>
-        </div>
-      </div>
       <button type="submit" :disabled="busy || !ops.length">{{ busy ? '提交中…' : '提交修改，等待审核' }}</button>
     </form>
+    <div v-if="success" class="success-block" role="status">
+      <p class="success">{{ success }}</p>
+      <div class="receipt">
+        <p class="receipt__title">提交回执</p>
+        <a href="/clues/#proposal-receipt">保存编号后可随时查询进度</a>
+        <button v-if="receipt && !receiptError" type="button" class="link-btn" :disabled="receiptLoading" @click="retryReceipt">刷新状态</button>
+        <p v-if="receiptLoading" class="receipt__state">正在读取提案状态…</p>
+        <p v-else-if="receiptError" class="receipt__state receipt__state--error">
+          {{ receiptError }}
+          <button type="button" class="link-btn" @click="retryReceipt">重查</button>
+        </p>
+        <dl v-else-if="receipt" class="receipt__fields">
+          <div><dt>提案编号</dt><dd class="mono">{{ receipt.id }}</dd></div>
+          <div><dt>状态</dt><dd>{{ statusLabel(receipt.status) }}</dd></div>
+          <div v-if="receipt.kind"><dt>类型</dt><dd>{{ kindLabel(receipt.kind) }}</dd></div>
+          <div><dt>版本</dt><dd>{{ versionText(receipt.version) }}</dd></div>
+          <div><dt>提交时间</dt><dd>{{ formatLocalTime(receipt.createdAt) }}</dd></div>
+          <div v-if="receipt.updatedAt && receipt.updatedAt !== receipt.createdAt"><dt>更新时间</dt><dd>{{ formatLocalTime(receipt.updatedAt) }}</dd></div>
+        </dl>
+        <p v-if="receipt" class="receipt__note">“已批准”仅表示人工通过审核，发布仍由后台单独执行，届时才会修改正式数据。</p>
+        <p v-else class="receipt__state">提交已受理，可按提案编号稍后重查状态。</p>
+      </div>
+    </div>
   </section>
 </template>
 

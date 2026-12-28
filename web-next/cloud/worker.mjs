@@ -25,6 +25,7 @@ const ROOT_FILES = new Set([
   '/favicon.svg', '/favicon.ico', '/favicon.png', '/apple-touch-icon.png',
   '/robots.txt', '/sitemap.xml', '/manifest.webmanifest', '/site.webmanifest',
   '/sitemap-years.xml', '/sitemap-pages.xml', '/sitemap-data.xml', '/llms.txt',
+  '/data-license.txt', '/data-release.json',
 ]);
 const DENIED_FIRST_SEGMENTS = new Set([
   'server', 'dist', 'legacy', 'node_modules', 'src', 'tools',
@@ -1233,6 +1234,7 @@ async function callNativeAnnual(request, env, route, method) {
   if (!(response instanceof Response)) return errorJson(503, '原生年度数据暂不可用');
   const headers = new Headers(response.headers);
   if (route === '/api/files') headers.set('X-CTAmap-Precision', 'native');
+  if (response.ok) headers.append('Link', '</data-license.txt>; rel="license", </data-release.json>; rel="describedby"');
   const init = { status: response.status, statusText: response.statusText, headers };
   if (method === 'HEAD' || response.status === 204 || response.status === 304) {
     return new Response(null, init);
@@ -1629,6 +1631,11 @@ async function dispatchRequest(request, env, ctx, url, path, method) {
       const intakeDispatchResponse = await callPublicIntake(request, env, path);
       if (intakeDispatchResponse) {
         return await applyPublicReadPolicy(request, normalizeRoutePath(path), url.searchParams, method, intakeDispatchResponse);
+      }
+      if (env.NATIVE_SNAPSHOT && method === 'GET' && requestIsAnonymous(request)) {
+        const { readNativeSnapshot } = await import('./native-snapshot.mjs');
+        const snapshot = await readNativeSnapshot(request, url, env);
+        if (snapshot) return await applyPublicReadPolicy(request, path, url.searchParams, method, snapshot);
       }
       const nativeResponse = await callNativeFeatures(request, env, path, method, ctx);
       if (nativeResponse) {

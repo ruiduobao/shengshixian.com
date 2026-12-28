@@ -2386,7 +2386,15 @@ export async function loadNativeFeatures(env, year, level, province, featureId =
   const normalizedFeatureId = normalizeFeatureId(featureId);
   const result = await loadNativeCore(env, normalizedYear, normalizedLevel,
     normalizedProvince, normalizedFeatureId);
-  return result.features;
+  // 只在内存中随图层传递同一次读取的版本，不能改变公开 JSON 或历史基线哈希。
+  const features = result.features.slice();
+  const contract = result.contract;
+  Object.defineProperty(features, '__ctamapProposalLookup', { value: Object.freeze({
+    source: 'native', precision: 'native', rootVersion: contract.versionId,
+    baseRootVersion: contract.baseVersion || contract.versionId,
+    activeVersion: contractActiveVersion(contract),
+  }) });
+  return features;
 }
 
 // Original-precision lookup used by proposal/review baselines. Returns the

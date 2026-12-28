@@ -474,6 +474,119 @@ const activeProvince = computed(() => {
   }
   return province.value
 })
+// 展示参考与正式县要素完全隔离；引用仅在同年同范围有效。
+const coverageParents = ref(null)
+const coveragePrefectures = ref(null)
+const researchCoverage = ref(null)
+const referenceSelection = ref(null)
+const researchQuery = ref('')
+const researchError = ref('')
+let coverageSeq = 0
+let coverageCtrl = null
+const localResearch = typeof window !== 'undefined' && window.location?.protocol === 'http:'
+  && window.location?.hostname === '127.0.0.1' && window.location?.port === '8927'
+const coverageScope = computed(() => `${year.value}|${level.value}|${activeProvince.value}|${drillParent.value ? 'drill' : 'plain'}`)
+watch(coverageScope, async (scope) => {
+  const seq = ++coverageSeq
+  coverageCtrl?.abort()
+  coverageCtrl = new AbortController()
+  coverageParents.value = null
+  coveragePrefectures.value = null
+  researchCoverage.value = null
+  referenceSelection.value = null
+  researchQuery.value = ''
+  researchError.value = ''
+  const y = Number(year.value), pv = activeProvince.value
+  if (level.value !== 'county' || drillParent.value || (!Number.isInteger(y) || y < 1949 || y > 2026)) return
+  const signal = coverageCtrl.signal
+  const live = () => seq === coverageSeq && scope === coverageScope.value && !signal.aborted
+  const parentsPromise = fetchOverview(y, 'province', signal).then((result) => {
+    if (!live() || !result || result.year !== y || result.level !== 'province' || result.precision !== 'overview') return
+    const valid = result.features.filter(f => Number(f.year) === y && f.level === 'province'
+      && /^\d{6}$/.test(String(f.code)) && f.name && f.geometry
+      && String(f.provinceCode) === String(f.code) && (pv === 'all' || String(f.code) === String(pv)))
+    coverageParents.value = { scope, features: valid }
+  }).catch(() => {})
+  const prefecturesPromise = fetchOverview(y, 'prefecture', signal).then(result => {
+    if (!live() || !result || result.year !== y || result.level !== 'prefecture' || result.precision !== 'overview' || !Array.isArray(result.features)) return
+    // 不统计、覆盖载体、县级借位及无上级身份的记录均不作为地级参考。
+    const allowedKinds = new Set(['地区', '地级市', '盟', '自治州', '行政区', '不设区地级市'])
+    const valid = result.features.filter(f => Number(f.year) === y && f.level === 'prefecture'
+      && /^\d{6}$/.test(String(f.code)) && String(f.code) !== '000000'
+      && /^\d{6}$/.test(String(f.provinceCode)) && String(f.provinceCode) !== '000000'
+      && f.name && f.provinceName && f.geometry && allowedKinds.has(String(f.kind))
+      && !isDisplayOnlyPrefecture(f) && (pv === 'all' || String(f.provinceCode) === String(pv)))
+    coveragePrefectures.value = { scope, features: valid }
+  }).catch(() => {})
+  const researchPromise = localResearch && y >= 1949 && y <= 1979 ? fetch(`/research-coverage/${y}/county.json`, {
+    signal, credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store'
+  }).then(r => { if (!r.ok) throw new Error('研究参考不可用'); return r.json() }).then(data => {
+    if (!live()) return
+    if (data?.schema !== 'ctamap.research-coverage.v1' || data.research_only !== true || Number(data.year) !== y || data.level !== 'county' || !Array.isArray(data.features)) throw new Error('研究参考校验失败')
+    const ids = new Set(), list = []
+    for (const raw of data.features) {
+      const p = raw?.properties, g = raw?.geometry
+      if (raw?.type !== 'Feature' || !p || Number(p.year) !== y || p.level !== 'county' || p.referenceRiskCode !== 'P0' || p.displayOnly !== true || p.editable !== false || p.exportable !== false || !p.featureId || !p.name || !p.provinceName || !/^\d{6}$/.test(String(p.provinceCode)) || ids.has(String(p.featureId))) throw new Error('研究参考记录校验失败')
+      if (g !== null && (!g || !['Polygon','MultiPolygon'].includes(g.type) || !Array.isArray(g.coordinates))) throw new Error('研究参考几何校验失败')
+      ids.add(String(p.featureId))
+      if (pv === 'all' || String(p.provinceCode) === String(pv)) list.push({ ...p, featureId: String(p.featureId), geometry: g })
+    }
+    researchCoverage.value = { scope, features: list }
+  }).catch(error => { if (live()) researchError.value = '本机研究参考暂不可用；省级参考仍可查看。' }) : Promise.resolve()
+  await Promise.all([parentsPromise, prefecturesPromise, researchPromise])
+}, { immediate: true, flush: 'sync' })
+const parentReferenceFeatures = computed(() => coverageParents.value?.scope === coverageScope.value ? coverageParents.value.features : [])
+const parentReferenceScene = computed(() => buildScene(parentReferenceFeatures.value, { precision: 'overview', preSimplified: true }))
+const prefectureReferenceFeatures = computed(() => {
+  const names = new Map(parentReferenceFeatures.value.map(f => [String(f.code), String(f.name)]))
+  const list = coveragePrefectures.value?.scope === coverageScope.value ? coveragePrefectures.value.features : []
+  return list.filter(f => names.get(String(f.provinceCode)) === String(f.provinceName))
+})
+const prefectureReferenceScene = computed(() => buildScene(prefectureReferenceFeatures.value, { precision: 'overview', preSimplified: true }))
+const prefectureItems = computed(() => {
+  const byId = new Map(prefectureReferenceFeatures.value.map(f => [f.featureId, f]))
+  return (prefectureReferenceScene.value?.items || []).map(item => ({ ...item, provinceCode: String(byId.get(item.id)?.provinceCode || '') }))
+})
+const researchFeatures = computed(() => researchCoverage.value?.scope === coverageScope.value ? researchCoverage.value.features : [])
+const researchScene = computed(() => buildScene(researchFeatures.value, { precision: 'overview', preSimplified: true }))
+const parentItems = computed(() => (parentReferenceScene.value?.items || []).map(item => ({ ...item, provinceCode: item.code })))
+const researchItems = computed(() => {
+  const byId = new Map(researchFeatures.value.map(f => [f.featureId, f]))
+  const parents = new Set(parentItems.value.map(p => p.code))
+  return (researchScene.value?.items || []).map(item => ({ ...item, provinceCode: String(byId.get(item.id)?.provinceCode || '') })).filter(item => parents.has(item.provinceCode))
+})
+const researchList = computed(() => {
+  const q = researchQuery.value.trim().toLowerCase()
+  return researchFeatures.value.filter(f => !q || [f.name, f.code, f.provinceName, f.prefectureName].some(v => String(v || '').toLowerCase().includes(q)))
+})
+function selectReference(kind, id) {
+  if (kind === 'province') {
+    const f = parentReferenceFeatures.value.find(x => x.featureId === id)
+    referenceSelection.value = f ? { kind, name: f.name, year: f.year } : null
+  } else if (kind === 'prefecture') {
+    const f = prefectureReferenceFeatures.value.find(x => x.featureId === id)
+    referenceSelection.value = f ? { ...f, kind } : null
+  } else if (kind === 'research') {
+    const f = researchFeatures.value.find(x => x.featureId === id)
+    referenceSelection.value = f ? { ...f, kind } : null
+  } else return
+  if (referenceSelection.value) clearSelection()
+}
+// 独立核查小图只取选中的研究记录原几何，不参与地图要素或省裁切。
+const referenceOutline = computed(() => {
+  const feature = referenceSelection.value
+  if (!feature || feature.kind !== 'research' || !feature.geometry || Number(feature.year) !== Number(year.value)) return null
+  const result = buildScene([feature], { precision: 'overview', preSimplified: true })
+  const item = result?.items?.[0], box = result?.bbox
+  if (!item?.d || !Array.isArray(box) || box.length !== 4 || !box.every(Number.isFinite)) return null
+  const [x1, y1, x2, y2] = box
+  const width = x2 - x1, height = y2 - y1
+  if (!(width > 0) || !(height > 0)) return null
+  const pad = Math.max(width, height) * 0.06
+  return { d: item.d, viewBox: `${x1 - pad} ${y1 - pad} ${width + 2 * pad} ${height + 2 * pad}` }
+})
+watch(featureId, id => { if (id) referenceSelection.value = null }, { flush: 'sync' })
+
 const selectedProvinceCode = computed(() => provinceCodeOfFeature(selected.value))
 
 // 单一来源质量提示：历史参考重建（1949–1979）与 1958 北京县级边界待核对
@@ -2790,6 +2903,7 @@ function selectFeature(id, { focus = false } = {}) {
   }
   const feature = visibleFeatures.value.find((item) => item.featureId === next)
   if (!isSelectableFeature(feature)) return
+  referenceSelection.value = null
   featureId.value = next
   pendingFeatureId = ''
   rememberProvinceSelection(feature)
@@ -4137,6 +4251,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  coverageSeq += 1
+  coverageCtrl?.abort()
   unmounted = true
   catalogSeq += 1
   featureSeq += 1
@@ -4246,7 +4362,7 @@ onBeforeUnmount(() => {
       <p v-if="drillNotice && !loading && !drillRelationLoading && !drillParentLoading" class="drill-rail__notice" role="status">{{ drillNotice }}</p>
 
       <div class="rail__group rail__group--search">
-        <label class="rail__label" for="atlas-search">检索</label>
+        <label class="rail__label" for="atlas-search">查找</label>
         <div ref="searchWrap" class="search">
           <svg class="search__icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
             <circle cx="7" cy="7" r="4.6" stroke="currentColor" stroke-width="1.5" />
@@ -4328,6 +4444,58 @@ onBeforeUnmount(() => {
         <a class="rail__link" :href="compareHref" :title="`与 ${compareToYear} 年双年对比`" :aria-label="`与 ${compareToYear} 年双年对比`">双年对比</a>
       </div>
 
+      <section v-if="level === 'county' && (parentItems.length || prefectureItems.length || researchCoverage || researchError)" class="coverage-panel" aria-label="参考范围">
+        <header class="coverage-panel__head">
+          <h2 class="coverage-panel__title">参考范围</h2>
+          <span v-if="localResearch && Number(year) >= 1949 && Number(year) <= 1979" class="coverage-tag">{{ year }} · 研究模式</span>
+        </header>
+        <div v-if="parentItems.length || prefectureItems.length" class="coverage-item">
+          <p class="coverage-item__note">斜纹表示当年省级或地级概览范围。县界待核，点击可查看上级。</p>
+        </div>
+        <template v-if="localResearch && Number(year) >= 1949 && Number(year) <= 1979">
+          <div class="coverage-item coverage-item--research">
+            <p class="coverage-item__note">橙色为受保护名录参考，按当年省界概览裁切。边界与归属待核，不可编辑、导出或计入正式统计。</p>
+            <p v-if="researchError" role="status" class="coverage-item__error">{{ researchError }}</p>
+            <details v-if="researchCoverage" class="research-find">
+              <summary>
+                <span>查询研究名录</span>
+                <small>{{ researchFeatures.length }} 条</small>
+              </summary>
+              <div class="research-find__body">
+                <p class="coverage-item__note">选择条目可看未裁切轮廓或缺界说明。</p>
+                <input v-model="researchQuery" class="research-find__input" type="text" aria-label="查询研究名录" placeholder="县名、省名或代码" />
+                <ul v-if="researchList.length" class="coverage-list">
+                  <li v-for="f in researchList" :key="f.featureId">
+                    <button type="button" @click="selectReference('research', f.featureId)">{{ f.provinceName }} · {{ f.prefectureName }} · {{ f.name }}{{ f.geometry ? '' : '（无几何）' }}</button>
+                  </li>
+                </ul>
+                <p v-else class="coverage-empty">无匹配研究记录</p>
+              </div>
+            </details>
+          </div>
+        </template>
+        <div v-if="referenceSelection" role="region" aria-label="参考对象详情" class="coverage-detail">
+          <header class="coverage-detail__head">
+            <span>参考详情</span>
+            <button type="button" class="coverage-detail__close" @click="referenceSelection = null" aria-label="关闭参考说明">关闭</button>
+          </header>
+          <template v-if="referenceSelection.kind === 'province'"><b>{{ referenceSelection.year }} 年 {{ referenceSelection.name }}</b><p>省级概览参考，县级边界待核；该区域不是县级单元。</p></template>
+          <template v-else-if="referenceSelection.kind === 'prefecture'"><b>{{ referenceSelection.year }} 年 {{ referenceSelection.provinceName }} · {{ referenceSelection.name }}</b><p>地级简化参考范围，县界待核；不能据此认定县级边界。</p></template>
+          <template v-else>
+            <b>{{ referenceSelection.year }} 年 {{ referenceSelection.name }}</b>
+            <p>{{ referenceSelection.provinceName }} · {{ referenceSelection.prefectureName || '上级未提供' }} · {{ referenceSelection.code }}</p>
+            <p v-if="!referenceSelection.geometry">原记录无几何，未绘制边界。</p>
+            <template v-else>
+              <p>以下轮廓未按省界裁切，可能错位，仅供核查，不能作为历史县界。</p>
+              <svg v-if="referenceOutline" class="coverage-outline" :viewBox="referenceOutline.viewBox" preserveAspectRatio="xMidYMid meet" role="img" :aria-label="`${referenceSelection.name} 未按省界裁切的研究参考轮廓`">
+                <path :d="referenceOutline.d" fill="#f3d6ad" fill-rule="evenodd" stroke="#9b541f" stroke-width="1.5" stroke-dasharray="5 3" vector-effect="non-scaling-stroke" />
+              </svg>
+              <p v-else>该记录的几何暂无法绘制，请查核数据。</p>
+            </template>
+            <p>核查备注：{{ referenceSelection.note || '未提供' }}</p>
+          </template>
+        </div>
+      </section>
       <div class="rail__legend" role="group" aria-label="图例">
         <span class="legend__item"><i class="legend__swatch legend__swatch--original"></i>原始几何</span>
         <span class="legend__item"><i class="legend__swatch legend__swatch--boundary"></i>边界</span>
@@ -4341,12 +4509,13 @@ onBeforeUnmount(() => {
       <div v-if="notes.length" class="rail__notes">
         <details>
           <summary>
-            <span>数据说明</span>
-            <small>{{ notes.length }}</small>
+            <span>说明</span>
+            <small>{{ notes.length }} 项</small>
           </summary>
           <div class="rail__notes-body">
             <p v-for="note in notes" :key="note.key" class="note">
-              <b>{{ note.label }}</b>{{ note.text }}
+              <b>{{ note.label }}</b>
+              <span class="note__text">{{ note.text }}</span>
             </p>
           </div>
         </details>
@@ -4358,6 +4527,11 @@ onBeforeUnmount(() => {
       <MapCanvas
         ref="mapRef"
         :items="items"
+        :reference-parents="activeProvince === 'all' ? parentItems : []"
+        :clip-parents="parentItems"
+        :reference-prefectures="prefectureItems"
+        :research-items="researchItems"
+        @reference-select="selectReference"
         :bbox="mapBBox"
         :fit-key="viewFitKey"
         :national="activeProvince === 'all'"
@@ -4427,17 +4601,23 @@ onBeforeUnmount(() => {
             :href="qualityCluesHref"
           >提供线索</a>
         </p>
-        <p
+        <div
           v-if="catalogueOnlyCount"
-          class="stage__quality-item stage__quality-item--warn"
+          class="stage__quality-item stage__quality-item--warn stage__quality-item--catalogue"
           title="仅名录要素只有名录与属性，边界待核，默认不作为真实边界绘制"
         >
-          <b>仅名录，边界待核</b>名录 {{ catalogueOnlyCount }} 条 · 无几何 {{ noGeometryCount }} 条 · 实绘 {{ drawnCount }} 条
-          <label class="stage__quality-toggle">
-            <input v-model="showCatalogueReference" type="checkbox" />
-            查看仅名录原始参考
-          </label>
-        </p>
+          <div class="stage__quality-line">
+            <b>仅名录，边界待核</b>
+            <span class="stage__quality-counts">名录 {{ catalogueOnlyCount }} 条 · 无几何 {{ noGeometryCount }} 条 · 实绘 {{ drawnCount }} 条</span>
+          </div>
+          <div class="stage__quality-foot">
+            <span class="stage__quality-note">仅名录与属性，默认不绘制，也不用于定位或编辑。</span>
+            <label class="stage__quality-toggle">
+              <input v-model="showCatalogueReference" type="checkbox" />
+              查看仅名录原始参考
+            </label>
+          </div>
+        </div>
       </div>
       </div>
 
@@ -4627,8 +4807,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- 要素详情抽屉：变更面板展开时不渲染，避免挤压主图与工具 -->
-      <Transition name="drawer">
-        <aside v-if="selected && !changesOpen" ref="detailPanel" class="detail" aria-label="区划详情" tabindex="-1">
+      <aside v-if="selected && !changesOpen" ref="detailPanel" class="detail" aria-label="区划详情" tabindex="-1">
           <header class="detail__head">
             <span class="detail__crumb">{{ levelLabel }} <i>/</i> {{ year }} 年</span>
             <button type="button" class="detail__close" aria-label="关闭详情" title="关闭详情" @click="clearSelection">
@@ -4639,6 +4818,11 @@ onBeforeUnmount(() => {
           <div class="detail__scroll">
             <div class="detail__title">
               <h2>{{ displayName || selected.code || selected.featureId }}</h2>
+              <span
+                v-if="selectedIsCatalogueOnly"
+                class="tag tag--warn detail__badge"
+                title="仅名录要素只有名录与属性，边界待核，默认不作为真实边界绘制"
+              >仅名录 · 边界待核</span>
               <span v-if="nameRevision" class="tag tag--amber">协作修订</span>
             </div>
             <p v-if="nameRevision" class="detail__orig-name">原始名称：{{ baseName }}</p>
@@ -4750,8 +4934,7 @@ onBeforeUnmount(() => {
             </div>
             <button type="button" class="btn btn--quiet" title="复制当前页面链接" @click="copyLink">复制链接</button>
           </footer>
-        </aside>
-      </Transition>
+      </aside>
 
       <!-- 区划变更面板：与年度地图同工作区，默认收起，收起后保持挂载以保留选中事件 -->
       <Transition name="dock">
@@ -4793,6 +4976,52 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.coverage-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  margin: 2px 0 0;
+  background: #fff8ea;
+  color: #483b25;
+  font-size: 11.5px;
+  line-height: 1.5;
+  border: 1px solid #e5c996;
+  border-radius: 10px;
+}
+.coverage-panel__head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.coverage-panel__title { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; color: #6f4c1b; }
+.coverage-tag { flex: none; padding: 1px 5px; border-radius: 4px; background: rgba(188, 120, 26, 0.14); color: #8a5a12; font-size: 10px; font-weight: 600; line-height: 1.5; white-space: nowrap; }
+.coverage-item { display: grid; gap: 3px; padding-top: 7px; border-top: 1px solid rgba(189, 157, 103, 0.32); }
+.coverage-item__note { margin: 0; overflow-wrap: anywhere; }
+.coverage-item__error { margin: 0; color: #9b3b2e; }
+.coverage-empty { margin: 0; padding: 4px 2px; font-size: 11px; color: #7a5523; }
+.research-find { border: 1px solid rgba(189, 157, 103, 0.45); border-radius: 8px; background: rgba(255, 253, 248, 0.72); }
+.research-find summary { display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 5px 8px; border-radius: 8px; color: #6f4c1b; font-size: 11.5px; font-weight: 600; cursor: pointer; list-style: none; }
+.research-find summary::-webkit-details-marker { display: none; }
+.research-find summary::before { content: "＋"; flex: none; color: #9b541f; font-weight: 700; }
+.research-find[open] summary::before { content: "－"; }
+.research-find summary span { flex: 1; }
+.research-find summary small { flex: none; font-size: 10.5px; font-weight: 400; color: #7a5523; }
+.research-find summary:hover { background: rgba(188, 120, 26, 0.08); }
+.research-find summary:focus-visible { outline: 2px solid #8a5a12; outline-offset: 1px; }
+.research-find__body { display: grid; gap: 6px; padding: 0 8px 8px; }
+.research-find__input { width: 100%; height: 32px; padding: 0 8px; box-sizing: border-box; border: 1px solid #d6b782; border-radius: 6px; background: #fffdf8; color: #483b25; font: inherit; font-size: 11.5px; }
+.research-find__input:focus-visible { outline: 2px solid #8a5a12; outline-offset: 1px; }
+.coverage-list { display: grid; gap: 3px; max-height: 148px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.coverage-list button { width: 100%; padding: 4px 6px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: #5a4428; font: inherit; font-size: 11px; line-height: 1.45; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.coverage-list button:hover { background: rgba(188, 120, 26, 0.1); }
+.coverage-list button:focus-visible { outline: 2px solid #8a5a12; outline-offset: 1px; }
+.coverage-detail { position: fixed; z-index: 80; top: max(80px, 10vh); right: 16px; width: min(360px, calc(100vw - 32px)); max-height: min(70vh, 620px); overflow: auto; box-sizing: border-box; padding: 0; background: #fff8ea; border: 1px solid #bd9d67; border-radius: 10px; box-shadow: 0 4px 18px rgba(30, 27, 20, 0.2); color: #483b25; }
+.coverage-detail__head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px 7px 12px; border-bottom: 1px solid #e5c996; background: #f7ecd6; color: #6f4c1b; font-size: 11.5px; font-weight: 700; }
+.coverage-detail__close { min-height: 28px; padding: 2px 9px; border: 1px solid #bd9d67; border-radius: 6px; background: #fffdf8; color: #6f4c1b; font: inherit; font-size: 11px; cursor: pointer; }
+.coverage-detail__close:hover { background: #f3e4c8; }
+.coverage-detail__close:focus-visible { outline: 2px solid #8a5a12; outline-offset: 2px; }
+.coverage-detail > b { display: block; margin: 10px 12px 4px; font-size: 13px; line-height: 1.45; }
+.coverage-detail > p { margin: 6px 12px; font-size: 11.5px; line-height: 1.55; }
+.coverage-detail > p:last-child { margin-bottom: 10px; }
+.coverage-outline { display: block; width: calc(100% - 24px); height: 180px; margin: 8px 12px; box-sizing: border-box; background: #fffdf8; border: 1px solid #d6b782; }
+
 /* ---------- 工作台骨架 ---------- */
 .atlas {
   --rail-w: 272px;
@@ -4817,9 +5046,9 @@ onBeforeUnmount(() => {
 .rail {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
   min-height: 0;
-  padding: 18px 16px 12px;
+  padding: 14px 14px 10px;
   overflow-y: auto;
   background: linear-gradient(180deg, #fbfaf6 0%, #f5f2ea 100%);
   border-right: 1px solid var(--atlas-hairline, rgba(20, 47, 64, 0.12));
@@ -4827,13 +5056,13 @@ onBeforeUnmount(() => {
 }
 
 .rail__head {
-  padding-bottom: 2px;
+  padding-bottom: 0;
 }
 
 .rail__title {
   margin: 0;
   font-family: var(--font-serif, "Noto Serif SC", "Songti SC", Georgia, serif);
-  font-size: 24px;
+  font-size: 21px;
   font-weight: 600;
   line-height: 1.15;
   letter-spacing: 0.01em;
@@ -4842,9 +5071,9 @@ onBeforeUnmount(() => {
 .rail__title::after {
   content: "";
   display: block;
-  width: 28px;
+  width: 22px;
   height: 2px;
-  margin-top: 9px;
+  margin-top: 7px;
   border-radius: 2px;
   background: var(--teal, #087f78);
   opacity: 0.85;
@@ -4854,6 +5083,27 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.rail__group--level,
+.rail__group--province,
+.rail__group--search {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 0;
+}
+
+.rail__group--search .search,
+.rail__group--province .select-wrap {
+  min-width: 0;
+}
+
+.rail__group--level .rail__label,
+.rail__group--province .rail__label,
+.rail__group--search .rail__label {
+  line-height: 1.2;
 }
 
 .rail__label {
@@ -5151,23 +5401,23 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px 10px;
-  padding-top: 2px;
+  gap: 6px 8px;
+  padding-top: 0;
 }
 
 .rail__utils :deep(.re-trigger) {
-  padding: 7px 11px;
+  padding: 6px 10px;
   border-radius: 8px;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.25;
 }
 
 .rail__link {
   display: inline-flex;
   align-items: center;
-  height: 34px;
+  height: 30px;
   padding: 0 2px;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--teal-deep, #05635e);
   text-decoration: underline;
@@ -5232,20 +5482,20 @@ onBeforeUnmount(() => {
 }
 
 .rail__warn {
-  padding: 8px 10px;
+  padding: 7px 9px;
   border-left: 2px solid #b58a3c;
   border-radius: 0 6px 6px 0;
   background: rgba(138, 90, 18, 0.07);
-  font-size: 11.5px;
-  line-height: 1.55;
+  font-size: 11px;
+  line-height: 1.5;
   color: #7c4d0d;
 }
 
 .rail__notes {
   margin-top: auto;
-  padding-top: 6px;
+  padding-top: 4px;
   border-top: 1px solid var(--atlas-hairline, rgba(20, 47, 64, 0.12));
-  font-size: 11.5px;
+  font-size: 11px;
 }
 
 .rail__notes summary {
@@ -5253,11 +5503,11 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  min-height: 34px;
-  padding: 5px 4px;
+  min-height: 30px;
+  padding: 4px 2px;
   border-radius: 6px;
   color: var(--ink-soft, #3c5766);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
   list-style: none;
@@ -5301,27 +5551,44 @@ onBeforeUnmount(() => {
 .rail__notes-body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 6px 2px 4px;
+  gap: 0;
+  padding: 4px 0 2px;
 }
 
 .note {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr);
+  align-items: start;
+  gap: 6px;
   margin: 0;
-  font-size: 11.5px;
-  line-height: 1.65;
+  padding: 5px 0;
+  border-top: 1px dashed rgba(20, 47, 64, 0.12);
+  font-size: 11px;
+  line-height: 1.5;
   color: var(--ink-muted, #566b74);
+}
+
+.note:first-child {
+  border-top: 0;
+  padding-top: 3px;
 }
 
 .note b {
   display: inline-block;
-  margin-right: 6px;
-  padding: 0 5px;
+  justify-self: start;
+  padding: 1px 4px;
   border-radius: 4px;
   background: rgba(8, 127, 120, 0.09);
   color: var(--teal-deep, #05635e);
   font-weight: 600;
-  font-size: 10.5px;
-  letter-spacing: 0.04em;
+  font-size: 10px;
+  line-height: 1.5;
+  letter-spacing: 0.03em;
+}
+
+.note__text {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* ---------- 地图舞台 ---------- */
@@ -5569,8 +5836,42 @@ onBeforeUnmount(() => {
   color: var(--ink-soft, #3c5766);
   font-size: 11.5px;
   line-height: 1.55;
+  overflow-wrap: anywhere;
   pointer-events: auto;
   backdrop-filter: blur(8px);
+}
+
+.stage__quality-item--catalogue {
+  display: grid;
+  gap: 2px;
+}
+
+.stage__quality-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+
+.stage__quality-item--catalogue .stage__quality-line b {
+  margin-right: 0;
+}
+
+.stage__quality-counts {
+  font-size: 11px;
+}
+
+.stage__quality-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 10px;
+}
+
+.stage__quality-note {
+  font-size: 10.5px;
+  line-height: 1.45;
+  opacity: 0.92;
 }
 
 .stage__quality-item b {
@@ -5604,7 +5905,7 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  margin-left: 8px;
+  margin-left: 0;
   cursor: pointer;
 }
 
@@ -6898,8 +7199,41 @@ onBeforeUnmount(() => {
     min-width: 0;
   }
 
+  .rail__group--level,
+  .rail__group--province,
+  .rail__group--search {
+    display: flex;
+  }
+
   .rail__group--level {
     flex: 0 0 auto;
+  }
+
+  .coverage-panel {
+    flex: 1 1 100%;
+    width: 100%;
+    max-height: 34dvh;
+    margin: 0;
+    padding: 7px 8px;
+    gap: 5px;
+    overflow-y: auto;
+    font-size: 11px;
+  }
+
+  .coverage-item { padding-top: 5px; }
+
+  .research-find summary {
+    min-height: 30px;
+    padding: 4px 7px;
+  }
+
+  .coverage-list { max-height: 112px; }
+
+  .coverage-detail {
+    top: 84px;
+    right: 8px;
+    width: calc(100vw - 16px);
+    max-height: 60vh;
   }
 
   .rail__group--province {
@@ -7072,6 +7406,10 @@ onBeforeUnmount(() => {
     font-size: 11px;
     padding: 5px 8px;
   }
+
+  .stage__quality-foot { gap: 2px 8px; }
+  .stage__quality-note { font-size: 10px; }
+  .stage__quality-counts { font-size: 10.5px; }
 
   .tool {
     min-width: 38px;
@@ -7386,17 +7724,17 @@ onBeforeUnmount(() => {
 /* 当前范围摘要：只在完整范围给数值；窄屏独占一行并允许任意换行，避免侧栏/移动端溢出 */
 .rail__summary {
   display: grid;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
   max-width: 100%;
   box-sizing: border-box;
-  padding: 8px 10px;
+  padding: 7px 9px;
   border: 1px solid var(--atlas-hairline, rgba(20, 47, 64, 0.12));
-  border-radius: 8px;
-  background: rgba(250, 249, 245, 0.72);
+  border-radius: 9px;
+  background: rgba(255, 253, 248, 0.68);
   color: var(--ink-soft, #3c5766);
-  font-size: 11.5px;
-  line-height: 1.5;
+  font-size: 11px;
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
 .rail__summary p { margin: 0; min-width: 0; overflow-wrap: anywhere; }

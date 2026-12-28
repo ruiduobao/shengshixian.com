@@ -64,6 +64,10 @@ function isNationalItemList(list) {
 
 const props = defineProps({
   items: { type: Array, default: () => [] },
+  referenceParents: { type: Array, default: () => [] },
+  clipParents: { type: Array, default: () => [] },
+  referencePrefectures: { type: Array, default: () => [] },
+  researchItems: { type: Array, default: () => [] },
   bbox: { type: Array, default: null },
   fitKey: { type: String, default: '' },
   // 可选显式全国标记（Atlas 传入）；缺省时按 items 是否覆盖多省自动推断。
@@ -76,7 +80,7 @@ const props = defineProps({
   nameOverrides: { type: Object, default: null }
 })
 
-const emit = defineEmits(['select', 'drill', 'hover', 'viewport-change'])
+const emit = defineEmits(['select', 'drill', 'hover', 'viewport-change', 'reference-select'])
 
 const FILLS = DEFAULT_FILLS
 const LEVEL_ARIA = { province: '省级', prefecture: '地级', county: '县级' }
@@ -529,6 +533,7 @@ function onPointerDown(event) {
   if (pointers.size >= 2) return
   const el = rootEl.value
   if (!el) return
+  clearPendingClick()
   flushPendingDrag()
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
   addWindowListeners()
@@ -676,7 +681,7 @@ function clearPendingClick() {
 function onPathClick(id, event) {
   if (moved) return
   const detail = Number(event?.detail || 1)
-  if (detail > 1 && pendingSelectId === id) {
+  if (detail > 1) {
     clearPendingClick()
     return
   }
@@ -701,6 +706,32 @@ function onBackgroundClick() {
   if (moved) return
   clearPendingClick()
   emit('select', '')
+}
+
+function onReferenceClick(kind, id, event) {
+  if (moved) return
+  const detail = Number(event?.detail || 1)
+  clearPendingClick()
+  if (detail > 1) return
+  emit('reference-select', kind, id)
+}
+
+function onReferenceKeydown(event, kind, id) {
+  if (event.defaultPrevented) return
+  if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
+    event.preventDefault()
+    event.stopPropagation()
+    clearPendingClick()
+    emit('reference-select', kind, id)
+    return
+  }
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    clearPendingClick()
+    emit('select', '')
+    emit('hover', '')
+  }
 }
 
 function onUnitFocus(id) {
@@ -964,6 +995,21 @@ defineExpose({ fit, zoomIn, zoomOut, focusOn, resetView: fit, focusCanvas })
           @tile-error="onBasemapError"
         />
         <path class="map__graticule" :d="graticulePath" vector-effect="non-scaling-stroke" aria-hidden="true" />
+        <defs>
+          <pattern id="coverage-parent-pattern" width="8" height="8" patternUnits="userSpaceOnUse"><rect width="8" height="8" fill="#e8e2d1"/><path d="M-2 2L2 -2M0 8L8 0M6 10L10 6" stroke="#c1b79d" stroke-width="0.7"/></pattern>
+          <pattern id="coverage-prefecture-pattern" width="10" height="10" patternUnits="userSpaceOnUse"><rect width="10" height="10" fill="#e9e0ca"/><path d="M0 5H10" stroke="#c6b697" stroke-width="0.7"/></pattern>
+          <pattern id="coverage-research-pattern" width="7" height="7" patternUnits="userSpaceOnUse"><rect width="7" height="7" fill="#efd5a9"/><path d="M0 0L7 7M-2 5L2 9M5 -2L9 2" stroke="#ae6f37" stroke-width="0.8"/></pattern>
+          <clipPath v-for="parent in clipParents" :id="`coverage-clip-${parent.provinceCode}`" :key="parent.id" clipPathUnits="userSpaceOnUse"><path :d="parent.d" clip-rule="evenodd" /></clipPath>
+        </defs>
+        <g class="map__reference-parents">
+          <path v-for="item in referenceParents" :key="item.id" :d="item.d" fill="url(#coverage-parent-pattern)" fill-rule="evenodd" stroke="#b5aa91" stroke-width="0.5" vector-effect="non-scaling-stroke" role="button" tabindex="0" :aria-label="`${item.name}，省级概览参考，县界待核`" @click.stop="onReferenceClick('province', item.id, $event)" @keydown="onReferenceKeydown($event, 'province', item.id)"><title>{{ item.name }}：省级概览参考，县界待核</title></path>
+        </g>
+        <g class="map__reference-prefectures">
+          <path v-for="item in referencePrefectures" :key="item.id" :d="item.d" :clip-path="`url(#coverage-clip-${item.provinceCode})`" fill="url(#coverage-prefecture-pattern)" fill-rule="evenodd" stroke="#b5aa91" stroke-width="0.45" vector-effect="non-scaling-stroke" role="button" tabindex="0" :aria-label="`${item.name}，地级简化参考，县界待核`" @click.stop="onReferenceClick('prefecture', item.id, $event)" @keydown="onReferenceKeydown($event, 'prefecture', item.id)"><title>{{ item.name }}：地级简化参考，县界待核</title></path>
+        </g>
+        <g class="map__research-reference">
+          <path v-for="item in researchItems" :key="item.id" :d="item.d" :clip-path="`url(#coverage-clip-${item.provinceCode})`" fill="url(#coverage-research-pattern)" fill-rule="evenodd" stroke="#ae6f37" stroke-width="0.6" vector-effect="non-scaling-stroke" role="button" tabindex="0" :aria-label="`${item.name}，受保护研究参考，边界待核`" @click.stop="onReferenceClick('research', item.id, $event)" @keydown="onReferenceKeydown($event, 'research', item.id)"><title>{{ item.name }}：研究参考，边界待核</title></path>
+        </g>
         <g class="map__units">
           <path
             v-for="item in carrierItems"

@@ -614,3 +614,29 @@ test('topology ops reject display-only carriers only when actually involved', as
     assert.equal(count(sql, table), 0, table);
   }
 });
+
+for (const kind of ['proposals', 'topology']) {
+  test(`${kind} 访客写入只接受规范域，允许不带 Origin 的代理提交`, async () => {
+    const alias = 'https://www.example.test';
+    for (const [host, origin, auth, expected] of [
+      [ORIGIN, ORIGIN, ORIGIN, 201], [ORIGIN, null, ORIGIN, 201],
+      [alias, alias, ORIGIN, 403], [alias, null, ORIGIN, 403], [ORIGIN, alias, ORIGIN, 403],
+      [ORIGIN, ORIGIN, undefined, 403], [alias, alias, undefined, 201],
+      [alias, alias, 'http://example.test', 503], [alias, null, `${ORIGIN}/login`, 503],
+    ]) {
+      const ctx = topologySetup();
+      const headers = { 'Content-Type': 'application/json' };
+      if (origin) headers.Origin = origin;
+      const request = new Request(`${host}/api/${kind}`, {
+        method: 'POST', headers, body: JSON.stringify(kind === 'topology' ? topologyBody : attributeBody),
+      });
+      const env = { ...ctx.env, PUBLIC_ORIGIN: alias, AUTH_ORIGIN: auth };
+      const response = kind === 'topology'
+        ? await handleTopology(request, env, ctx.loadBase)
+        : await handleProposals(request, env, ctx.lookup);
+      assert.equal(response.status, expected);
+      assert.equal(count(ctx.sql, 'contribution_items'), expected === 201 ? 1 : 0);
+      ctx.sql.close();
+    }
+  });
+}

@@ -32,6 +32,7 @@ curl -fsSI "$ORIGIN/api/openapi.json"
 - `GET /api/openapi.json`：OpenAPI 3.1；`servers` 仅含同源相对 `'/'`。
 - `GET /api/schemas/v1/index.json`：JSON Schema 清单；每个条目含稳定规范 `$id`（仅识别）与可直接 fetch 的同源根相对 `url`（`/api/schemas/v1/<file>`）。
 - `GET /llms.txt`：LLM 摘要与示例；`GET /sitemap-data.xml`：稳定机器入口的站点地图。
+- `GET /data-license.txt`：中文纯文本数据许可（CC BY 4.0）；`GET /data-release.json`：本次发布文件版本与 SHA-256 清单。
 - 静态公开数据（非 `/api` 路由，由静态资源提供）：`/changes/index.json`（区划变更总索引）与 `/changes/diffs/{year}.json`（逐年邻年快照差异，1950–2026；1949 无差异文件）。
 
 ## 公开端点（只读）
@@ -41,9 +42,9 @@ curl -fsSI "$ORIGIN/api/openapi.json"
 | GET | `/api/years` | 已发布地图图层的年份数组，按升序。 |
 | GET | `/api/catalog?year=YYYY` | 年度目录：`levels` 下按 `province`/`prefecture`/`county` 列出省级范围 `code`、`name`、`count`、`bbox`。内部 `revision` 等不公开。 |
 | GET | `/api/search?q=&year=` | 按 `code` 精确或 `name` 子串检索；返回 8 个公开字段，最多 50 条。**建议始终显式传 `year`**：省略 `year` 时若全历史检索索引暂不可用会返回 `503`（并非固定回退到某年）。 |
-| GET | `/api/native-features?year=&level=&province=&featureId=&version=` | 原生精度 GeoJSON `FeatureCollection`。`province` 为六位省级代码，`province` 层级可用 `all`（局部覆盖根会以 409 拒绝）；`featureId` 取单要素；`version` 为可选的 64 位十六进制更新版本。 |
-| GET | `/api/features` | 上述接口的等价兼容别名。 |
-| GET | `/api/native-features-meta?year=&level=` | 契约元数据；`year` 与 `level` 须同时提供或同时省略；带 `year`+`level` 时附加 `bboxScopes`（省级 WGS84 外包框）与 `levelCounts`/`catalogueOnly`/`scope000000` 计数。 |
+| GET | `/api/native-features?year=&level=&province=&featureId=&version=` | 原生精度 GeoJSON `FeatureCollection`。`province` 为六位省级代码，`province` 层级可用 `all`（局部覆盖根会以 409 拒绝）；`featureId` 取单要素。支持更新根的部署中，`version` 为可选的 64 位十六进制更新版本；其他数据根或预览代理对该参数的支持以实际部署为准。 |
+| GET | `/api/features` | 在采用本仓库 Cloud Worker 对应路由的部署中，兼容转发至 `/api/native-features`；本机预览的旧端点可能由独立 catalog 路由提供，不保证等价。 |
+| GET | `/api/native-features-meta?year=&level=` | 契约元数据；`year` 与 `level` 须同时提供或同时省略；带 `year`+`level` 时，`bboxScopes`（省级 WGS84 外包框）和 `levelCounts`/`catalogueOnly`/`scope000000` 等字段是否提供取决于数据根与部署实现，须检查实际响应。 |
 | GET | `/api/map-catalog?year=&level=` | 外部已发布（Zenodo）图层元数据与下载链接。 |
 | GET | `/api/files` | **实际已发布下载**的年份与格式清单（可能远少于地图年份）。`?year=` 取单年。 |
 | GET | `/api/download?year=&format=&layer=` | 流式下载年度整包或单图层。`format` 取 `gpkg`/`shp`/`kml`/`geojson`（缺省 gpkg）；`layer` 取 `maritime`/`county`/`prefecture`/`province`；支持 `Range`/`If-Range` 断点续传。 |
@@ -59,10 +60,10 @@ curl -fsSI "$ORIGIN/api/openapi.json"
 
 - **省/地/县代码**：`level` 取 `province`（省级）|`prefecture`（地级）|`county`（县级）。`code` 为六位行政区划码，未知为 `null`；`provinceCode` 为所属省级六位代码（`000000` 为载体范围），`provinceName` 为所属省级名称。**禁止**从现代码前缀派生历史代码；代码只在对应 `year` 的记录中按字面值有效。
 - **featureId**：稳定要素标识（1–256 字符）。`/api/native-features?...&featureId=` 取单要素；`/api/v1/regions?featureId=` 精确查单条；`/api/v1/events?featureId=` 查该绑定侧的事件；`POST /api/v1/contributions` 的 `target.featureId` 用于定位提案对象。不要从名称或代码推算 `featureId`。
-- **别名**：`/api/features` 是 `/api/native-features` 的等价接口别名。地名没有模糊/自动别名表：`/api/search` 对 `name` 做子串匹配；`/api/v1/events?name=` 对当前名、`beforeName`、`afterName` 与已绑定快照名做**精确**匹配，命中位置由 `match.nameMatch`/`match.nameMatches` 标明（如「巴中地区」与「巴中市」可命中同一条事件，分别标记 `before-declared`/`subject` 等）。`/api/v1/regions?q=` 仅为名称子串文本检索，不解析身份。
+- **别名**：采用本仓库 Cloud Worker 对应路由的部署中，`/api/features` 转发至 `/api/native-features`；本机 Python 预览中旧 `/api/features` 由独立 catalog 路由提供，本机原生接口可使用 GPKG 数据根，两者不能假定等价。具体以目标部署的路由和数据根为准。地名没有模糊/自动别名表：`/api/search` 对 `name` 做子串匹配；`/api/v1/events?name=` 对当前名、`beforeName`、`afterName` 与已绑定快照名做**精确**匹配，命中位置由 `match.nameMatch`/`match.nameMatches` 标明（如「巴中地区」与「巴中市」可命中同一条事件，分别标记 `before-declared`/`subject` 等）。`/api/v1/regions?q=` 仅为名称子串文本检索，不解析身份。
 - **年份**：图层 `year=YYYY` 表示 YYYY-01-01 00:00（YYYY−1 年末）状态，如 2026 图层 = 2025-12-31 状态。**1949 例外**：建国初期分区名义快照，日期口径待核，不宜与其他年份直接比较。
 - **同码异地**：同一六位代码在不同年份可能对应不同归属/地域，禁止只按 `code` 跨年拼接；请同时带 `year`、`level`、`province` 与 `featureId`。同一 `(year, level, province)` 内一个代码也可能对应多条记录（覆盖载体或历史重复）：`/api/v1/regions` 全部返回并置 `duplicateCode: true`（`duplicateCodes`/`duplicateCodeListingComplete`）；`/api/v1/events` 明确区分 `before`（`year-1` 快照）与 `after`（`year` 快照）及 `sideYears`，代码可能只匹配 `before-bound`/`after-bound`/`before-declared`/`after-declared` 的某一侧。
-- **地理范围**：`/api/catalog` 的 `bbox` 与 `/api/native-features-meta` 的 `bboxScopes` 给出省级 WGS84 外包框；没有任意点/多边形查询参数。按地区取子集用 `year`+`level`+`province`（可加 `featureId`）调用 `/api/v1/regions` 或 `/api/native-features`，或下载年度整包后本地裁剪。
+- **地理范围**：`/api/catalog` 的 `bbox` 及 `/api/native-features-meta` 在提供时的 `bboxScopes` 给出省级 WGS84 外包框；没有任意点/多边形查询参数。按地区取子集用 `year`+`level`+`province`（可加 `featureId`）调用 `/api/v1/regions` 或 `/api/native-features`，或下载年度整包后本地裁剪。
 
 ## 行政区划查询（GET /api/v1/regions）
 
@@ -169,6 +170,8 @@ curl -s -X POST "$ORIGIN/api/clues" \
 - **`evidence` 必填**：1–10 条，每项含 `title` 与 http(s) `url`（不得带凭据/片段/token 等参数），`locator` 可选；`reason` ≤2000、`newValue` ≤500；`reason`/`evidence` 不得写入提交人邮箱。`agent` 为可选对象（服务端归一化为标签字符串后回显）。
 - 可选 `Idempotency-Key` 头（≤128 字符）实现幂等：相同键且内容相同重放 200（`idempotentReplay:true`）；相同键不同内容 409 `idempotency_conflict`；相同内容重复提交 409 `duplicate`（带 `existingId`）；新建 201。参数/证据/联系方式 400；服务不可用/未初始化 503。
 
+以下 `EX_ID`、邮箱、修改值和证据仅为占位示意；调用前从目标部署的查询结果取得同范围真实 `featureId`，填写真实联系方式与具体可核验证据。`target` 必须且只能包含 `year`（1949–2026）、`level`、六位 `province` 和 `featureId`（1–128 字符），其中 `province` 层级也使用六位代码。`reason` 和 `newValue` 均必填且非空。
+
 请求体示例：
 
 ```json
@@ -200,11 +203,11 @@ curl -fsS -X POST "$ORIGIN/api/v1/contributions" \
 - `GET /api/v1/contributions?status=pending` — 按状态列出（`pending`/`triaged`/`adopted`/`rejected`；省略 `status` 默认 `pending`，其它值 400 `invalid_status`）。支持 `status`、`limit`（1–50，默认 20）与 `cursor`（上一页 `nextCursor`，无 `offset`）；其它参数返回 400 `invalid_query`。响应 `{status, limit, items, nextCursor}`。
 - 响应只含公开字段：`id、status、field、target、newValue、reason、agent（归一化标签字符串或 null）、createdAt`；`email/username/evidence/license` 与审阅者内部字段永不回显。
 - 状态语义：`pending`（待审）；`triaged`（已审阅但**未发布**）；`adopted`（仅在真实发布后出现，不等于审核通过）；`rejected`（未采纳）。提交者无需登录，也不应期待自动采纳。
-- **两个 ID 不可混用**：`POST /api/v1/contributions` 返回的 `receipt.id` 只用于 `GET /api/v1/contributions/{id}`（列表分页请使用响应中的 `nextCursor`）。受保护的审核条目使用另一个 `item.id`，**必须**先从 `GET /api/v1/review-queue` 的 `items[].id` 取得，再用于 `/api/v1/review-queue/{id}` 或 `/{id}/advice`。不要猜前缀（如 `q-`），也不要把公开回执 ID 拿去调审核面（或反之）。
+- **两个 ID 不可混用**：`POST /api/v1/contributions` 成功响应顶层的 `id` 用于 `GET /api/v1/contributions/{id}`（列表分页请使用响应中的 `nextCursor`）。受保护的审核条目使用另一个 `item.id`，**必须**先从 `GET /api/v1/review-queue` 的 `items[].id` 取得，再用于 `/api/v1/review-queue/{id}` 或 `/{id}/advice`。不要猜前缀（如 `q-`），也不要把公开回执 ID 拿去调审核面（或反之）。
 
 ## 编辑提案：属性 / 几何 / 拓扑（免登录，只进 pending）
 
-`POST /api/proposals`（属性或几何）与 `POST /api/topology`（拓扑）同样免登录，但顶层 `username`（1–60）与 `email`（≤254）必填并仅私有保存；两者都只进入隔离的 `pending` 审阅队列，**绝不直接改正式数据**。同源：`Origin`/`Referer` 若存在必须等于部署 origin，跨站 `Sec-Fetch-Site` 会被拒绝；未配置 `PUBLIC_ORIGIN` 时 503。示例中的 `{origin}` 按实际部署替换。
+`POST /api/proposals`（属性或几何）与 `POST /api/topology`（拓扑）同样免登录，但顶层 `username`（1–60）与 `email`（≤254）必填并仅私有保存；两者都只进入隔离的 `pending` 审阅队列，**绝不直接改正式数据**。提交请使用站点的规范 HTTPS 域名。服务端优先使用 `AUTH_ORIGIN`，未设置时使用 `PUBLIC_ORIGIN`。两者并存时只接受规范来源。非浏览器客户端可省略 `Origin`，如提供 `Origin` 或 `Referer` 则必须同源，跨站提交会被拒绝。未配置有效的 `PUBLIC_ORIGIN` 时返回 503。保存返回的提案编号，可在[查询修改提案进度](/clues/#proposal-receipt)中复查。
 
 ```bash
 curl -s -X POST "$ORIGIN/api/proposals" \
@@ -213,18 +216,22 @@ curl -s -X POST "$ORIGIN/api/proposals" \
 
 ```
 
-- `POST /api/proposals` 键集合封闭（多余键 400）：`username,email,year,level,province,featureId,field,newValue,reason,source`。`field` 取 `name`（≤120）/`code`（≤64，`A-Za-z0-9_-`）/`note`（≤2000 多行）/`geometry`（`newValue` 为 Polygon/MultiPolygon 的 JSON 字符串，环须闭合、≤10 万点、仅 `type`/`coordinates`）。`source` ≤200 作为单条证据标题。目标 `featureId` 必须存在于该 `year/level/province`（否则 404）；基线或重复提交冲突返回 409；成功 201 `{proposal:{id,…status:"pending"}}`，`field=geometry` 时 `geometryVerified:false`（未拓扑核验、未并入基线）。
+- `POST /api/proposals` 键集合封闭且全部必填（缺少或多余键 400）：`username,email,year,level,province,featureId,field,newValue,reason,source`。`province` 为六位代码，`featureId` 为 1–64 个 `A-Za-z0-9_.:-` 字符；`reason` 非空且 ≤1000，`source` 非空且 ≤200，作为单条证据标题。`field` 取 `name`（≤120）/`code`（≤64，`A-Za-z0-9_-`）/`note`（≤2000 多行，但统一队列实际限制 ≤500）/`geometry`（`newValue` 必须是 Polygon/MultiPolygon 的 JSON **字符串**，仅含 `type`/`coordinates`；环闭合、≤10 万点，坐标为二维或三维有限数字且经纬度有效）。请求体上限 4,000,000 字节，几何字符串上限 2,000,000 字节、队列序列化 `newValue` 上限 512 KiB（超后者返回 400）；存储行也有 1,900,000 字节限制。目标 `featureId` 必须存在于该 `year/level/province`（否则 404）；展示专用地级辅助面不能直接编辑（400）；基线或重复提交冲突返回 409；成功 201 `{proposal:{id,…status:"pending"}}`，`field=geometry` 时 `geometryVerified:false`（未拓扑核验、未并入基线）。
 - `POST /api/topology` 必填 `username,email,year,level,province,selectedId,ops(非空数组),versions(对象),reason(≤1000),source(≤200)`。服务端载入该范围已验证原生基线并回放 `ops`：非法操作、未知 ID、非法版本或无效几何返回 400，缺失或过期的受影响要素版本、回放后要素与基线不一致返回 409；序列化后 >1,900,000 字节 413；空 `ops`/非对象 `versions` 400。成功 201 `{id,status:"pending"}`，绝不写 published 数据；需受保护人工终审 + 真实发布后才可能生效。`GET /api/topology` 仍是公开只读（叠加已采纳拓扑修订）。
-- `ops` 接受 1–100 项。`move` 使用 `from`/`to`，`insert` 使用 `edge`/`point`，`delete` 使用 `from`，`split` 使用 `line`/`name`/`code`/`newId`。先从 `GET /api/topology` 读取相同范围及 `properties.version`，为所有受影响的现有要素提供版本。当前队列接收六位省级范围，拓扑投稿使用地级或县级。
+- `ops` 接受 1–100 项，每项必须有 `type` 且只能带对应字段：`move` 使用 `from`/`to`，`insert` 使用 `edge`/`point`，`delete` 使用 `from`，`split` 使用 `line`/`name`/`code`/`newId`。点为二维数字数组；插点须位于选中要素的实际边内部，移动/删除点须为选中要素的节点；这些编辑要求相关边被同范围邻面完整共享。拆分 `newId` 须为 `new:` 加 UUID 格式，名称或非空代码不得与同年同级要素重复。先从 `GET /api/topology` 读取相同范围及 `properties.version`，为所有受影响的现有要素（包括邻接变化的要素）提供版本；未知 ID 或非法版本为 400，缺失或过期版本为 409。当前队列接收六位省级范围，拓扑投稿使用地级或县级；展示专用地级辅助面作为选中或受影响要素会被拒绝。回放所得 `newValue` 序列化后还受 512 KiB 队列上限约束，超限返回 400。
 - **编辑稿回执与审核入口**：这两个端点返回的 `id` 是编辑投稿 id（`q-<uuid>` 形状但不可据此猜测）；可用 `GET /api/v1/contributions/{q-<uuid>}` 取最小状态回执 `{id,status,kind,version,createdAt,updatedAt}`（无正文、无联系方式；`status` 取 `pending|advised|approved|rejected`）。匿名 v1 回执仍使用原样返回的裸 ID。授权审核调用统一从队列 `items[].id` 取值，即使编辑回执与队列条目的 ID 字面相同。
 
 ## 受保护审核与人工终审
 
 - 公开站点不提供账号登录、OAuth、注册或公开密钥签发。审核/复核面使用服务端独立配置的专用授权（`Authorization: Bearer`），公开文档不暴露管理路径、发信接口或任何真实凭据。**`/api/v1/review-queue*` 缺少、无效或角色不符的专用凭据返回 403 `review_auth_required`**（该判定先于 DB 绑定检查）；凭据有效但审核存储未绑定时返回 503 `review_unavailable`。其他需要账户/会话的受保护读取保留各自原有状态码，不套用本条。
 - 审核 Agent 的受保护队列为 `/api/v1/review-queue`：
-  - `GET /api/v1/review-queue?status=pending|advised|approved|rejected|all&kind=attribute|geometry|topology|message&limit=1..50&cursor=`：队列（默认 `pending`、`limit=20`；响应 `{items, nextCursor}`）。
+  - `GET /api/v1/review-queue?status=pending&kind=attribute&limit=20`：队列示例；`status` 可选 `pending`、`advised`、`approved`、`rejected`、`all`，`kind` 可选 `attribute`、`geometry`、`topology`、`message`，`limit` 为 1–50；各参数最多一次，省略时状态默认为 `pending`、条数默认为 20。响应 `{items, nextCursor}`，下一页仅在 `nextCursor` 非 null 时传 `cursor`，不要传空游标。
   - `GET /api/v1/review-queue/{id}`：条目与历史建议 `{item, advices}`。
-  - `POST /api/v1/review-queue/{id}/advice`：追加机器建议 `{advice:"support"|"oppose"|"insufficient", confidence:0..1, rationale:1–4000, evidence?:[...]}`（可带 `X-Agent-Label`）→ 201 `{advice, item}`。
+  - `POST /api/v1/review-queue/{id}/advice`：使用 `Content-Type: application/json`，请求体最多 32 KiB，只允许 `advice`、`confidence`、`rationale`、`evidence`；前三项必填，分别为 `support|oppose|insufficient`、0–1 的数字、1–4000 字符非空文本。可选 `evidence` 为 0–10 项，每项仅含必填非空 `title`（≤400）及可选 `url`（http(s)，≤2048，不含凭据、片段或敏感参数）/`locator`（≤200）；可选 `X-Agent-Label` 最长 200 字符。成功 201 `{advice, item}`。受保护接口不提供跨域 CORS，服务端调用须使用已配置的审核 Agent 专用 Bearer 凭据。
+
+    ```json
+    {"advice":"insufficient","confidence":0.5,"rationale":"现有依据不足，请补充原始公告。","evidence":[]}
+    ```
   - 建议只追加到不可变历史，首次建议将 `pending` 置为 `advised`，保留决策版本，交由人工终审；已结束审核返回 409 `state_conflict`；Agent 不能做决定（`/decision` 返回 403）。建议内容不得包含提交人邮箱。
 - 人工终审（受保护后台，不在公开文档细节内）：仅人工管理员可 `approve`/`reject`/`revert`，带乐观版本锁；`approved` 只表示进入待发布队列，**不等于已发布**；只有真实发布流程才改变正式数据。审核队列不返回提交人 `email`/`username`；联系方式只存在于私有表，公开面无法读取。
 
@@ -247,12 +254,14 @@ curl -s -X POST "$ORIGIN/api/proposals" \
 ## 速率与署名
 
 - 公开数据可自由读取；请合理控制请求频率、遵守 `/robots.txt`。
-- 建议署名，例如“来源：CTAmap 中国时序行政区划数据集（https://www.shengshixian.com）”。
+- 按 CC BY 4.0 要求署名并附许可链接、说明修改，例如“来源：CTAmap 中国时序行政区划数据集（https://www.shengshixian.com，CC BY 4.0）”。
 - AI 训练/内容使用保持中性：数据公开可访问，请自行遵守适用法律。
 
 ## 许可与引用
 
-许可以站点 `/guide/` 的“引用与许可”说明为准；不要假定某一具体 SPDX 许可，也不要自行套用 CC0 / CC-BY。历史 Zenodo 记录 v2.0 的 CC BY 4.0 仅适用于其旧记录覆盖内容，不映射到现行团队修订公开版。
+本站 1949–2026 团队修订公开版的项目原创部分采用 CC BY 4.0 发布，允许复制、分发、修改与商业复用；须署名、附许可链接并说明修改。第三方材料（含共享现代十段线等）不在本许可范围，按其原声明处理。中文纯文本许可与第三方例外见 `/data-license.txt`，各下载文件版本与 SHA-256 以 `/data-release.json` 为准。网站代码采用 MIT License，不适用于数据内容。
+
+本许可仅覆盖项目组有权许可的内容，不扩展第三方权利，不承诺任何第三方独占权；旧 Zenodo 记录 v2.0（2000–2026）及历史原版不追溯适用；早期包内“研究预览”“仅限下载”等历史文本与本次团队授权冲突的，以本次团队授权为准。引用与许可说明见 `/guide/#citation`。
 
 ## 与实现的对应关系（维护提示）
 

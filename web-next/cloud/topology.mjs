@@ -1,11 +1,14 @@
 import { authenticate } from './session.mjs';
 import { independentReviewer } from './review-identity.mjs';
 import { replay, VersionConflictError, featureBaselineHash, featureIdentityHash } from './topology-core.mjs';
-import { readContact } from './guest-access.mjs';
+import { readContact, guestSourceOrigin } from './guest-access.mjs';
 import { enqueueContribution } from './contribution-review.mjs';
 import { isDisplayOnlyPrefecture } from '../src/atlas/displayCarriers.js';
 
 const DISPLAY_ONLY_EDIT_ERROR = '该地级辅助面仅用于展示，不能作为真实行政区属性、几何或拓扑直接编辑；如有数据问题，请通过公开留言或独立 /api/v1/contributions 提交建议';
+// Displayed verbatim by the editor submit panel (messages containing /api/ are
+// filtered there), so keep this actionable without internal paths.
+const TOPOLOGY_SIZE_LIMIT_ERROR = '当前范围数据过大，超过在线拓扑整层回放或保存上限；请改用单个要素的图形或属性提案，或通过公开留言提交修改说明';
 // Match exact server scope year/level + original featureId. Full layer
 // membership or extra entries in `versions` never reject an unrelated edit.
 function rejectDisplayOnlyPrefectureTarget(year, level, featureId) {
@@ -73,14 +76,21 @@ function text(value, max, required = true) {
   if (typeof value !== 'string' || value.length > max || (required && !value.trim()) || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value)) fail(400, '字段内容无效');
   return value.trim();
 }
-function origin(request, env, { requireOrigin = true } = {}) {
-  let url; try { url = new URL(env.PUBLIC_ORIGIN); } catch { fail(503, '服务来源未配置'); }
-  if (url.protocol !== 'https:' || url.origin !== env.PUBLIC_ORIGIN || new URL(request.url).origin !== url.origin || ['cross-site','same-site'].includes((request.headers.get('Sec-Fetch-Site') || '').toLowerCase())) fail(403, '请求来源无效');
+function origin(request, env, { requireOrigin = true, preferAuthOrigin = false } = {}) {
+  let trustedOrigin;
+  if (preferAuthOrigin) {
+    trustedOrigin = guestSourceOrigin(env, fail);
+  } else {
+    let url; try { url = new URL(env.PUBLIC_ORIGIN); } catch { fail(503, '服务来源未配置'); }
+    if (url.protocol !== 'https:' || url.origin !== env.PUBLIC_ORIGIN) fail(403, '请求来源无效');
+    trustedOrigin = url.origin;
+  }
+  if (new URL(request.url).origin !== trustedOrigin || ['cross-site','same-site'].includes((request.headers.get('Sec-Fetch-Site') || '').toLowerCase())) fail(403, '请求来源无效');
   const header = request.headers.get('Origin');
-  if (requireOrigin && header !== url.origin) fail(403, '请求来源无效');
-  if (!requireOrigin && header !== null && header !== url.origin) fail(403, '请求来源无效');
+  if (requireOrigin && header !== trustedOrigin) fail(403, '请求来源无效');
+  if (!requireOrigin && header !== null && header !== trustedOrigin) fail(403, '请求来源无效');
   const ref = request.headers.get('Referer');
-  if (ref) { try { if (new URL(ref).origin !== url.origin) fail(403, '请求来源无效'); } catch { fail(403, '请求来源无效'); } }
+  if (ref) { try { if (new URL(ref).origin !== trustedOrigin) fail(403, '请求来源无效'); } catch { fail(403, '请求来源无效'); } }
 }
 async function body(request, max = 4000000) {
   if ((request.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase() !== 'application/json') fail(415, '仅接受 JSON');
@@ -98,8 +108,8 @@ async function baseHash(collection) {
   const bytes = new TextEncoder().encode(JSON.stringify(collection));
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), b => b.toString(16).padStart(2,'0')).join('');
 }
-async function checkBase(db, s, collection, create = false) {
-  const args = [s.year,s.level,s.province], hash = await baseHash(collection);
+async function checkBase(db, s, collection, create = false, digest = null) {
+  const args = [s.year,s.level,s.province], hash = typeof digest === 'string' && /^[0-9a-f]{64}$/.test(digest) ? digest : await baseHash(collection);
   if (s.level === 'province') {
     const legacy = await db.prepare("SELECT 1 AS present FROM topology_features WHERE year=? AND level='province' AND province<>'all' UNION ALL SELECT 1 FROM topology_proposals WHERE year=? AND level='province' AND province<>'all' LIMIT 1").bind(s.year,s.year).first();
     if (legacy) fail(409, '省级旧分片修订需要迁移');
@@ -238,14 +248,14 @@ export function overlayRevisionString(clock) {
   return `d${data}.r${review}`;
 }
 
-export async function applyReviewedOverlay(db, s, collection, { versioned = true, snapshot = null, includeAttributes = true, source = null, precision = null, version = null, activeVersion = null } = {}) {
+export async function applyReviewedOverlay(db, s, collection, { versioned = true, snapshot = null, includeAttributes = true, source = null, precision = null, version = null, activeVersion = null, baseDigest = null } = {}) {
   if (!collection || collection.type !== 'FeatureCollection' || !Array.isArray(collection.features)) throw new Error('invalid collection');
   const readSource = typeof source === 'string' ? source : null;
   const readPrecision = typeof precision === 'string' ? precision : null;
   const readVersion = typeof version === 'string' && version ? version : null;
   const readActiveVersion = typeof activeVersion === 'string' && activeVersion ? activeVersion : null;
   const nativeRead = readSource === 'native' || readPrecision === 'native';
-  if (db) await checkBase(db, s, collection);
+  if (db) await checkBase(db, s, collection, false, baseDigest);
   const snap = db
     ? (snapshot || await readReviewedSnapshot(db, s))
     : { scope: { year: s.year, level: s.level, province: s.province }, topology: [], attributes: [], applicable: false, scopeCount: 0, clock: { data: 0, review: 0 } };
@@ -669,7 +679,7 @@ export async function handleTopology(request, env, loadBase) {
     // Guest/Agent topology submission: no old client credential dependency.
     // Every submission is written only to the isolated pending review queue;
     // no topology_features/neighbors/base-lock/formal proposal row is written.
-    origin(request, env, { requireOrigin: false });
+    origin(request, env, { requireOrigin: false, preferAuthOrigin: true });
     const d = await body(request);
     const contact = contactOf(d);
     const idempotencyKey = requestIdempotencyKey(request);
@@ -677,14 +687,21 @@ export async function handleTopology(request, env, loadBase) {
     if (!validId(d.selectedId) || !Array.isArray(d.ops) || !d.ops.length || !d.versions || typeof d.versions !== 'object' || Array.isArray(d.versions)) fail(400, '拓扑请求无效');
     rejectDisplayOnlyPrefectureTarget(s.year, s.level, d.selectedId);
     const base = await loadBase(s.year,s.level,s.province);
+    // Hash the raw base once and reuse it for the base-lock check and the
+    // queued baseline; large-province layers otherwise serialize twice.
+    const baseDigest = await baseHash(base);
     // Geometry replay operates on the topology layer; accepted attribute
     // patches remain layered after topology replacement so reverting an
     // attribute patch restores its accepted before_patch instead of a stale
     // value captured inside a topology row.
-    const collection = (await applyReviewedOverlay(env.DB, s, base, { versioned: true, includeAttributes: false })).collection;
+    const collection = (await applyReviewedOverlay(env.DB, s, base, { versioned: true, includeAttributes: false, baseDigest })).collection;
     let result;
     try { result = replay({features:collection.features,selectedId:d.selectedId,ops:d.ops,versions:d.versions}); }
-    catch (e) { if (e instanceof VersionConflictError) fail(409, e.message); fail(400, '拓扑操作或版本无效'); }
+    catch (e) {
+      if (e instanceof VersionConflictError) fail(409, e.message);
+      if (e?.message === '数据体积超限') fail(413, TOPOLOGY_SIZE_LIMIT_ERROR);
+      fail(400, '拓扑操作或版本无效');
+    }
     if (!result || !Array.isArray(result.changes) || !result.changes.length || !result.neighbors || typeof result.neighbors !== 'object' || Array.isArray(result.neighbors)) fail(400, '拓扑结果无效');
     const originals = new Map(collection.features.map(f => [featureId(f),f])), seen = new Set();
     for (const c of result.changes) {
@@ -708,11 +725,10 @@ export async function handleTopology(request, env, loadBase) {
       versions: d.versions,
       oldVersions: Object.fromEntries(result.changes.map(c => [c.id, c.version])),
       oldNeighbors: old,
-      baseHash: await baseHash(base),
+      baseHash: baseDigest,
       baseSource: 'native',
     };
-    const lookup = base && typeof base === 'object' && base.__ctamapProposalLookup
-      && typeof base.__ctamapProposalLookup === 'object' ? base.__ctamapProposalLookup : null;
+    const lookup = base?.__ctamapProposalLookup ?? base?.features?.__ctamapProposalLookup;
     if (lookup) {
       if (typeof lookup.source === 'string' && lookup.source) baseline.baseSource = lookup.source;
       if (typeof lookup.precision === 'string') baseline.basePrecision = lookup.precision;
@@ -737,7 +753,7 @@ export async function handleTopology(request, env, loadBase) {
       idempotencyKey,
     };
     const bytes = new TextEncoder().encode(JSON.stringify(payload)).length;
-    if (bytes > 1900000) fail(413, '拓扑提案数据过大，无法保存');
+    if (bytes > 1900000) fail(413, TOPOLOGY_SIZE_LIMIT_ERROR);
     let queued;
     try { queued = await enqueueContribution(env.DB, payload); }
     catch (error) { throw enqueueFailure(error); }

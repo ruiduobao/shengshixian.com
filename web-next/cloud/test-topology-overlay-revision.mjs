@@ -14,14 +14,12 @@ const STUB_SOURCES = {
     export function replay() { throw new Error('replay stub not expected'); }
     export class VersionConflictError extends Error {}
   `,
-  'stub:guest-access': 'export function readContact() { throw Object.assign(new Error("invalid contact"), { status: 400 }); }\n',
   'stub:contribution-review': 'export async function enqueueContribution() { throw Object.assign(new Error("review unavailable"), { status: 503 }); }\n',
 };
 const STUB_BY_SPECIFIER = new Map([
   ['./session.mjs', 'stub:topology-session'],
   ['./review-identity.mjs', 'stub:topology-review-identity'],
   ['./topology-core.mjs', 'stub:topology-core'],
-  ['./guest-access.mjs', 'stub:guest-access'],
   ['./contribution-review.mjs', 'stub:contribution-review'],
 ]);
 

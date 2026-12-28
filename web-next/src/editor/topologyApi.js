@@ -1,5 +1,5 @@
 export async function loadLayer(year, level, province, signal) {
-  const params = new URLSearchParams({ year: String(year ?? ''), level: String(level ?? ''), province: String(province ?? '') })
+  const params = new URLSearchParams({ year: String(year ?? ''), level: String(level ?? ''), province: level === 'province' ? 'all' : String(province ?? '') })
   const response = await fetch(`/api/topology?${params}`, {
     headers: { Accept: 'application/json' }, credentials: 'same-origin', signal
   })

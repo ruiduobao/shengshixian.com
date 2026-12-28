@@ -1,5 +1,5 @@
 <script setup>
-import { defineAsyncComponent, defineComponent, h, onBeforeUnmount, ref } from 'vue'
+import { defineAsyncComponent, defineComponent, h } from 'vue'
 
 // 编辑器 chunk 懒加载：任一 chunk 延迟或失败时都立即展示明确的加载/错误界面，
 // 错误界面提供页面内重试入口，避免出现整块空白。
@@ -116,25 +116,16 @@ const TopologyEditor = defineAsyncComponent({
 })
 
 const attributes = new URLSearchParams(window.location.search).get('mode') === 'attributes'
-const attributeDirty = ref(false)
+// 由属性编辑器根据实际草稿与保存快照判断是否拦截离开，搜索和筛选不会产生草稿。
 function leaveAttributes() {
-  if (attributeDirty.value && !window.confirm('属性编辑可能有未保存内容，确定离开吗？')) return
-  attributeDirty.value = false
   const url = new URL(window.location.href)
   url.searchParams.delete('mode')
   window.location.assign(url.href)
 }
-function beforeUnload(event) {
-  if (!attributes || !attributeDirty.value) return
-  event.preventDefault()
-  event.returnValue = ''
-}
-window.addEventListener('beforeunload', beforeUnload)
-onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 </script>
 
 <template>
-  <div v-if="attributes" @input="attributeDirty = true">
+  <div v-if="attributes">
     <div class="editor-switch">
       <span class="editor-switch__tag">匿名协作 · 无需登录</span>
       <button type="button" @click="leaveAttributes">返回地图编辑</button>

@@ -954,7 +954,10 @@ export async function startPreviewServer(options = {}) {
       sendJson(res, proxyDecision.status || 400, { error: proxyDecision.error, code: proxyDecision.code });
       return;
     }
-    if (proxyDecision.action === 'proxy' && proxyTarget) {
+    // 编辑器取点和提案回放必须使用同一原精度数据及本次审核库。
+    // 未绑定本机数据根时，保留原来的只读代理行为。
+    const workerTopology = options.dataDir && proxyDecision.pathname === '/api/topology';
+    if (proxyDecision.action === 'proxy' && proxyTarget && !workerTopology) {
       await forwardReadProxy({
         req,
         res,

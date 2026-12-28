@@ -292,7 +292,8 @@ onUnmounted(() => {
       <div class="wrap site-footer__inner">
         <nav class="site-footer__links" aria-label="页脚导航">
           <a href="/guide/">文档</a>
-          <a href="/review/">管理员审核台</a>
+          <a href="/ai/">AI 与开放数据</a>
+          <a href="/review/">修订审核</a>
         </nav>
         <p>© 2026 CTAmap 项目组 · 供学术研究使用</p>
       </div>

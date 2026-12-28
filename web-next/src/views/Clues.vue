@@ -45,6 +45,7 @@ import {
   loadDraft,
   saveDraft
 } from '../clues/draft.js'
+import ContributionReceipt from '../components/ContributionReceipt.vue'
 import GuestContact from '../components/GuestContact.vue'
 import PublicClueThread from '../clues/PublicClueThread.vue'
 import {
@@ -78,11 +79,11 @@ function readLocation() {
 
 const locationInfo = readLocation()
 const urlContext = parseMapContext(locationInfo.search)
-const linkedItems = MAP_FIELDS.filter(key => urlContext[key]).map(key => ({
+const linkedItems = computed(() => MAP_FIELDS.filter(key => fields[key]).map(key => ({
   key,
   label: LINK_LABELS[key],
-  value: key === 'level' ? levelLabel(urlContext[key]) : urlContext[key]
-}))
+  value: key === 'level' ? levelLabel(fields[key]) : fields[key]
+})))
 
 const mapHref = (() => {
   const params = new URLSearchParams()
@@ -126,6 +127,7 @@ function loadPublicClues({ append = false } = {}) {
         : mergePublicItems([], data.items)
       publicNextOffset.value = data.nextOffset
       publicStatus.value = 'ready'
+      publicListError.value = ''
       if (!append && isPostedMessageAtTop(publicItems.value, messagePendingSourceKey.value)) {
         messagePendingSourceKey.value = ''
         messageError.value = ''
@@ -315,6 +317,7 @@ function acceptFile(file) {
   if (!file || submitting.value) return
   const check = validateAttachment(file)
   if (!check.ok) {
+    selectedFile.value = null
     fileError.value = check.message
     return
   }
@@ -372,10 +375,12 @@ function onDrop(event) {
   if (submitting.value) return
   const files = event.dataTransfer && event.dataTransfer.files
   if (!files || !files.length) {
+    selectedFile.value = null
     fileError.value = '未检测到文件，请重新选择或拖放附件。'
     return
   }
   if (files.length > 1) {
+    selectedFile.value = null
     fileError.value = '一次只能上传 1 个附件，请只选择一个文件。'
     return
   }
@@ -429,7 +434,6 @@ async function onSubmit() {
   yearError.value = ''
   publicError.value = ''
   resetContactErrors()
-  if (!selectedFile.value) fileError.value = ''
 
   const check = validateClueForm(fields)
   descriptionError.value = check.errors.description || ''
@@ -454,9 +458,16 @@ async function onSubmit() {
     focusFirstError()
     return
   }
-  if (!publicCheck.ok) return
-  if (!contactCheck.ok) return
-  if (fileRejected) return
+  if (!contactCheck.ok) {
+    const id = contactErrors.username ? 'clue-contact-username' : 'clue-contact-email'
+    nextTick(() => document.getElementById(id)?.focus())
+    return
+  }
+  if (!publicCheck.ok) {
+    nextTick(() => document.getElementById('clue-public-body')?.focus())
+    return
+  }
+  if (fileRejected || fileError.value) return
 
   const publicRequested = publicRelease.value
   submitting.value = true
@@ -620,59 +631,12 @@ onBeforeUnmount(() => {
       </form>
     </section>
 
-    <section class="panel guestbook" aria-labelledby="guestbook-title">
-      <div class="guestbook-head">
-        <div>
-          <h2 id="guestbook-title">全部留言</h2>
-          <p class="guestbook-hint">按时间倒序；回复由管理员发布。</p>
-        </div>
-        <button
-          type="button"
-          class="btn-secondary btn-small"
-          :disabled="publicStatus === 'loading' || publicLoadingMore"
-          @click="loadPublicClues()"
-        >
-          {{ publicStatus === 'loading' ? '刷新中…' : '刷新' }}
-        </button>
-      </div>
-      <div v-if="publicStatus === 'loading'" class="history-state" role="status" aria-live="polite">
-        正在加载留言…
-      </div>
-      <div v-else-if="publicStatus === 'error' && !publicItems.length" class="history-state history-state--error" role="alert">
-        <p>{{ publicListError || '留言加载失败，请稍后重试。' }}</p>
-        <button type="button" class="text-button" @click="loadPublicClues()">重试</button>
-      </div>
-      <template v-else>
-        <p v-if="publicListError" class="history-warning" role="alert">
-          {{ publicListError }}
-          <button type="button" class="text-button" @click="loadPublicClues()">重试</button>
-        </p>
-        <div v-if="!publicItems.length" class="empty-state">
-          <p class="empty-state__title">暂无留言</p>
-          <p class="empty-state__hint">欢迎在上方发表第一条公开留言。</p>
-        </div>
-        <ul v-else class="public-clue-list">
-          <PublicClueThread v-for="item in publicThreadTree" :key="item.sourceKey" :item="item" />
-        </ul>
-        <div v-if="publicNextOffset !== null" class="load-more">
-          <button
-            type="button"
-            class="btn-secondary"
-            :disabled="publicLoadingMore"
-            :aria-busy="publicLoadingMore ? 'true' : 'false'"
-            @click="loadPublicClues({ append: true })"
-          >
-            {{ publicLoadingMore ? '加载中…' : '加载更多' }}
-          </button>
-        </div>
-      </template>
-    </section>
-
-    <details class="private-mode">
-      <summary>提交私密线索或证据附件 <span class="optional">（可选 · 仅审核，不公开）</span></summary>
+    <ContributionReceipt />
+    <details class="private-mode" :open="urlContext.hasContext || undefined">
+      <summary>提交线索或证据附件 <span class="optional">（默认私密，可申请公开）</span></summary>
       <div class="private-mode__body">
         <p class="panel-lede">
-          默认私密，仅供审核，不会公开展示；提交后只显示编号回执，不提供私密列表或附件下载，请自行保存编号。仅主动勾选“公开内容”且审核通过后，才展示所选公开字段。
+          线索默认私密，提交后进入审核；页面仅显示编号，无法查询处理进度。仅主动勾选“公开内容”且审核通过后，才展示所选字段。
         </p>
 
         <form class="clue-form" novalidate :aria-busy="submitting ? 'true' : 'false'" @submit.prevent="onSubmit">
@@ -958,7 +922,9 @@ onBeforeUnmount(() => {
                 <p id="clue-file-help" class="field-help">
                   支持 {{ ALLOWED_FILE_LABEL }}，单个文件不超过 {{ MAX_FILE_LABEL }}；一次只能上传 1 个附件。附件不会公开展示。
                 </p>
-                <p v-if="fileError" id="clue-file-error" class="field-error" role="alert">{{ fileError }}</p>
+                <p v-if="fileError" id="clue-file-error" class="field-error" role="alert">
+                  {{ fileError }} <button type="button" class="text-button" :disabled="submitting" @click="removeFile">不上传附件</button>
+                </p>
 
                 <div v-if="selectedFile" class="selected-file">
                   <svg class="selected-file__icon" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
@@ -997,9 +963,9 @@ onBeforeUnmount(() => {
                 aria-live="polite"
                 tabindex="-1"
               >
-                <p class="receipt-card__title">私密线索已提交</p>
+                <p class="receipt-card__title">线索已提交，等待审核</p>
                 <p class="receipt-card__id">提交编号：<strong>#{{ receipt.id }}</strong></p>
-                <p>请保存编号以便后续查询。私密内容与附件不会公开展示，页面不提供私密记录列表或附件下载链接。</p>
+                <p>请保存编号作为提交凭证；目前无法在页面查询处理进度。私密内容与附件不会公开展示，页面不提供私密记录列表或附件下载链接。</p>
                 <p v-if="receipt.publicRequested">你勾选的公开内容将在审核通过后展示。</p>
                 <p>邮箱仅用于回复联系，不在留言板公开。</p>
               </div>
@@ -1023,6 +989,55 @@ onBeforeUnmount(() => {
         </form>
       </div>
     </details>
+
+    <section class="panel guestbook" aria-labelledby="guestbook-title">
+      <div class="guestbook-head">
+        <div>
+          <h2 id="guestbook-title">全部留言</h2>
+          <p class="guestbook-hint">按时间倒序；回复由管理员发布。</p>
+        </div>
+        <button
+          type="button"
+          class="btn-secondary btn-small"
+          :disabled="publicStatus === 'loading' || publicLoadingMore"
+          @click="loadPublicClues()"
+        >
+          {{ publicStatus === 'loading' ? '刷新中…' : '刷新' }}
+        </button>
+      </div>
+      <div v-if="publicStatus === 'loading'" class="history-state" role="status" aria-live="polite">
+        正在加载留言…
+      </div>
+      <div v-else-if="publicStatus === 'error' && !publicItems.length" class="history-state history-state--error" role="alert">
+        <p>{{ publicListError || '留言加载失败，请稍后重试。' }}</p>
+        <button type="button" class="text-button" @click="loadPublicClues()">重试</button>
+      </div>
+      <template v-else>
+        <p v-if="publicListError" class="history-warning" role="alert">
+          {{ publicListError }}
+          <button type="button" class="text-button" @click="loadPublicClues()">重试</button>
+        </p>
+        <div v-if="!publicItems.length" class="empty-state">
+          <p class="empty-state__title">暂无留言</p>
+          <p class="empty-state__hint">欢迎在上方发表第一条公开留言。</p>
+        </div>
+        <ul v-else class="public-clue-list">
+          <PublicClueThread v-for="item in publicThreadTree" :key="item.sourceKey" :item="item" />
+        </ul>
+        <div v-if="publicNextOffset !== null" class="load-more">
+          <button
+            type="button"
+            class="btn-secondary"
+            :disabled="publicLoadingMore"
+            :aria-busy="publicLoadingMore ? 'true' : 'false'"
+            @click="loadPublicClues({ append: true })"
+          >
+            {{ publicLoadingMore ? '加载中…' : '加载更多' }}
+          </button>
+        </div>
+      </template>
+    </section>
+
   </article>
 </template>
 
@@ -1245,6 +1260,10 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-card);
   background: var(--color-surface-raised);
   box-shadow: var(--shadow-soft);
+}
+
+.private-mode + .guestbook {
+  margin-top: 18px;
 }
 
 .private-mode > summary {

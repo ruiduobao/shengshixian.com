@@ -3,9 +3,11 @@
 
 Run: python qa/release_guard.py
 Exit codes: 0 clean, 1 findings or incomplete scan, 2 dist missing.
-The scan never follows links or reads files identified as sensitive by name.
+The scan never follows links. Only the pinned public editor schema may use
+a proposal filename. Its bytes must match before it is inspected as text.
 """
 
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -26,6 +28,12 @@ PRIVATE_KEY = re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY----
 SECRET = re.compile(r"(?i)(?:[\"']?(?:password|passwd|pwd|api[_-]?key|access[_-]?token|client[_-]?secret|secret[_-]?key)[\"']?)\s*[:=]\s*[\"']([^\"'\r\n]{8,})[\"']")
 PLACEHOLDER = re.compile(r"(?i)^(?:your[-_ ]|example|dummy|placeholder|changeme|replace|test[-_ ]|<|\$\{|\*+|x{4,}|redacted|none|null)")
 PROPOSAL_CONTENT = re.compile(r'(?i)["\'](?:proposals?|提案|议案)["\']\s*:\s*\[\s*\{')
+
+
+# 公开接口定义与用户提案文件分开校验。接口定义变动后需重新审核指纹。
+EDITOR_SCHEMA = "api/schemas/v1/proposal-editor.schema.json"
+EDITOR_SCHEMA_SHA256 = "313d2512de4b850c906a80fe5633f4f0794f69eddfcb94a8f31f84c4df62d13c"
+HOME_MAP_URL = re.compile(r"""(["'])/home/map/(?:1949|19[5-9]\d|20[01]\d|202[0-6])\.json\1""")
 
 
 def display_name(relative):
@@ -92,7 +100,8 @@ def main():
                     report(path, "link or non-regular file not scanned")
                     continue
                 reason = name_reason(path)
-                if reason:
+                editor_schema = path.relative_to(DIST).as_posix() == EDITOR_SCHEMA
+                if reason and not editor_schema:
                     report(path, reason)
                     continue
                 if path.suffix.lower() not in TEXT_EXTENSIONS:
@@ -105,8 +114,15 @@ def main():
                 if len(data) > MAX_TEXT_BYTES:
                     report(path, "text file exceeds scan size limit")
                     continue
+                if editor_schema and hashlib.sha256(data).hexdigest() != EDITOR_SCHEMA_SHA256:
+                    report(path, "unexpected public editor schema content")
+                    continue
                 text = data.decode("utf-8", errors="replace")
-                if WINDOWS_PATH.search(text) or UNIX_PATH.search(text):
+                # 仅首页脚本中带引号的年度地图 URL 可命中 /home/map/。
+                path_text = text
+                if path.parent == DIST / "assets" and re.fullmatch(r"index-[a-zA-Z0-9_-]+\.js", name):
+                    path_text = HOME_MAP_URL.sub('""', text)
+                if WINDOWS_PATH.search(text) or UNIX_PATH.search(path_text):
                     report(path, "machine-private path pattern")
                 if PRIVATE_KEY.search(text):
                     report(path, "private key pattern")

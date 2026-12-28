@@ -37,8 +37,11 @@
       "description": "True only when the contract is proven to cover the full nationwide scope for the requested year."
     },
     "reviewedOverlay": {
-      "type": "boolean",
-      "description": "True when reviewed topology/attribute revisions have been merged into this response."
+      "oneOf": [
+        { "type": "boolean" },
+        { "type": "object" }
+      ],
+      "description": "Native reads set true when reviewed revisions are merged; GET /api/topology returns an object report {applied,status,count,scopeCount}."
     },
     "reviewedOverlayFeatures": {
       "type": "integer",

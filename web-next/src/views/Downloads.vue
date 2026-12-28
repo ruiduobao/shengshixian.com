@@ -56,6 +56,7 @@ const manifestPrecision = ref('')
 // 当前选年的元数据状态：idle | loading | ready | empty | error。
 const selectionState = ref('idle')
 const selectionError = ref('')
+const requestedYearNotice = ref('')
 // 显式“加载全部年份”的状态：idle | loading | ready | error（不自动重拉）。
 const fullListState = ref('idle')
 const fullListError = ref('')
@@ -139,6 +140,7 @@ function buildCitation(file, format, sizeTextValue, downloadUrlValue = '') {
     layerName ? `CTAmap ${file.year} 年${layerName}图层数据` : `CTAmap ${file.year} 年年度行政区划数据`,
     ...(layerName ? [`图层：${layerName}`] : []),
     `公开版本：${PUBLIC_VERSION_LABEL}`,
+    '项目原创部分许可：CC BY 4.0（https://creativecommons.org/licenses/by/4.0/）',
     `精度：${downloadPrecisionLabel(file)}`,
     `格式：${formatNames[fmt] || fmt || '未标明'}`,
     `大小：${sizeTextValue || '未知'}`,
@@ -632,8 +634,8 @@ const layerNotice = computed(() => {
   if (selectionState.value !== 'ready') return null
   if (layerInvalid.value) return { kind: 'error', text: '图层参数无效，请从页面选项重新选择图层。' }
   if (!selectedLayerFile.value) return { kind: 'notice', text: `${selectedYear.value} 年暂未提供「${activeLayerLabel.value}」图层，不提供下载。` }
-  if (!layerTrusted.value) return { kind: 'error', text: `「${activeLayerLabel.value}」图层数据未确认原始精度，不提供下载。` }
-  if (!layerFormatReady.value) return { kind: 'notice', text: `「${activeLayerLabel.value}」图层暂未提供 ${formatLabel.value} 格式，不提供下载。` }
+  if (!layerTrusted.value) return { kind: 'error', text: `「${activeLayerLabel.value}」图层下载信息未通过校验，暂不可用。` }
+  if (!layerFormatReady.value) return { kind: 'notice', text: `「${activeLayerLabel.value}」图层的 ${formatLabel.value} 格式暂不可用。` }
   return null
 })
 const showReadyPanel = computed(() => {
@@ -682,6 +684,14 @@ const batchFiles = computed(() => {
   }
   return out
 })
+function missingYearLabel(item) {
+  if (item.year === selectedYear.value) {
+    if (selectionState.value === 'loading') return '正在读取'
+    if (selectionState.value === 'error') return '读取失败'
+    if (selectionState.value === 'empty') return '暂无文件'
+  }
+  return '待读取'
+}
 function cardDisplayFile(item) {
   if (!layerMode.value) {
     if (!item.file) return null
@@ -929,6 +939,7 @@ function loadYearMeta(year, token) {
   }
   pending.then((listing) => {
     // 单年 year-filtered 响应只补元数据，不覆盖 /api/files 总 scope 的年份选项。
+    if (listing.listingPrecision !== 'native') throw new Error('下载清单精度未确认')
     mergeYearRows(listing)
     if (token !== selectionToken) return
     syncSelectedFormat()
@@ -953,6 +964,7 @@ function selectYear(year, options = {}) {
   const known = yearOptions.value.includes(target) || sortedFiles.value.some((file) => file.year === target)
   if (!Number.isInteger(target) || !known) return
   selectionToken += 1
+  requestedYearNotice.value = ''
   selectedYear.value = target
   syncSelectedFormat()
   const segment = segments.value.find((item) => item.years.includes(target))
@@ -992,6 +1004,7 @@ async function loadFullList(timeoutMs = FILES_TIMEOUT_MS) {
   try {
     const listing = await fetchFilesList(null, { timeoutMs })
     if (request !== fullListRequestId) return
+    if (listing.listingPrecision !== 'native') throw new Error('下载清单精度未确认')
     mergeYearRows(listing)
     applyTotalScope(listing)
     syncSelectedFormat()
@@ -1022,6 +1035,7 @@ async function loadFiles(timeoutMs = FILES_TIMEOUT_MS) {
     // 下载可选年份只认 /api/files 原生精度范围，不借用地图 /api/years 或 78 兜底。
     const listing = await fetchFilesList(null, { timeoutMs })
     if (request !== catalogRequestId) return
+    if (listing.listingPrecision !== 'native') throw new Error('下载清单精度未确认')
     mergeYearRows(listing)
     applyTotalScope(listing)
     syncSelectedFormat()
@@ -1036,6 +1050,9 @@ async function loadFiles(timeoutMs = FILES_TIMEOUT_MS) {
     const target = requested !== null && years.value.includes(requested) ? requested : years.value[years.value.length - 1]
     loading.value = false
     selectYear(target)
+    requestedYearNotice.value = requested !== null && requested !== target
+      ? `${requested} 年不在当前下载目录，已选择 ${target} 年。`
+      : ''
   } catch (err) {
     if (request !== catalogRequestId) return
     error.value = '下载年份暂不可用，请稍后重试。'
@@ -1079,6 +1096,9 @@ onUnmounted(() => {
     <header class="page-head">
       <h1>下载年度行政区划数据</h1>
       <p class="lede">选择年份、图层和格式，下载当年行政区划数据。年度包为发布快照，不含后续协作修订；当前可下载年份以本页显示为准。</p>
+      <p class="license-note">
+        本次发行的项目原创部分采用 <a href="https://creativecommons.org/licenses/by/4.0/deed.zh-hans" target="_blank" rel="noopener noreferrer">CC BY 4.0</a> 许可（允许商业复用，须署名并注明修改）；第三方材料（含共享现代十段线等）适用其原声明。旧 ZIP/GPKG 中“研究预览”“仅限下载”等历史文本与本次团队授权冲突的，以本次团队授权为准；许可及第三方权利边界以 <a href="/data-license.txt">/data-license.txt</a> 为准，各下载文件版本与 SHA-256 以 <a href="/data-release.json">/data-release.json</a> 为准，不扩展第三方权利，不承诺第三方独占权。
+      </p>
     </header>
 
 
@@ -1100,6 +1120,7 @@ onUnmounted(() => {
     </p>
 
     <template v-else>
+      <p v-if="requestedYearNotice" class="state" role="status">{{ requestedYearNotice }}</p>
       <section class="selection" aria-labelledby="selection-title">
         <div class="selection__year">
           <label for="quick-year" id="selection-title" class="field-label">选择年份</label>
@@ -1183,7 +1204,7 @@ onUnmounted(() => {
       <section class="browse" aria-labelledby="browse-title">
         <div class="section-head">
           <h2 id="browse-title">按年份选择</h2>
-          <p class="section-meta">可下载 {{ yearOptions.length }} 个年度 · 当前{{ layerMode ? (activeLayerCode ? activeLayerLabel : '图层') : '整年整包' }} {{ formatLabel }} 可用 {{ availableYearCount }} 个<template v-if="availableYearCount && totalBytes !== null"> · 合计 {{ formatSize(totalBytes) }}</template></p>
+          <p class="section-meta">目录 {{ yearOptions.length }} 个年度 · 已加载的当前{{ layerMode ? (activeLayerCode ? activeLayerLabel : '图层') : '整年整包' }} {{ formatLabel }} 可用 {{ availableYearCount }} 个<template v-if="availableYearCount && totalBytes !== null"> · 合计 {{ formatSize(totalBytes) }}</template></p>
         </div>
 
         <div class="full-list">
@@ -1237,7 +1258,7 @@ onUnmounted(() => {
                   <span v-if="selectedYear === item.year" class="year-card__current">当前</span>
                 </template>
                 <template v-else>
-                  <span>{{ layerMode ? (activeLayerCode ? '该图层未提供' : '图层无效') : '下载信息待读取' }}</span>
+                  <span>{{ !item.file ? `下载信息${missingYearLabel(item)}` : (layerMode ? (activeLayerCode ? '该图层暂不可用' : '图层无效') : '下载信息暂不可用') }}</span>
                 </template>
               </span>
             </button>
@@ -1248,7 +1269,7 @@ onUnmounted(() => {
               :download="fileName(cardLinkFile(item))"
               :aria-label="`下载 ${item.year} 年 ${formatLabel}`"
             >下载</a>
-            <span v-else class="year-card__pending">{{ cardDisplayFile(item) ? '该格式未提供' : '暂不可用' }}</span>
+            <span v-else class="year-card__pending">{{ !item.file ? missingYearLabel(item) : (cardDisplayFile(item) ? '该格式暂不可用' : '暂不可用') }}</span>
           </li>
         </ul>
       </section>
@@ -1272,10 +1293,13 @@ onUnmounted(() => {
           <p>
             1949–1979 年早期数据为研究参考，详见<a href="/guide/#early-data">早期数据说明</a>，或<a href="/guide/">阅读完整资料与使用说明</a>。
           </p>
+          <p>
+            项目原创部分许可：<a href="https://creativecommons.org/licenses/by/4.0/deed.zh-hans" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>（允许商业复用，须署名并注明修改）；第三方材料适用其原声明。详见 <a href="/data-license.txt">/data-license.txt</a> 与 <a href="/data-release.json">/data-release.json</a>。
+          </p>
         </div>
       </details>
       <p class="historical-entry">
-        历史 Zenodo v2.0（2000–2026）仅对应旧版记录：
+        历史 Zenodo v2.0（2000–2026）仅对应旧版记录，不追溯适用本次许可：
         <a href="https://doi.org/10.5281/zenodo.22179207" target="_blank" rel="noopener noreferrer">DOI 10.5281/zenodo.22179207</a>。
       </p>
     </footer>
@@ -1312,6 +1336,20 @@ onUnmounted(() => {
   font-size: 15.5px;
   line-height: 1.75;
   color: var(--ink-soft, #3c5766);
+}
+
+.license-note {
+  margin-top: 10px;
+  padding: 4px 0 4px 14px;
+  border-left: 2px solid var(--teal, #087f78);
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--ink-muted, #6b7f8a);
+}
+
+.license-note a {
+  font-weight: 600;
+  color: var(--teal-deep, #05635e);
 }
 
 .state {

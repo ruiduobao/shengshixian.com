@@ -38,7 +38,7 @@ const annualDocs = [
     <header class="guide-head">
       <h1>资料目录与使用说明</h1>
       <aside class="scope-note" aria-label="使用范围说明">
-        <p>本站年度数据统一为 CTAmap 团队修订公开版（1949–2026），为团队修订后的原始精度成果，几何保留原始顶点，不提供简化版；地图年份以页面目录为准，可下载年份与范围以页面实际提供范围为准，空范围不提供下载兜底。使用前请核对<a href="#notes">数据说明</a>与<a href="#citation">引用许可</a>。</p>
+        <p>本站年度数据统一为 CTAmap 团队修订公开版（1949–2026），为团队修订后的原始精度成果，几何保留原始顶点，不提供简化版；地图年份以页面目录为准，可下载年份与范围以页面实际提供范围为准，空范围不提供下载兜底。项目原创部分采用 <a href="https://creativecommons.org/licenses/by/4.0/deed.zh-hans" target="_blank" rel="noopener noreferrer">CC BY 4.0</a> 许可（允许商业复用，须署名并注明修改；第三方材料除外），详见<a href="#citation">引用与许可</a>。使用前请核对<a href="#notes">数据说明</a>与<a href="#citation">引用许可</a>。</p>
       </aside>
     </header>
 
@@ -164,7 +164,7 @@ const annualDocs = [
               target="_blank"
               rel="noopener noreferrer"
             >Zenodo 存档 · DOI 10.5281/zenodo.22179207</a>
-            <span>Zenodo 历史出版记录 v2.0（2000–2026）存档与许可页；仅对应旧出版范围，不替代本站现行 CTAmap 团队修订公开版（1949–2026）。</span>
+            <span>Zenodo 历史出版记录 v2.0（2000–2026）存档与许可页；仅对应旧出版范围，不替代本站现行 CTAmap 团队修订公开版（1949–2026），本次许可不追溯适用。</span>
           </li>
           <li>
             <a href="/crowd/" target="_blank" rel="noopener noreferrer">众包工作台</a>
@@ -263,7 +263,7 @@ const annualDocs = [
       </div>
 
       <p class="section__lead">
-        本站现行公开版本统一为 CTAmap 团队修订公开版（1949–2026），所有年份采用同一公开版本口径，地图年份以页面目录为准，下载年份以页面实际提供范围为准，空范围无兜底。Zenodo 另行保留历史出版记录 v2.0（2000–2026）；该记录及其 CC BY 4.0 仅适用于旧记录覆盖内容，不替代本站现行版本，也不将其许可映射到现行团队版。
+        本站现行公开版本统一为 CTAmap 团队修订公开版（1949–2026），所有年份采用同一公开版本口径，地图年份以页面目录为准，下载年份以页面实际提供范围为准，空范围无兜底。本版项目原创部分采用 <a href="https://creativecommons.org/licenses/by/4.0/deed.zh-hans" target="_blank" rel="noopener noreferrer">CC BY 4.0</a> 许可，允许复制、分发、修改与商业复用；须署名、附许可链接并说明修改。第三方材料（含共享现代十段线等）不在本许可范围，按其原声明处理。中文纯文本许可见 <a href="/data-license.txt">/data-license.txt</a>。Zenodo 另行保留历史出版记录 v2.0（2000–2026）；该历史记录及其 CC BY 4.0 仅适用于旧记录覆盖内容，不替代本站现行版本，本次许可不追溯适用。
       </p>
 
       <p class="link-line">
@@ -277,12 +277,13 @@ const annualDocs = [
       </p>
 
       <h3 class="subhead">建议引用</h3>
-      <p class="section__lead">首项为本站现行 CTAmap 团队修订公开版（1949–2026）引用信息（当前团队版尚无独立公开 DOI）；其后为 Zenodo 历史出版记录 v2.0（2000–2026）原文引用，未作改写，仅对应旧记录覆盖范围，不替代现行团队版。</p>
+      <p class="section__lead">首项为本站现行 CTAmap 团队修订公开版（1949–2026）引用信息（当前团队版尚无独立公开 DOI，许可为 CC BY 4.0）；其后为 Zenodo 历史出版记录 v2.0（2000–2026）原文引用，未作改写，仅对应旧记录覆盖范围，不替代现行团队版。</p>
       <ol class="cite-list">
         <li>
           CTAmap 项目组. CTAmap 中国时序行政区划数据集（1949–2026 团队修订原始精度版）[数据].
           项目主页：<a href="https://www.shengshixian.com/" target="_blank" rel="noopener noreferrer">https://www.shengshixian.com/</a>；
-          网站代码仓库：<a href="https://github.com/ruiduobao/shengshixian.com" target="_blank" rel="noopener noreferrer">https://github.com/ruiduobao/shengshixian.com</a>。
+          项目原创部分许可：CC BY 4.0（<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">https://creativecommons.org/licenses/by/4.0/</a>；中文说明与第三方例外见 <a href="/data-license.txt">/data-license.txt</a>）；
+          网站代码仓库（MIT License）：<a href="https://github.com/ruiduobao/shengshixian.com" target="_blank" rel="noopener noreferrer">https://github.com/ruiduobao/shengshixian.com</a>。
         </li>
         <li>
           Cheng, R., Xiao, C., Wang, Y. &amp; Hu, Y. (2026). CTAmap: A continuous vector dataset of Chinese
@@ -308,7 +309,7 @@ const annualDocs = [
       <div class="license-box">
         <p class="license-box__label">许可提示</p>
         <p>
-          Zenodo 历史出版记录 CTAmap v2.0（2000–2026）页面标注 CC BY 4.0，该许可声明仅适用于旧记录覆盖内容，不适用于本站现行 1949–2026 团队修订公开版。本站年度地图与下载统一使用 CTAmap 团队修订公开版（1949–2026）的原始精度成果，几何保留原始顶点，不提供简化版；当前团队版尚无独立公开 DOI，引用与许可信息以站点及随包说明为准。数据为研究参考，不替代法定界线或行政区划文件。
+          本站 1949–2026 团队修订公开版的项目原创部分采用 <a href="https://creativecommons.org/licenses/by/4.0/deed.zh-hans" target="_blank" rel="noopener noreferrer">CC BY 4.0</a> 许可：允许复制、分发、修改与商业复用；须保留署名、附许可链接并说明所作修改。第三方材料（含共享现代十段线等）不在本许可范围，按其原声明处理，不承诺任何第三方独占权；详见 <a href="/data-license.txt">/data-license.txt</a>（各下载文件版本与 SHA-256 以 <a href="/data-release.json">/data-release.json</a> 为准）。早期包内“研究预览/仅限下载”等历史文本与本次团队授权冲突的，以本次团队授权为准，历史原版及旧 Zenodo 记录不追溯。网站代码采用 MIT License，不适用于数据。数据为研究参考，不替代法定界线或行政区划文件。
         </p>
       </div>
     </section>
